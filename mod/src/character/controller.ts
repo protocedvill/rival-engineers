@@ -640,16 +640,38 @@ function stepUpgrade(character: LuaEntity, action: ActionRecord, spec: Extract<A
  * M7d (D83): walk to within reach of the water tile and fill it with the item's tile (`set_tiles`: a player-less
  * character cannot build tiles from a cursor, engine-capabilities "D83 finding"), paid from the main inventory.
  */
+/** M7d (D83): the free spot within `reach` of `centre` nearest `character` (tile centres; the engine's placement check). */
+function fillStand(character: LuaEntity, centre: MapPosition, reach: number): MapPosition | undefined {
+  const surface = character.surface
+  const p = character.position
+  let best: MapPosition | undefined
+  let bestD = math.huge
+  const r = math.floor(reach)
+  for (let dx = -r; dx <= r; dx++) {
+    for (let dy = -r; dy <= r; dy++) {
+      if (dx * dx + dy * dy > reach * reach) continue
+      const c = { x: centre.x + dx, y: centre.y + dy }
+      const d = (c.x - p.x) ** 2 + (c.y - p.y) ** 2
+      if (d >= bestD || !surface.can_place_entity({ name: character.name, position: c })) continue
+      best = c
+      bestD = d
+    }
+  }
+  return best
+}
+
 function stepFill(character: LuaEntity, action: ActionRecord, spec: Extract<ActionSpec, { kind: "fill" }>, config: Config, tick: number): StepResult {
   const surface = character.surface
   const centre = { x: spec.position.x + 0.5, y: spec.position.y + 0.5 }
   const water = (): boolean => surface.get_tile(spec.position.x, spec.position.y).collides_with("water_tile")
   if (action.phase === "start") {
     if (!water()) return "done"
-    // The tile itself is no walk goal (the pathfinder ends on land): walk to land within reach of it, the nearest first.
+    // The tile itself is no walk goal (the pathfinder ends on land): walk to land within reach of it. Bench2 seed 3333:
+    // the land nearest the *tile* was the tile filled just before it, an island in the lake the pathfinder cannot
+    // reach, so the crossing stopped half filled. The land nearest the *member* is the shore it stands on.
     const reach = math.max(1, character.reach_distance - 2)
-    const stand = surface.find_non_colliding_position(character.name, centre, reach, 0.5)
-    if (stand === undefined || math.abs(stand.x - centre.x) + math.abs(stand.y - centre.y) > 2 * reach) return fail("unreachable", "no land within reach of the water tile")
+    const stand = fillStand(character, centre, reach)
+    if (stand === undefined) return fail("unreachable", "no land within reach of the water tile")
     action.walk = newWalk(stand, 1, undefined, tick)
     action.phase = "approach"
   }

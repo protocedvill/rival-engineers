@@ -441,6 +441,10 @@ function escapePlan(faction: FactionState, member: CrewMember): EscapeTarget[] {
       best = { entity: e, act: "pickUp", rank }
     }
   }
+  // Bench2 seed 3333: an own entity the member stands inside (built over it) is the blocker: nothing else frees it.
+  for (const e of findEntities(surface, { force: faction.force, position: p })) {
+    if (e.type !== "character" && e.type !== "entity-ghost" && (UNBOX_TYPES.indexOf(e.type) >= 0 || UNBOX_BIG_TYPES.indexOf(e.type) >= 0) && c.can_reach_entity(e)) return [{ entity: e, act: "pickUp", rank: -1 }]
+  }
   for (const e of findEntities(surface, { force: faction.force, type: UNBOX_TYPES, area })) offer(e, UNBOX_TYPES.indexOf(e.type))
   for (const e of findEntities(surface, { force: faction.force, type: UNBOX_BIG_TYPES, area })) offer(e, UNBOX_TYPES.length + UNBOX_BIG_TYPES.indexOf(e.type))
   // Its own structures stand between it and the way out: open a hole one pick-up at a time.

@@ -163,8 +163,11 @@ function teleportAlong(character: LuaEntity, waypoints: MapPosition[], index: nu
   if (j === index) return index
   const target = waypoints[j - 1]
   stopWalking(character) // a player-less character's walking_state persists
-  const spot = character.surface.find_non_colliding_position("character", target, 1, 0.1) ?? target
-  if (!character.teleport(spot)) return index
+  // Bench2 seed 3333: with no free spot near the waypoint (an assembler built on the path since it was found), the
+  // fallback teleported the member onto the waypoint, inside the machine, where no path can start (~10 game-min of
+  // escape pick-ups). Without a free spot the walker steps instead, and collides like a player.
+  const spot = character.surface.find_non_colliding_position("character", target, 1, 0.1)
+  if (spot === undefined || !character.teleport(spot)) return index
   return j
 }
 

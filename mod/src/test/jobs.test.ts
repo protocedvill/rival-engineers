@@ -5,7 +5,7 @@ import { addJob, failJob } from "../jobs/board"
 import { crewFreeStacks, crewInsertable, ROBOT_STORAGE_RESERVE, sweepOrders } from "../jobs/robot-orders"
 import { orderDepotUpgrades } from "../strategy/provider-chests"
 import { bufferChests, registerBuffer } from "../modules/buffers"
-import { addClearJob, addPlaceJob, addStockpile, addUpgradeJob, createFaction, destroyFaction, planGhosts } from "../jobs/faction"
+import { addClearJob, addFillJob, addPlaceJob, addStockpile, addUpgradeJob, createFaction, destroyFaction, planGhosts } from "../jobs/faction"
 import { FactionState, JobPayload } from "../jobs/types"
 import { setAiProfiler } from "../profiling"
 import { at, createLab, itemCount, Lab } from "./lab"
@@ -381,6 +381,49 @@ describe("job board", () => {
         assert(p.built !== undefined && p.built.valid && p.built.name === "transport-belt", `job ${id}: the built belt is recorded`)
       }
       assert(itemCount(storage.crew[faction.crew[0]].character, "transport-belt") === 0, "the crew placed none")
+    })
+  })
+
+  // Bench2 seed 3333: a member that builds a machine over the spot it stands on steps out of it, like a player.
+  test("a member stuck inside its own machine picks that machine up first and gets on with its job", () => {
+    // Bench2 seed 3333: a bench-mode teleport left a member inside an assembler; the escape picked up 260 poles, belts
+    // and inserters around it before the assembler itself.
+    const lab = createLab(24)
+    const faction = createFaction(newFactionName("inside"), { position: at(lab, -8, 8), crew: 1 })
+    const spot = at(lab, 4.5, -3.5)
+    lab.surface.create_entity({ name: "assembling-machine-1", position: spot, force: faction.force })
+    for (const [dx, dy] of [[-2, 0], [2, 0], [0, -2], [0, 2]]) lab.surface.create_entity({ name: "small-electric-pole", position: { x: spot.x + dx, y: spot.y + dy }, force: faction.force })
+    const ch = storage.crew[faction.crew[0]].character
+    ch.teleport(spot)
+    ch.insert({ name: "wooden-chest", count: 1 })
+    lab.surface.create_entity({ name: "entity-ghost", inner_name: "wooden-chest", position: at(lab, -10.5, -3.5), force: faction.force })
+    assert(planGhosts(faction, {}) === 1, "one place job")
+    awaitBoard(faction, 3600, () => {
+      const chest = lab.surface.find_entities_filtered({ name: "wooden-chest", position: at(lab, -10.5, -3.5) })[0]
+      assert(chest !== undefined, "the chest was built: the member got out")
+      const poles = lab.surface.count_entities_filtered({ name: "small-electric-pole", force: faction.force, area: [{ x: spot.x - 3, y: spot.y - 3 }, { x: spot.x + 3, y: spot.y + 3 }] })
+      assert(poles === 4, `the poles around it stayed (${poles})`)
+    })
+  })
+
+  // Bench2 seed 3333: a pipe crossing's ends 4 and 5 tiles out in a lake. Once the first was filled, the second's walk
+  // aimed at that new island tile (the land nearest the water tile), found no path, and the crossing stopped half done.
+  test("D83: fills in a line out into a lake are each reached from the shore", () => {
+    const lab = createLab(32)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const tiles = []
+    for (let x = 0; x < 20; x++) for (let y = -10; y < 10; y++) tiles.push({ name: "water", position: { x: ox + x, y: oy + y } })
+    s.set_tiles(tiles)
+    const faction = createFaction(newFactionName("lake-fill"), { position: at(lab, -8, 0), crew: 1 })
+    stockpile(lab, faction, -10, 4, { landfill: 2 })
+    const a = { x: ox + 4, y: oy }
+    const b = { x: ox + 5, y: oy }
+    const ids = [addFillJob(faction, s, a, "landfill"), addFillJob(faction, s, b, "landfill")]
+    awaitBoard(faction, 3600, () => {
+      for (const id of ids) assert(faction.board.jobs[id].status === "done", `fill job ${id}: ${faction.board.jobs[id].status} (${faction.board.jobs[id].reason}); ${describeBoard(faction)}`)
+      for (const t of [a, b]) assert(!s.get_tile(t.x, t.y).collides_with("water_tile"), `${t.x - ox},${t.y - oy} is land`)
     })
   })
 
