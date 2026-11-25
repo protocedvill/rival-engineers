@@ -7,11 +7,12 @@ import { ModuleDef } from "../modules/types"
 import { moduleEntities, routeEntities } from "../planner/build-list"
 import { beltTiers, decideOverflow, availableTiers } from "../planner/capacity"
 import { buildGraph } from "../planner/graph"
-import { Rect } from "../planner/grid"
+import { FREE, Rect, TerrainView, WATER } from "../planner/grid"
+import { fillReachTiles } from "../character/cliffs"
 import { commitModule, findModule, LayoutState, newLayout, PlacedModule } from "../planner/layout"
 import { newRoutingJob, PlanRequest, runJob } from "../planner/plan"
 import { selectPolicy } from "../planner/policy"
-import { getPlannerEntry, obstaclesUnder, PlannerEntry, removePlan, stampLayout, startBuild, startPlan } from "../planner/runtime"
+import { claimView, getPlannerEntry, obstaclesUnder, PlannerEntry, removePlan, stampLayout, startBuild, startPlan } from "../planner/runtime"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { setAiProfiler } from "../profiling"
 import { at, createLab } from "./lab"
@@ -582,10 +583,31 @@ describe("M4b routing", () => {
     }, "cliff-explosives", "cliff-explosives", "blast")
   })
 
-  test("D83: a route across a 30-tile river (filled in rounds from both shores) is planned once landfill can be made, and the crew fills and builds it", () => {
+  // Bench3 seed 3333: a pole line across a wide lake planned fills 30+ tiles out; each would be an island no member
+  // reaches. The planner's view offers water for landfill only within a member's fill reach of known land.
+  test("D83: water is fillable only within a member's fill reach of land", () => {
+    const lab = createLab(8)
+    const faction = createFaction(`d83-reach-${game.tick}`, { position: at(lab, 0, 0), crew: 1 })
+    game.forces[faction.force].recipes["landfill"].enabled = true
+    const base: TerrainView = {
+      block: (x) => (x >= 0 && x < 30 ? WATER : FREE),
+      ore: () => undefined,
+    }
+    const view = claimView(faction.name, lab.surface.name, base)
+    const reach = fillReachTiles()
+    assert(reach === 8, `fill reach ${reach}`)
+    assert((view.clearCost?.(0, 5) ?? 0) > 0, "next to the shore: fillable")
+    assert((view.clearCost?.(7, 5) ?? 0) > 0, "8 tiles out: fillable")
+    assert((view.clearCost?.(22, 5) ?? 0) > 0, "8 tiles from the far shore: fillable")
+    assert((view.clearCost?.(8, 5) ?? 0) === 0 && (view.clearCost?.(15, 5) ?? 0) === 0, "9+ tiles from any land: not fillable")
+    game.forces[faction.force].recipes["landfill"].enabled = false
+  })
+
+  // Water is fillable only within a member's fill reach (8 tiles) of land: a 16-tile river is filled from both shores in.
+  test("D83: a route across a 16-tile river (filled in rounds from both shores) is planned once landfill can be made, and the crew fills and builds it", () => {
     crossWall("river", (s, ox, oy) => {
       const tiles = []
-      for (let x = -15; x < 15; x++) for (let y = -160; y < 160; y++) tiles.push({ name: "water", position: { x: ox + x, y: oy + y } })
+      for (let x = -8; x < 8; x++) for (let y = -160; y < 160; y++) tiles.push({ name: "water", position: { x: ox + x, y: oy + y } })
       s.set_tiles(tiles)
     }, "landfill", "landfill", "fill")
   })

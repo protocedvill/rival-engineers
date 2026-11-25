@@ -29,7 +29,7 @@ import { LayoutPolicy, selectPolicy } from "./policy"
 import { markDirty, newTerrain, requestArea, stepTerrain, terrainReady, terrainView } from "./terrain"
 import { chunkKnown, KnownGround } from "../strategy/arms"
 import { countWork, findEntities } from "../work"
-import { canBlastFor, canFillFor, fillItemFor, obstacleTypes } from "../character/cliffs"
+import { canBlastFor, canFillFor, fillItemFor, fillReachTiles, obstacleTypes } from "../character/cliffs"
 
 export interface BuildState {
   /**
@@ -234,12 +234,34 @@ export function claimView(name: string | undefined, surface: string, base: Terra
   // D83: once it can make landfill, water stays WATER (shore sites need it) but costs `planner-landfill-cost` to fill.
   const fill = faction !== undefined && canFillFor(game.forces[faction.force])
   const fillCost = getConfig().plannerLandfillCost
+  // Bench3 seed 3333: a pole line across a wide lake planned fills 30+ tiles out, where no crew member can stand within
+  // reach; each filled tile would be an island. Water is fillable only within a member's fill reach of land (the crew
+  // fills from the shore; a crossing is filled from both shores in, `queueFills`).
+  const fillReach = fill ? fillReachTiles() : 0
+  const nearLand: Record<number, boolean> = {}
+  const shore = (x: number, y: number): boolean => {
+    const k = tkey(x, y)
+    const hit = nearLand[k]
+    if (hit !== undefined) return hit
+    // Codex review: the same disc the fill action stands in (not rays, which missed land off-axis and overreached on
+    // diagonals), and only ground a member can stand on (free, or trees/rocks it clears).
+    let found = false
+    for (const [dx, dy] of fillDisc(fillReach)) {
+      const b = base.block(x + dx, y + dy)
+      if (b === FREE || b === TREE || b === ROCK) {
+        found = true
+        break
+      }
+    }
+    nearLand[k] = found
+    return found
+  }
   if (reserved === undefined && others.length === 0 && evictable === undefined && !poles && !blast && !fill) return base
   return {
     clearCost: (x, y) => {
       const b = base.block(x, y)
       if (blast && b === CLIFF) return cliffCost
-      if (fill && b === WATER) return others.length > 0 && claimed(others, tkey(x, y)) ? 0 : fillCost
+      if (fill && b === WATER) return (others.length > 0 && claimed(others, tkey(x, y))) || !shore(x, y) ? 0 : fillCost
       return base.clearCost?.(x, y) ?? 0
     },
     block: (x, y) => {
@@ -389,6 +411,18 @@ export function waterUnderSpecs(surface: LuaSurface, specs: EntitySpec[]): MapPo
       out.push({ x: t.position.x, y: t.position.y })
     }
   }
+  return out
+}
+
+/** Offsets within `r` of a tile, nearest first (cached per radius). */
+const discs: Record<number, [number, number][]> = {}
+function fillDisc(r: number): [number, number][] {
+  const hit = discs[r]
+  if (hit !== undefined) return hit
+  const out: [number, number][] = []
+  for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) if ((dx !== 0 || dy !== 0) && dx * dx + dy * dy <= r * r) out.push([dx, dy])
+  out.sort((a, b) => a[0] * a[0] + a[1] * a[1] - (b[0] * b[0] + b[1] * b[1]) || a[0] - b[0] || a[1] - b[1])
+  discs[r] = out
   return out
 }
 

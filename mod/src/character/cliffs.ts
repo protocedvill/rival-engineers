@@ -103,3 +103,11 @@ export function fillTile(item: string): string {
 export function canFillFor(force: LuaForce | undefined): boolean {
   return force !== undefined && getConfig().plannerLandfillCost > 0 && fillItemFor(force) !== undefined
 }
+
+/** M7d (D83): tiles of a character's reach a fill keeps in hand (the fill action walks to land within reach − this). */
+export const FILL_REACH_MARGIN = 2
+
+/** M7d (D83): how far from land a water tile can be filled: a character's reach less the fill's margin. */
+export function fillReachTiles(): number {
+  return math.max(1, math.floor((prototypes.entity["character"]?.reach_distance ?? 10) - FILL_REACH_MARGIN))
+}

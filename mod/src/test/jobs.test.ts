@@ -414,7 +414,14 @@ describe("job board", () => {
     const ox = math.floor(lab.origin.x)
     const oy = math.floor(lab.origin.y)
     const tiles = []
-    for (let x = 0; x < 20; x++) for (let y = -10; y < 10; y++) tiles.push({ name: "water", position: { x: ox + x, y: oy + y } })
+    const restore: { name: string; position: { x: number; y: number } }[] = []
+    for (let x = 0; x < 20; x++) {
+      for (let y = -10; y < 10; y++) {
+        const position = { x: ox + x, y: oy + y }
+        restore.push({ name: s.get_tile(position.x, position.y).name, position })
+        tiles.push({ name: "water", position })
+      }
+    }
     s.set_tiles(tiles)
     const faction = createFaction(newFactionName("lake-fill"), { position: at(lab, -8, 0), crew: 1 })
     stockpile(lab, faction, -10, 4, { landfill: 2 })
@@ -422,8 +429,12 @@ describe("job board", () => {
     const b = { x: ox + 5, y: oy }
     const ids = [addFillJob(faction, s, a, "landfill"), addFillJob(faction, s, b, "landfill")]
     awaitBoard(faction, 3600, () => {
-      for (const id of ids) assert(faction.board.jobs[id].status === "done", `fill job ${id}: ${faction.board.jobs[id].status} (${faction.board.jobs[id].reason}); ${describeBoard(faction)}`)
-      for (const t of [a, b]) assert(!s.get_tile(t.x, t.y).collides_with("water_tile"), `${t.x - ox},${t.y - oy} is land`)
+      const status = ids.map((id) => `${id}:${faction.board.jobs[id].status} (${faction.board.jobs[id].reason})`)
+      const land = [a, b].map((t) => !s.get_tile(t.x, t.y).collides_with("water_tile"))
+      // Labs share ground: put the original tiles back before asserting (later tests on this lab saw the lake).
+      s.set_tiles(restore)
+      assert(ids.every((id) => faction.board.jobs[id].status === "done"), `fill jobs: ${status.join(", ")}`)
+      assert(land[0] && land[1], `both tiles are land: ${land[0]}, ${land[1]}`)
     })
   })
 

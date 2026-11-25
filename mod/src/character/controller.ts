@@ -6,7 +6,7 @@ import { ActionRecord, ActionSpec, ActionStatus, ControllerState, FailureReason,
 import { newWalk, reachSatisfied, stepWalk, StepResult, stopWalking } from "./walk"
 import { findEntities } from "../work"
 import { markDirty } from "../planner/terrain"
-import { blastProjectile, blastRange, fillTile } from "./cliffs"
+import { blastProjectile, blastRange, FILL_REACH_MARGIN, fillTile } from "./cliffs"
 
 // Character Controller (SPEC §5.1): one per character body. Each controller runs a queue of actions;
 // each action is a resumable state machine stepped once per tick from on_tick, under a per-tick budget.
@@ -640,24 +640,46 @@ function stepUpgrade(character: LuaEntity, action: ActionRecord, spec: Extract<A
  * M7d (D83): walk to within reach of the water tile and fill it with the item's tile (`set_tiles`: a player-less
  * character cannot build tiles from a cursor, engine-capabilities "D83 finding"), paid from the main inventory.
  */
-/** M7d (D83): the free spot within `reach` of `centre` nearest `character` (tile centres; the engine's placement check). */
-function fillStand(character: LuaEntity, centre: MapPosition, reach: number): MapPosition | undefined {
+/** Which of eight directions (dx, dy) points in: 0-7, E, SE, S, SW, W, NW, N, NE (tan 22.5° ≈ 0.414). */
+function octant(dx: number, dy: number): number {
+  const ax = math.abs(dx)
+  const ay = math.abs(dy)
+  if (ay <= 0.414 * ax) return dx > 0 ? 0 : 4
+  if (ax <= 0.414 * ay) return dy > 0 ? 2 : 6
+  if (dx > 0) return dy > 0 ? 1 : 7
+  return dy > 0 ? 3 : 5
+}
+
+/**
+ * M7d (D83): free spots within `reach` of `centre`, nearest `character` first (tile centres; the engine's placement
+ * check): the nearest in each of eight directions around the tile. The nearest may still be no way out (a walkway sealed inside a module, a tile
+ * filled before as an island): the fill tries the next one when the pathfinder finds no path.
+ */
+function fillStands(character: LuaEntity, centre: MapPosition, reach: number): MapPosition[] {
   const surface = character.surface
   const p = character.position
-  let best: MapPosition | undefined
-  let bestD = math.huge
+  const all: { pos: MapPosition; d: number }[] = []
   const r = math.floor(reach)
   for (let dx = -r; dx <= r; dx++) {
     for (let dy = -r; dy <= r; dy++) {
       if (dx * dx + dy * dy > reach * reach) continue
       const c = { x: centre.x + dx, y: centre.y + dy }
-      const d = (c.x - p.x) ** 2 + (c.y - p.y) ** 2
-      if (d >= bestD || !surface.can_place_entity({ name: character.name, position: c })) continue
-      best = c
-      bestD = d
+      if (!surface.can_place_entity({ name: character.name, position: c })) continue
+      all.push({ pos: c, d: (c.x - p.x) ** 2 + (c.y - p.y) ** 2 })
     }
   }
-  return best
+  all.sort((a, b) => (a.d !== b.d ? a.d - b.d : a.pos.x !== b.pos.x ? a.pos.x - b.pos.x : a.pos.y - b.pos.y))
+  // Codex review: the nearest spots can all sit in one sealed courtyard. Take the one nearest the member in each of
+  // eight directions around the tile, so a shore on any side is tried.
+  const out: MapPosition[] = []
+  const taken: Record<number, boolean> = {}
+  for (const c of all) {
+    const sector = octant(c.pos.x - centre.x, c.pos.y - centre.y)
+    if (taken[sector]) continue
+    taken[sector] = true
+    out.push(c.pos)
+  }
+  return out
 }
 
 function stepFill(character: LuaEntity, action: ActionRecord, spec: Extract<ActionSpec, { kind: "fill" }>, config: Config, tick: number): StepResult {
@@ -669,13 +691,21 @@ function stepFill(character: LuaEntity, action: ActionRecord, spec: Extract<Acti
     // The tile itself is no walk goal (the pathfinder ends on land): walk to land within reach of it. Bench2 seed 3333:
     // the land nearest the *tile* was the tile filled just before it, an island in the lake the pathfinder cannot
     // reach, so the crossing stopped half filled. The land nearest the *member* is the shore it stands on.
-    const reach = math.max(1, character.reach_distance - 2)
-    const stand = fillStand(character, centre, reach)
+    const reach = math.max(1, character.reach_distance - FILL_REACH_MARGIN)
+    action.stands = fillStands(character, centre, reach)
+    const stand = action.stands.shift()
     if (stand === undefined) return fail("unreachable", "no land within reach of the water tile")
     action.walk = newWalk(stand, 1, undefined, tick)
     action.phase = "approach"
   }
   const r = stepWalk(character, action.walk!, action.stats, config, tick)
+  if (r !== "done" && r !== "running" && r.fail === "no-path") {
+    const next = action.stands?.shift()
+    if (next !== undefined) {
+      action.walk = newWalk(next, 1, undefined, tick)
+      return "running"
+    }
+  }
   if (r !== "done") return r
   if (!water()) return "done"
   const main = character.get_main_inventory()!

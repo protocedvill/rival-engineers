@@ -157,6 +157,8 @@ export interface ActionRecord {
    * no event the terrain model listens to (M6a.2, seed 222), so the ground is rescanned when it vanishes.
    */
   goneBox?: { surface: string; left: MapPosition; right: MapPosition }
+  /** Fill: the land spots within reach still to try (nearest the member first) when a walk finds no path. */
+  stands?: MapPosition[]
   /** Mine: the box a covering obstacle (tree/rock) covered, for the same rescan. */
   obstacleBox?: { surface: string; left: MapPosition; right: MapPosition }
 }

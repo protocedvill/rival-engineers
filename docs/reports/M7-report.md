@@ -1878,6 +1878,17 @@ In game: see the M7d.7 soak below.
 Still open (proposed, for the user): the D79 comparison against a fused generated mall module; the generated rows
 starting before robots (they would save hand-crafting, at the planning cost B205 measured); `BUILD_STOCK`'s 10 per row.
 
+### Open question: wide water crossings (B241, proposed)
+
+The planner now fills water only within 8 tiles of standable land (character reach 10 − 2). Rivers up to 16 tiles
+wide are crossed, filled from both shores. A belt route straight across a wider river could in principle be filled
+round by round (its belts are a walkable causeway), but it is no longer planned: pipes, pole lines and far
+underground ends cannot be built that way, since each filled tile is an island no member reaches. Options:
+
+1. Keep the 8-tile rule (current): wide rivers are routed around, or wait for robots.
+2. Let belt routes cross wide water. The plan would then be checked by simulating the fill rounds, and rejected when
+   some tile stays out of reach.
+
 ### Magic numbers for the user (M7)
 
 | Name | Where | Value | Why | Setting? |
@@ -1978,6 +1989,8 @@ starting before robots (they would save hand-crafting, at the planning cost B205
 | Cliff blasting cost | `settings.ts` `planner-cliff-clear-cost` | 12 per cliff tile | Agent guess (D83, proposed): a cliff explosive (10 explosives, a grenade, a barrel) is worth about a dozen belt tiles of detour. Negative: never blast. | yes |
 | Landfill cost | `settings.ts` `planner-landfill-cost` | 20 per water tile | Agent guess (D83, proposed): one landfill is 50 stone, about 20 belt tiles of detour. 0: never fill. | yes |
 | Crew equipment loadout | `settings.ts` `crew-equipment` | modular armour, exoskeleton, personal roboport, 10 robots, battery, solar panels to fill | Agent choice (D82 b, proposed): the 5×5 modular grid fits exoskeleton 8 + roboport 4 + battery 2 + 11 panels. | yes |
+| Fill stand directions | `character/controller.ts` `fillStands` | 8 (one per direction) | Agent choice (B241, after Codex review): a fill tries the land spot nearest the member in each of eight directions around the tile, so a shore on any side is tried after a sealed courtyard. | no |
+| Fill reach margin | `character/cliffs.ts` `FILL_REACH_MARGIN` | 2 tiles | Agent choice (D83/B241): fills stand within reach − 2 of the water tile, and the planner fills water only within that distance of land (8 tiles with vanilla reach 10). | no |
 | Equip job priority | `strategy/bootstrap.ts` `PRIORITY.equip` | 30 | Agent guess (D82 b): below crafting and feeding (the factory first), above gathering. | no |
 | Crew seconds per placed entity | `strategy/power-choice.ts` `CREW_ENTITY_SECONDS` | 2 s | Agent guess (B185, proposed): placing one entity including fetching it and short walks; weighs a long belt (one entity per tile) against a solar field's buildings. | no |
 | Free coal patch size | `strategy/power-choice.ts` `MIN_FREE_FUEL_TILES` | 8 tiles | Agent choice (B185, proposed): the bootstrap's smallest usable patch (`bestPatch(..., 8)`); a patch with fewer tiles outside its mines does not count for the coal distance. | no |
