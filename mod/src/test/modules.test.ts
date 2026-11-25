@@ -169,6 +169,13 @@ test("B185: a solar field's panels and accumulators are all on its power port's 
     assert(e!.electric_network_id === portPole.electric_network_id, `${e!.name} at ${e!.position.x},${e!.position.y} is on the port's network`)
   }
   assert(panels === 12, `12 panels: ${panels}`)
+  // Bench seed 3333: a pole in the walkway sealed a pocket the crew walked into. A character fits on every walkway tile.
+  for (let u = 0; u < 2; u++) {
+    for (let y = 0; y < def.footprint.h; y++) {
+      const pos = { x: origin.x + 6 * u + 3.5, y: origin.y + y + 0.5 }
+      assert(lab.surface.can_place_entity({ name: "character", position: pos, force: labForce() }), `the walkway at unit ${u} row ${y} is free`)
+    }
+  }
   // Noon with no load: everything the panels make charges the accumulators (they take up to 300 kW each, more than the
   // panels give), so their stored energy grows at the panels' peak.
   const surface = lab.surface

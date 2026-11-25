@@ -1,4 +1,5 @@
-import { assemblerRow, circuitBlock, fluidChain, labArray, miningOutpost, pumpjackField, redLine, robotCell, smelterColumn, steamBlock, waterPump } from "../src/modules/generators"
+import { expandModule } from "../src/modules/build"
+import { assemblerRow, circuitBlock, fluidChain, labArray, miningOutpost, pumpjackField, redLine, robotCell, smelterColumn, solarField, steamBlock, waterPump } from "../src/modules/generators"
 import { portOutsideTile } from "../src/modules/geometry"
 import { ModuleDef } from "../src/modules/types"
 import { ok, run, test } from "./harness"
@@ -29,6 +30,8 @@ const samples: [string, ModuleDef][] = [
   ["water", waterPump(F, {})],
   ["field", pumpjackField(F, { wells: [{ x: 0, y: 0, perSecond: 10 }, { x: 6, y: 1, perSecond: 10 }] })],
   ["robot cell", robotCell(F, { count: 2, buffer: "iron-chest", roboport: "roboport" })],
+  ["solar", solarField(F, { units: 1 })],
+  ["solar grown", expandModule(solarField(F, { units: 1 }), 2, F)],
 ]
 
 test("every belt and pipe port is on the footprint with its outside tile outside", () => {
@@ -45,6 +48,54 @@ test("every belt and pipe port is on the footprint with its outside tile outside
       ok(ox < 0 || oy < 0 || ox >= w || oy >= h, `${name} ${p.id}: outside tile ${ox},${oy} is inside ${w}x${h}`)
     }
   }
+})
+
+/** B238 (open for these): modules known to have a sealed pocket, and how many tiles; any other pocket fails. */
+const KNOWN_POCKETS: Record<string, number> = { "labs 2": 2, "labs 3": 2, plastic: 11, sulfur: 3, "robot cell": 8 }
+
+/** Entity types a character walks over (belts). Everything else is treated as blocking: conservative. */
+const WALKABLE: Record<string, boolean> = { "transport-belt": true }
+
+test("no generated module has a walkable pocket the crew could seal itself into", () => {
+  const bad: string[] = []
+  // Bench seed 3333: the solar field's walkway between two poles was closed on every side; a member who went in to
+  // place accumulators placed the closing pole, was boxed in, picked it up again, and looped. Every free tile of a
+  // footprint must connect to its edge.
+  for (const [name, def] of samples) {
+    const { w, h } = def.footprint
+    const blocked: Record<number, boolean> = {}
+    for (const e of def.entities) {
+      const f = F.entity(e.name)
+      if (f === undefined || WALKABLE[f.type] === true) continue
+      const turned = e.dir === 4 || e.dir === 12
+      const ew = turned ? f.tileH : f.tileW
+      const eh = turned ? f.tileW : f.tileH
+      for (let x = math.floor(e.x - ew / 2 + 0.01); x < e.x + ew / 2 - 0.01; x++) for (let y = math.floor(e.y - eh / 2 + 0.01); y < e.y + eh / 2 - 0.01; y++) blocked[y * 10000 + x] = true
+    }
+    const seen: Record<number, boolean> = {}
+    const queue: [number, number][] = []
+    for (let x = 0; x < w; x++) for (let y = 0; y < h; y++) {
+      if ((x === 0 || y === 0 || x === w - 1 || y === h - 1) && blocked[y * 10000 + x] !== true) {
+        seen[y * 10000 + x] = true
+        queue.push([x, y])
+      }
+    }
+    for (let i = 0; i < queue.length; i++) {
+      const [x, y] = queue[i]
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx
+        const ny = y + dy
+        const k = ny * 10000 + nx
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h || seen[k] === true || blocked[k] === true) continue
+        seen[k] = true
+        queue.push([nx, ny])
+      }
+    }
+    const pockets: string[] = []
+    for (let x = 0; x < w; x++) for (let y = 0; y < h; y++) if (blocked[y * 10000 + x] !== true && seen[y * 10000 + x] !== true) pockets.push(`${x},${y}`)
+    if (pockets.length > (KNOWN_POCKETS[name] ?? 0)) bad.push(`${name}: ${pockets.length} sealed free tiles: ${pockets.slice(0, 8).join(" ")}`)
+  }
+  ok(bad.length === 0, bad.join("; "))
 })
 
 run("port-edges")

@@ -1848,13 +1848,15 @@ export interface SolarFieldParams extends CommonParams {
 const SOLAR_UNIT_W = 6
 /** B185: a unit's height: six 3×3 panels. */
 const SOLAR_UNIT_H = 18
+/** Top rows of a unit's five 2×2 accumulators: the rows between its poles (rows 2, 9 and 16). */
+const SOLAR_ACCUMULATOR_ROWS = [0, 3, 5, 7, 10]
 /** B185 (proposed): most units one solar field grows to (a bigger need gets another field). */
 export const SOLAR_MAX_UNITS = 40
 
 /**
  * B185 (user, 2026-11-11): solar panels and accumulators, no fuel and no shore. Each unit is a column of six panels
- * (x 0-2), a column of medium poles (x 3, every 7 tiles: each covers the panels and accumulators beside it and reaches
- * the next unit's) and five accumulators (x 4-5): 0.83 accumulators per panel carries the panels' daily average through
+ * (x 0-2), a walkway (x 3) and a column of five accumulators (x 4-5) with a medium pole (x 5) every 7 tiles among them (each
+ * covers the panels and accumulators beside it and reaches the next unit's): 0.83 accumulators per panel carries the panels' daily average through
  * the night (`solarSustained`). The power port is the first pole. Grows by units along x.
  * B194 (user, 2026-11-12: "medium poles are fine"): medium poles, not small ones, so machines can make all of a field
  * (the small pole needs wood, from trees only).
@@ -1867,8 +1869,11 @@ export function solarField(facts: ProtoFacts, p: SolarFieldParams): ModuleDef {
   for (let u = 0; u < p.units; u++) {
     const x0 = u * SOLAR_UNIT_W
     for (let k = 0; k < 6; k++) L.add(panel, x0 + 1.5, 3 * k + 1.5)
-    for (const y of [2.5, 9.5, 16.5]) L.poleAt(x0 + 3.5, y)
-    for (let k = 0; k < 5; k++) L.add(accumulator, x0 + 5, 2 * k + 1)
+    // The poles stand in the accumulator column (x 5), the accumulators between them: x 3 stays a walkway through the
+    // whole unit. With the poles in the walkway, its stretch beside the accumulators was a sealed pocket: a member who
+    // went in to build sealed itself in with the next pole and picked it up again, over and over (bench seed 3333).
+    for (const y of [2.5, 9.5, 16.5]) L.poleAt(x0 + 5.5, y)
+    for (const y of SOLAR_ACCUMULATOR_ROWS) L.add(accumulator, x0 + 5, y + 1)
   }
   const W = SOLAR_UNIT_W * p.units
   const draft: ModuleDraft = {
@@ -1879,7 +1884,7 @@ export function solarField(facts: ProtoFacts, p: SolarFieldParams): ModuleDef {
     description: `${6 * p.units} ${panel}s, ${5 * p.units} ${accumulator}s`,
     footprint: { w: W, h: SOLAR_UNIT_H },
     entities: L.entities,
-    ports: [{ id: "power", kind: "power", pos: { x: 3.5, y: 2.5 }, dir: NORTH }],
+    ports: [{ id: "power", kind: "power", pos: { x: 5.5, y: 2.5 }, dir: NORTH }],
     rotatable: true,
     mirrorable: true,
     params: { units: p.units, panel, accumulator },
