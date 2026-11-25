@@ -1878,7 +1878,7 @@ In game: see the M7d.7 soak below.
 Still open (proposed, for the user): the D79 comparison against a fused generated mall module; the generated rows
 starting before robots (they would save hand-crafting, at the planning cost B205 measured); `BUILD_STOCK`'s 10 per row.
 
-### Open question: wide water crossings (B241, proposed)
+### Wide water crossings (B241): keep the 8-tile rule (user decision in-session 2026-11-25)
 
 The planner now fills water only within 8 tiles of standable land (character reach 10 − 2). Rivers up to 16 tiles
 wide are crossed, filled from both shores. Wider water is routed around.
@@ -1891,7 +1891,9 @@ B241) were this kind; the planner favours underground hops over water because th
 
 Options:
 
-1. Keep the 8-tile rule (current; agent recommendation). Nauvis water is mostly lakes, so detours are usually
+**User decision (in-session 2026-11-25): "sure keep the rule"** (option 1).
+
+1. Keep the 8-tile rule (current; agent recommendation; **chosen**). Nauvis water is mostly lakes, so detours are usually
    available and cheap.
 2. Let a robot network lift the limit: inside one, landfill goes in as tile ghosts that robots place with no reach
    limit (landfill and construction robots unlock at about the same research stage).
