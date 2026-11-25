@@ -662,7 +662,7 @@ function finishJob(faction: FactionState, member: CrewMember, job: CrewJob, acti
   // A finished craft is a plan step for the strategy layer's stall detection. M7c.9: so is a finished clear (route-900
   // seed 11, minute 910–941: a build's clear phase took 30 game-min over 21 trees along 2000 tiles of routes; the stall
   // check saw no step, and its recovery failed the open clear jobs, so the ghosts went down over the trees and a belt).
-  if (faction.brain && (job.payload.kind === "craft" || job.payload.kind === "clear")) faction.brain.steps++
+  if (faction.brain && (job.payload.kind === "craft" || job.payload.kind === "clear" || job.payload.kind === "upgrade" || job.payload.kind === "fill")) faction.brain.steps++
 }
 
 /**
@@ -1447,6 +1447,9 @@ function enqueueWork(faction: FactionState, member: CrewMember, job: CrewJob): v
       break
     case "fill":
       push(enqueue(ctrl, { kind: "fill", position: payload.position, item: payload.item }))
+      break
+    case "upgrade":
+      push(enqueue(ctrl, { kind: "upgrade", target: payload.target, name: payload.name, item: payload.item }))
       break
     case "haul":
     case "deposit":

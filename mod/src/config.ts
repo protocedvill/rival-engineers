@@ -128,6 +128,8 @@ export interface Config {
   factoryMall: string
   /** The mall's input flows are planned at this fraction of its full-speed rates. */
   factoryMallUtilization: number
+  /** D82 a (user decision in-session 2026-11-03): a short built module grows by upgrading in place first. */
+  factoryUpgrades: boolean
   /** Sandbox scenario (live review): keep biters. Off: no enemy bases, peaceful. */
   sandboxEnemies: boolean
   /** B3: most clear / wood-gather jobs one crew member chains into one trip before returning to the depot (1 = no batching). */

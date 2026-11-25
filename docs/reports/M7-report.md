@@ -1749,6 +1749,40 @@ Plan (agent, from P45; the user approved starting M7d in-session on 2026-11-03):
    upstream and such or pulls in more input". An upgrade is one more way to grow in place: the design offers an
    upgradable module's extra output as in-place capacity (like its expansion units), and the raised draw goes up the
    chain through the supply pass, which grows, upgrades or forks the providers in turn.
+   **Built 2026-11-25 (agent approach under that decision, proposed in its details):**
+   - **Engine fact first** (engine-capabilities "D82 a finding"): `surface.create_entity{fast_replace = true,
+     character = <crew member>}` swaps an entity for its `next_upgrade` where it stands for a player-less character;
+     the recipe and contents stay, the old entity's item goes to the character's pocket, and the new item is *not*
+     taken (the action removes it).
+   - **The upgraded module** (`modules/upgrade.ts`, pure, T1 `upgrade`): the module's generator runs again with each
+     entity param replaced by its prototype's `next_upgrade` wherever the faction can make that entity (its item
+     recipe is enabled). A result counts only if it stands in place: same footprint and ports, every entity where one
+     stood (same direction, same name or its upgrade). It may have fewer entities: an assembler row with fast
+     inserters needs 12 instead of 16, and the extra 4 are picked up. Params are tried one at a time, so one that
+     would move the layout is left alone. Examples: a 4-machine gear row becomes assembling machine 2, fast inserters
+     and red belts; a smelter column becomes steel furnaces (2.5/s instead of 1.25/s).
+   - **Design:** `diffDesign` takes an `upgraded` callback. A short built node whose upgrade adds output for its item
+     grows by upgrade first (`Growth.upgrade`, no units). Whatever is still short is grown by units on a later pass,
+     as is the raised draw upstream.
+   - **Build:** `factory.ts` `startUpgrade` puts the upgraded def in the layout (`planner/grow.ts` `planUpgrade`:
+     same origin, rect and ports, so no route or pole changes), sets the node's capacity, and posts one `upgrade` job
+     per swapped entity. The job's material is the new item, so the economy and mall make it like any build material.
+     Entities the upgrade no longer needs get clear jobs. Then the goal follows the normal growth build path.
+   - **Checks (Codex review):**
+     - The upgrade is refused when an entity to swap is missing.
+     - When its jobs are through, it re-posts the swaps still undone. After `build-stuck-rounds` rounds without
+       progress, the module rolls back to its old definition and is not upgraded again that stage (`noUpgrade`).
+     - An upgraded module's rates are capped at what the belts already feeding it carry (no route moves).
+     - A grown module is upgraded at its grown size.
+     - Finished swap jobs count as progress for stall detection.
+   - **Setting** `factory-upgrades` (default on).
+   - **Tests:**
+     - T1: `upgrade` (2), and `design` "D82 a".
+     - T2: `jobs` "D82 a: an upgrade job fast-replaces…" (the crew swaps a stone furnace and its ore stays).
+     - T2: `factory` "D82 a: a built 4-furnace stone smelter is upgraded in place…" (1.24 → 2.49 plates/s).
+   - **Not done:** medium poles (a pole's `next_upgrade` is none in vanilla), mines (a burner drill has no upgrade;
+     electric mines come from expansion), and belts between modules (routes are not upgraded; a new route picks its
+     tier from its flow).
 8. **Modular armour, batteries and an exoskeleton (D82 b)** so the crew walks faster (and carries the personal
    roboport of item 5). **Built 2026-11-25 (agent approach, proposed):**
    - **Engine facts first** (engine-capabilities "M7d armour, cliffs and landfill"): a player-less character's grid

@@ -730,6 +730,37 @@ describe("M7d armour, cliffs and landfill", () => {
     async(3600)
   })
 
+  test("D82 a finding: a player-less character can fast-replace an entity in place, getting the old one back", () => {
+    const lab = createLab(32)
+    const s = lab.surface
+    const f = game.forces["m7d-upgrade"] ?? game.create_force("m7d-upgrade")
+    const ch = s.create_entity({ name: "character", position: at(lab, 0, 4), force: f })!
+    const main = ch.get_main_inventory()!
+    main.insert({ name: "steel-furnace", count: 1 })
+    main.insert({ name: "assembling-machine-2", count: 1 })
+    main.insert({ name: "fast-inserter", count: 1 })
+    const furnace = s.create_entity({ name: "stone-furnace", position: at(lab, -4, 0), force: f })!
+    furnace.insert({ name: "iron-ore", count: 10 })
+    furnace.insert({ name: "coal", count: 5 })
+    const am = s.create_entity({ name: "assembling-machine-1", position: at(lab, 2, 0), force: f, recipe: "iron-gear-wheel" } as never)!
+    am.insert({ name: "iron-plate", count: 20 })
+    const ins = s.create_entity({ name: "inserter", position: at(lab, 5, 0), force: f, direction: defines.direction.east })!
+    // The upgrade planner's chain, from prototypes: what each entity upgrades to.
+    const nexts = ["stone-furnace", "assembling-machine-1", "inserter", "transport-belt", "burner-mining-drill", "small-electric-pole"].map((n) => `${n}→${prototypes.entity[n].next_upgrade?.name ?? "-"}`)
+    const results: string[] = []
+    for (const [old, name] of [[furnace, "steel-furnace"], [am, "assembling-machine-2"], [ins, "fast-inserter"]] as [LuaEntity, string][]) {
+      const pos = old.position
+      const dir = old.direction
+      const made = s.create_entity({ name, position: pos, direction: dir, force: f, fast_replace: true, character: ch, raise_built: true } as never)
+      results.push(`${name}: ${made !== undefined && made.valid ? `made at ${made.position.x - lab.origin.x},${made.position.y - lab.origin.y}` : "failed"}; old ${old.valid ? "kept" : "gone"}`)
+      if (made !== undefined && name === "assembling-machine-2") results.push(`recipe ${made.get_recipe()[0]?.name ?? "none"}, plates ${made.get_item_count("iron-plate")}`)
+      if (made !== undefined && name === "steel-furnace") results.push(`ore ${made.get_item_count("iron-ore")}, coal ${made.get_item_count("coal")}`)
+    }
+    log(`[m7d-upgrade] next_upgrade: ${nexts.join(", ")}; ${results.join("; ")}; pocket: stone-furnace ${main.get_item_count("stone-furnace")}, am1 ${main.get_item_count("assembling-machine-1")}, inserter ${main.get_item_count("inserter")}, steel-furnace ${main.get_item_count("steel-furnace")}`)
+    assert(prototypes.entity["stone-furnace"].next_upgrade?.name === "steel-furnace", "stone furnaces upgrade to steel furnaces")
+    for (const r of results) assert(string.find(r, "failed", 1, true)[0] === undefined, r)
+  })
+
   test("D83 finding: how a player-less character can destroy a cliff with cliff explosives", () => {
     const lab = createLab(48)
     const s = lab.surface

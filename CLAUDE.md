@@ -238,6 +238,11 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
   no `use_from_cursor` / `build_from_cursor` (player-only): a cliff is destroyed by creating the `cliff-explosives`
   projectile at the character aimed at it, and water is filled with `surface.set_tiles` (landfill), paid from the
   crew's inventory by the mod. Pinned by the engine-capabilities "M7d armour, cliffs and landfill" tests.
+- **A player-less character can fast-replace**: `surface.create_entity{name, position, direction, force, fast_replace
+  = true, character = ch}` swaps an entity for its upgrade where it stands (recipe and contents kept, the old item goes
+  to `ch`'s pocket), but it does **not** take the new item: remove it yourself (D82 a, `controller.ts` `stepUpgrade`;
+  engine-capabilities "D82 a finding"). `next_upgrade`: stone → steel furnace, assembler 1 → 2, inserter → fast,
+  belt tiers; burner drills and small poles have none.
 - **Machine status alone misreads a module behind its own inserters**: the generated smelter column's inserters are
   electric; without power its furnaces just say `no_ingredients`. Measurement samples a module's inserters for power and
   fuel too (`measured.inserters`). Mining drills and labs have no output counter (`products_finished` errors on drills).

@@ -60,6 +60,7 @@ export const Settings = {
   soakDoneMilestone: "rival-engineers-soak-done-milestone",
   factoryMall: "rival-engineers-factory-mall",
   factoryMallUtilization: "rival-engineers-factory-mall-utilization",
+  factoryUpgrades: "rival-engineers-factory-upgrades",
   sandboxEnemies: "rival-engineers-sandbox-enemies",
   tripMaxJobs: "rival-engineers-trip-max-jobs",
   tripRadius: "rival-engineers-trip-radius",

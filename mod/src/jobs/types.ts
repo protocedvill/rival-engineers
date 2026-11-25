@@ -40,6 +40,8 @@ export type JobPayload =
   | { kind: "haul"; forMember: number }
   /** Remove `target`: the faction's own buildings are picked up, trees and rocks are mined. */
   | { kind: "clear"; target: LuaEntity; robotOrdered?: boolean; blast?: string }
+  /** D82 a: replace `target` where it stands with the better entity `name` (fast replace; its item is the material). */
+  | { kind: "upgrade"; target: LuaEntity; name: string; item: string }
   /** M7d (D83): fill the water tile at `position` (its top-left corner) with `item` (landfill). */
   | { kind: "fill"; surface: string; position: MapPosition; item: string }
 

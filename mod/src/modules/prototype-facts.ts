@@ -32,6 +32,7 @@ function entityFacts(p: LuaEntityPrototype): EntityFacts {
     tileH: p.tile_height,
     electric: p.electric_energy_source_prototype !== undefined,
     burner: p.burner_prototype !== undefined,
+    nextUpgrade: p.next_upgrade?.name,
   }
   const t = p.type
   if (t === "assembling-machine" || t === "furnace") {

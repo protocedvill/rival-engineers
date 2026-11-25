@@ -9,7 +9,7 @@ export interface GoalSelectionSpec {
   kind: GoalKind
   cluster?: number
   techs: string[]
-  growth?: { role: string; have: number; need: number; units: number; power: boolean; failed: number }
+  growth?: { role: string; have: number; need: number; units: number; power: boolean; failed: number; upgrade?: boolean }
   /**
    * M7c: the goal feeds an input of a module a goal is still building, an input nothing feeds now (its provider was
    * retired). It may start while that goal builds: the building goal cannot finish without it (seed 11: the blue line
@@ -56,7 +56,8 @@ export interface GoalSelection {
 
 function growthBlocked(spec: GoalSelectionSpec, maxFails: number): boolean {
   const g = spec.growth
-  return spec.kind === "grow" && g !== undefined && (g.units < 1 || g.failed >= maxFails)
+  // D82 a: an upgrade adds no units, and expansion failures do not stop it (a stuck upgrade is barred by `noUpgrade`).
+  return spec.kind === "grow" && g !== undefined && g.upgrade !== true && (g.units < 1 || g.failed >= maxFails)
 }
 
 function shortGrowth(g: NonNullable<GoalSelectionSpec["growth"]>): string {

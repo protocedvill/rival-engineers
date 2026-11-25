@@ -5,7 +5,7 @@ import { addJob, failJob } from "../jobs/board"
 import { crewFreeStacks, crewInsertable, ROBOT_STORAGE_RESERVE, sweepOrders } from "../jobs/robot-orders"
 import { orderDepotUpgrades } from "../strategy/provider-chests"
 import { bufferChests, registerBuffer } from "../modules/buffers"
-import { addClearJob, addPlaceJob, addStockpile, createFaction, destroyFaction, planGhosts } from "../jobs/faction"
+import { addClearJob, addPlaceJob, addStockpile, addUpgradeJob, createFaction, destroyFaction, planGhosts } from "../jobs/faction"
 import { FactionState, JobPayload } from "../jobs/types"
 import { setAiProfiler } from "../profiling"
 import { at, createLab, itemCount, Lab } from "./lab"
@@ -381,6 +381,27 @@ describe("job board", () => {
         assert(p.built !== undefined && p.built.valid && p.built.name === "transport-belt", `job ${id}: the built belt is recorded`)
       }
       assert(itemCount(storage.crew[faction.crew[0]].character, "transport-belt") === 0, "the crew placed none")
+    })
+  })
+
+  // D82 a (user decision in-session 2026-11-03): an upgrade job swaps an entity for its better version where it stands.
+  test("D82 a: an upgrade job fast-replaces a stone furnace with a steel furnace, keeping its ore", () => {
+    const lab = createLab(32)
+    const faction = createFaction(newFactionName("upgrade"), { position: at(lab, -10, 8), crew: 1 })
+    const chest = stockpile(lab, faction, -8, 10, { "steel-furnace": 1 })
+    const furnace = lab.surface.create_entity({ name: "stone-furnace", position: at(lab, 10, -6), force: faction.force })!
+    furnace.insert({ name: "iron-ore", count: 20 })
+    const pos = furnace.position
+    const id = addUpgradeJob(faction, furnace, "steel-furnace")!
+    awaitBoard(faction, 3600, () => {
+      const job = faction.board.jobs[id]
+      assert(job.status === "done", `upgrade job: ${job.status} (${job.reason}); ${describeBoard(faction)}`)
+      const now = lab.surface.find_entities_filtered({ position: pos, force: faction.force, type: "furnace" })[0]
+      assert(now !== undefined && now.name === "steel-furnace", `a steel furnace stands there (${now?.name})`)
+      assert(now.get_item_count("iron-ore") + now.get_item_count("iron-plate") === 20, "its ore stayed")
+      assert(chest.get_item_count("steel-furnace") === 0, "the steel furnace came from the depot")
+      const back = chest.get_item_count("stone-furnace") + itemCount(storage.crew[faction.crew[0]].character, "stone-furnace")
+      assert(back === 1, `the stone furnace came back (${back})`)
     })
   })
 

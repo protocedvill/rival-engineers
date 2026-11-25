@@ -7,7 +7,7 @@ import { prototypeFacts } from "../modules/prototype-facts"
 import { allParts, partEntities } from "../planner/build-list"
 import { beltTiers } from "../planner/capacity"
 import { tkey, Vec } from "../planner/grid"
-import { planGrowth } from "../planner/grow"
+import { planGrowth, planUpgrade } from "../planner/grow"
 import { commitModule, findModule, newLayout, PlacedModule } from "../planner/layout"
 import { dropPlannedPoles, FactoryGoal, getFactory, rework, startFactory } from "../strategy/factory"
 import { dropEvictedPoleGhosts } from "../strategy/ghost-adopt"
@@ -292,6 +292,86 @@ describe("M5a power and growth", () => {
         log(`[m5] grow: 8 furnaces smelt ${string.format("%.3f", after)} plates/s (before ${string.format("%.3f", before)})`)
         render(s, "grow-after", { x: ox, y: oy }, 56)
         assert(furnaces().length === 8, `${furnaces().length} furnaces`)
+        assert(after > before * 1.5, `rate ${after} vs ${before}`)
+        done()
+      })
+    })
+  })
+
+  test("D82 a: a built 4-furnace stone smelter is upgraded in place to steel furnaces and smelts faster", () => {
+    const lab = createLab(64)
+    const force = labForce()
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    for (let x = -20; x < 0; x++) for (let y = 30; y < 50; y++) s.create_entity({ name: "iron-ore", position: at(lab, x + 0.5, y + 0.5), amount: 100000 })
+    const t = scan(lab, "d82a-upgrade", force.name)
+    const view = terrainView(t)
+    const policy = selectPolicy("early-compact", {})
+    const tier = beltTiers(prototypeFacts)[0]
+    const layout = newLayout()
+    place(layout, "smelt", "smelter-column", { recipe: "iron-plate", furnaces: 4 }, { x: ox - 5, y: oy - 30 })
+    place(layout, "mine", "mining-outpost", { resource: "iron-ore", rows: 4, sides: 2 }, { x: ox - 15, y: oy + 30 })
+    const job = runJob(newRoutingJob({ modules: [], connections: [{ id: connectionId("ore"), from: { module: moduleId("mine"), port: "out" }, to: { module: moduleId("smelt"), port: "in-ore" } }], center: { x: ox, y: oy }, region: { x: ox - 64, y: oy - 64, w: 128, h: 128 } }, tier, layout), view, prototypeFacts, policy)
+    assert(job.phase === "done", "ore routed")
+    const r = stampParts(s, force.name, job.layout, allParts(job.layout), false)
+    assert(r.failed.length === 0, r.failed.join("; "))
+    // Test equipment: power from interfaces next to each power pole (removed before the growth, which may need the tiles).
+    const before0: Record<number, boolean> = {}
+    for (const e of s.find_entities_filtered({ force, area: [at(lab, -64, -64), at(lab, 64, 64)] })) if (e.unit_number !== undefined) before0[e.unit_number] = true
+    const powered = powerModules(s, force, job.layout)
+    assert(powered.length === 0, powered.join("; "))
+    const equipment: LuaEntity[] = []
+    for (const e of s.find_entities_filtered({ force, area: [at(lab, -64, -64), at(lab, 64, 64)] })) if (e.unit_number !== undefined && !before0[e.unit_number]) equipment.push(e)
+    const furnaces = (): LuaEntity[] => s.find_entities_filtered({ type: "furnace", force, area: [at(lab, -64, -64), at(lab, 64, 64)] })
+    const fuel = (): void => {
+      for (const f of furnaces()) if (f.get_fuel_inventory()!.get_item_count("coal") < 5) f.insert({ name: "coal", count: 20 })
+    }
+    const plates = (): number => {
+      let n = 0
+      for (const f of furnaces()) n += f.products_finished
+      return n
+    }
+    const measure = (ticks: number, then: (this: void, rate: number) => void): void => {
+      let n = 0
+      let start = 0
+      on_tick(() => {
+        fuel()
+        // Sink: the column's output belt tile is emptied every tick.
+        const m = findModule(job.layout, moduleId("smelt"))!
+        for (const b of s.find_entities_filtered({ type: "transport-belt", area: [{ x: m.rect.x, y: m.rect.y - 1 }, { x: m.rect.x + m.rect.w, y: m.rect.y + 1 }] })) for (const i of [1, 2]) b.get_transport_line(i).clear()
+        n++
+        if (n === 3600) start = plates()
+        if (n < 3600 + ticks) return
+        then(((plates() - start) / ticks) * 60)
+        return false
+      })
+    }
+    async(60 * 60 * 30)
+    measure(3600 * 3, (before) => {
+      const up = planUpgrade(job.layout, moduleId("smelt"), prototypeFacts, (e) => e === "steel-furnace", policy.corridor.preferred)
+      assert(up.ok, `upgrade planned: ${up.reason}`)
+      assert(up.swaps.length === 4 && up.remove.length === 0, `4 furnaces swapped, nothing picked up (${up.swaps.length}, ${up.remove.length})`)
+      // Applied the way the crew's upgrade jobs do: a fast replace where each entity stands.
+      for (const sw of up.swaps) {
+        const old = s.find_entities_filtered({ name: sw.from, position: { x: sw.x, y: sw.y }, force, limit: 1 })[0]
+        assert(old !== undefined, `${sw.from} stands at ${sw.x - ox},${sw.y - oy}`)
+        const made = s.create_entity({ name: sw.to, position: old!.position, direction: old!.direction, force, fast_replace: true, spill: false } as never)
+        assert(made !== undefined, `${sw.to} replaces it`)
+      }
+      job.layout = up.layout
+      const um = findModule(up.layout, moduleId("smelt"))!
+      log(`[d82a] upgrade: ${um.canonical.id}, declared ${serpent.line(um.canonical.rates.outputs)}`)
+      measure(3600 * 3, (after) => {
+        const names: Record<number, string> = {}
+        for (const [k, v] of pairs(defines.entity_status)) names[v as unknown as number] = k as string
+        const stat: Record<string, number> = {}
+        for (const e of s.find_entities_filtered({ force, type: ["inserter", "mining-drill", "furnace"], area: [at(lab, -64, -64), at(lab, 64, 64)] })) {
+          const k = `${e.type}:${names[e.status as unknown as number]}`
+          stat[k] = (stat[k] ?? 0) + 1
+        }
+        log(`[d82a] upgrade: status after ${serpent.line(stat)}; steel furnaces smelt ${string.format("%.3f", after)} plates/s (before ${string.format("%.3f", before)})`)
+        assert(furnaces().length === 4 && furnaces().every((f) => f.name === "steel-furnace"), "4 steel furnaces")
         assert(after > before * 1.5, `rate ${after} vs ${before}`)
         done()
       })

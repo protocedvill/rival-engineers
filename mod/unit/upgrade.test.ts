@@ -1,0 +1,48 @@
+import { expandModule } from "../src/modules/build"
+import { generate } from "../src/modules/generators"
+import { inPlaceSwaps, upgradedDef } from "../src/modules/upgrade"
+import { eq, run, test } from "./harness"
+import { vanillaFacts as F } from "./vanilla-facts"
+
+// T1: D82 a (user decision in-session 2026-11-03): a built module's in-place upgrade, from the prototypes' next_upgrade.
+
+const all = (): boolean => true
+const names = (d: { entities: { name: string }[] }): string => {
+  const c: Record<string, number> = {}
+  for (const e of d.entities) c[e.name] = (c[e.name] ?? 0) + 1
+  return Object.keys(c).sort().map((k) => `${k}=${c[k]}`).join(" ")
+}
+
+test("D82 a: an assembler row upgrades its machines and inserters in place", () => {
+  const row = generate(F, "assembler-row", { recipe: "iron-gear-wheel", count: 4 })
+  const up = upgradedDef(row, F, all)
+  eq(up !== undefined, true, "an upgrade exists")
+  print(`row ${names(row)} -> ${names(up!.def)}; ${up!.swaps} swaps`)
+  eq(up!.def.entities.filter((e) => e.name === "assembling-machine-2").length, 4, "every machine is an assembling machine 2")
+  eq(up!.def.entities.filter((e) => e.name === "assembling-machine-1").length, 0, "no assembling machine 1 left")
+  eq(inPlaceSwaps(row, up!.def, up!.pairs), up!.swaps, "it stands in place")
+  const out = (d: typeof row): number => d.rates.outputs.filter((r) => r.item === "iron-gear-wheel").reduce((a, r) => a + r.perSecond, 0)
+  eq(out(up!.def) > out(row) * 1.4, true, `faster: ${out(row)} -> ${out(up!.def)}/s`)
+})
+
+test("D82 a: a smelter column takes steel furnaces; nothing the faction cannot make is used", () => {
+  const col = generate(F, "smelter-column", { recipe: "iron-plate", furnaces: 8 })
+  const up = upgradedDef(col, F, (e) => e === "steel-furnace")
+  eq(up !== undefined, true, "an upgrade exists")
+  print(`column ${names(col)} -> ${names(up!.def)}`)
+  eq(up!.def.entities.filter((e) => e.name === "stone-furnace").length, 0, "no stone furnace left")
+  eq(up!.def.entities.filter((e) => e.name === "fast-inserter" || e.name === "fast-transport-belt").length, 0, "only what it can make")
+  eq(upgradedDef(col, F, () => false) === undefined, true, "nothing to make: no upgrade")
+  eq(up!.def.id !== col.id, true, `the upgraded module has its own id (${up!.def.id})`)
+})
+
+test("D82 a: a module grown by expansion upgrades at its grown size", () => {
+  const col = generate(F, "smelter-column", { recipe: "iron-plate", furnaces: 4 })
+  const grown = expandModule(col, 1, F)
+  const up = upgradedDef(grown, F, (e) => e === "steel-furnace")
+  eq(up !== undefined, true, "an upgrade exists")
+  eq(up!.def.entities.filter((e) => e.name === "steel-furnace").length, 8, "all 8 furnaces")
+  eq(up!.def.footprint.h, grown.footprint.h, "same size")
+})
+
+run("upgrade")

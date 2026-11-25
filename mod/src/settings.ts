@@ -519,6 +519,14 @@ data.extend([
     maximum_value: 1,
     order: "j-i",
   },
+  // D82 a (user decision in-session 2026-11-03): in-place upgrades as growth.
+  {
+    type: "bool-setting",
+    name: Settings.factoryUpgrades,
+    setting_type: "runtime-global",
+    default_value: true,
+    order: "j-ia",
+  },
   {
     type: "bool-setting",
     name: Settings.sandboxEnemies,

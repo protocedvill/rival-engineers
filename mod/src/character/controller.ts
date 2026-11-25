@@ -240,6 +240,8 @@ function stepAction(character: LuaEntity, action: ActionRecord, config: Config, 
       return stepBlast(character, action, spec, config, tick)
     case "fill":
       return stepFill(character, action, spec, config, tick)
+    case "upgrade":
+      return stepUpgrade(character, action, spec, config, tick)
     case "pickUp":
       return stepPickUp(character, action, spec, config, tick)
   }
@@ -596,6 +598,42 @@ function stepBlast(character: LuaEntity, action: ActionRecord, spec: Extract<Act
   // The projectile lands within a second or two; a cliff still standing then was missed (moved target, odd shape).
   if (tick - (action.readyTick ?? tick) > config.actionStallTicks) return fail("stalled", "the blast left the cliff standing")
   return "running"
+}
+
+/**
+ * D82 a: walk within reach of `target` and replace it where it stands with the better entity, as a player's fast
+ * replace (`create_entity{fast_replace, character}`: recipe and contents stay, the old entity's item comes back to the
+ * main inventory; engine-capabilities "D82 a finding"). The script call does not take the new item: the action does.
+ */
+function stepUpgrade(character: LuaEntity, action: ActionRecord, spec: Extract<ActionSpec, { kind: "upgrade" }>, config: Config, tick: number): StepResult {
+  const target = spec.target
+  if (!target.valid) {
+    // Already replaced (by a robot, or an earlier try): done if the better entity stands there.
+    const box = action.goneBox
+    if (box !== undefined && character.surface.count_entities_filtered({ area: [box.left, box.right], name: spec.name, force: character.force }) > 0) return "done"
+    return fail("target-invalid")
+  }
+  if (action.phase === "start") {
+    action.goneBox = boxOf(target)
+    action.phase = "approach"
+  }
+  if (action.phase === "approach") {
+    const r = approach(character, action, { kind: "entity", entity: target }, target.position, config, tick)
+    if (r !== "done") return r
+    startWork(action, tick)
+  }
+  if (!character.can_reach_entity(target)) {
+    action.phase = "approach"
+    return "running"
+  }
+  const main = character.get_main_inventory()!
+  if (main.get_item_count(spec.item) < 1) return fail("missing-item", spec.item)
+  const made = character.surface.create_entity({ name: spec.name, position: target.position, direction: target.direction, force: character.force, fast_replace: true, character, raise_built: true } as never)
+  if (made === undefined) return fail("cannot-place", `${spec.name} over ${target.name}`)
+  main.remove({ name: spec.item, count: 1 })
+  action.placed = made
+  action.stats.items = 1
+  return "done"
 }
 
 /**

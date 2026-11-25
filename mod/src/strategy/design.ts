@@ -1948,6 +1948,11 @@ export interface Growth {
   have: number
   /** D55: a worked-out whole-patch mine moves to the next free part of its patch instead of growing. */
   reclaim?: boolean
+  /**
+   * D82 a (user decision in-session 2026-11-03): grow by upgrading the module in place (better entities where its
+   * entities stand, `modules/upgrade.ts`) instead of by expansion units.
+   */
+  upgrade?: boolean
 }
 
 export interface DesignDiff {
@@ -1989,7 +1994,7 @@ function labCount(def: ModuleDef | undefined, lab: string): number | undefined {
   return n
 }
 
-export function diffDesign(d: Design, g: LogicalGraph, canonical: (this: void, node: string) => ModuleDef | undefined): DesignDiff {
+export function diffDesign(d: Design, g: LogicalGraph, canonical: (this: void, node: string) => ModuleDef | undefined, upgraded?: (this: void, node: string) => ModuleDef | undefined): DesignDiff {
   const missing: DesignNode[] = []
   const grow: Growth[] = []
   // M7d.5 (user, 2026-11-08): electricity is one pool. Steam blocks feed one grid, so a cluster's block is not short
@@ -2028,6 +2033,13 @@ export function diffDesign(d: Design, g: LogicalGraph, canonical: (this: void, n
     }
     const cap = rateIn(have.capacity.outputs, n.item)
     if (cap + 1e-6 >= n.need) continue
+    // D82 a: an upgrade is one more way to grow in place, and the first one tried: it needs no ground and moves no
+    // route. What it leaves short is grown by units (of the upgraded module) on a later pass.
+    const up = have.lifecycle === "built" ? upgraded?.(have.id) : undefined
+    if (up !== undefined && rateIn(up.rates.outputs, n.item) > cap + 1e-6) {
+      grow.push({ role: n.role, node: have.id, units: 0, need: n.need, have: cap, upgrade: true })
+      continue
+    }
     const units = def !== undefined ? unitsFor(def, n.item, n.need - cap) : undefined
     // `units = -1` means this provider has no expansion unit. The caller records it as a fixed-capacity group member
     // and the design plans a parallel provider for the residual (B60); this provider is never deconstructed for it.

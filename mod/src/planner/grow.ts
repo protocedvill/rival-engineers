@@ -5,12 +5,16 @@
 // they are (same name, position and direction) are neither removed nor rebuilt. Pure: no Factorio globals.
 
 import { expandMoves } from "../modules/build"
+import { laneCapacity } from "../modules/generators"
+import { transformModule } from "../modules/geometry"
+import { ModuleDef, Rate } from "../modules/types"
+import { upgradedDef, upgradePairs } from "../modules/upgrade"
 import type { PoleId, RouteId } from "../shared/ids"
 import { ProtoFacts } from "../modules/facts"
 import { BeltTier } from "./capacity"
 import { BuildParts, bystanderDiff, entityDiff, EntitySpec, partEntities } from "./build-list"
 import { FREE, TerrainView, tkey } from "./grid"
-import { dependentRoutes, findModule, LayoutState, ripRoute } from "./layout"
+import { dependentRoutes, findModule, LayoutState, markModule, ripRoute, unmarkModule } from "./layout"
 import { cloneLayout, ConnectionRequest, newRoutingJob, PlanJob, runJob } from "./plan"
 import { HEAD_GROWTH_OPENS_BELT, tryExpand } from "./placement"
 import { LayoutPolicy } from "./policy"
@@ -233,4 +237,125 @@ export function maxExpandable(base: LayoutState, terrain: TerrainView, facts: Pr
     if (tryExpand(layout, view, facts, policy, id, k, other).ok) return k
   }
   return 0
+}
+
+/** D82 a: one entity an upgrade swaps for its better version where it stands. */
+export interface UpgradeSwap {
+  x: number
+  y: number
+  dir: number
+  from: string
+  to: string
+}
+
+/** D82 a: an upgrade's plan: the layout with the module's definition swapped, and what changes in the world. */
+export interface UpgradePlan {
+  ok: boolean
+  reason?: string
+  layout: LayoutState
+  swaps: UpgradeSwap[]
+  /** Entities the upgraded module no longer has (picked up). */
+  remove: EntitySpec[]
+  /** The module's definition before the upgrade (to roll back to). */
+  prev?: ModuleDef
+}
+
+/**
+ * Upgrades by module id and the upgrades the faction can make (`upgradedDef` is a pure function of both, so a cache
+ * local to the load is deterministic). The design asks for every short module on each pass; each answer runs its
+ * generator a few times.
+ */
+const upgradeCache: Record<string, ModuleDef | false> = {}
+
+/**
+ * D82 a: `up` (the upgrade of built module `m`) with its rates scaled down to what the belts already feeding it carry:
+ * the upgrade moves no route, so an input it needs faster than its routes' lanes deliver would be capacity on paper
+ * only (24 steel furnaces behind a one-lane yellow ore belt). An input fed by no route is not capped; neither is one
+ * whose old rate already exceeded its routes (the upgrade is not held below what the module was planned at).
+ */
+function routeCapped(layout: LayoutState, id: string, old: ModuleDef, up: ModuleDef, facts: ProtoFacts): ModuleDef {
+  let factor = 1
+  for (const r of up.rates.inputs) {
+    if (r.kind !== "item") continue
+    const was = rateOf(old.rates.inputs, r.item)
+    if (r.perSecond <= was + 1e-9) continue
+    let cap = 0
+    let fed = false
+    for (const p of up.ports) {
+      if (p.kind !== "belt-in" || p.item !== r.item) continue
+      for (const [, route] of pairs(layout.routes)) {
+        if (route.to.module !== id || route.to.port !== p.id) continue
+        fed = true
+        cap += laneCapacity(facts, route.belt) * (p.side !== undefined ? 1 : 2)
+      }
+    }
+    if (!fed) continue
+    const limit = math.max(cap, was)
+    if (limit < r.perSecond) factor = math.min(factor, limit / r.perSecond)
+  }
+  if (factor >= 1) return up
+  const scale = (rs: Rate[]): Rate[] => rs.map((r) => ({ ...r, perSecond: r.perSecond * factor }))
+  return { ...up, rates: { inputs: scale(up.rates.inputs), outputs: scale(up.rates.outputs) } }
+}
+
+function rateOf(rs: Rate[], item: string): number {
+  let n = 0
+  for (const r of rs) if (r.item === item) n += r.perSecond
+  return n
+}
+
+/** D82 a: the in-place upgrade of built module `id` (`modules/upgrade.ts`), or undefined when it has none. */
+export function upgradeFor(layout: LayoutState, id: string, facts: ProtoFacts, canMake: (this: void, entity: string) => boolean): ModuleDef | undefined {
+  const m = findModule(layout, id)
+  if (m === undefined || m.minePlan !== undefined) return undefined
+  const makeable: string[] = []
+  for (const [, to] of pairs(upgradePairs(m.canonical, facts, canMake))) makeable.push(to)
+  if (makeable.length === 0) return undefined
+  makeable.sort()
+  const k = `${m.canonical.id}|${makeable.join(",")}`
+  let hit = upgradeCache[k]
+  if (hit === undefined) {
+    hit = upgradedDef(m.canonical, facts, canMake)?.def ?? false
+    upgradeCache[k] = hit
+  }
+  return hit === false ? undefined : routeCapped(layout, id, m.canonical, hit, facts)
+}
+
+/**
+ * D82 a (user decision in-session 2026-11-03): upgrades module `id` of `base` in place. The module keeps its origin,
+ * rect and ports; its entities are swapped one for one where they stand (and the ones it no longer needs are picked
+ * up), so no route or pole changes.
+ */
+export function planUpgrade(base: LayoutState, id: string, facts: ProtoFacts, canMake: (this: void, entity: string) => boolean, corridor: number): UpgradePlan {
+  const layout = cloneLayout(base)
+  const m = findModule(layout, id)
+  if (m === undefined || m.minePlan !== undefined) return { ok: false, reason: `no upgradable module ${id}`, layout: base, swaps: [], remove: [] }
+  const up = upgradeFor(layout, id, facts, canMake)
+  if (up === undefined) return { ok: false, reason: "no upgrade", layout: base, swaps: [], remove: [] }
+  const prev = m.canonical
+  const before = partEntities(layout, { modules: [id], routes: [], poles: [] })
+  setModuleDef(layout, id, up, facts, corridor)
+  const after: Record<string, EntitySpec> = {}
+  for (const e of partEntities(layout, { modules: [id], routes: [], poles: [] })) after[string.format("%g,%g", e.x, e.y)] = e
+  const swaps: UpgradeSwap[] = []
+  const remove: EntitySpec[] = []
+  for (const e of before) {
+    const now = after[string.format("%g,%g", e.x, e.y)]
+    if (now === undefined) remove.push(e)
+    else if (now.name !== e.name) swaps.push({ x: e.x, y: e.y, dir: e.dir ?? 0, from: e.name, to: now.name })
+  }
+  return { ok: true, layout, swaps, remove, prev }
+}
+
+/**
+ * D82 a: puts `def` (a canonical definition standing where the module's does: an upgrade, or the definition it
+ * replaced when an upgrade is rolled back) in module `id` of `layout`, in place.
+ */
+export function setModuleDef(layout: LayoutState, id: string, def: ModuleDef, facts: ProtoFacts, corridor: number): void {
+  const m = findModule(layout, id)
+  if (m === undefined) return
+  unmarkModule(layout, m, facts)
+  m.canonical = def
+  m.def = m.transform.rot === 0 && !m.transform.mirror ? def : transformModule(def, m.transform)
+  markModule(layout, m, facts, corridor)
 }

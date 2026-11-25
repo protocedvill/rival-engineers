@@ -36,13 +36,15 @@ export const CONSTRAINT_SCOPE = {
   inlandPower: "provider",
   /** B185: a fuel no new steam-block supply could find: new power comes from solar fields. */
   solarPower: "item",
+  /** D82 a: a built module (node id) whose in-place upgrade got stuck: it grows by expansion only. */
+  noUpgrade: "provider",
 } as const
 
 export type ConstraintKind = keyof typeof CONSTRAINT_SCOPE
 export type ConstraintScope = (typeof CONSTRAINT_SCOPE)[ConstraintKind]
 
 /** Kinds in a fixed order (cache keys, iteration). */
-export const CONSTRAINT_KINDS: ConstraintKind[] = ["noTap", "providerShort", "providerSplit", "ownSite", "growFails", "cluster1Caps", "providerNoTap", "noMerge", "noFeed", "wideJoin", "fallback", "inlandPower", "solarPower"]
+export const CONSTRAINT_KINDS: ConstraintKind[] = ["noTap", "providerShort", "providerSplit", "ownSite", "growFails", "cluster1Caps", "providerNoTap", "noMerge", "noFeed", "wideJoin", "fallback", "inlandPower", "solarPower", "noUpgrade"]
 
 /** Flag kinds hold `true`; counting kinds (`growFails`, `cluster1Caps`) hold a number. */
 export type ConstraintStore = { [K in ConstraintKind]?: Record<string, number | true> }

@@ -30,6 +30,8 @@ export interface EntityFacts {
   type: string
   tileW: number
   tileH: number
+  /** D82 a: what the upgrade planner replaces this entity with (the prototype's `next_upgrade`). */
+  nextUpgrade?: string
   /** Crafting machines. */
   craftingSpeed?: number
   craftingCategories?: string[]

@@ -11,6 +11,7 @@ import { sharing, spareForNode } from "../src/strategy/stage"
 import { rolePower as isPowerRole } from "../src/strategy/node-facts"
 import { eq, near, ok, run, test } from "./harness"
 import { vanillaFacts as F } from "./vanilla-facts"
+import { upgradedDef } from "../src/modules/upgrade"
 
 // T1: the factory design (module selection and sizing from the solver), the goal diff against the logical graph, and
 // the D24 overflow remedies (SPEC §5.5, §5.8).
@@ -533,6 +534,25 @@ test("goal diff: built power and labs leave only production; a short smelter gro
   eq(diff.grow[0].units, 1, "one more unit (4 furnaces, +1.25/s)")
   const goals2 = goalsFrom(diff, {})
   eq(goals2[goals2.length - 1].kind, "grow", "a grow goal")
+})
+
+test("D82 a (user, 2026-11-03): a short built smelter that can be upgraded grows by upgrading in place, not by units", () => {
+  const c = ctx()
+  const d2 = design(c, { item: RED, perSecond: 1 })
+  const smelter = generate(F, "smelter-column", { recipe: "iron-plate", furnaces: 4 }) as ModuleDef
+  const all: string[] = []
+  for (const n of d2.nodes) all.push(n.role)
+  const g2 = graphWith(d2, all, { [SMELT_FE]: 1.25 })
+  let id = ""
+  for (const nid of g2.nodeOrder) if (g2.nodes[nid].role === SMELT_FE) id = nid
+  const steel = upgradedDef(smelter, F, (e) => e === "steel-furnace")!.def
+  const diff = diffDesign(d2, g2, (node) => (node === id ? smelter : undefined), (node) => (node === id ? steel : undefined))
+  eq(diff.grow.length, 1, "one module to grow")
+  eq(diff.grow[0].upgrade, true, "by an upgrade")
+  eq(diff.grow[0].units, 0, "no expansion units")
+  // An upgrade that adds nothing for the item is no growth: units again.
+  const same = diffDesign(d2, g2, (node) => (node === id ? smelter : undefined), (node) => (node === id ? smelter : undefined))
+  eq(same.grow[0].upgrade ?? false, false, "no gain: expansion")
 })
 
 test("M7d.5 (user): power is one pool, so a short cluster block does not grow while the pool covers the need", () => {

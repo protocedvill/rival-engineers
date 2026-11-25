@@ -41,6 +41,8 @@ export type ActionSpec =
   | { kind: "equip"; item: string; fillers?: string[] }
   /** M7d (D83): destroy a cliff by throwing `item` (a cliff-destroying capsule) at it from within its range. */
   | { kind: "blast"; target: LuaEntity; item: string }
+  /** D82 a: fast-replace `target` with `name`, paying `item` from the main inventory (the old one comes back). */
+  | { kind: "upgrade"; target: LuaEntity; name: string; item: string }
   /** M7d (D83): fill the water tile at `position` (top-left corner) with `item` (landfill) from within reach. */
   | { kind: "fill"; position: MapPosition; item: string }
   /**
