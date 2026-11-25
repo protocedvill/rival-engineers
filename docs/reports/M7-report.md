@@ -1881,13 +1881,22 @@ starting before robots (they would save hand-crafting, at the planning cost B205
 ### Open question: wide water crossings (B241, proposed)
 
 The planner now fills water only within 8 tiles of standable land (character reach 10 − 2). Rivers up to 16 tiles
-wide are crossed, filled from both shores. A belt route straight across a wider river could in principle be filled
-round by round (its belts are a walkable causeway), but it is no longer planned: pipes, pole lines and far
-underground ends cannot be built that way, since each filled tile is an island no member reaches. Options:
+wide are crossed, filled from both shores. Wider water is routed around.
 
-1. Keep the 8-tile rule (current): wide rivers are routed around, or wait for robots.
-2. Let belt routes cross wide water. The plan would then be checked by simulating the fill rounds, and rejected when
-   some tile stays out of reach.
+**Corrected reasoning (2026-11-25).** All fills of a build happen before its belts and pipes go down. So a
+contiguous run of filled tiles is walkable during the fill phase, and any route that crosses water contiguously
+(belt *or* pipe) could be filled round by round from the shore. What cannot be reached is an isolated wet tile: the
+far end of an underground hop, or a lone pole in the water. Each is a one-tile island. Both bench failures (B240,
+B241) were this kind; the planner favours underground hops over water because the tiles under a hop need no fill.
+
+Options:
+
+1. Keep the 8-tile rule (current; agent recommendation). Nauvis water is mostly lakes, so detours are usually
+   available and cheap.
+2. Let a robot network lift the limit: inside one, landfill goes in as tile ghosts that robots place with no reach
+   limit (landfill and construction robots unlock at about the same research stage).
+3. A plan-level check: every wet tile must connect to the shore through filled tiles or lie within reach of land;
+   reject the plan otherwise. More work; only worth it if a soak shows a base boxed in by water.
 
 ### Magic numbers for the user (M7)
 
