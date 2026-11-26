@@ -162,6 +162,24 @@ test("B250: a growth rips only the routes in its way or on a moved port; its oth
   eq(claims.length, 0, claims.join("; "))
 })
 
+test("B250 (bench14): built routes read as own ground; the module's own route at its port does not stop a growth that keeps it", () => {
+  // The in-game view marks every built belt OWN, the first belt of a module's output route included: every growth that
+  // kept its routes was refused "port out outside tile blocked (terrain 3)" and ripped them all.
+  const base = oreField(120, 120, 45)
+  const l = newLayout()
+  place(l, "mine", miningOutpost(F, { resource: "iron-ore", rows: 2, sides: 1 }), 50, 70)
+  place(l, "a", smelterColumn(F, { recipe: "iron-plate", furnaces: 4 }), 30, 20)
+  const conns: ConnectionRequest[] = [{ id: connectionId("ore-a"), from: { module: "mine", port: "out" }, to: { module: "a", port: "in-ore" } }]
+  const job = runJob(newRoutingJob({ modules: [], connections: conns, center: { x: 60, y: 60 }, region: { x: 0, y: 0, w: 120, h: 120 } }, TIER, l), base, F, POLICY)
+  eq(job.phase, "done", "routed")
+  const built: TerrainView = { block: (x, y) => (job.layout.routeOcc[tkey(x, y)] !== undefined ? 3 : base.block(x, y)), ore: base.ore }
+  const g = planGrowth(job.layout, built, F, POLICY, TIER, "mine", 1)
+  ok(g.ok, `grown: ${g.reason}`)
+  eq(g.rerouted.length, 0, `nothing rerouted: ${g.rerouted.join(",")} (${g.keptWhy})`)
+  const problems = checkLayout(g.layout, base, () => 5).problems
+  eq(problems.length, 0, problems.join("; "))
+})
+
 test("growing a module fed by a tap of its tap group rips the whole group (M6a.2, seed 222: route at 41,367)", () => {
   const view = free(120, 120)
   const l = newLayout()

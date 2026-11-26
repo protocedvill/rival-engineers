@@ -14,7 +14,7 @@ import { ProtoFacts } from "../modules/facts"
 import { BeltTier } from "./capacity"
 import { BuildParts, bystanderDiff, entityDiff, EntitySpec, partEntities } from "./build-list"
 import { FREE, TerrainView, tkey } from "./grid"
-import { dependentRoutes, findModule, growthUnitRects, LayoutState, markModule, PlacedModule, ripRoute, unmarkModule } from "./layout"
+import { dependentRoutes, findModule, growthUnitRects, LayoutState, markModule, PlacedModule, portOutside, ripRoute, unmarkModule } from "./layout"
 import { cloneLayout, ConnectionRequest, newRoutingJob, PlanJob, runJob } from "./plan"
 import { HEAD_GROWTH_OPENS_BELT, tryExpand } from "./placement"
 import { LayoutPolicy } from "./policy"
@@ -55,7 +55,7 @@ function rootFirst(group: RouteId[], root: RouteId): RouteId[] {
   return [root, ...group.filter((id) => id !== root)]
 }
 
-export function planGrowth(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole = "small-electric-pole", polePrefix = "poles:grow:", reclaim = false, keepRoutes = true): GrowthPlan {
+export function planGrowth(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole = "small-electric-pole", polePrefix = "poles:grow:", reclaim = false, keepRoutes = true, maxPickup = 0): GrowthPlan {
   let keptWhy: string | undefined
   if (!reclaim && keepRoutes) {
     const kept = growKeepingRoutes(base, terrain, facts, policy, id, units, pole, polePrefix)
@@ -86,11 +86,48 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
         return part
       }
       keptWhy = `${kept}; partial rip: ${part.reason}`
+      // Bench14 seed 44444 (min 150): the growth fitted but rerouting the routes in its way failed; ripping every route
+      // then failed the same way and the minute took 1347 s of AI time (unbudgeted routing jobs). Codex review: a kept
+      // route may hold the only lane, so the full rip is still tried, unless it would pick up more than `maxPickup`
+      // (the B242 cap, which refuses such a growth after planning anyway).
+      if (part.reason !== undefined && string.sub(part.reason, 1, 15) === "reroute failed:" && maxPickup > 0 && touchingEntities(base, id) > maxPickup) {
+        return { ...part, keptWhy: `${keptWhy}; a full rip would pick up more than ${maxPickup}` }
+      }
     }
   }
   const all = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim)
   all.keptWhy = keptWhy
   return all
+}
+
+/** B250: the module's entities and those of every route group touching it (what a full rip picks up at most). */
+function touchingEntities(layout: LayoutState, id: string): number {
+  const roots: Record<string, boolean> = {}
+  const routes: RouteId[] = []
+  for (const rid of layout.routeOrder) {
+    const r = layout.routes[rid]
+    if (r.to.module !== id && r.from?.module !== id) continue
+    let root = rid
+    while (layout.routes[root]?.tapOf !== undefined) root = layout.routes[root]!.tapOf!
+    if (roots[root]) continue
+    roots[root] = true
+    for (const g of dependentRoutes(layout, [root])) routes.push(g)
+  }
+  return partEntities(layout, { modules: [id], routes, poles: [] }).length
+}
+
+/** B250: the outside tiles of `m`'s belt ports that hold a route starting or ending at that port of `m`. */
+function keptPortTiles(layout: LayoutState, m: PlacedModule): Record<number, boolean> {
+  const out: Record<number, boolean> = {}
+  for (const p of m.def.ports) {
+    if (p.kind !== "belt-in" && p.kind !== "belt-out") continue
+    const o = portOutside(m, p)
+    const rid = layout.routeOcc[tkey(o.x, o.y)]
+    const r = rid !== undefined ? layout.routes[rid] : undefined
+    if (r === undefined) continue
+    if ((r.from?.module === m.id && r.from.port === p.id) || (r.to.module === m.id && r.to.port === p.id)) out[tkey(o.x, o.y)] = true
+  }
+  return out
 }
 
 /**
@@ -154,10 +191,14 @@ function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts,
   // Every other route stays put.
   for (const rid of layout.routeOrder) layout.routes[rid].fixed = true
   const rect = { ...m.rect }
+  // B250 (bench14): while the module grows, a kept route's own first tile at its port is not a blocker.
+  const portTiles = keptPortTiles(layout, m)
+  let expanding = true
   const view: TerrainView = {
     block: (x, y) => {
       if (x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h) return FREE
       if (routeTiles[tkey(x, y)]) return FREE
+      if (expanding && portTiles[tkey(x, y)]) return FREE
       return terrain.block(x, y)
     },
     clearCost: (x, y) => terrain.clearCost?.(x, y) ?? 0,
@@ -177,6 +218,7 @@ function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts,
     if (!r.ok && r.reason === HEAD_GROWTH_OPENS_BELT) r = first
   }
   m.fixed = true
+  expanding = false
   if (!r.ok) return { ok: false, reason: r.reason, layout: base, remove: [], add: [], rerouted: [] }
   if (inWay !== undefined) {
     for (const rid of layout.routeOrder) {
@@ -237,8 +279,12 @@ function growKeepingRoutes(base: LayoutState, terrain: TerrainView, facts: Proto
   const before = partEntities(layout, { modules: [id], routes: [], poles: [] })
   for (const rid of layout.routeOrder) layout.routes[rid].fixed = true
   const rect = { ...m.rect }
+  // B250 (bench14): the port's outside tile holds the module's own kept route (its first belt): not a blocker while the
+  // module grows. A port that moves onto it is refused below (its route would no longer reach it).
+  const portTiles = keptPortTiles(layout, m)
+  let expanding = true
   const view: TerrainView = {
-    block: (x, y) => (x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h ? FREE : terrain.block(x, y)),
+    block: (x, y) => (x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h ? FREE : expanding && portTiles[tkey(x, y)] ? FREE : terrain.block(x, y)),
     clearCost: (x, y) => terrain.clearCost?.(x, y) ?? 0,
     ore: (x, y) => terrain.ore(x, y),
   }
@@ -251,6 +297,7 @@ function growKeepingRoutes(base: LayoutState, terrain: TerrainView, facts: Proto
     if (!r.ok && r.reason === HEAD_GROWTH_OPENS_BELT) r = first
   }
   m.fixed = true
+  expanding = false
   if (!r.ok) return r.reason ?? "refused"
   for (const rid of layout.routeOrder) {
     const rr = layout.routes[rid]

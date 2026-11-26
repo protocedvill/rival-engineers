@@ -1183,7 +1183,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   // B58 follow-up / 7718665: growth must obey the same underground cap as a normal plan. Before `logistics` that is 1
   // (no undergrounds); otherwise a growth can ghost underground belts with no craftable recipe and deadlock research.
   const tier = GROW.limitUnderground(RT.tiers()[0], maxUndergroundNow(ctx))
-  const plan = GROW.planGrowth(f.layout, RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t), false), prototypeFacts, policy, tier, gr.node, gr.units, ctx.entities.pole ?? "small-electric-pole", `poles:g${f.nextGoal}:`, gr.reclaim === true)
+  const plan = GROW.planGrowth(f.layout, RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t), false), prototypeFacts, policy, tier, gr.node, gr.units, ctx.entities.pole ?? "small-electric-pole", `poles:g${f.nextGoal}:`, gr.reclaim === true, true, ctx.config.factoryGrowMaxPickup)
   if (!plan.ok) {
     f.growthDiagnostics ??= {}
     f.growthDiagnostics[gr.node] = { tick: ctx.tick, reason: plan.reason ?? "unknown", units: gr.units }
