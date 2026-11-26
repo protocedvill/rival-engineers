@@ -61,6 +61,7 @@ export const Settings = {
   factoryMall: "rival-engineers-factory-mall",
   factoryMallUtilization: "rival-engineers-factory-mall-utilization",
   factoryUpgrades: "rival-engineers-factory-upgrades",
+  factoryGrowMaxPickup: "rival-engineers-factory-grow-max-pickup",
   sandboxEnemies: "rival-engineers-sandbox-enemies",
   tripMaxJobs: "rival-engineers-trip-max-jobs",
   tripRadius: "rival-engineers-trip-radius",

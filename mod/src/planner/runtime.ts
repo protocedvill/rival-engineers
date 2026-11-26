@@ -22,7 +22,7 @@ import { allParts, BuildParts, EntitySpec, layoutTiles, partEntities, partTiles,
 import { beltTiers, BeltTier, tierByBelt } from "./capacity"
 import { buildGraph, FactoryGraph } from "./graph"
 import { claimed, otherClaims, otherOreFields } from "../world/claims"
-import { CLIFF, FOREIGN, FREE, inflate, keyX, keyY, OWN, Rect, ROCK, TerrainView, tkey, TREE, Vec, WATER } from "./grid"
+import { CLIFF, FOREIGN, FREE, inflate, keyX, keyY, OWN, Rect, ROCK, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
 import { findModule, isPoleTag, LayoutState } from "./layout"
 import { newPlanJob, PlanJob, PlanRequest, stepPlan } from "./plan"
 import { LayoutPolicy, selectPolicy } from "./policy"
@@ -238,6 +238,10 @@ export function claimView(name: string | undefined, surface: string, base: Terra
   // reach; each filled tile would be an island. Water is fillable only within a member's fill reach of land (the crew
   // fills from the shore; a crossing is filled from both shores in, `queueFills`).
   const fillReach = fill ? fillReachTiles() : 0
+  // B243 (bench4 seed 3333, game min 177): a pipe crossed a lake by underground hops and surfaced on a ~10×6 island no
+  // member can walk to; its ghost was never built. Land cut off by water reads as water here and is never filled
+  // (Codex review: fills are queued for real water only, so nothing would connect a dry island tile).
+  const isle = islands(base)
   const nearLand: Record<number, boolean> = {}
   const shore = (x: number, y: number): boolean => {
     const k = tkey(x, y)
@@ -248,7 +252,7 @@ export function claimView(name: string | undefined, surface: string, base: Terra
     let found = false
     for (const [dx, dy] of fillDisc(fillReach)) {
       const b = base.block(x + dx, y + dy)
-      if (b === FREE || b === TREE || b === ROCK) {
+      if ((b === FREE || b === TREE || b === ROCK) && !isle(x + dx, y + dy)) {
         found = true
         break
       }
@@ -256,28 +260,32 @@ export function claimView(name: string | undefined, surface: string, base: Terra
     nearLand[k] = found
     return found
   }
-  if (reserved === undefined && others.length === 0 && evictable === undefined && !poles && !blast && !fill) return base
+  if (name === undefined && reserved === undefined && others.length === 0 && evictable === undefined && !poles && !blast && !fill) return base
+  const raw = (x: number, y: number): number => {
+    const b = base.block(x, y)
+    return b !== WATER && b !== UNKNOWN && isle(x, y) ? WATER : b
+  }
   return {
     clearCost: (x, y) => {
-      const b = base.block(x, y)
+      const b = raw(x, y)
       if (blast && b === CLIFF) return cliffCost
-      if (fill && b === WATER) return (others.length > 0 && claimed(others, tkey(x, y))) || !shore(x, y) ? 0 : fillCost
+      if (fill && b === WATER) return (others.length > 0 && claimed(others, tkey(x, y))) || !shore(x, y) || base.block(x, y) !== WATER ? 0 : fillCost
       return base.clearCost?.(x, y) ?? 0
     },
     block: (x, y) => {
-      if (blast && base.block(x, y) === CLIFF) {
+      if (blast && raw(x, y) === CLIFF) {
         const k = tkey(x, y)
         if (others.length > 0 && claimed(others, k)) return FOREIGN
         return ROCK
       }
       // B37: the faction's own pole-line poles (built or ghosts) are clearable ground: the layout's pole tag carries
       // the eviction cost, and a plan that takes the tile evicts the line.
-      if (poles && isPoleTag(layout!.occ[tkey(x, y)]) && base.block(x, y) === OWN) return FREE
+      if (poles && isPoleTag(layout!.occ[tkey(x, y)]) && raw(x, y) === OWN) return FREE
       if (evictable !== undefined && evictable[tkey(x, y)] && (layout === undefined || (layout.occ[tkey(x, y)] === undefined && layout.routeOcc[tkey(x, y)] === undefined))) {
-        const raw = base.block(x, y)
-        if (raw === FREE || raw === TREE || raw === ROCK || raw === OWN) return TREE
+        const r = raw(x, y)
+        if (r === FREE || r === TREE || r === ROCK || r === OWN) return TREE
       }
-      const b = base.block(x, y)
+      const b = raw(x, y)
       if (b !== FREE && b !== TREE && b !== ROCK) return b
       const k = tkey(x, y)
       if (others.length > 0 && claimed(others, k)) return FOREIGN
@@ -412,6 +420,55 @@ export function waterUnderSpecs(surface: LuaSurface, specs: EntitySpec[]): MapPo
     }
   }
   return out
+}
+
+/**
+ * B243 (agent guess): land cut off by water whose flood fill closes within this many tiles is an island. Mainland
+ * fills exceed it at once; the island that trapped a build was ~60 tiles. Small: the planner makes a new view (and
+ * memo) every step (Codex review).
+ */
+export const ISLAND_MAX_TILES = 256
+
+/**
+ * Whether a land tile is on an island: a 4-connected flood fill over everything but water closes within
+ * `ISLAND_MAX_TILES` without reaching unscanned ground (assumed mainland) or a tile already known to be mainland.
+ * Memoized per view; every tile a fill visits shares its answer.
+ */
+export function islands(base: TerrainView): (this: void, x: number, y: number) => boolean {
+  const known: Record<number, boolean> = {}
+  return (x, y) => {
+    const k0 = tkey(x, y)
+    const hit = known[k0]
+    if (hit !== undefined) return hit
+    const seen: Record<number, boolean> = { [k0]: true }
+    const qx = [x]
+    const qy = [y]
+    let island = true
+    for (let i = 0; i < qx.length; i++) {
+      if (qx.length > ISLAND_MAX_TILES) {
+        island = false
+        break
+      }
+      for (let d = 0; d < 4; d++) {
+        const nx = qx[i] + (d === 0 ? 1 : d === 1 ? -1 : 0)
+        const ny = qy[i] + (d === 2 ? 1 : d === 3 ? -1 : 0)
+        const k = tkey(nx, ny)
+        if (seen[k]) continue
+        const b = base.block(nx, ny)
+        if (b === WATER) continue
+        if (b === UNKNOWN || known[k] === false) {
+          island = false
+          break
+        }
+        seen[k] = true
+        qx.push(nx)
+        qy.push(ny)
+      }
+      if (!island) break
+    }
+    for (let i = 0; i < qx.length; i++) known[tkey(qx[i], qy[i])] = island
+    return island
+  }
 }
 
 /** Offsets within `r` of a tile, nearest first (cached per radius). */

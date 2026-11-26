@@ -527,6 +527,15 @@ data.extend([
     default_value: true,
     order: "j-ia",
   },
+  // B242 (proposed value): a growth that would pick up half the base is refused (parallel provider instead).
+  {
+    type: "int-setting",
+    name: Settings.factoryGrowMaxPickup,
+    setting_type: "runtime-global",
+    default_value: 400,
+    minimum_value: 0,
+    order: "j-ib",
+  },
   {
     type: "bool-setting",
     name: Settings.sandboxEnemies,

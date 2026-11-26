@@ -1210,6 +1210,19 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
       return "wait"
     }
   }
+  // B242 (after B52: Codex review, a route still being built is waited for, not counted) (bench seed 3333, game min 199): growing one steel smelter by a unit planned 2584 entities to pick up, half
+  // the base, its power plant's coal lines too; the whole base lost power and science stopped for hours. A growth
+  // that disrupts more than the cap is refused at once: the module keeps its capacity and the design plans a
+  // parallel provider for the rest (B60), which leaves everything built running.
+  const maxPickup = ctx.config.factoryGrowMaxPickup
+  if (maxPickup > 0 && plan.remove.length > maxPickup && gr.reclaim !== true) {
+    const c = (f.constraints ??= {})
+    CS.setValue(c, "growFails", gr.role, ST.GROW_MAX_FAILS)
+    CS.add(c, "providerShort", gr.role)
+    recordDiagnostic(ctx.faction, { tick: ctx.tick, kind: "planner", decision: "growth-rejected", reason: "too disruptive", data: { node: gr.node, role: gr.role, units: gr.units, remove: plan.remove.length } })
+    log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role} growth by ${gr.units} units would pick up ${plan.remove.length} entities (cap ${maxPickup}); planning a parallel provider instead (B242)`)
+    return false
+  }
   const g: FactoryGoal = {
     id: IDS.goalId(`g${f.nextGoal++}`),
     kind: "grow",

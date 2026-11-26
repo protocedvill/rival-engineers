@@ -12,7 +12,7 @@ import { fillReachTiles } from "../character/cliffs"
 import { commitModule, findModule, LayoutState, newLayout, PlacedModule } from "../planner/layout"
 import { newRoutingJob, PlanRequest, runJob } from "../planner/plan"
 import { selectPolicy } from "../planner/policy"
-import { claimView, getPlannerEntry, obstaclesUnder, PlannerEntry, removePlan, stampLayout, startBuild, startPlan } from "../planner/runtime"
+import { claimView, getPlannerEntry, islands as islandsOf, obstaclesUnder, PlannerEntry, removePlan, stampLayout, startBuild, startPlan } from "../planner/runtime"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { setAiProfiler } from "../profiling"
 import { at, createLab } from "./lab"
@@ -600,6 +600,29 @@ describe("M4b routing", () => {
     assert((view.clearCost?.(7, 5) ?? 0) > 0, "8 tiles out: fillable")
     assert((view.clearCost?.(22, 5) ?? 0) > 0, "8 tiles from the far shore: fillable")
     assert((view.clearCost?.(8, 5) ?? 0) === 0 && (view.clearCost?.(15, 5) ?? 0) === 0, "9+ tiles from any land: not fillable")
+    game.forces[faction.force].recipes["landfill"].enabled = false
+  })
+
+  // B243 (bench4 seed 3333): a pipe hopped a lake by undergrounds onto an island no member could walk to.
+  test("B243: land cut off by water reads as water, and island land is no shore for fills", () => {
+    const lab = createLab(8)
+    const faction = createFaction(`b242-isle-${game.tick}`, { position: at(lab, 0, 0), crew: 1 })
+    game.forces[faction.force].recipes["landfill"].enabled = true
+    // A 60×60 lake east of x = 0 with a 6×7 island 20 tiles out and a 2×1 islet 3 tiles out.
+    const lake = (x: number, y: number): boolean => x >= 0 && x < 60 && y >= -30 && y < 30
+    const isle = (x: number, y: number): boolean => (x >= 20 && x < 26 && y >= -3 && y < 4) || (x >= 3 && x < 5 && y === 10)
+    const base: TerrainView = {
+      block: (x, y) => (lake(x, y) && !isle(x, y) ? WATER : FREE),
+      ore: () => undefined,
+    }
+    const view = claimView(faction.name, lab.surface.name, base)
+    assert(view.block(-5, 0) === FREE && view.block(70, 0) === FREE, "mainland on both sides is land")
+    assert(view.block(22, 0) === WATER, `the far island reads as water: ${view.block(22, 0)}`)
+    assert((view.clearCost?.(22, 0) ?? 0) === 0, "the far island is out of fill reach")
+    assert((view.clearCost?.(19, 0) ?? 0) === 0, "water next to the far island: its land is no shore")
+    assert(view.block(3, 10) === WATER && (view.clearCost?.(3, 10) ?? 0) === 0, "an islet near the shore is blocked (dry land gets no fill)")
+    assert((view.clearCost?.(3, 9) ?? 0) > 0, "real water next to it is fillable")
+    assert(islandsOf(base)(-5, 0) === false && islandsOf(base)(22, 0) === true, "islands() directly")
     game.forces[faction.force].recipes["landfill"].enabled = false
   })
 
