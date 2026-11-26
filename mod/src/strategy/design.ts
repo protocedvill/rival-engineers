@@ -59,6 +59,8 @@ export interface DesignContext {
   retiring?: Record<string, boolean>
   /** Actual output capacity of built provider roles by role (used only for a short provider). */
   providerCaps?: Record<string, number>
+  /** B247: labs in each built lab array, by role (a short array keeps exactly these). */
+  labCounts?: Record<string, number>
   /**
    * B97: the consumer ports (`role.port`) each built provider role feeds now (its belt edges). A built provider the design
    * has left out keeps them first ("Built first", user decision 2026-10-29).
@@ -1430,6 +1432,9 @@ export function targetItems(target: DesignTarget): { item: string; perSecond: nu
   return [{ item: target.item, perSecond: target.perSecond }, ...(target.also ?? [])]
 }
 
+/** B247 (agent guess): lab arrays one cluster may split into when the earlier ones cannot grow. */
+const MAX_LAB_ARRAYS = 4
+
 /**
  * Role suffix of production cluster `c` of `clusters`. Cluster 1 keeps the plain roles, so a stage that splits its
  * target into clusters (M6: two green lines) reuses and grows the modules the previous stage built as its first cluster.
@@ -1454,20 +1459,40 @@ function designCluster(ctx: DesignContext, target: DesignTarget, order: string[]
   let rate = 0
   for (const t of items) rate = math.max(rate, t.perSecond * frac)
   const speed = ctx.facts.entity(ctx.lab)?.researchSpeed ?? 1
-  const labs = math.max(2, 2 * math.ceil((rate * ctx.researchUnitTime) / speed / 2 - EPS))
   let packs = [...ctx.packs]
   for (const t of items) if (packs.indexOf(t.item) < 0) packs = [t.item]
-  const labParams = { labs, packs, lab: ctx.lab, unitTime: ctx.researchUnitTime, pole: ctx.pole }
-  const labDef = ctx.make("lab-array", labParams)
-  const labRole = `labs${suffix}`
-  const labNode: DesignNode = { role: labRole, kind: "labs", generator: "lab-array", params: labParams, def: labDef, item: "research-unit", need: rate, capacity: rate, inputs: [], powerW: powerOf(labDef.rates.inputs), cluster }
-  w.nodes.push(labNode)
-  for (const t of items) {
-    let port: string | undefined
-    for (const p of labDef.ports) if (p.kind === "belt-in" && p.item === t.item) port = p.id
-    const r = t.perSecond * frac
-    labNode.inputs.push({ port: port ?? `in-${t.item}`, item: t.item, rate: r })
-    w.demands.push({ item: t.item, rate: r, to: labRole, toPort: port ?? `in-${t.item}` })
+  // B247 (bench7 seed 44444): a built lab array that cannot grow (its expansions failed: `providerShort`) capped research
+  // at 6 of 18 labs, and every science line backed up behind it. Like a short provider (B60), it keeps its built labs
+  // and a parallel lab array takes the rest of the packs: `labs/2`, then `labs/3` if that one is short too. Codex
+  // review: `/N`, not `~N` (a pack provider of `labs~2` would be named like a parallel provider of `labs`).
+  const base = `labs${suffix}`
+  const parts: { role: string; rate: number; labs?: number }[] = []
+  let left = rate
+  for (let k = 1; k <= MAX_LAB_ARRAYS; k++) {
+    const role = k === 1 ? base : `${base}/${k}`
+    const built = ctx.providerShort?.[role] === true ? ctx.labCounts?.[role] : undefined
+    const builtRate = built !== undefined ? (built * speed) / ctx.researchUnitTime : undefined
+    if (built === undefined || builtRate === undefined || builtRate + EPS >= left || k === MAX_LAB_ARRAYS) {
+      parts.push({ role, rate: left, labs: built !== undefined && builtRate !== undefined && builtRate + EPS >= left ? built : undefined })
+      break
+    }
+    parts.push({ role, rate: builtRate, labs: built })
+    left -= builtRate
+  }
+  for (const part of parts) {
+    const share = rate > EPS ? part.rate / rate : 1
+    const labs = part.labs ?? math.max(2, 2 * math.ceil((part.rate * ctx.researchUnitTime) / speed / 2 - EPS))
+    const labParams = { labs, packs, lab: ctx.lab, unitTime: ctx.researchUnitTime, pole: ctx.pole }
+    const labDef = ctx.make("lab-array", labParams)
+    const labNode: DesignNode = { role: part.role, kind: "labs", generator: "lab-array", params: labParams, def: labDef, item: "research-unit", need: part.rate, capacity: part.rate, inputs: [], powerW: powerOf(labDef.rates.inputs), cluster }
+    w.nodes.push(labNode)
+    for (const t of items) {
+      let port: string | undefined
+      for (const p of labDef.ports) if (p.kind === "belt-in" && p.item === t.item) port = p.id
+      const r = t.perSecond * frac * share
+      labNode.inputs.push({ port: port ?? `in-${t.item}`, item: t.item, rate: r })
+      w.demands.push({ item: t.item, rate: r, to: part.role, toPort: port ?? `in-${t.item}` })
+    }
   }
   if (target.mall !== undefined && cluster === 1) {
     const def = ctx.make("curated", { id: target.mall.id })

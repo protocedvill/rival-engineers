@@ -872,6 +872,29 @@ test("M6: a steam block that can't grow gets a second one (power#2) for the exce
   ok(isPowerRole("power#2") && isPowerRole("coal>power#2"), "power roles")
 })
 
+test("B247: a lab array that cannot grow keeps its built labs and parallel ones take the rest of the packs", () => {
+  const full = design(greenCtx(), STAGE2)
+  const labs = byRole(full.nodes, "labs")!
+  ok(labs !== undefined && byRole(full.nodes, "labs/2") === undefined, "one lab array while it can grow")
+  const want = labs.params.labs as number
+  const d = design(greenCtx({ providerShort: { labs: true }, labCounts: { labs: 2 } }), STAGE2)
+  eq(d.errors.length, 0, d.errors.join("; "))
+  const a = byRole(d.nodes, "labs")!
+  const b = byRole(d.nodes, "labs/2")
+  ok(b !== undefined, "a parallel lab array")
+  eq(a.params.labs, 2, "the built one keeps exactly its labs")
+  ok(math.abs(a.need + b!.need - labs.need) < 1e-6, `together they take the whole target (${a.need} + ${b!.need})`)
+  ok((b!.params.labs as number) + 2 >= want, `the second covers the rest (${b!.params.labs as number} + 2 of ${want})`)
+  let wantRed = 0
+  for (const e of full.edges) if (e.item === RED && e.to === "labs") wantRed += e.rate
+  let red = 0
+  for (const e of d.edges) if (e.item === RED && (e.to === "labs" || e.to === "labs/2")) red += e.rate
+  ok(wantRed > 0 && math.abs(red - wantRed) < 1e-6, `cluster 1's red packs go to both arrays (${red} of ${wantRed}/s)`)
+  // The second one short too: a third takes what is left.
+  const d3 = design(greenCtx({ providerShort: { labs: true, "labs/2": true }, labCounts: { labs: 2, "labs/2": 2 } }), STAGE2)
+  ok(byRole(d3.nodes, "labs/3") !== undefined, "a third array when the second is short too")
+})
+
 test("B68: a parallel fuel provider of power never shares a role with the coal supply of power#2", () => {
   // Seeds 5387208/8646103/7718665: parallelRole("coal>power") was "coal>power#2", the point-to-point role of power#2's
   // coal. The design merged the two into one node feeding both blocks, so the built parallel mine (which feeds power)

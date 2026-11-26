@@ -349,6 +349,22 @@ export function providerCaps(f: FactoryState | undefined): Record<string, number
   return out
 }
 
+/** B247: the labs each built lab array has (its canonical module), by role. */
+export function builtLabCounts(f: FactoryState | undefined, lab: string): Record<string, number> {
+  const out: Record<string, number> = {}
+  if (f === undefined) return out
+  for (const id of f.graph.nodeOrder) {
+    const n = f.graph.nodes[id]
+    if (n.lifecycle !== "built" || n.kind !== "labs") continue
+    const m = findModule(f.layout, n.id)
+    if (m === undefined) continue
+    let c = 0
+    for (const e of m.canonical.entities) if (e.name === lab) c++
+    out[n.role] = c
+  }
+  return out
+}
+
 /** M7d.4: the generator of every role in the factory graph (any lifecycle), for `DesignContext.builtGenerators`. */
 export function builtGenerators(f: FactoryState | undefined): Record<string, string> {
   const out: Record<string, string> = {}

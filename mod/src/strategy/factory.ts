@@ -548,6 +548,7 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     minTopUp: ctx.config.factoryMinTopUp,
     ownSite: CS.flags(getFactory(ctx.faction.name)?.constraints, "ownSite"),
     providerCaps: ST.providerCaps(getFactory(ctx.faction.name)),
+    labCounts: ST.builtLabCounts(getFactory(ctx.faction.name), ctx.entities.lab ?? "lab"),
     oilLube,
     builtGenerators: ST.builtGenerators(getFactory(ctx.faction.name)),
     providerFeeds: ST.providerFeeds(getFactory(ctx.faction.name)),
