@@ -4,6 +4,7 @@ import { forgetPathRequest, getPathRequest, requestCharacterPath } from "./pathi
 import { directionTowards, distance, newProgressTracker, nextWaypointIndex, pathLength, updateProgress } from "./steering"
 import { ActionStats, FailureReason, ReachGoal, WalkState } from "./types"
 import { findEntities } from "../work"
+import { FILL_REACH_MARGIN } from "./cliffs"
 
 // Walking as a resumable state machine: request a path, wait for the async result, then steer along
 // the waypoints by setting walking_state every tick. Stuck → re-path, with bounded retries.
@@ -102,7 +103,8 @@ export function pathRadiusFor(character: LuaEntity, reach: ReachGoal | undefined
     case "resource":
       return Math.max(0.5, character.resource_reach_distance - 1.2)
     case "build":
-      return Math.max(1, character.build_distance - 3)
+      // B245: anything the planner lets the crew fill (`fillReachTiles`) must also be in a build walk's reach.
+      return Math.max(1, character.build_distance - FILL_REACH_MARGIN)
   }
 }
 

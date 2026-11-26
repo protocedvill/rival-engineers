@@ -104,8 +104,12 @@ export function canFillFor(force: LuaForce | undefined): boolean {
   return force !== undefined && getConfig().plannerLandfillCost > 0 && fillItemFor(force) !== undefined
 }
 
-/** M7d (D83): tiles of a character's reach a fill keeps in hand (the fill action walks to land within reach − this). */
-export const FILL_REACH_MARGIN = 2
+/**
+ * M7d (D83): tiles of a character's reach a fill keeps in hand (the fill action walks to land within reach − this).
+ * B245 (bench5 seed 3333): the same margin as a build walk's (`walk.ts` "build"): with 2, a pipe-to-ground was filled
+ * under 8 tiles out from the shore but its build walk aims within 7 of it, and no path ever reached that.
+ */
+export const FILL_REACH_MARGIN = 3
 
 /** M7d (D83): how far from land a water tile can be filled: a character's reach less the fill's margin. */
 export function fillReachTiles(): number {

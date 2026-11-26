@@ -595,11 +595,11 @@ describe("M4b routing", () => {
     }
     const view = claimView(faction.name, lab.surface.name, base)
     const reach = fillReachTiles()
-    assert(reach === 8, `fill reach ${reach}`)
+    assert(reach === 7, `fill reach ${reach}`)
     assert((view.clearCost?.(0, 5) ?? 0) > 0, "next to the shore: fillable")
-    assert((view.clearCost?.(7, 5) ?? 0) > 0, "8 tiles out: fillable")
-    assert((view.clearCost?.(22, 5) ?? 0) > 0, "8 tiles from the far shore: fillable")
-    assert((view.clearCost?.(8, 5) ?? 0) === 0 && (view.clearCost?.(15, 5) ?? 0) === 0, "9+ tiles from any land: not fillable")
+    assert((view.clearCost?.(6, 5) ?? 0) > 0, "7 tiles out: fillable")
+    assert((view.clearCost?.(23, 5) ?? 0) > 0, "7 tiles from the far shore: fillable")
+    assert((view.clearCost?.(7, 5) ?? 0) === 0 && (view.clearCost?.(15, 5) ?? 0) === 0, "8+ tiles from any land: not fillable")
     game.forces[faction.force].recipes["landfill"].enabled = false
   })
 
@@ -626,11 +626,11 @@ describe("M4b routing", () => {
     game.forces[faction.force].recipes["landfill"].enabled = false
   })
 
-  // Water is fillable only within a member's fill reach (8 tiles) of land: a 16-tile river is filled from both shores in.
-  test("D83: a route across a 16-tile river (filled in rounds from both shores) is planned once landfill can be made, and the crew fills and builds it", () => {
+  // Water is fillable only within a member's fill reach (7 tiles) of land: a 14-tile river is filled from both shores in.
+  test("D83: a route across a 14-tile river (filled in rounds from both shores) is planned once landfill can be made, and the crew fills and builds it", () => {
     crossWall("river", (s, ox, oy) => {
       const tiles = []
-      for (let x = -8; x < 8; x++) for (let y = -160; y < 160; y++) tiles.push({ name: "water", position: { x: ox + x, y: oy + y } })
+      for (let x = -7; x < 7; x++) for (let y = -160; y < 160; y++) tiles.push({ name: "water", position: { x: ox + x, y: oy + y } })
       s.set_tiles(tiles)
     }, "landfill", "landfill", "fill")
   })

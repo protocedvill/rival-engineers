@@ -1880,7 +1880,7 @@ starting before robots (they would save hand-crafting, at the planning cost B205
 
 ### Wide water crossings (B241): keep the 8-tile rule (user decision in-session 2026-11-25)
 
-The planner now fills water only within 8 tiles of standable land (character reach 10 − 2). Rivers up to 16 tiles
+The planner now fills water only within 7 tiles of standable land (character reach 10 − 3; was 8 until B245, 2026-11-26, to match the build walk's reach). Rivers up to 14 tiles
 wide are crossed, filled from both shores. Wider water is routed around.
 
 **Corrected reasoning (2026-11-25).** All fills of a build happen before its belts and pipes go down. So a
@@ -1893,7 +1893,7 @@ Options:
 
 **User decision (in-session 2026-11-25): "sure keep the rule"** (option 1).
 
-1. Keep the 8-tile rule (current; agent recommendation; **chosen**). Nauvis water is mostly lakes, so detours are usually
+1. Keep the 8-tile rule (current; agent recommendation; **chosen**; B245 later made the distance 7 tiles, the build walk's reach: agent change, 2026-11-26). Nauvis water is mostly lakes, so detours are usually
    available and cheap.
 2. Let a robot network lift the limit: inside one, landfill goes in as tile ghosts that robots place with no reach
    limit (landfill and construction robots unlock at about the same research stage).
@@ -2003,7 +2003,7 @@ Options:
 | Fill stand directions | `character/controller.ts` `fillStands` | 8 (one per direction) | Agent choice (B241, after Codex review): a fill tries the land spot nearest the member in each of eight directions around the tile, so a shore on any side is tried after a sealed courtyard. | no |
 | Growth pickup cap | setting `factory-grow-max-pickup` | 400 entities | Agent guess (B242): growths seen picked up 280–809 entities, one 1373, one 2584 (that one cut the base's power). Above the cap the module keeps its size and a parallel provider is planned. | yes |
 | Island size | `planner/runtime.ts` `ISLAND_MAX_TILES` | 256 tiles | Agent guess (B243): land whose flood fill closes within this many tiles (cut off by water) is an island; the trapping island was ~60 tiles. Small because the planner recomputes it every step (Codex review); a bigger island is treated as mainland. | no |
-| Fill reach margin | `character/cliffs.ts` `FILL_REACH_MARGIN` | 2 tiles | Agent choice (D83/B241): fills stand within reach − 2 of the water tile, and the planner fills water only within that distance of land (8 tiles with vanilla reach 10). | no |
+| Fill reach margin | `character/cliffs.ts` `FILL_REACH_MARGIN` | 3 tiles (was 2) | Agent choice (D83/B241/B245): fills stand within reach − 3, and the planner fills water only within that distance of land (7 tiles with vanilla reach 10). B245: equal to the build walk's margin (`walk.ts`, build distance − 3), so whatever can be filled can also be built on. | no |
 | Equip job priority | `strategy/bootstrap.ts` `PRIORITY.equip` | 30 | Agent guess (D82 b): below crafting and feeding (the factory first), above gathering. | no |
 | Crew seconds per placed entity | `strategy/power-choice.ts` `CREW_ENTITY_SECONDS` | 2 s | Agent guess (B185, proposed): placing one entity including fetching it and short walks; weighs a long belt (one entity per tile) against a solar field's buildings. | no |
 | Free coal patch size | `strategy/power-choice.ts` `MIN_FREE_FUEL_TILES` | 8 tiles | Agent choice (B185, proposed): the bootstrap's smallest usable patch (`bestPatch(..., 8)`); a patch with fewer tiles outside its mines does not count for the coal distance. | no |
