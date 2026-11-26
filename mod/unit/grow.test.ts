@@ -137,6 +137,31 @@ test("bench11 seed 44444: a mine whose growth moves no routed port grows without
   eq(claims.length, 0, claims.join("; "))
 })
 
+test("B250: a growth rips only the routes in its way or on a moved port; its other routes stay", () => {
+  const view = free(120, 120)
+  const l = newLayout()
+  const smelter = smelterColumn(F, { recipe: "iron-plate", furnaces: 4 })
+  place(l, "smelt", smelter, 40, 40)
+  place(l, "mine", miningOutpost(F, { resource: "iron-ore", rows: 2, sides: 1 }), 44, 90)
+  place(l, "steel", smelterColumn(F, { recipe: "steel-plate", furnaces: 4 }), 80, 5)
+  const conns: ConnectionRequest[] = [
+    { id: connectionId("ore"), from: { module: "mine", port: "out" }, to: { module: "smelt", port: "in-ore" } },
+    { id: connectionId("plates"), from: { module: "smelt", port: "out" }, to: { module: "steel", port: "in-ore" } },
+  ]
+  const job = runJob(newRoutingJob({ modules: [], connections: conns, center: { x: 60, y: 60 }, region: { x: 0, y: 0, w: 120, h: 120 } }, TIER, l), view, F, POLICY)
+  eq(job.phase, "done", "routed")
+  const full = planGrowth(job.layout, view, F, POLICY, TIER, "smelt", 1, undefined, undefined, false, false)
+  ok(full.ok, `full rip grows: ${full.reason}`)
+  const g = planGrowth(job.layout, view, F, POLICY, TIER, "smelt", 1)
+  ok(g.ok, `grown: ${g.reason}`)
+  ok(g.rerouted.length < full.rerouted.length, `fewer routes rerouted than the full rip: ${g.rerouted.join(",")} vs ${full.rerouted.join(",")} (${g.keptWhy})`)
+  ok(g.remove.length <= full.remove.length, `no more entities picked up: ${g.remove.length} vs ${full.remove.length}`)
+  const problems = checkLayout(g.layout, view, () => 5).problems
+  eq(problems.length, 0, problems.join("; "))
+  const claims = claimProblems(g.layout)
+  eq(claims.length, 0, claims.join("; "))
+})
+
 test("growing a module fed by a tap of its tap group rips the whole group (M6a.2, seed 222: route at 41,367)", () => {
   const view = free(120, 120)
   const l = newLayout()

@@ -14,7 +14,7 @@ import { ProtoFacts } from "../modules/facts"
 import { BeltTier } from "./capacity"
 import { BuildParts, bystanderDiff, entityDiff, EntitySpec, partEntities } from "./build-list"
 import { FREE, TerrainView, tkey } from "./grid"
-import { dependentRoutes, findModule, LayoutState, markModule, ripRoute, unmarkModule } from "./layout"
+import { dependentRoutes, findModule, growthUnitRects, LayoutState, markModule, PlacedModule, ripRoute, unmarkModule } from "./layout"
 import { cloneLayout, ConnectionRequest, newRoutingJob, PlanJob, runJob } from "./plan"
 import { HEAD_GROWTH_OPENS_BELT, tryExpand } from "./placement"
 import { LayoutPolicy } from "./policy"
@@ -36,6 +36,10 @@ export interface GrowthPlan {
   /** Connections (route conn ids) that were rerouted. */
   rerouted: string[]
   job?: PlanJob
+  /** B250: why the growth could not keep its routes in place (the rip-and-reroute path was used). */
+  keptWhy?: string
+  /** B250: a partial rip refused because this kept route's port moves. */
+  movedRoute?: RouteId
 }
 
 function key(e: EntitySpec): string {
@@ -52,10 +56,61 @@ function rootFirst(group: RouteId[], root: RouteId): RouteId[] {
 }
 
 export function planGrowth(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole = "small-electric-pole", polePrefix = "poles:grow:", reclaim = false, keepRoutes = true): GrowthPlan {
+  let keptWhy: string | undefined
   if (!reclaim && keepRoutes) {
     const kept = growKeepingRoutes(base, terrain, facts, policy, id, units, pole, polePrefix)
-    if (kept !== undefined) return kept
+    if (typeof kept !== "string") return kept
+    keptWhy = kept
+    // B250 (growprobe, bench13 min 120): mostly a route of the module lies on the growth ground (the rip path only
+    // succeeded because ripped tiles count as free). Rip only the route groups in the way and keep the rest (a far
+    // mine's long belt among them).
+    const m0 = findModule(base, id)
+    if (m0 !== undefined) {
+      // Codex review: the new footprint only (the corridor ring is about modules; a long route through the ring stays).
+      const area = growthGround(m0, units, 0)
+      const extra: Record<string, boolean> = {}
+      const inWay = (rid: RouteId): boolean => {
+        if (extra[rid]) return true
+        for (const k of base.routes[rid]?.tiles ?? []) if (area[k]) return true
+        return false
+      }
+      // Codex review: a kept route on a port that moves joins the rip set (one retry per such route, at most the
+      // module's ports), instead of falling back to ripping every route.
+      let part = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, inWay)
+      for (let i = 0; !part.ok && part.movedRoute !== undefined && !extra[part.movedRoute] && i < m0.def.ports.length; i++) {
+        extra[part.movedRoute] = true
+        part = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, inWay)
+      }
+      if (part.ok) {
+        part.keptWhy = `${kept}; ripped only the routes in the way`
+        return part
+      }
+      keptWhy = `${kept}; partial rip: ${part.reason}`
+    }
   }
+  const all = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim)
+  all.keptWhy = keptWhy
+  return all
+}
+
+/**
+ * B250: the tiles a growth of `m` by `units` takes at its usual end, with a ring of `ring` tiles around them. (A growth
+ * that has to use the other end finds a kept route there and falls back to ripping every route.)
+ */
+function growthGround(m: PlacedModule, units: number, ring: number): Record<number, boolean> {
+  const out: Record<number, boolean> = {}
+  for (const r of growthUnitRects(m, units)) {
+    for (let x = r.x - ring; x < r.x + r.w + ring; x++) for (let y = r.y - ring; y < r.y + r.h + ring; y++) out[tkey(x, y)] = true
+  }
+  return out
+}
+
+/**
+ * The rip-and-reroute growth: rips the routes touching the module (only those `inWay` says, with their tap groups,
+ * when given), grows it and routes the ripped connections again. With `inWay`, a moved port whose route was kept
+ * refuses the growth.
+ */
+function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole: string, polePrefix: string, reclaim: boolean, inWay?: (rid: RouteId) => boolean): GrowthPlan {
   const layout = cloneLayout(base)
   const m = findModule(layout, id)
   if (m === undefined) return { ok: false, reason: `no module ${id}`, layout: base, remove: [], add: [], rerouted: [] }
@@ -69,6 +124,11 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
   for (const rid of [...layout.routeOrder]) {
     const r = layout.routes[rid]
     if (r === undefined || (r.to.module !== id && r.from?.module !== id)) continue
+    if (inWay !== undefined) {
+      let root0 = rid
+      while (layout.routes[root0]?.tapOf !== undefined) root0 = layout.routes[root0]!.tapOf!
+      if (!dependentRoutes(layout, [root0]).some((g) => inWay(g))) continue
+    }
     // M6a.2 (seed 222): the touching route may itself be a tap of its group (n1's fuel route was the deepest tap of
     // the coal line): rip the group's root so the whole chain is freed and rerouted, not just the root's own taps.
     let root = rid
@@ -118,6 +178,14 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
   }
   m.fixed = true
   if (!r.ok) return { ok: false, reason: r.reason, layout: base, remove: [], add: [], rerouted: [] }
+  if (inWay !== undefined) {
+    for (const rid of layout.routeOrder) {
+      const rr = layout.routes[rid]
+      if ((rr.from?.module === id && r.movedPorts.indexOf(rr.from.port) >= 0) || (rr.to.module === id && r.movedPorts.indexOf(rr.to.port) >= 0)) {
+        return { ok: false, reason: `port of kept route ${rid} moves`, layout: base, remove: [], add: [], rerouted: [], movedRoute: rid }
+      }
+    }
+  }
   // Reroute the ripped connections on the grown layout. The region must reach every module a rerouted connection
   // touches: a tap group's routes feed the modules far from the growth (seed 222: the coal taps feed the smelter
   // columns west of the grown steam block).
@@ -162,10 +230,10 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
  * yet ripping "every route touching the module" picked up its 575-tile belt and the tap group on it (586 entities): the
  * B242 cap refused it, and every later coal consumer got a new two-drill mine 600 tiles out instead of a tap.
  */
-function growKeepingRoutes(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, id: string, units: number, pole: string, polePrefix: string): GrowthPlan | undefined {
+function growKeepingRoutes(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, id: string, units: number, pole: string, polePrefix: string): GrowthPlan | string {
   const layout = cloneLayout(base)
   const m = findModule(layout, id)
-  if (m === undefined) return undefined
+  if (m === undefined) return "no module"
   const before = partEntities(layout, { modules: [id], routes: [], poles: [] })
   for (const rid of layout.routeOrder) layout.routes[rid].fixed = true
   const rect = { ...m.rect }
@@ -178,17 +246,19 @@ function growKeepingRoutes(base: LayoutState, terrain: TerrainView, facts: Proto
   let r = tryExpand(layout, view, facts, policy, id, units, "auto")
   if (!r.ok) {
     const moves = expandMoves(m.canonical, units)
+    const first = r
     r = tryExpand(layout, view, facts, policy, id, units, moves.originShift.x !== 0 || moves.originShift.y !== 0 ? "tail" : "head")
+    if (!r.ok && r.reason === HEAD_GROWTH_OPENS_BELT) r = first
   }
   m.fixed = true
-  if (!r.ok) return undefined
+  if (!r.ok) return r.reason ?? "refused"
   for (const rid of layout.routeOrder) {
     const rr = layout.routes[rid]
-    if (rr.from?.module === id && r.movedPorts.indexOf(rr.from.port) >= 0) return undefined
-    if (rr.to.module === id && r.movedPorts.indexOf(rr.to.port) >= 0) return undefined
+    if (rr.from?.module === id && r.movedPorts.indexOf(rr.from.port) >= 0) return `port ${rr.from.port} moves`
+    if (rr.to.module === id && r.movedPorts.indexOf(rr.to.port) >= 0) return `port ${rr.to.port} moves`
   }
   const plan = finishGrowth(base, layout, view, facts, policy, id, before, [], [], [], pole, polePrefix)
-  return plan.ok ? plan : undefined
+  return plan.ok ? plan : plan.reason ?? "finish failed"
 }
 
 /**
