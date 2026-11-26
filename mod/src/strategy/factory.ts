@@ -101,6 +101,8 @@ export interface GoalNode {
 }
 
 export interface FactoryGoal {
+  /** B249: times this goal's finished plan was discarded because the layout changed while it planned. */
+  staleDiscards?: number
   id: IDS.GoalId
   kind: GoalKind
   status: GoalStatus
@@ -1148,6 +1150,15 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     ctx.waiting.push(`${gr.role} short (${string.format("%.3g", gr.have)}/${string.format("%.3g", gr.need)}): cannot expand`)
     return false
   }
+  // B249 (bench10 seed 44444): a plan that takes game-hours (a 650-tile belt search) was discarded twice as stale: a
+  // growth changed the layout while it planned, and each attempt started over. Once a goal's plan has been discarded
+  // so, growths wait while that goal plans again, so it can finish. Codex review: never power or its fuel (a blackout
+  // costs more than another attempt).
+  const slow = planning(f)
+  if (slow !== undefined && (slow.staleDiscards ?? 0) > 0 && !NF.servesPower(node, gr.role)) {
+    ctx.waiting.push(`${gr.role} growth waits for goal ${slow.id}'s plan (discarded as stale before; B249)`)
+    return "wait"
+  }
   // B98 (seed 2034469): a growth plan can take a minute of game time to compute (a whole-patch mine's move); one that
   // had to wait for a goal still building is not planned again until that goal is done.
   const blocker = f.growWaits?.[gr.node]
@@ -1912,7 +1923,10 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
     RT.removePlan(entry.id)
     g.plan = undefined
     g.reason = `${prepared.code}: ${prepared.detail}`
-    if (prepared.code === "stale-base-revision") g.attempts-- // A concurrent logical change is not a failed planning attempt.
+    if (prepared.code === "stale-base-revision") {
+      g.attempts-- // A concurrent logical change is not a failed planning attempt.
+      g.staleDiscards = (g.staleDiscards ?? 0) + 1
+    }
     else if (g.attempts >= MAX_PLAN_ATTEMPTS) {
       transitionGoal(g, "failed")
       return
