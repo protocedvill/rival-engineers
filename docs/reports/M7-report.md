@@ -1900,6 +1900,16 @@ Options:
 3. A plan-level check: every wet tile must connect to the shore through filled tiles or lie within reach of land;
    reject the plan otherwise. More work; only worth it if a soak shows a base boxed in by water.
 
+### Circuit-block buffers on slow products (proposed, for the user; D51 unchanged)
+
+Observed on bench10 seed 44444 (probe run from min 240, 2026-11-26): the second lab array's advanced-circuit block
+(n132, 0.33/s) sent every circuit it made into its D51 buffer chest (154 made, 150 in the chest, none taken by the
+crew), so the blue row got nothing until the chest's 2 slots (400 circuits) filled: about 20 game-minutes. The
+reconciler meanwhile spent three repairs on the edge ("nothing missing"). It is a one-time delay per block, not a
+stall, so nothing was changed. Options for the user: (a) keep D51 as is; (b) give circuit blocks a buffer only for
+items in `module-buffer-rows` (as assembler rows already do since M7c.8), so advanced circuits get none; (c) have
+the reconciler treat a module whose buffer is still filling as "filling", not broken.
+
 ### Magic numbers for the user (M7)
 
 | Name | Where | Value | Why | Setting? |
