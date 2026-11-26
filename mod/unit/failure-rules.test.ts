@@ -56,6 +56,14 @@ test("review fix (Layers14): a failed route from an idle built provider forks no
   eq(kinds(legacy), "providerNoTap:coal*>a=>a.in noTap:coal*>a", "without the fact: the old rules")
 })
 
+test("B246: a built provider already not tapped whose route still finds no start gets a parallel provider", () => {
+  const f = facts({ failures: [{ key: A.role, failure: planFailure("other", "no start") }], edges: [A], provider: (role) => (role === "coal*>a" ? "built" : undefined) })
+  eq(kinds(f), "providerNoTap:coal*>a=>a.in noTap:coal*>a", "first failure: taps off")
+  eq(kinds({ ...f, untappable: () => true }), "providerNoTap:coal*>a=>a.in noTap:coal*>a providerShort:coal*>a", "again with taps off: parallel provider")
+  const noPath = facts({ failures: [{ key: A.role, failure: planFailure("other", "no path") }], edges: [A], provider: () => "built", untappable: () => true })
+  eq(kinds(noPath).indexOf("providerShort") < 0, true, "a route that started (no path) is not this case")
+})
+
 test("B71/B80: no merge target, or a port another belt feeds, takes no merge", () => {
   const f = facts({ failures: [{ key: A.role, failure: planFailure("no-merge-target", "no merge target for n1.in") }], edges: [A] })
   eq(kinds(f), "noMerge:a.in", "from the failure kind, not its text")

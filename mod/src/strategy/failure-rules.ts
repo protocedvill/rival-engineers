@@ -42,6 +42,8 @@ export interface FailedPlanFacts {
    * An unconnected built provider is idle capacity a previous layer goal built for this very route (D84), not a tap.
    */
   connected?: (this: void, role: string) => boolean
+  /** Whether provider `role` is already marked not to be tapped again (`noTap`). Absent: never. */
+  untappable?: (this: void, role: string) => boolean
 }
 
 /** A built provider with no route out yet (see `FailedPlanFacts.connected`). */
@@ -56,6 +58,8 @@ function idle(f: FailedPlanFacts, role: string): boolean {
  * - B61: a failed feed from a provider the graph has → `providerNoTap` (reassign just that consumer).
  * - D68: a new producer that cannot be placed while a built one of its item has capacity → `fallback` (tap that one).
  * - B71/B80: a route into a port that found no merge target, or into a port another belt feeds → `noMerge`.
+ * - B246: a route from a built provider already marked `noTap` that still finds no start (its port feeds another
+ *   consumer, and taps are off) → `providerShort` (the design plans a parallel provider).
  * - B72: a new provider folded into a shared mine whose route failed → `ownSite`.
  * - B19: a failed connection from a provider the graph has → `noTap`.
  */
@@ -96,6 +100,13 @@ export function learnFromFailure(f: FailedPlanFacts): Learned[] {
     }
     for (const e of f.edges) {
       if (e.role === key && f.provider(e.from) !== undefined && !idle(f, e.from)) out.push({ kind: "noTap", key: e.from, replan: "without taps", say: `${e.from} is not tapped again (${v})` })
+    }
+    // B246 (bench5 seed 44444, min 220): a built advanced-circuit provider fed one blue module; the design gave a second
+    // blue module the same provider, whose port was taken, with taps off after the first "no start". Every replan
+    // failed "no start" again (8 in a row, fail fast). Without taps such a provider can serve no one new.
+    for (const e of f.edges) {
+      if (e.role !== key || failure.reason !== "no start" || f.provider(e.from) !== "built" || f.untappable?.(e.from) !== true) continue
+      out.push({ kind: "providerShort", key: e.from, replan: "parallel providers", say: `${e.from} cannot be tapped and its port is taken (${v}); planning a parallel provider` })
     }
   }
   return out

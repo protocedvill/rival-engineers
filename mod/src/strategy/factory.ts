@@ -1723,6 +1723,7 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
       },
       aliasOf: (id) => entry.job?.alias[id],
       fallbackFor: (item) => ctx.config.factoryFuelFallback && (ST.fallbackProducers(f, [item])?.[item]?.length ?? 0) > 0,
+      untappable: (role) => CS.has(f.constraints, "noTap", role),
       connected: (role) => {
         const n = nodeByRoleIn(f, role)
         if (n === undefined) return false
