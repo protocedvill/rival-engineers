@@ -1,5 +1,7 @@
 import { eq, ok, run, test } from "./harness"
 import { asciiTerrain, DX, DY, FREE, OWN, tkey, UNKNOWN } from "../src/planner/grid"
+import { joinedSegmentLengths } from "../src/planner/plan"
+import { RouteStep } from "../src/planner/layout"
 import { newPipeSearch, PipeRequest, PipeResult, PipeStep, provePipeSeal, routePipe, stepPipeSearch } from "../src/planner/pipe-router"
 
 // T1: M7b pipe router. One fluid from a pipe-out port to a pipe-in port, preferring pipe-to-ground pairs, never letting
@@ -319,6 +321,42 @@ test("pipe router: B217 an underground exit never hands the next piece onto anot
   const fluids: Record<number, boolean> = { [tkey(12, 1)]: true }
   const r = routePipe(request(rows, { x: 0, y: 1, dir: 1 }, { x: 21, y: 1, dir: 1 }, { maxUnderground: 9 }, fluids))
   ok(r === undefined || !r.steps.some((st) => st.x === 12 && st.y === 1), "no piece on the other fluid's tile")
+})
+
+
+test("B248: a tap's segment counts every other line already joined to it", () => {
+  // Trunk: 10 pipes from the source (x 0..9, y 0), a pump, then 100 pipes (x 12..111). Tap A leaves pipe (50,0) north
+  // with 60 pipes; tap B leaves pipe (80,0) south with 70 pipes. The trunk's last segment joins both: 100 + 60 + 70.
+  const pipes = (x0: number, x1: number, y: number) => {
+    const out: { kind: string; x: number; y: number; dir: number }[] = []
+    for (let x = x0; x <= x1; x++) out.push({ kind: "pipe", x, y, dir: 0 })
+    return out
+  }
+  const column = (x: number, y0: number, step: number, n: number) => {
+    const out: { kind: string; x: number; y: number; dir: number }[] = []
+    for (let i = 0; i < n; i++) out.push({ kind: "pipe", x, y: y0 + i * step, dir: 0 })
+    return out
+  }
+  const routes = {
+    trunk: { steps: [...pipes(0, 9, 0), { kind: "pump", x: 10, y: 0, dir: 0 }, ...pipes(12, 111, 0)] },
+    a: { steps: column(50, -1, -1, 60), tapOf: "trunk" },
+    b: { steps: column(80, 1, 1, 70), tapOf: "trunk" },
+  } as unknown as Record<string, { steps: RouteStep[]; tapOf?: string }>
+  const seg = joinedSegmentLengths(routes, ["trunk", "a", "b"], 5)
+  eq(seg.trunk[0], 15, "first segment: the source's own run and 10 pipes")
+  eq(seg.trunk[20], 230, "last segment: the trunk's 100 pipes and both taps")
+  eq(seg.a[0], 230, "tap A is in the same segment")
+  eq(seg.b[69], 230, "tap B too")
+  // A pipe-to-ground pair beside the trunk at (30,1)-(30,5) going south: the input end's open side is north (behind its
+  // flow), so it joins the trunk pipe at (30,0); turned so its closed side faces the trunk, it joins nothing.
+  const pair = (dir: number) => [
+    { kind: "pipe-ug-in", x: 30, y: 1, dir },
+    { kind: "pipe-ug-out", x: 30, y: 5, dir },
+  ]
+  const joined = joinedSegmentLengths({ ...routes, c: { steps: pair(2), tapOf: "trunk" } } as unknown as Record<string, { steps: RouteStep[]; tapOf?: string }>, ["trunk", "a", "b", "c"], 5)
+  eq(joined.c[0], 235, "open side toward the trunk: joined (230 + its input end and 4-tile span)")
+  const apart = joinedSegmentLengths({ ...routes, c: { steps: pair(0), tapOf: "trunk" } } as unknown as Record<string, { steps: RouteStep[]; tapOf?: string }>, ["trunk", "a", "b", "c"], 5)
+  eq(apart.trunk[20], 230, "closed side toward the trunk: not joined")
 })
 
 run("pipe-router")

@@ -636,17 +636,17 @@ function newPipeJob(job: PlanJob, policy: LayoutPolicy, c: ConnectionRequest, fa
   if (fromRef !== undefined) {
     const lines = sameSource(job, fromRef, c.id).filter((rid) => job.layout.routes[rid].fluid?.name === f.name)
     for (const rid of lines) for (const k of job.layout.routes[rid].tiles) trunk[k] = rid
+    const seg = joinedSegmentLengths(job.layout.routes, lines, moduleFluidRun(fm, fp))
     for (const rid of lines) {
       const route = job.layout.routes[rid]
       // M7c.8: a tap joins the trunk's segment there: it starts with that whole segment's length counted (seed 11: a
       // sulfur tap from beside the field merged 600 tiles into the first segment, which then carried nothing).
-      const seg = segmentLengths(route.steps, moduleFluidRun(fm, fp))
       for (let i = 0; i < route.steps.length; i++) {
         const st = route.steps[i]
         if (st.kind !== "pipe") continue
         for (let d = 0; d < 4; d++) {
           const k = tkey(st.x + DX[d], st.y + DY[d])
-          if (trunk[k] === undefined) starts.push({ x: st.x + DX[d], y: st.y + DY[d], dir: d, run: seg[i] })
+          if (trunk[k] === undefined) starts.push({ x: st.x + DX[d], y: st.y + DY[d], dir: d, run: seg[rid][i] })
         }
       }
     }
@@ -811,6 +811,118 @@ function fluidRunOf(job: PlanJob, from: PortRef): number {
  * M7c.8: for each step of a fluid route, the length of the segment (between pumps) it belongs to, the first segment
  * starting with `first` tiles inside the source module; a pipe-to-ground pair counts its span.
  */
+/**
+ * B248 (bench8 seed 44444): the length of the fluid segment each step of `lines` (routes of one fluid from one source)
+ * is in, counting every line joined to it. `segmentLengths` counted one route only: three taps joined the trunk's last
+ * segment one by one, each within the extent on its own, and together they made a ~470-tile segment that carried
+ * nothing (both oil complexes starved, "nothing missing"). Segments of different lines join where a plain pipe of one is
+ * beside a pipe of the other (the tap start); a pipe-to-ground end beside a plain pipe counts as joined too (an upper
+ * bound: it only ever asks for an earlier pump). The source line's first segment counts the source module's run.
+ */
+export function joinedSegmentLengths(routes: Record<string, { steps: RouteStep[]; tapOf?: string }>, lines: string[], first: number): Record<string, number[]> {
+  const parent: Record<string, string> = {}
+  const len: Record<string, number> = {}
+  const segOf: Record<string, number[]> = {}
+  const at: Record<number, string> = {}
+  // Sides each step joins its neighbours on: a plain pipe all four, a pipe-to-ground end only its open side (an input
+  // end behind its flow, an output end ahead of it); Codex review: a closed side beside a pipe joins nothing.
+  const open: Record<number, number> = {}
+  const find = (a: string): string => {
+    let r = a
+    while (parent[r] !== r) r = parent[r]
+    parent[a] = r
+    return r
+  }
+  for (const rid of lines) {
+    const steps = routes[rid].steps
+    const own = segmentLengths(steps, 0)
+    const idx: number[] = []
+    let seg = 0
+    for (let i = 0; i < steps.length; i++) {
+      const st = steps[i]
+      if (st.kind === "pump") {
+        seg++
+        idx.push(-1)
+        continue
+      }
+      idx.push(seg)
+      const key = `${rid}|${seg}`
+      if (parent[key] === undefined) {
+        parent[key] = key
+        len[key] = own[i]
+      }
+      if (st.kind === "pipe" || st.kind === "pipe-ug-in" || st.kind === "pipe-ug-out") {
+        at[tkey(st.x, st.y)] = key
+        open[tkey(st.x, st.y)] = st.kind === "pipe" ? -1 : st.kind === "pipe-ug-in" ? opposite4(st.dir) : st.dir
+      }
+    }
+    segOf[rid] = idx
+  }
+  // A line from the source port itself (not a tap) starts at the source module's own pipes.
+  for (const rid of lines) if (routes[rid].tapOf === undefined && parent[`${rid}|0`] !== undefined) len[`${rid}|0`] += first
+  for (const rid of lines) {
+    for (const st of routes[rid].steps) {
+      const k = tkey(st.x, st.y)
+      const a = at[k]
+      if (a === undefined) continue
+      for (let d = 0; d < 4; d++) {
+        const nk = tkey(st.x + DX[d], st.y + DY[d])
+        const b = at[nk]
+        const oa = open[k]
+        const ob = open[nk]
+        if (b === undefined || (oa !== -1 && oa !== d) || (ob !== -1 && ob !== opposite4(d))) continue
+        const ra = find(a)
+        const rb = find(b)
+        if (ra !== rb) {
+          parent[rb] = ra
+          len[ra] += len[rb]
+        }
+      }
+    }
+  }
+  const out: Record<string, number[]> = {}
+  for (const rid of lines) out[rid] = segOf[rid].map((s) => (s < 0 ? 0 : len[find(`${rid}|${s}`)]))
+  return out
+}
+
+/**
+ * B248: the taps of `rids`' fluid lines (every route tapping, directly or not, the same trunk) that lie in a segment
+ * longer than the pipeline extent. Built so, the segment carries nothing; rerouted, each gets a pump.
+ */
+export function overlongTaps(layout: LayoutState, rids: string[]): RouteId[] {
+  const rootOf = (id: string): string => {
+    let r = id
+    for (let i = 0; i < 64; i++) {
+      const up = layout.routes[r]?.tapOf
+      if (up === undefined || layout.routes[up] === undefined) break
+      r = up
+    }
+    return r
+  }
+  const out: RouteId[] = []
+  const roots: Record<string, boolean> = {}
+  for (const id of rids) if (layout.routes[id]?.fluid !== undefined) roots[rootOf(id)] = true
+  for (const [root] of pairs(roots)) {
+    const lines: string[] = []
+    for (const id of layout.routeOrder) if (layout.routes[id]?.fluid !== undefined && rootOf(id) === root) lines.push(id)
+    // Codex review: the source module's own pipes count (as when the taps were planned), and a trunk already too long
+    // on its own is not the taps' fault: rerouting them would not help, and the repair would pick them again.
+    const trunk = layout.routes[root]
+    const fm = trunk.from !== undefined ? findModule(layout, trunk.from.module) : undefined
+    const fp = fm !== undefined && trunk.from !== undefined ? findPort(fm, trunk.from.port) : undefined
+    const first = fm !== undefined && fp !== undefined ? moduleFluidRun(fm, fp) : 0
+    const alone = joinedSegmentLengths(layout.routes, [root], first)
+    if (alone[root].some((n) => n > (trunk.fluid?.extent ?? 320))) continue
+    const seg = joinedSegmentLengths(layout.routes, lines, first)
+    for (const id of lines) {
+      const r = layout.routes[id]
+      const extent = r.fluid?.extent ?? 320
+      if (r.tapOf !== undefined && seg[id].some((n) => n > extent)) out.push(id as RouteId)
+    }
+  }
+  return out
+}
+
 function segmentLengths(steps: RouteStep[], first: number): number[] {
   const segOf: number[] = []
   const len: number[] = [first]

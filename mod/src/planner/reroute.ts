@@ -4,12 +4,12 @@
 // that the new one doesn't reuse) and what it builds. Pure: no Factorio globals.
 
 import { ProtoFacts } from "../modules/facts"
-import type { RouteId } from "../shared/ids"
+import type { PoleId, RouteId } from "../shared/ids"
 import { BuildParts, bystanderDiff, entityDiff, EntitySpec, partEntities } from "./build-list"
 import { BeltTier } from "./capacity"
 import { isPoleTag } from "./claim-tags"
 import { FOREIGN, FREE, OWN, Rect, TerrainView, tkey } from "./grid"
-import { dependentRoutes, LayoutState, ripRoute, Route } from "./layout"
+import { dependentRoutes, LayoutState, pumpPoleLine, ripRoute, Route } from "./layout"
 import { cloneLayout, ConnectionRequest, newRoutingJob, runJob } from "./plan"
 import { LayoutPolicy } from "./policy"
 
@@ -22,6 +22,14 @@ export interface ReroutePlan {
   add: EntitySpec[]
   /** Route ids of the new layout that replace the ripped ones (build parts). */
   routes: RouteId[]
+}
+
+/** The pole ids of a fluid route's pump poles (`pumpPoleLine`). */
+function pumpPoles(layout: LayoutState, rid: string): PoleId[] {
+  const line = pumpPoleLine(rid)
+  const out: PoleId[] = []
+  for (const p of layout.poles ?? []) if (p.line === line) out.push(p.id)
+  return out
 }
 
 /** Engine default of a 2.0 pipeline's extent (utility constant `default_pipeline_extent`), for routes stored before B147. */
@@ -66,7 +74,8 @@ export function planReroute(base: LayoutState, terrain: TerrainView, facts: Prot
       seen[rid] = true
       const r = layout.routes[rid]
       for (const k of r.tiles) freed[k] = true
-      for (const e of partEntities(layout, { modules: [], routes: [rid], poles: [] })) before.push(e)
+      // B248 (Codex review): a fluid route's pump poles go with it (`ripRoute`); they are part of its entities.
+      for (const e of partEntities(layout, { modules: [], routes: [rid], poles: pumpPoles(layout, rid) })) before.push(e)
       // B75: a provider-group merge is routed as one again (side-load or splitter onto the trunk), not as a second
       // belt into the port that the trunk then blocks (vps-b72 4410923: the steam block never grew).
       // B147 (seed 11 g154): a fluid route is routed again with pipes. Without its fluid the routing job took it for a
@@ -122,7 +131,9 @@ export function planReroute(base: LayoutState, terrain: TerrainView, facts: Prot
     if (wanted[r.conn] && !r.fixed) routes.push(rid)
   }
   for (const rid of routes) job.layout.routes[rid].fixed = true
-  const parts: BuildParts = { modules: [], routes, poles: [] }
+  const poles: PoleId[] = []
+  for (const rid of routes) for (const id of pumpPoles(job.layout, rid)) poles.push(id)
+  const parts: BuildParts = { modules: [], routes, poles }
   const after = partEntities(job.layout, parts)
   const d = entityDiff(before, after)
   const changed: Record<string, boolean> = {}

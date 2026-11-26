@@ -21,7 +21,7 @@ import { recordDiagnostic } from "../diagnostic-events"
 import * as IDS from "../shared/ids"
 import { abandonParts, applyDiff, checkBuild, cloggedBelts, obstaclesFor, routeCheck } from "../planner/conflicts"
 import { planReroute } from "../planner/reroute"
-import { CompareOptions, CompareResult, ConnectionRequest, logisticsFirst, ModuleRequest, PlanEvidence, PlanRequest, portFedByOther } from "../planner/plan"
+import { CompareOptions, CompareResult, ConnectionRequest, logisticsFirst, ModuleRequest, overlongTaps, PlanEvidence, PlanRequest, portFedByOther } from "../planner/plan"
 import { sealedInputs } from "../planner/placement"
 import * as PW from "../planner/power"
 import { claimOreField, claimOwner, foreignEntitiesOn } from "../world/claims"
@@ -3183,6 +3183,20 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
           resyncReserved(ctx.faction, f.layout)
           say(`its routes do not reach ${e.to}.${e.toPort} in the layout: ${tree.length} routes dropped (${dropped.clearJobs.length} entities to pick up), the design plans ${edges.length === 1 ? "the connection" : `${edges.length} connections`} again (B83, B88)`)
           return
+        }
+      }
+      // B248 (bench8 seed 44444): every pipe stands, but taps joined one segment past the pipeline extent and it carries
+      // nothing ("nothing missing" for hours). The taps on it are routed again, which now counts the whole segment
+      // and puts pumps in.
+      if (e.kind === "belt" && check.missing.length === 0 && check.conflicts.length === 0) {
+        const long = overlongTaps(f.layout, e.physical)
+        if (long.length > 0) {
+          if (planning(f) !== undefined) {
+            say(`${long.length} fluid taps share a segment past the pipeline extent: rerouted after the current plan (B248)`)
+            return
+          }
+          say(`${long.length} fluid taps share a segment past the pipeline extent: routing them again with pumps (B248)`)
+          if (rerouteInPlace(long, r.why)) return
         }
       }
       // B67: with every planned pole standing, say whether the plan itself leaves the consumer off the network (a layout
