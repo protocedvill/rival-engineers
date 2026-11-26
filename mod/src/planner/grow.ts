@@ -51,7 +51,11 @@ function rootFirst(group: RouteId[], root: RouteId): RouteId[] {
   return [root, ...group.filter((id) => id !== root)]
 }
 
-export function planGrowth(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole = "small-electric-pole", polePrefix = "poles:grow:", reclaim = false): GrowthPlan {
+export function planGrowth(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole = "small-electric-pole", polePrefix = "poles:grow:", reclaim = false, keepRoutes = true): GrowthPlan {
+  if (!reclaim && keepRoutes) {
+    const kept = growKeepingRoutes(base, terrain, facts, policy, id, units, pole, polePrefix)
+    if (kept !== undefined) return kept
+  }
   const layout = cloneLayout(base)
   const m = findModule(layout, id)
   if (m === undefined) return { ok: false, reason: `no module ${id}`, layout: base, remove: [], add: [], rerouted: [] }
@@ -149,9 +153,52 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
     if (wanted[rr.conn] && !rr.fixed) routes.push(rid)
   }
   for (const rid of routes) job.layout.routes[rid].fixed = true
+  return finishGrowth(base, job.layout, view, facts, policy, id, before, routes, ripped, conns.map((c) => c.id), pole, polePrefix, job)
+}
+
+/**
+ * Bench11 seed 44444: a growth that keeps every route where it is, or undefined when it can't (the new ground is taken,
+ * or a port with a route on it moves). A far coal mine's growth by one strip unit leaves its output port where it is,
+ * yet ripping "every route touching the module" picked up its 575-tile belt and the tap group on it (586 entities): the
+ * B242 cap refused it, and every later coal consumer got a new two-drill mine 600 tiles out instead of a tap.
+ */
+function growKeepingRoutes(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, id: string, units: number, pole: string, polePrefix: string): GrowthPlan | undefined {
+  const layout = cloneLayout(base)
+  const m = findModule(layout, id)
+  if (m === undefined) return undefined
+  const before = partEntities(layout, { modules: [id], routes: [], poles: [] })
+  for (const rid of layout.routeOrder) layout.routes[rid].fixed = true
+  const rect = { ...m.rect }
+  const view: TerrainView = {
+    block: (x, y) => (x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h ? FREE : terrain.block(x, y)),
+    clearCost: (x, y) => terrain.clearCost?.(x, y) ?? 0,
+    ore: (x, y) => terrain.ore(x, y),
+  }
+  m.fixed = false
+  let r = tryExpand(layout, view, facts, policy, id, units, "auto")
+  if (!r.ok) {
+    const moves = expandMoves(m.canonical, units)
+    r = tryExpand(layout, view, facts, policy, id, units, moves.originShift.x !== 0 || moves.originShift.y !== 0 ? "tail" : "head")
+  }
+  m.fixed = true
+  if (!r.ok) return undefined
+  for (const rid of layout.routeOrder) {
+    const rr = layout.routes[rid]
+    if (rr.from?.module === id && r.movedPorts.indexOf(rr.from.port) >= 0) return undefined
+    if (rr.to.module === id && r.movedPorts.indexOf(rr.to.port) >= 0) return undefined
+  }
+  const plan = finishGrowth(base, layout, view, facts, policy, id, before, [], [], [], pole, polePrefix)
+  return plan.ok ? plan : undefined
+}
+
+/**
+ * The shared end of a growth plan on `layout` (the grown layout): pole lines it evicted or cut are joined again, and
+ * the build is the diff of the module, the rerouted `routes` and the new poles against `before`.
+ */
+function finishGrowth(base: LayoutState, layout: LayoutState, view: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, id: string, before: EntitySpec[], routes: RouteId[], ripped: RouteId[], rerouted: string[], pole: string, polePrefix: string, job?: PlanJob): GrowthPlan {
   // B37: pole lines the growth or its reroutes took are gone (`evictPoleLines`): pick their poles up and join what
   // they powered again with new lines. A module that was powered and can't be joined again fails the growth.
-  const evicted = (job.layout.evictedPoles ?? []).slice(base.evictedPoles?.length ?? 0)
+  const evicted = (layout.evictedPoles ?? []).slice(base.evictedPoles?.length ?? 0)
   let newPoles: PoleId[] = []
   // B67 (8646103): a growth also moves the module's own poles, most of all a D55 reclaim that moves a whole-patch mine
   // to the next part of its patch. The pole line that reached the old poles can end out of wire reach: the mine and
@@ -159,21 +206,21 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
   const was: Record<string, boolean> = {}
   for (const u of unpoweredModules(base, facts)) was[u] = true
   let cut = evicted.length > 0
-  if (!cut) for (const u of unpoweredModules(job.layout, facts)) if (!was[u]) cut = true
+  if (!cut) for (const u of unpoweredModules(layout, facts)) if (!was[u]) cut = true
   if (cut) {
-    const pj = polesNow(job.layout, view, facts, policy, polePrefix, pole)
-    for (const u of unpoweredModules(job.layout, facts)) {
+    const pj = polesNow(layout, view, facts, policy, polePrefix, pole)
+    for (const u of unpoweredModules(layout, facts)) {
       if (!was[u]) return { ok: false, reason: `re-pole failed: ${u} ${pj.failures[u] ?? "stays unpowered"}`, layout: base, remove: [], add: [], rerouted: [], job }
     }
     newPoles = pj.added
   }
   const parts: BuildParts = { modules: [id], routes, poles: newPoles }
-  const after = partEntities(job.layout, parts)
+  const after = partEntities(layout, parts)
   const d = entityDiff(before, after)
   const changed: Record<string, boolean> = {}
   for (const rid of ripped) changed[rid] = true
   for (const rid of routes) changed[rid] = true
-  const by = bystanderDiff(base, job.layout, changed)
+  const by = bystanderDiff(base, layout, changed)
   const remove = [...d.remove, ...by.remove]
   let add = [...d.add, ...by.add]
   // An evicted pole the new lines place again where it stands stays (neither picked up nor rebuilt).
@@ -186,7 +233,7 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
     else remove.push(e)
   }
   add = add.filter((e) => !kept[key(e)])
-  return { ok: true, layout: job.layout, remove, add, rerouted: conns.map((c) => c.id), job }
+  return { ok: true, layout, remove, add, rerouted, job }
 }
 
 /**

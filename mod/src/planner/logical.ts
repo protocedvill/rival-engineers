@@ -53,6 +53,11 @@ export interface Measured {
    * inserters only look starved; this tells the real cause.
    */
   inserters?: { unpowered: number; unfuelled: number }
+  /**
+   * D51 (user, 2026-11-26): items a second the module's buffer chests took in. A filling buffer takes the product off
+   * the line ahead of every consumer: the belt is "filling", not broken.
+   */
+  bufferIn?: number
   /** Power nodes: generated power / the node's full output (0..1). */
   load?: number
 }

@@ -208,6 +208,8 @@ export interface Config {
   moduleBuffer: string
   /** D42 / B5: usable slots of a buffer chest (the rest are barred). */
   moduleBufferSlots: number
+  /** D51 (user, 2026-11-26): a buffer chest holds at most this many minutes of its module's planned output (whole stacks, at least one). */
+  moduleBufferMinutes: number
   /** D51 / M7c.8: the products whose assembler rows get a buffer depot (comma-separated items). */
   moduleBufferRows: string
   /** D38: temporary chest-fed assembler cells per product (item=count, empty = none). */

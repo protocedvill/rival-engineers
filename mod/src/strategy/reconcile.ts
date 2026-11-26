@@ -426,6 +426,15 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       let others = 0
       for (const o of beltsFrom(t.g, prod)) if (o.id !== e.id && o.kind === "belt" && o.item === item) others += o.measuredRate ?? 0
       const forThis = math.max(0, made - others)
+      // D51 (user, 2026-11-26, option c): the producer's own buffer chest takes its product ahead of every consumer until
+      // it is full (advprobe seed 44444: an advanced-circuit block's buffer took all 154 circuits it made, and three
+      // repairs re-laid the intact belt). While it takes in items, the belt is filling: wait, as for any filling belt.
+      const buffered = prod.measured?.bufferIn ?? 0
+      // Only when the buffer accounts for what does not arrive: a trickle into it must not hide a broken route.
+      if (buffered > 0 && (e.measuredRate ?? 0) < p.arrivedShare * forThis && buffered + (e.measuredRate ?? 0) >= p.arrivedShare * forThis) {
+        passive ??= { kind: "edge", id: e.id, what: "filling", why: `${label(prod)}'s buffer chest takes ${fmt(buffered)}/s of the ${fmt(made)}/s of ${item} it makes while it fills: ${fmt(e.measuredRate)}/s arrive` }
+        continue
+      }
       // B69 (soak vps-d66 seed 5387208): nothing at all arrives at a warmed-up starved consumer while the producer makes
       // the item. A filling belt brings some; this route lost a piece (its splitter tap was never built, 150 game-min).
       // M7c.8 (fixes-360 seed 11, labs#2 iron plates): a tap that gets 0.03-0.5/s for this belt shows no item in some

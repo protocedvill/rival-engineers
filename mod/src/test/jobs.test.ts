@@ -828,13 +828,13 @@ describe("job board", () => {
   test("B42: a boxed-in member that picks up an entity scheduled for removal does its clear job and does not re-place it", () => {
     const lab = createLab(24)
     const faction = createFaction("b42-cleared", { position: at(lab, 0, 0), crew: 1, starterItems: {} })
-    // A closed ring of iron chests with one pipe in it: the escape picks up the pipe first (pipes rank before
-    // containers), and the pipe is what the planner wants gone (an obsolete route piece in report 125521).
+    // A closed ring of walls with one pipe in it: the escape picks up the pipe first (walls rank last), and the pipe is
+    // what the planner wants gone (an obsolete route piece in report 125521).
     let pipe: LuaEntity | undefined
     for (let x = -2; x <= 2; x++) {
       for (let y = -2; y <= 2; y++) {
         if (math.abs(x) !== 2 && math.abs(y) !== 2) continue
-        const name = x === 2 && y === 0 ? "pipe" : "iron-chest"
+        const name = x === 2 && y === 0 ? "pipe" : "stone-wall"
         const e = lab.surface.create_entity({ name, position: at(lab, x, y), force: faction.force })!
         if (name === "pipe") pipe = e
       }

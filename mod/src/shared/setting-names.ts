@@ -95,6 +95,7 @@ export const Settings = {
   logisticsSplitterCompare: "rival-engineers-logistics-splitter-compare",
   moduleBuffer: "rival-engineers-module-buffer",
   moduleBufferSlots: "rival-engineers-module-buffer-slots",
+  moduleBufferMinutes: "rival-engineers-module-buffer-minutes",
   moduleBufferRows: "rival-engineers-module-buffer-rows",
   bootstrapFactories: "rival-engineers-bootstrap-factories",
   bootstrapFactoryWaitSeconds: "rival-engineers-bootstrap-factory-wait-seconds",

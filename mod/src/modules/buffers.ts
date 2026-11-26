@@ -46,10 +46,33 @@ export function registerBuffer(surface: LuaSurface, force: string, entity: LuaEn
   storage.buffers[key(surface.name, entity.position)] = e
 }
 
+/**
+ * D51 (user, 2026-11-26): the usable slots of a module's buffer chest for a product made at `perSecond`: the whole
+ * stacks holding `minutes` of it, at least one and at most `maxSlots` (minutes 0: `maxSlots`). An advanced-circuit
+ * block (0.33/s, stacks of 200) gets one slot instead of 400 circuits taken off its line for ~20 game-min.
+ */
+export function bufferSlotsFor(perSecond: number, stackSize: number, minutes: number, maxSlots: number): number {
+  if (minutes <= 0 || perSecond <= 0 || stackSize <= 0) return maxSlots
+  return math.max(1, math.min(maxSlots, math.ceil((perSecond * 60 * minutes) / stackSize)))
+}
+
+/** D51: bars a built buffer chest to `slots` usable slots unless it already is. */
+export function setBufferSlots(chest: LuaEntity, slots: number): void {
+  const inv = chest.get_inventory(defines.inventory.chest)
+  if (inv === undefined || !inv.supports_bar()) return
+  const bar = math.min(inv.length + 1, slots + 1)
+  if (inv.get_bar() !== bar) inv.set_bar(bar)
+}
+
+/** B36: the built buffer chest registered at `pos`, if any. */
+export function bufferAt(surface: string, pos: MapPosition): LuaEntity | undefined {
+  const e = storage.buffers?.[key(surface, pos)]
+  return e !== undefined && e.entity !== undefined && e.entity.valid ? e.entity : undefined
+}
+
 /** B36: a built buffer chest is registered at `pos`. */
 export function isBufferAt(surface: string, pos: MapPosition): boolean {
-  const e = storage.buffers?.[key(surface, pos)]
-  return e !== undefined && e.entity !== undefined && e.entity.valid
+  return bufferAt(surface, pos) !== undefined
 }
 
 /** Built-entity events: a registered buffer ghost became its chest. */

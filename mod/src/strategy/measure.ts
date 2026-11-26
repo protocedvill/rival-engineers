@@ -49,6 +49,8 @@ export interface Counters {
   insSamples: number
   insUnpowered: number
   insUnfuelled: number
+  /** D51: items the module's buffer chests gained, summed over samples (absent in counters from older saves). */
+  bufferIn?: number
 }
 
 type MachineKind = "crafter" | "drill" | "lab" | "boiler" | "generator"
@@ -64,6 +66,9 @@ export interface NodeMeter {
   machines: Machine[]
   /** The module's inserters (power and fuel only). */
   inserters: LuaEntity[]
+  /** D51: the module's buffer chests, and the items they held at the last sample. */
+  buffers?: LuaEntity[]
+  bufferLast?: number
   /** The node's builtTick when the machines were found (a grown node is searched again). */
   builtTick: number
   /** B48: machines the module's layout plans; while fewer are found, they are searched again every sample. */
@@ -183,7 +188,7 @@ function statusName(status: number): string {
 // Nodes
 
 function newCounters(tick: number): Counters {
-  return { tick, samples: 0, working: 0, starved: 0, blocked: 0, unpowered: 0, unfuelled: 0, idle: 0, made: {}, used: {}, missing: {}, energy: 0, insSamples: 0, insUnpowered: 0, insUnfuelled: 0 }
+  return { tick, samples: 0, working: 0, starved: 0, blocked: 0, unpowered: 0, unfuelled: 0, idle: 0, made: {}, used: {}, missing: {}, energy: 0, insSamples: 0, insUnpowered: 0, insUnfuelled: 0, bufferIn: 0 }
 }
 
 function copyCounters(c: Counters): Counters {
@@ -211,9 +216,9 @@ function plannedMachines(layout: LayoutState, n: LogicalNode): number {
   return count
 }
 
-function findMachines(surface: LuaSurface, force: string, layout: LayoutState, n: LogicalNode): { machines: Machine[]; packs: string[]; inserters: LuaEntity[] } {
+function findMachines(surface: LuaSurface, force: string, layout: LayoutState, n: LogicalNode): { machines: Machine[]; packs: string[]; inserters: LuaEntity[]; buffers: LuaEntity[] } {
   const m = findModule(layout, n.id)
-  if (m === undefined) return { machines: [], packs: [], inserters: [] }
+  if (m === undefined) return { machines: [], packs: [], inserters: [], buffers: [] }
   const area = { left_top: { x: m.rect.x, y: m.rect.y }, right_bottom: { x: m.rect.x + m.rect.w, y: m.rect.y + m.rect.h } }
   const machines: Machine[] = []
   for (const e of findEntities(surface, { area, force, type: MACHINE_TYPES })) {
@@ -226,7 +231,20 @@ function findMachines(surface: LuaSurface, force: string, layout: LayoutState, n
   const packs: string[] = []
   for (const p of m.def.ports) if (p.kind === "belt-in" && p.item !== undefined) packs.push(p.item)
   const inserters = findEntities(surface, { area, force, type: "inserter" })
-  return { machines, packs, inserters }
+  const buffers: LuaEntity[] = []
+  for (const e of m.def.entities) {
+    if (e.buffer !== true) continue
+    const chest = findEntities(surface, { type: ["container", "logistic-container"], force, position: { x: m.origin.x + e.x, y: m.origin.y + e.y }, limit: 1 })[0]
+    if (chest !== undefined) buffers.push(chest)
+  }
+  return { machines, packs, inserters, buffers }
+}
+
+/** D51: items held by a module's buffer chests. */
+function bufferItems(chests: LuaEntity[]): number {
+  let n = 0
+  for (const c of chests) if (c.valid) n += c.get_inventory(defines.inventory.chest)?.get_item_count() ?? 0
+  return n
 }
 
 function add(t: Record<string, number>, k: string, v: number): void {
@@ -362,7 +380,8 @@ function evaluate(n: LogicalNode, meter: NodeMeter): void {
   }
   const ins = cur.insSamples - old.insSamples
   const inserters = ins > 0 ? { unpowered: (cur.insUnpowered - old.insUnpowered) / ins, unfuelled: (cur.insUnfuelled - old.insUnfuelled) / ins } : undefined
-  n.measured = { tick: cur.tick, window, inputs, outputs, machines: meter.machines.length, states, missing, estimated, load, inserters }
+  const bufferIn = (((cur.bufferIn ?? 0) - (old.bufferIn ?? 0)) * 60) / window
+  n.measured = { tick: cur.tick, window, inputs, outputs, machines: meter.machines.length, states, missing, estimated, load, inserters, bufferIn: bufferIn > 0 ? bufferIn : undefined }
   if (n.item !== undefined && outputs.some((o) => o.item === n.item && o.perSecond > 0)) n.madeTick = cur.tick
 }
 
@@ -381,7 +400,7 @@ export function sampleNodes(meter: MeterState, graph: LogicalGraph, layout: Layo
     let nm = meter.nodes[id]
     if (nm === undefined || nm.builtTick !== built) {
       const found = findMachines(surface, force, layout, n)
-      nm = { machines: found.machines, inserters: found.inserters, packs: found.packs, builtTick: built, planned: plannedMachines(layout, n), cum: newCounters(tick), ring: [] }
+      nm = { machines: found.machines, inserters: found.inserters, buffers: found.buffers, bufferLast: bufferItems(found.buffers), packs: found.packs, builtTick: built, planned: plannedMachines(layout, n), cum: newCounters(tick), ring: [] }
       meter.nodes[id] = nm
     } else if (nm.machines.length < (nm.planned = plannedMachines(layout, n))) {
       // B48: machines built into a built module later (a shared mine's completion keeps its builtTick) are measured
@@ -390,6 +409,8 @@ export function sampleNodes(meter: MeterState, graph: LogicalGraph, layout: Layo
       if (found.machines.length > nm.machines.length) {
         nm.machines = found.machines
         nm.inserters = found.inserters
+        nm.buffers = found.buffers
+        nm.bufferLast = bufferItems(found.buffers)
       }
     }
     let lost = false
@@ -409,11 +430,29 @@ export function sampleNodes(meter: MeterState, graph: LogicalGraph, layout: Layo
       if (cls === "unpowered") nm.cum.insUnpowered++
       else if (cls === "unfuelled") nm.cum.insUnfuelled++
     }
+    // D87: a meter from an older save has no buffer list: look it up once.
+    if (nm.buffers === undefined) {
+      nm.buffers = findMachines(surface, force, layout, n).buffers
+      nm.bufferLast = bufferItems(nm.buffers)
+    }
+    // D87: what the buffer chests took in since the last sample. Net of crew withdrawals in the same interval, so it can
+    // read low (never high): the reconciler then falls back to its usual checks.
+    if (nm.buffers.length > 0) {
+      let valid = true
+      for (const b of nm.buffers) if (!b.valid) valid = false
+      if (valid) {
+        const held = bufferItems(nm.buffers)
+        nm.cum.bufferIn = (nm.cum.bufferIn ?? 0) + math.max(0, held - (nm.bufferLast ?? held))
+        nm.bufferLast = held
+      } else lost = true
+    }
     if (lost) {
       // A machine is gone (mined, destroyed): look again next sample, keep the counters.
       const found = findMachines(surface, force, layout, n)
       nm.machines = found.machines
       nm.inserters = found.inserters
+      nm.buffers = found.buffers
+      nm.bufferLast = bufferItems(found.buffers)
     }
     nm.cum.tick = tick
     nm.ring.push(copyCounters(nm.cum))

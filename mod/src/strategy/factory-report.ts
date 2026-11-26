@@ -8,7 +8,7 @@ import { entryPolicy, tiers } from "../planner/runtime"
 import { statusCounts } from "./reconcile"
 import { isTempRole } from "./stage"
 import { findEntities } from "../work"
-import { isBufferAt, registerBuffer } from "../modules/buffers"
+import { bufferAt, bufferSlotsFor, registerBuffer, setBufferSlots } from "../modules/buffers"
 import type { FactoryState } from "./factory"
 import * as CS from "./constraints"
 import * as SW from "./stock-wait"
@@ -118,16 +118,33 @@ export function repairBuffers(factionName: string): void {
   if (f === undefined) return
   const faction = storage.factions[factionName]
   const surface = game.surfaces[faction.surface]
+  const cfg = getConfig()
   for (const n of nodesOf(f.graph)) {
     if (n.lifecycle !== "built") continue
     const m = findModule(f.layout, n.id)
     if (m === undefined) continue
+    // D51 (user, 2026-11-26): a production module's buffer holds a few minutes of its output. Stock rows (robots,
+    // roboports) are stockpiles: they keep the full slots.
+    let slots = cfg.moduleBufferSlots
+    const item = n.item
+    if (string.sub(n.role, 1, 6) !== "stock:" && item !== undefined) {
+      const stack = prototypes.item[item]?.stack_size ?? 0
+      const planned = rateIn(n.planned.outputs, item)
+      slots = bufferSlotsFor(planned > 0 ? planned : rateIn(n.capacity.outputs, item), stack, cfg.moduleBufferMinutes, cfg.moduleBufferSlots)
+    }
     for (const e of m.def.entities) {
       if (!e.buffer) continue
       const pos = { x: m.origin.x + e.x, y: m.origin.y + e.y }
-      if (isBufferAt(surface.name, pos)) continue
+      const known = bufferAt(surface.name, pos)
+      if (known !== undefined) {
+        setBufferSlots(known, slots)
+        continue
+      }
       const chest = findEntities(surface, { type: ["container", "logistic-container"], force: faction.force, position: pos, limit: 1 })[0]
-      if (chest !== undefined) registerBuffer(surface, faction.force, chest)
+      if (chest !== undefined) {
+        registerBuffer(surface, faction.force, chest)
+        setBufferSlots(chest, slots)
+      }
     }
   }
 }

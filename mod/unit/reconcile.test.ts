@@ -340,6 +340,26 @@ test("B69: nothing arrives while the producer makes the item (its other belts ta
   eq(r.remedies[0].edge, "ore", "the silent edge")
 })
 
+test("D51 (c): nothing arrives while the producer's own buffer chest fills → filling, no repair", () => {
+  // advprobe seed 44444: an advanced-circuit block's buffer chest took all 154 circuits it made for ~20 game-min while
+  // three repairs re-laid the intact belt to the blue-science module ("makes 0.333/s but none reaches").
+  const g = chain(st({ working: 0.97 }), 2, st({ starved: 1 }), 0, st({ working: 0.95 }), 1)
+  belt(g, "ore", "mine", "smelt", "iron-ore", 0.2, { rate: 0, from: 0, to: 0 })
+  g.nodes.mine.measured!.bufferIn = 1.9
+  const { r } = settle(g)
+  eq(g.nodes.smelt.cause!.what, "filling", g.nodes.smelt.cause!.why)
+  eq(r.remedies.length, 0, "no remedy")
+})
+
+test("D87: a trickle into the producer's buffer does not hide a broken route", () => {
+  const g = chain(st({ working: 0.97 }), 2, st({ starved: 1 }), 0, st({ working: 0.95 }), 1)
+  belt(g, "ore", "mine", "smelt", "iron-ore", 0.2, { rate: 0, from: 0, to: 0 })
+  g.nodes.mine.measured!.bufferIn = 0.05
+  const { r } = settle(g)
+  eq(g.nodes.smelt.cause!.what, "broken", g.nodes.smelt.cause!.why)
+  eq(r.remedies.length, 1, "one remedy")
+})
+
 test("M7c.8: a trickle too thin for one probe to catch is not 'none reaches' (no repair of an intact route)", () => {
   // fixes-360 seed 11: the labs#2 iron-plate tap got 0.03-0.5/s; 10 s probes saw no plate and re-laid the route 3 times.
   const g = chain(st({ working: 0.97 }), 0.1, st({ starved: 1 }), 0, st({ working: 0.95 }), 1)

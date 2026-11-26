@@ -837,6 +837,16 @@ data.extend([
     order: "m-b",
   },
   {
+    // D51 (user, 2026-11-26): a slow product's buffer (advanced circuits, 0.33/s) took all of its output for ~20 game-min.
+    type: "double-setting",
+    name: Settings.moduleBufferMinutes,
+    setting_type: "runtime-global",
+    default_value: 5,
+    minimum_value: 0,
+    maximum_value: 600,
+    order: "m-b-a",
+  },
+  {
     type: "string-setting",
     name: Settings.bootstrapFactories,
     setting_type: "runtime-global",

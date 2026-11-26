@@ -3,6 +3,7 @@ import { assemblerRow, chemRow, chestCell, circuitBlock, labArray, miningOutpost
 import { beltLeaks, occupancy, transformDir, transformModule, transformPoint } from "../src/modules/geometry"
 import { placePoles, powerCheck } from "../src/modules/poles"
 import { INSERTER_EFFICIENCY_FROM_BELT, INSERTER_EFFICIENCY_FROM_MACHINE, rateOf } from "../src/modules/rates"
+import { bufferSlotsFor } from "../src/modules/buffers"
 import { CuratedModuleFile, EAST, ModuleDef, ModuleEntity, NORTH, SOUTH, WEST } from "../src/modules/types"
 import { eq, near, ok, run, test } from "./harness"
 import { vanillaFacts as F } from "./vanilla-facts"
@@ -505,6 +506,15 @@ test("m7-b222 (user, 2026-11-14: a plastic supply point): a buffered chem row ke
   eq(row.ports.find((p) => p.id === "out-plastic-bar")!.pos.x, 0.5, "the product belt still leaves at the head")
   // A fluid product has no chest head.
   eq(chemRow(F, { recipe: "sulfuric-acid", chemPlants: 2, buffer: "iron-chest" }).footprint.w, chemRow(F, { recipe: "sulfuric-acid", chemPlants: 2 }).footprint.w, "no head for a fluid")
+})
+
+test("D51: a buffer chest holds a few minutes of its module's output, in whole stacks, at least one", () => {
+  // advanced circuits 0.33/s, stacks of 200: 5 min is 100 → one slot (was 2 = ~20 game-min of output)
+  eq(bufferSlotsFor(1 / 3, 200, 5, 2), 1, "slow product: one slot")
+  // gears 5/s, stacks of 100: 5 min is 1500 → capped at the setting's 2
+  eq(bufferSlotsFor(5, 100, 5, 2), 2, "fast product: the setting's slots")
+  eq(bufferSlotsFor(1, 50, 0, 2), 2, "minutes 0: the setting's slots")
+  eq(bufferSlotsFor(0, 50, 5, 2), 2, "unknown rate: the setting's slots")
 })
 
 run("modules")

@@ -1900,7 +1900,7 @@ Options:
 3. A plan-level check: every wet tile must connect to the shore through filled tiles or lie within reach of land;
    reject the plan otherwise. More work; only worth it if a soak shows a base boxed in by water.
 
-### Circuit-block buffers on slow products (proposed, for the user; D51 unchanged)
+### Circuit-block buffers on slow products (decided by the user in-session 2026-11-26: option (c) plus smaller buffers, D87)
 
 Observed on bench10 seed 44444 (probe run from min 240, 2026-11-26): the second lab array's advanced-circuit block
 (n132, 0.33/s) sent every circuit it made into its D51 buffer chest (154 made, 150 in the chest, none taken by the
@@ -1910,10 +1910,16 @@ stall, so nothing was changed. Options for the user: (a) keep D51 as is; (b) giv
 items in `module-buffer-rows` (as assembler rows already do since M7c.8), so advanced circuits get none; (c) have
 the reconciler treat a module whose buffer is still filling as "filling", not broken.
 
+The user chose (c) in-session on 2026-11-26 and asked for smaller buffers on very slow products (SPEC D87). Done: the
+measurement counts what each module's buffer chests take in, the reconciler reads that belt as "filling", and a
+production module's buffer holds `module-buffer-minutes` (5) of its planned output in whole stacks, at least one
+slot. The advanced-circuit block now gets one slot (200 circuits, ~10 game-min once) instead of two.
+
 ### Magic numbers for the user (M7)
 
 | Name | Where | Value | Why | Setting? |
 |---|---|---|---|---|
+| Buffer depot minutes | `settings.ts` `module-buffer-minutes` | 5 game-min | Agent value (D87): the user asked for smaller buffers on very slow products; 5 min of output in whole stacks gives slow products one slot and leaves fast ones at `module-buffer-slots`. | yes |
 | Smallest top-up worth a provider | `settings.ts` `factory-min-top-up` | 0.05 items/s | Agent guess (M7c.9 follow-up 8, proposed): about two burner furnaces' coal; g111 planned a mine and a 550-tile belt for 0.004/s. | yes |
 | Pipe-route heuristic weight | `planner/pipe-router.ts` `PIPE_HEURISTIC_WEIGHT` | 4 | Agent guess (B120): a remote crude route otherwise searched a broad area for minutes in a single tick; weighted A* trades the cheapest possible pipe path for a fast one. | no |
 | Failed-plan capture side limit | `strategy/factory.ts` `exportPlanInput` | 3,000 tiles (was 800, then 1,200) | Includes a remote oil field and the home base in one replay fixture; 1,200 still skipped the seed 11 sulfur plan (its region was 2,478 × 2,169: the oil field ~900 tiles west of the hub). | no |

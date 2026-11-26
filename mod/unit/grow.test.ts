@@ -85,7 +85,8 @@ test("growing a producer with a splitter tap rips and reroutes the tap too (seed
   let tapped = 0
   for (const rid of job.layout.routeOrder) if (job.layout.routes[rid].tapOf !== undefined) tapped++
   eq(tapped, 1, "one splitter tap")
-  const g = planGrowth(job.layout, view, F, POLICY, TIER, "mine", 1)
+  // The rip path (a growth that cannot keep its routes): forced here, the in-place path is tested below.
+  const g = planGrowth(job.layout, view, F, POLICY, TIER, "mine", 1, undefined, undefined, false, false)
   ok(g.ok, `grown: ${g.reason}`)
   eq([...g.rerouted].sort().join(","), "ore-a,ore-b", "the route and its tap rerouted")
   let conns2 = 0
@@ -98,6 +99,38 @@ test("growing a producer with a splitter tap rips and reroutes the tap too (seed
   for (const e of partEntities(g.layout, { modules: [], routes: [...g.layout.routeOrder], poles: [] })) accounted[k(e)] = true
   const tapIds = job.layout.routeOrder.filter((rid) => job.layout.routes[rid].tapOf !== undefined)
   for (const e of partEntities(job.layout, { modules: [], routes: tapIds, poles: [] })) ok(accounted[k(e)] === true, `old tap piece ${k(e)} picked up or kept`)
+  const problems = checkLayout(g.layout, view, () => 5).problems
+  eq(problems.length, 0, problems.join("; "))
+  const claims = claimProblems(g.layout)
+  eq(claims.length, 0, claims.join("; "))
+})
+
+test("bench11 seed 44444: a mine whose growth moves no routed port grows without touching its routes or taps", () => {
+  // A far coal mine's growth ripped its 575-tile belt and the taps on it (586 entities): the B242 cap refused it and
+  // every later coal consumer got its own new two-drill mine. Growing at the tail leaves the output port in place.
+  const view = oreField(120, 120, 45)
+  const l = newLayout()
+  const tapPolicy = { ...selectPolicy("early-compact", {}), topology: "splitter-tap" as const }
+  const ore = miningOutpost(F, { resource: "iron-ore", rows: 2, sides: 1 })
+  place(l, "mine", ore, 50, 70)
+  place(l, "a", smelterColumn(F, { recipe: "iron-plate", furnaces: 4 }), 30, 20)
+  place(l, "b", smelterColumn(F, { recipe: "iron-plate", furnaces: 4 }), 70, 20)
+  const conns: ConnectionRequest[] = [
+    { id: connectionId("ore-a"), from: { module: "mine", port: "out" }, to: { module: "a", port: "in-ore" } },
+    { id: connectionId("ore-b"), from: { module: "mine", port: "out" }, to: { module: "b", port: "in-ore" } },
+  ]
+  const job = runJob(newRoutingJob({ modules: [], connections: conns, center: { x: 60, y: 60 }, region: { x: 0, y: 0, w: 120, h: 120 } }, TIER, l), view, F, tapPolicy)
+  eq(job.phase, "done", "routed")
+  const g = planGrowth(job.layout, view, F, POLICY, TIER, "mine", 1)
+  ok(g.ok, `grown: ${g.reason}`)
+  eq(g.rerouted.length, 0, `nothing rerouted: ${g.rerouted.join(",")}`)
+  const routeKeys: Record<string, boolean> = {}
+  const k = (e: { name: string; x: number; y: number; dir: number }) => string.format("%s@%g,%g:%g", e.name, e.x, e.y, e.dir)
+  for (const e of partEntities(job.layout, { modules: [], routes: [...job.layout.routeOrder], poles: [] })) routeKeys[k(e)] = true
+  for (const e of g.remove) ok(routeKeys[k(e)] !== true, `route piece ${k(e)} not picked up`)
+  let drills = 0
+  for (const e of g.add) if (e.name === "electric-mining-drill") drills++
+  ok(drills >= 1, `new drills to build: ${drills}`)
   const problems = checkLayout(g.layout, view, () => 5).problems
   eq(problems.length, 0, problems.join("; "))
   const claims = claimProblems(g.layout)
@@ -516,7 +549,7 @@ test("B91: growing a trunk's producer reroutes the splitter merge joined to the 
   const splitMerge = job.layout.routeOrder.some((rid) => job.layout.routes[rid].mergeSplitter !== undefined)
   ok(splitMerge, "the second feed joins with a splitter (P44)")
   eq(joinsHold(job.layout).length, 0, joinsHold(job.layout).join("; "))
-  const g = planGrowth(job.layout, view, F, POLICY, TIER, "mine", 1)
+  const g = planGrowth(job.layout, view, F, POLICY, TIER, "mine", 1, undefined, undefined, false, false)
   ok(g.ok, `grown: ${g.reason}`)
   eq([...g.rerouted].sort().join(","), "ore,ore~2", "the trunk and its join rerouted")
   const bad = joinsHold(g.layout)
