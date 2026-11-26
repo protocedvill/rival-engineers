@@ -1220,6 +1220,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     CS.setValue(c, "growFails", gr.role, ST.GROW_MAX_FAILS)
     CS.add(c, "providerShort", gr.role)
     recordDiagnostic(ctx.faction, { tick: ctx.tick, kind: "planner", decision: "growth-rejected", reason: "too disruptive", data: { node: gr.node, role: gr.role, units: gr.units, remove: plan.remove.length } })
+    ctx.waiting.push(`${gr.role} short: its growth would pick up ${plan.remove.length} entities (cap ${maxPickup}); a parallel provider is planned`)
     log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role} growth by ${gr.units} units would pick up ${plan.remove.length} entities (cap ${maxPickup}); planning a parallel provider instead (B242)`)
     return false
   }
@@ -3275,6 +3276,12 @@ function growNode(ctx: Ctx, r: Remedy, say: RemedySay, n: LogicalNode, depleted:
     }
   }
   if (units < 1) { say("cannot grow: at its expansion limit"); return }
+  // B242 (bench5 seed 44444): a growth refused as too disruptive was planned again by this remedy every few minutes
+  // (1214-1293 entities each time). A blocked growth stays blocked; the design plans the parallel provider.
+  if (!depleted && (CS.value(f.constraints, "growFails", n.role) ?? 0) >= ST.GROW_MAX_FAILS) {
+    say("cannot grow: its growth is blocked this stage (a parallel provider is planned)")
+    return
+  }
   const before = f.goals.length
   const failsBefore = CS.value(f.constraints, "growFails", n.role) ?? 0
   const ok = startGrow(ctx, { kind: "grow", nodes: [], edges: [], techs: [], growth: { role: n.role, node: n.id, units, need: have, have } })

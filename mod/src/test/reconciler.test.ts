@@ -19,7 +19,7 @@ import { startBootstrap } from "../strategy/bootstrap"
 import { beginRetire, checkMineOre, powerFuelled, serviceRetiring } from "../strategy/fuel"
 import { FactoryGoal, FactoryState, getFactory, growNow, reconcileNow, refuelBoilers, startFactory } from "../strategy/factory"
 import { describeMachines, newMeter, sampleNodes } from "../strategy/measure"
-import { at, createLab, Lab } from "./lab"
+import { at, createLab, everyTickFor, Lab } from "./lab"
 import { feed, followRoute } from "./route-lab"
 
 // M5b T2 (SPEC §8 M5, §5.8): measurement and the reconciler on real entities. A module deliberately starved by an
@@ -654,5 +654,46 @@ describe("M5b reconciler", () => {
     for (const d of later) s.create_entity({ ...d, force: faction.force })
     sampleNodes(meter, f.graph, layout, s, faction.force, game.tick + 60, 5)
     assert(meter.nodes["mine"].machines.length === 4, `all four measured once built (${meter.nodes["mine"].machines.length})`)
+  })
+
+  // B244 (old bench seed 3333, min 480): an engine cell's gear and pipe assemblers at full output made a steel-starved
+  // cell read as backed up; the reconciler rerouted its output belt for hours instead of tracing the steel.
+  test("B244: a module whose product machines lack an input is starved, though its intermediate machines are full", () => {
+    const lab = createLab(32)
+    const { faction, f } = testFaction(lab, 20, 20)
+    const s = lab.surface
+    const layout = newLayout()
+    const cell = placeDef(layout, "cell", generatedModule("engine-cell", { count: 2, machine: "assembling-machine-1" }), { x: math.floor(lab.origin.x) - 10, y: math.floor(lab.origin.y) - 4 })
+    const r = stampParts(s, faction.force, layout, { modules: [moduleId("cell")], routes: [], poles: [] }, false)
+    assert(r.failed.length === 0, r.failed.join("; "))
+    power(s, faction.force, cell)
+    f.layout = layout
+    node(f.graph, cell, "module", "engine-unit", 0.1, game.tick)
+    const area = { left_top: { x: cell.rect.x, y: cell.rect.y }, right_bottom: { x: cell.rect.x + cell.rect.w, y: cell.rect.y + cell.rect.h } }
+    // Gear and pipe assemblers: output full. Engine assemblers: gears and pipes, no steel.
+    const meter = newMeter()
+    sampleNodes(meter, f.graph, layout, s, faction.force, game.tick, 5)
+    for (const r of ["engine-unit", "pipe", "iron-gear-wheel"]) game.forces[faction.force].recipes[r].enabled = true
+    for (const mc of meter.nodes["cell"].machines) mc.entity.set_recipe(mc.recipe!)
+    for (const m of s.find_entities_filtered({ area, type: "assembling-machine" })) {
+      const recipe = m.get_recipe()[0]?.name
+      if (recipe === "engine-unit") m.get_inventory(defines.inventory.assembling_machine_input)!.insert({ name: "iron-gear-wheel", count: 5 })
+      else if (recipe !== undefined) m.get_inventory(defines.inventory.assembling_machine_output)!.insert({ name: recipe, count: 100 })
+    }
+    let n = 0
+    async(300)
+    everyTickFor(120, () => {
+      if (++n % 30 === 0) sampleNodes(meter, f.graph, layout, s, faction.force, game.tick, 5)
+      if (n < 120) return
+      const c = meter.nodes["cell"].cum
+      const machines = meter.nodes["cell"].machines.length
+      assert(machines === 5, `five machines measured (${machines})`)
+      const names: Record<number, string> = {}
+      for (const [k, v] of pairs(defines.entity_status)) names[v as unknown as number] = k as string
+      const statuses = meter.nodes["cell"].machines.map((mc) => `${mc.recipe}:${names[mc.entity.status as unknown as number]}:${mc.entity.get_recipe()[0]?.name}`).join(" ")
+      assert(c.blocked === 0 && c.starved > 0, `${statuses} working ${c.working} idle ${c.idle} unpowered ${c.unpowered}; the cell's status comes from its engine assemblers: starved ${c.starved}, blocked ${c.blocked} of ${c.samples}`)
+      assert((c.missing["steel-plate"] ?? 0) > 0, "steel is what it lacks")
+      done()
+    })
   })
 })

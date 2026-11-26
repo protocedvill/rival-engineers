@@ -248,13 +248,27 @@ function crafterMissing(c: Counters, e: LuaEntity, recipe: string | undefined): 
   for (const item of lacking) add(c.missing, item, 1 / lacking.length)
 }
 
-function sampleMachine(c: Counters, mc: Machine, packs: string[]): boolean {
+/** Whether a crafter's recipe makes `item` (machines of a multi-recipe module that make its product). */
+function makes(mc: Machine, item: string | undefined): boolean {
+  if (item === undefined || mc.kind !== "crafter" || mc.recipe === undefined) return false
+  const r = prototypeFacts.recipe(mc.recipe)
+  return r !== undefined && r.products.some((p) => p.name === item)
+}
+
+/**
+ * `intermediate`: a crafter of a module whose product other machines make (B244). Its full output says nothing about
+ * the module (its parts wait for the product machines), so that sample is left out; starved, unpowered or unfuelled
+ * it counts like any machine (Codex review: an unpowered frame assembler must still show). Made/used always count.
+ */
+function sampleMachine(c: Counters, mc: Machine, packs: string[], intermediate = false): boolean {
   const e = mc.entity
   if (!e.valid) return false
   const status = e.status as unknown as number | undefined
   const cls = statusClass(status)
-  c[cls]++
-  c.samples++
+  if (!(intermediate && cls === "blocked")) {
+    c[cls]++
+    c.samples++
+  }
   if (mc.kind === "crafter") {
     const pf = e.products_finished
     const d = pf - mc.finished
@@ -379,7 +393,12 @@ export function sampleNodes(meter: MeterState, graph: LogicalGraph, layout: Layo
       }
     }
     let lost = false
-    for (const mc of nm.machines) if (!sampleMachine(nm.cum, mc, nm.packs)) lost = true
+    // B244 (old bench seed 3333, min 480): an engine cell's gear and pipe assemblers stood at full output while its
+    // engine assemblers lacked steel; the cell read as backed up, and the reconciler rerouted its merged output belt
+    // again and again instead of tracing the steel. An intermediate crafter's full output is not the module's.
+    let finals = false
+    for (const mc of nm.machines) if (makes(mc, n.item)) finals = true
+    for (const mc of nm.machines) if (!sampleMachine(nm.cum, mc, nm.packs, finals && !makes(mc, n.item))) lost = true
     for (const e of nm.inserters) {
       if (!e.valid) {
         lost = true
