@@ -34,7 +34,8 @@ export interface RobotsHooks {
   /** What keeps a new goal from starting now (another plan, no power), if anything. */
   busy: (this: void) => string | undefined
   /** Starts a roboport goal: graph role, the point it goes near, the region's half-size, storage chests beside it. */
-  start: (this: void, role: string, anchor: Vec, window: number, chests: number) => void
+  /** Whether the goal started (a held start, e.g. behind a deferred reroute, is not logged: B255 log spam). */
+  start: (this: void, role: string, anchor: Vec, window: number, chests: number) => boolean
   /** A grid roboport module's footprint (no chests), for the B192 room check. */
   footprint: (this: void) => { w: number; h: number }
 }
@@ -300,6 +301,6 @@ function robotsStepInner(ctx: ExploreCtx, hooks: RobotsHooks): void {
   // plan window at x.5 indexed the placement search's tile sums off the grid (B226 soak: nil arithmetic, crash).
   const at = hubCell ? f.center : pointOf(next)
   const anchor = { x: math.floor(at.x), y: math.floor(at.y) }
+  if (!hooks.start(RG.cellRole(next), anchor, hubCell ? HUB_WINDOW : CELL_WINDOW, hubCell ? HUB_CHESTS : 0)) return
   log(`[rival-engineers] faction ${ctx.faction.name}: M7d.5 roboport goal: cell ${RG.cellKey(next)} near (${anchor.x}, ${anchor.y})${hubCell ? `, the hub with ${HUB_CHESTS} storage chests` : ""}; ${cells.length} roboports so far`)
-  hooks.start(RG.cellRole(next), anchor, hubCell ? HUB_WINDOW : CELL_WINDOW, hubCell ? HUB_CHESTS : 0)
 }

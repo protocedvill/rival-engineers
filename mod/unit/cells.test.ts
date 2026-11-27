@@ -1,6 +1,7 @@
 import { assemblerRow, circuitBlock, engineCell, robotCell, smelterMaxFurnaces } from "../src/modules/generators"
 import { portsOffEdge } from "../src/modules/geometry"
 import { rateOf } from "../src/modules/rates"
+import { expandModule } from "../src/modules/build"
 import { eq, ok, run, test } from "./harness"
 import { vanillaFacts as F } from "./vanilla-facts"
 
@@ -18,6 +19,28 @@ test("advanced-circuit block contains its copper cable", () => {
   ok(rateOf(block.rates.inputs, "electronic-circuit") > 0, "electronic circuits are an input")
   ok(rateOf(block.rates.inputs, "plastic-bar") > 0, "plastic is an input")
   ok(rateOf(block.rates.outputs, "advanced-circuit") > 0, "advanced circuits leave the module")
+})
+
+test("B255 (bench16 seed 3333): a grown split circuit block's copper belt reaches every unit's cable machines", () => {
+  for (const buffer of ["", "iron-chest"]) {
+    const block = circuitBlock(F, { recipe: "advanced-circuit", units: 1, buffer })
+    const grown = expandModule(block, 3, F)
+    const port = grown.ports.find((q) => q.id === "in-copper-plate")!
+    const y = port.pos.y
+    const belts: Record<string, string> = {}
+    for (const e of grown.entities) if (e.name === "transport-belt" && e.y === y) belts[`${e.x}`] = `${e.dir ?? 0}`
+    // Every long-handed inserter picks from row y: the belt must run east without a break from the port to the last one.
+    let last = -1
+    for (const e of grown.entities) if (e.name === "long-handed-inserter" && e.x > last) last = e.x
+    ok(last > 60, `long-handed inserters in all four units (last at ${last})`)
+    for (let x = port.pos.x; x <= last; x++) ok(belts[`${x}`] === "4", `${buffer}: copper belt at x=${x} flows east (${belts[`${x}`] ?? "no belt"})`)
+    // Where it ends, the next tile holds no belt that would take copper (the tail's inputs stay copper-free).
+    let end = last
+    while (belts[`${end + 1}`] !== undefined) end++
+    const next = grown.entities.find((e) => e.x === end + 1 && e.y === y)
+    eq(next, undefined, `${buffer}: nothing east of the copper belt's end at x=${end}`)
+    eq(grown.footprint.w, circuitBlock(F, { recipe: "advanced-circuit", units: 4, buffer }).footprint.w, `${buffer}: the grown block is as wide as a 4-unit one`)
+  }
 })
 
 test("B177 (m7-fresh6 seed 222, g126/g127): a buffered advanced-circuit block keeps its copper input on the edge", () => {

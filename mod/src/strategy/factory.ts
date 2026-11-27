@@ -435,7 +435,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
       const params = { roboport: ctx.entities.roboport ?? "roboport", chests, pole: ctx.entities["researched-pole"] }
       const def = makeModule("roboport", params)
       const node: DesignNode = { role, kind: "sink", generator: "roboport", params, def, item: params.roboport, need: 0, capacity: 0, inputs: [], powerW: LG.rateIn(def.rates.inputs, "electricity"), cluster: 1 }
-      startGoal(ctx, { kind: "robots", nodes: [node], edges: [], techs: [] }, undefined, { x: anchor.x, y: anchor.y, window })
+      return startGoal(ctx, { kind: "robots", nodes: [node], edges: [], techs: [] }, undefined, { x: anchor.x, y: anchor.y, window })
     },
     footprint: () => makeModule("roboport", { roboport: ctx.entities.roboport ?? "roboport", chests: 0 }).footprint,
   })
@@ -614,7 +614,7 @@ function designNow(ctx: Ctx): Design | undefined {
   // B185: a design with a solar field adds the stock rows of its buildings itself (`DS.design`).
   const d = DS.design(dctx, { item: items[0].item, perSecond: items[0].perSecond, also: items.slice(1), mall, stock })
   const canMake = canMakeEntity(ctx)
-  const diff = DS.diffDesign(d, f.graph, (node) => LO.findModule(f.layout, node)?.canonical, ctx.config.factoryUpgrades ? (node) => (CS.value(f.constraints, "noUpgrade", node) === undefined ? GROW.upgradeFor(f.layout, node, prototypeFacts, canMake) : undefined) : undefined)
+  const diff = DS.diffDesign(d, f.graph, (node) => { const m = LO.findModule(f.layout, node); return m !== undefined ? LO.growthDef(m) : undefined }, ctx.config.factoryUpgrades ? (node) => (CS.value(f.constraints, "noUpgrade", node) === undefined ? GROW.upgradeFor(f.layout, node, prototypeFacts, canMake) : undefined) : undefined)
   // B60: remember built providers with no expansion unit. The next design keeps their capacity and plans the
   // residual as a parallel provider; it never relocates this one.
   for (const gr of diff.grow) {
@@ -645,7 +645,7 @@ function designNow(ctx: Ctx): Design | undefined {
     const sc = designContext(ctx, stageIndex, true)
     if (sc.sharing !== undefined) {
       const alt = DS.design(sc, { item: items[0].item, perSecond: items[0].perSecond, also: items.slice(1), mall })
-      const altDiff = DS.diffDesign(alt, f.graph, (node) => LO.findModule(f.layout, node)?.canonical)
+      const altDiff = DS.diffDesign(alt, f.graph, (node) => { const m = LO.findModule(f.layout, node); return m !== undefined ? LO.growthDef(m) : undefined })
       let fresh = 0
       for (const n of diff.missing) if (n.kind !== "power" && n.kind !== "labs" && NF.nodeServes(n) !== "power") fresh++
       const saved = diff.missing.length - altDiff.missing.length
@@ -2992,7 +2992,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
     if (planning(f) !== undefined || (busyGrow !== undefined && busyGrow.growth?.node === r.node)) return
     const n = f.graph.nodes[r.node!]
     const m = n !== undefined ? LO.findModule(f.layout, n.id) : undefined
-    if (n === undefined || m === undefined || m.canonical.expand === undefined) {
+    if (n === undefined || m === undefined || LO.growthDef(m).expand === undefined) {
       say("cannot grow: no expandable module")
       return
     }

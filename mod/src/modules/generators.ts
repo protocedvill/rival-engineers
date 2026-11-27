@@ -882,11 +882,19 @@ export function circuitBlock(facts: ProtoFacts, p: CircuitBlockParams): ModuleDe
       L.beltAt(ux + dx + 0.5, 6.5, WEST)
     }
   }
-  const ports = rowTail(L, xt, inputs, 6)
+  // B255 (bench16 seed 3333): a split block's copper belt (row 7, flowing east) must not end next to the tail's
+  // north-facing input belt, or copper side-loads onto the row-6 inputs. It used to stop one tile short of the last
+  // unit's end; a growth unit is a slice of unit 0, so every grown unit had that gap at its end and copper reached only
+  // the first unit's cable machines (a 4-unit block made 0.25 advanced circuits/s). A spacer column before the tail
+  // (row-6 belt only) lets the copper belt run through every unit's full width and end in it. Its id says "split2" so
+  // a block saved with the old width never shares an id (and upgrade cache entries) with a new one (Codex review).
+  const tx = splitInputs ? xt + 1 : xt
+  if (splitInputs) L.beltAt(xt + 0.5, 6.5, WEST)
+  const ports = rowTail(L, tx, inputs, 6)
   if (splitInputs) {
     // The copper belt runs the other way, from the west edge, so it never shares the row-6 merge column at the east
-    // edge. It stops at the last cable machine's right-hand inserter.
-    for (let x = 0; x <= xt - 2; x++) L.beltAt(x + 0.5, 7.5, EAST)
+    // edge. It ends at the spacer column.
+    for (let x = 0; x <= xt - 1; x++) L.beltAt(x + 0.5, 7.5, EAST)
     ports.push({ id: `in-${midInput}`, kind: "belt-in", pos: { x: 0.5, y: 7.5 }, dir: EAST, item: midInput })
   }
   ports.unshift({ id: "out", kind: "belt-out", pos: { x: 0.5, y: 0.5 }, dir: WEST, item: product.name })
@@ -908,12 +916,12 @@ export function circuitBlock(facts: ProtoFacts, p: CircuitBlockParams): ModuleDe
     maxUnits = math.floor(lane / ((3 * machineSpeed(facts, machine)) / mid.energy) + 1e-9) - p.units
   }
   const draft: ModuleDraft = {
-    id: `circuit-block/${recipeName}/${p.units}/${machine}/${L.belt}/${L.inserter}${splitInputs ? "/split" : ""}${buffered ? `/buffer=${p.buffer}` : ""}`,
+    id: `circuit-block/${recipeName}/${p.units}/${machine}/${L.belt}/${L.inserter}${splitInputs ? "/split2" : ""}${buffered ? `/buffer=${p.buffer}` : ""}`,
     source: "generated",
     generator: "circuit-block",
     provenance: "generator circuit-block (Rival Engineers)",
     description: `${3 * p.units} ${midName} : ${2 * p.units} ${recipeName} assemblers, direct insertion${splitInputs ? "; cable copper on its own belt" : ""}`,
-    footprint: { w: xt + 1 + head, h: 8 },
+    footprint: { w: tx + 1 + head, h: 8 },
     entities: L.entities,
     ports,
     recipe: recipeName,

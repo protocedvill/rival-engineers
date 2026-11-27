@@ -57,7 +57,9 @@ function rootFirst(group: RouteId[], root: RouteId): RouteId[] {
 
 export function planGrowth(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole = "small-electric-pole", polePrefix = "poles:grow:", reclaim = false, keepRoutes = true, maxPickup = 0): GrowthPlan {
   let keptWhy: string | undefined
-  if (!reclaim && keepRoutes) {
+  // B254 (Codex review): a whole-patch mine's completion may build over routes on its claimed ground (B25, B74): it
+  // keeps the rip-every-touching-route path, whose diff picks those up.
+  if (!reclaim && keepRoutes && findModule(base, id)?.minePlan === undefined) {
     const kept = growKeepingRoutes(base, terrain, facts, policy, id, units, pole, polePrefix)
     if (typeof kept !== "string") return kept
     keptWhy = kept
@@ -209,7 +211,8 @@ function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts,
   // so a mine on the edge of an irregular patch can safely grow back toward the ore (D52/OutpostPlanner).
   // D55: a worked-out whole-patch mine moves to the next free part of its patch instead of growing.
   let r = tryExpand(layout, view, facts, policy, id, units, "auto", reclaim)
-  if (!r.ok && !reclaim) {
+  // B254 (Codex review): a whole-patch mine's canonical has no expand (its growth completes its plan): no other end.
+  if (!r.ok && !reclaim && m.canonical.expand !== undefined) {
     const moves = expandMoves(m.canonical, units)
     const other = moves.originShift.x !== 0 || moves.originShift.y !== 0 ? "tail" : "head"
     const first = r
@@ -290,7 +293,7 @@ function growKeepingRoutes(base: LayoutState, terrain: TerrainView, facts: Proto
   }
   m.fixed = false
   let r = tryExpand(layout, view, facts, policy, id, units, "auto")
-  if (!r.ok) {
+  if (!r.ok && m.canonical.expand !== undefined) {
     const moves = expandMoves(m.canonical, units)
     const first = r
     r = tryExpand(layout, view, facts, policy, id, units, moves.originShift.x !== 0 || moves.originShift.y !== 0 ? "tail" : "head")

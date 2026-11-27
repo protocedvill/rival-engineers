@@ -5,7 +5,7 @@ import { curatedIds, curatedModule } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { edgeDraw, nodeByRole, rateIn, spareCapacity } from "../planner/logical"
 import type { LogicalNode } from "../planner/logical"
-import { findModule } from "../planner/layout"
+import { findModule, growthDef } from "../planner/layout"
 import { tiers } from "../planner/runtime"
 import { factionSurface, getFaction } from "../jobs/faction"
 import * as OIL from "./oil"
@@ -87,7 +87,7 @@ function growableInPlace(f: FactoryState, id: string, item: string): number {
   const node = f.graph.nodes[id]
   if (node !== undefined && (CS.value(f.constraints, "growFails", node.role) ?? 0) > 0) return 0
   const m = findModule(f.layout, id as never)
-  const e = m?.canonical?.expand
+  const e = m !== undefined ? growthDef(m).expand : undefined
   if (e === undefined || e.maxUnits <= 0) return 0
   let per = 0
   for (const r of e.perUnit.rates.outputs) if (r.item === item) per += r.perSecond
@@ -171,7 +171,8 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
       // the consumer joins its role, the design node's `need` rises to the total, and `diffDesign` asks the built
       // module for expansion units (and, through `supplyPass`, its feed chain for the ore). Forking a whole new chain
       // (mine + smelter + routes) is the fallback for a provider at its expansion ceiling, not the first answer.
-      const grow = room > 0 ? 0 : growableInPlace(f, id as string, p.item)
+      // B254 (Codex review): spare plus room to grow, also when some spare is left (0.2/s spare hid 1.8/s of growth).
+      const grow = growableInPlace(f, id as string, p.item)
       if (room + grow <= 0) continue
       spare[p.item] ??= {}
       spare[p.item][p.role] = room + grow

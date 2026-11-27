@@ -11,7 +11,7 @@ import { assemblerRow, circuitBlock, labArray, miningOutpost, redLine, smelterCo
 import { transformEntity, transformModule, Transform } from "../src/modules/geometry"
 import { CuratedModuleFile, ModuleDef, ModuleEntity } from "../src/modules/types"
 import { FREE, Rect, TerrainView, tkey, UNKNOWN } from "../src/planner/grid"
-import { commitModule, findModule, growthArea, growthUnitRects, LayoutState, newLayout, PlacedModule } from "../src/planner/layout"
+import { commitModule, findModule, growthArea, growthDef, growthUnitRects, LayoutState, newLayout, PlacedModule } from "../src/planner/layout"
 import { beltDrillCap, candidateOk, connectedPatch, planWholePatch } from "../src/planner/mine-plan"
 import { placeNow, tryExpand } from "../src/planner/placement"
 import { prepareWholePatchPlacement } from "../src/planner/whole-patch"
@@ -215,6 +215,24 @@ test("B33 a point-to-point mine gets its whole-patch plan (D52 (1)), not a strip
   const m = placeMine(state, view, region, P2P, "mine", { x: 25, y: 25 })
   ok(m.minePlan !== undefined, "whole-patch plan attached under point-to-point")
   eq(growthArea(m), undefined, "no strip growth area: the claim is the plan")
+})
+
+test("B254: a whole-patch mine whose plan is not complete reads as one growth unit worth the rest of its plan", () => {
+  const region = { x: 0, y: 0, w: 120, h: 120 }
+  const view = patchTerrain(region, (x, y) => (x >= 20 && x < 90 && y >= 20 && y < 90 ? "iron-ore" : undefined))
+  const state = newLayout()
+  const m = placeMine(state, view, region, TAP, "mine", { x: 25, y: 25 })
+  ok(m.minePlan !== undefined, "whole-patch plan")
+  eq(m.canonical.expand, undefined, "its canonical layout has no expand")
+  const have = m.canonical.rates.outputs.find((r) => r.item === "iron-ore")?.perSecond ?? 0
+  const full = m.minePlan!.full.rates.outputs.find((r) => r.item === "iron-ore")?.perSecond ?? 0
+  const g = growthDef(m)
+  ok(full > have + 1e-9, `the plan has drills left to build (${have}/s of ${full}/s)`)
+  ok(g.expand !== undefined, "an incomplete plan reads as expandable")
+  eq(g.expand!.maxUnits, 1, "one unit: completing the plan")
+  ok(math.abs(g.expand!.perUnit.rates.outputs[0].perSecond - (full - have)) < 1e-6, "worth the rest of the plan")
+  m.minePlan!.complete = true
+  eq(growthDef(m).expand, undefined, "a complete plan has nothing left")
 })
 
 test("B33 a whole-patch mine claims one output belt's worth of drills, on the full plan's grid", () => {

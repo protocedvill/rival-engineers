@@ -5,7 +5,7 @@
 import { ProtoFacts } from "../modules/facts"
 import { portOutsideTile, Transform, transformRect } from "../modules/geometry"
 import { rateOf, rotateVec } from "../modules/rates"
-import { ModuleDef, Port } from "../modules/types"
+import { ModuleDef, Port, Rate } from "../modules/types"
 import type { ConnectionId, LayoutClaimTag, ModuleId, PoleId, PoleLineId, RouteId } from "../shared/ids"
 import { claimInteractionTile, claimMineTile, claimModuleTile, claimRouteTile, claimSoftTile, releaseInteractionTile, releaseMineClaims, releaseModuleTile, releasePoleTile, releaseReservation, releaseRouteTile, releaseSoftClaims, reserveFreeTile, reserveTile } from "./claims"
 import { isPoleTag, moduleTag, poleTag, portTag } from "./claim-tags"
@@ -546,6 +546,26 @@ export function growthUnitRects(m: PlacedModule, n?: number, end: "auto" | "head
  * the side `tryExpand` would grow it (the end that moves fewer entities, as `expandMoves` decides); undefined if it
  * can't. B33: a strip mine's stops at the end of its ore.
  */
+/**
+ * B254 (bench16): the def the design reads a module's growth from. A whole-patch mine (D52) keeps its initial layout as
+ * `canonical`, which has no `expand`; its unbuilt drills are the rest of `minePlan.full`. The design read it as an
+ * "unexpandable provider" (12 mines on one seed by 4 game-hours) and planned parallel mines next to it, while growing it
+ * would complete its plan (`tryExpand`). Until complete, it reads as one unit worth the full plan's extra output.
+ */
+export function growthDef(m: PlacedModule): ModuleDef {
+  const c = m.canonical
+  const plan = m.minePlan
+  if (c.expand !== undefined || plan === undefined || plan.complete) return c
+  const outputs: Rate[] = []
+  for (const r of plan.full.rates.outputs) {
+    let have = 0
+    for (const q of c.rates.outputs) if (q.item === r.item) have += q.perSecond
+    if (r.perSecond - have > 1e-9) outputs.push({ item: r.item, perSecond: r.perSecond - have })
+  }
+  if (outputs.length === 0) return c
+  return { ...c, expand: { unit: { footprint: { w: 0, h: 0 }, entities: [] }, axis: "y", insertAt: 0, maxUnits: 1, perUnit: { rates: { inputs: [], outputs }, machines: [] }, ports: "shift" } }
+}
+
 export function growthArea(m: PlacedModule): Rect | undefined {
   const units = plannedGrowthUnits(m)
   if (units <= 0) return undefined
