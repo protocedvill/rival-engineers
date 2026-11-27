@@ -1920,6 +1920,7 @@ slot. The advanced-circuit block now gets one slot (200 circuits, ~10 game-min o
 | Name | Where | Value | Why | Setting? |
 |---|---|---|---|---|
 | Buffer depot minutes | `settings.ts` `module-buffer-minutes` | 5 game-min | Agent value (D87): the user asked for smaller buffers on very slow products; 5 min of output in whole stacks gives slow products one slot and leaves fast ones at `module-buffer-slots`. | yes |
+| Sealed-port moves per role | `strategy/fuel.ts` `NOFEED_MAX_MOVES` | 2 | Agent guess (B256): one move usually lands the module where its input can be fed; a second covers a replacement that the next plan walled in again. More would keep demolishing a module (a lab array) whose place the design keeps choosing. | no |
 | Smallest top-up worth a provider | `settings.ts` `factory-min-top-up` | 0.05 items/s | Agent guess (M7c.9 follow-up 8, proposed): about two burner furnaces' coal; g111 planned a mine and a 550-tile belt for 0.004/s. | yes |
 | Pipe-route heuristic weight | `planner/pipe-router.ts` `PIPE_HEURISTIC_WEIGHT` | 4 | Agent guess (B120): a remote crude route otherwise searched a broad area for minutes in a single tick; weighted A* trades the cheapest possible pipe path for a fast one. | no |
 | Failed-plan capture side limit | `strategy/factory.ts` `exportPlanInput` | 3,000 tiles (was 800, then 1,200) | Includes a remote oil field and the home base in one replay fixture; 1,200 still skipped the seed 11 sulfur plan (its region was 2,478 × 2,169: the oil field ~900 tiles west of the hub). | no |

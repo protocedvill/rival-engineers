@@ -241,6 +241,8 @@ export interface FactoryState {
   reconciler?: ReconcileState
   /** B253: reconciler reroutes deferred because a plan or build was in progress (remedy key -> tick); new plans wait. */
   rerouteWaits?: Record<string, number>
+  /** B256: relocations per role by the sealed-port safety net (`fuel.ts` `relocateNoFeed`). */
+  noFeedMoves?: Record<string, number>
   /**
    * D62: a search for ore past the home zone. `kind` goals wait while an outpost is built (`outpost`) and its radar's
    * nearby square is charted (`scan`), then plan again (`retry`); a plan of that kind ends the search.
@@ -423,6 +425,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
   }
   updateGoals(ctx)
   FU.serviceRetiring({ faction, f, config, surface: JF.factionSurface(faction), tick: game.tick })
+  if (planning(f) === undefined) FU.relocateNoFeed(ctx)
   if (FU.checkMineOre(ctx, planning(f) !== undefined) === undefined) FU.replaceBurnerOutposts({ ...ctx, electricDrill: ctx.entities["electric-drill"] ?? "electric-mining-drill" }, planning(f) !== undefined)
   measureAndReconcile(ctx)
   const d = designNow(ctx)
@@ -1815,6 +1818,8 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
         if (ev.kind !== "route" || ev.mode === "pipe" || ev.sealed === undefined || ev.sealed.side !== "goal") continue
         const n = f.graph.nodes[ev.sealed.port.module]
         if (n === undefined) continue
+        // B256: a port the faction's own layout seals (marked `noFeed` above) is not widened: it relocates instead.
+        if (CS.has(f.constraints, "noFeed", CS.portKey(n.role, ev.sealed.port.port))) continue
         if (!CS.add((f.constraints ??= {}), "wideJoin", CS.portKey(n.role, ev.sealed.port.port))) continue
         widened = true
         log(`[rival-engineers] faction ${ctx.faction.name}: ${n.role} has its ${ev.sealed.port.port} port boxed in (goal ${g.id}); its plans will use a wider route window`)
@@ -3542,7 +3547,9 @@ function checkStall(ctx: Ctx): void {
   if (!decision.fire) return
   const goals: string[] = []
   for (const g of f.goals) if (g.status === "planning" || g.status === "building") goals.push(`${g.id} ${g.kind} ${g.status} (placed ${g.placed})`)
-  const reason = `factory: ${goals.join(", ") || "no active goal"}; waiting: ${f.waiting.join("; ") || brain.waiting.join("; ") || "-"}`
+  // B256: Lua's `or` keeps "" (truthy): pick the fallbacks by length (bench17 logged "factory: ; waiting: ").
+  const waits = f.waiting.length > 0 ? f.waiting.join("; ") : brain.waiting.length > 0 ? brain.waiting.join("; ") : "-"
+  const reason = `factory: ${goals.length > 0 ? goals.join(", ") : "no active goal"}; waiting: ${waits}`
   brain.stalls.push({ tick: ctx.tick, idleFor: ctx.tick - f.progressTick, reason, goal: goals[0] })
   log(`[rival-engineers] faction ${ctx.faction.name}: STALL at tick ${ctx.tick}: ${reason}`)
   recover(ctx)

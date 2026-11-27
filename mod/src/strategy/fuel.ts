@@ -18,6 +18,7 @@ import { resyncReserved } from "./evict"
 import type { FactoryState } from "./factory"
 import * as RE from "./retire"
 import * as CS from "./constraints"
+import * as GH from "./goal-holds"
 
 // P36 (a, proposed; an exception to D28 limited to power fuel, like D43 for bootstrap sites): a steam block's fuel
 // producer (a coal outpost feeding a power node) whose drills have less than `factory-power-fuel-minutes` of ore left at
@@ -352,4 +353,55 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
     if (f.graph.nodes[c.id] === undefined) continue
     relocate(ctx, c, `B51 ${c.role}`, "lost its feed and its input lane is walled in", depth + 1)
   }
+}
+
+/** B256: moves of one role for an unfed sealed port before the safety net leaves it to the design (Codex review). */
+const NOFEED_MAX_MOVES = 2
+
+/**
+ * B256 (bench17 seed 44444): a port marked `noFeed` (proved sealed on the faction's layout) is never planned again, so
+ * no later plan fails on it and the failure-time relocation (`relocateSealed`) never runs for it. Three modules (both
+ * labs and the blue chain's electronic-circuit block) lost their iron for good and the faction idled at 0 science.
+ * While no goal plans or builds and no deferred reroute waits, move one built module whose marked port is still unfed
+ * and still sealed on the current layout; the move drops its marks (`CS.dropRole`) and the design plans it again. A
+ * role moves at most NOFEED_MAX_MOVES times this way (a replacement sealed in the same place would otherwise repeat).
+ * A mark the layout no longer proves is dropped instead. Returns the moved role.
+ */
+export function relocateNoFeed(ctx: FuelCtx): string | undefined {
+  const f = ctx.f
+  for (const g of f.goals) if (g.status === "building" || g.status === "planning") return undefined
+  if (GH.rerouteWaiting(f, ctx.tick, ctx.config.stallTicks) !== undefined) return undefined
+  const keys = CS.keys(f.constraints, "noFeed")
+  if (keys.length === 0) return undefined
+  const t = storage.terrains?.[f.terrain]
+  if (t === undefined) return undefined
+  const view = RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t))
+  // The escape `markSealedNoFeed` proved the seal with (factory.ts), or the recheck could disagree and flip the mark.
+  const escape = RT.entryPolicy({ request: { modules: [], connections: [], center: { x: 0, y: 0 }, region: { x: 0, y: 0, w: 0, h: 0 } }, policy: ctx.config.layoutPolicy } as never).placement.portEscape ?? 0
+  if (escape <= 0) return undefined
+  for (const key of keys) {
+    const [role, port] = string.match(key, "^(.*)%.([^%.]+)$")
+    if (role === undefined || port === undefined) continue
+    const n = LG.nodeByRole(f.graph, role)
+    if (n === undefined || findModule(f.layout, n.id) === undefined || f.relocation?.[role] !== undefined) continue
+    const fed: Record<string, boolean> = {}
+    for (const e of LG.edgesInto(f.graph, n.id)) if (e.kind === "belt" && e.toPort !== undefined) fed[e.toPort] = true
+    for (const rid of f.layout.routeOrder) {
+      const r = f.layout.routes[rid]
+      if (r !== undefined && r.to.module === n.id) fed[r.to.port] = true
+    }
+    if (fed[port] === true) continue
+    if (sealedInputs(f.layout, view, n.id, fed, escape).indexOf(port) < 0) {
+      // The layout no longer seals it (what walled it in moved): plan its feed again.
+      delete f.constraints!.noFeed![key]
+      log(`[rival-engineers] faction ${ctx.faction.name}: ${role} has its ${port} port open again: its input is planned again (B256)`)
+      return undefined
+    }
+    const moves = (f.noFeedMoves ??= {})
+    if ((moves[role] ?? 0) >= NOFEED_MAX_MOVES) continue
+    moves[role] = (moves[role] ?? 0) + 1
+    relocate(ctx, n, `B256 ${role}`, `has its ${port} port marked sealed and unfed (move ${moves[role]} of ${NOFEED_MAX_MOVES})`)
+    return role
+  }
+  return undefined
 }
