@@ -1999,7 +1999,11 @@ export function unitsFor(def: ModuleDef, item: string, extra: number): number | 
   for (const r of e.perUnit.rates.outputs) if (r.item === item) per += r.perSecond
   if (per <= EPS) return undefined
   const k = math.ceil(extra / per - EPS)
-  return k <= e.maxUnits ? k : undefined
+  // Bench15 seed 44444: a far coal mine at 2/s asked for 4.93/s got no growth at all ("unexpandable provider") because
+  // the need was more than its remaining units; three new two-drill mines were planned beside it instead. It grows as
+  // far as it can; once it has no units left, the next design marks it short and a parallel provider takes the rest.
+  if (k > e.maxUnits) return e.maxUnits >= 1 ? e.maxUnits : undefined
+  return k
 }
 
 /**

@@ -599,10 +599,14 @@ export function reconcile(g: LogicalGraph, st: ReconcileState, input: ReconcileI
   return { remedies: ready, probe: t.probe }
 }
 
-/** Records that a remedy acted (or was tried: `result` says what happened). */
-export function recordRemedy(st: ReconcileState, r: Remedy, tick: number, result: string): void {
+/**
+ * Records that a remedy acted (or was tried: `result` says what happened). `counted` false: it only deferred (waits for
+ * a plan in progress): its cooldown starts, its tries are not used up (bench15 seed 44444: two deferrals used up a
+ * broken ore line's tries, and 53 later plans in a row left it broken for 2 game-hours, science at 1/6/1).
+ */
+export function recordRemedy(st: ReconcileState, r: Remedy, tick: number, result: string, counted = true): void {
   const rec = st.remedies[r.key] ?? { count: 0, last: tick, kind: r.kind, why: r.why }
-  rec.count++
+  if (counted) rec.count++
   rec.last = tick
   rec.why = r.why
   if (r.for !== undefined) rec.for = r.for

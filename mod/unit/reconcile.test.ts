@@ -482,6 +482,26 @@ test("remedy limits: at most maxRemedies per root cause, cooldown between them",
   ok(s.log.length === 2, "logged")
 })
 
+test("B253: a deferred remedy starts its cooldown but does not use up its tries", () => {
+  const g = chain(st({ working: 0.97 }), 1, st({ working: 0.5, starved: 0.5 }), 1, st({ working: 0.95 }), 1)
+  belt(g, "ore", "mine", "smelt", "iron-ore", 2, { rate: 1, from: 0, to: 0 })
+  const s = newReconcileState()
+  const at = (tick: number) => {
+    for (const e of [g.edges.ore]) e.measuredTick = tick
+    return reconcile(g, s, { tick, params: P, isFuel }).remedies
+  }
+  let tick = TICK
+  for (let i = 0; i < P.maxRemedies + 2; i++) {
+    const r = at(tick)
+    eq(r.length, 1, `deferral ${i + 1} may act`)
+    recordRemedy(s, r[0], tick, "rerouted after the current plan", false)
+    eq(at(tick + 10).length, 0, "cooldown after a deferral")
+    tick += P.cooldownTicks
+  }
+  const r = at(tick)
+  eq(r.length, 1, "the real try still may act")
+})
+
 test("B102: a root cause whose node recovered starts a new history (its remedies can act again when it fails later)", () => {
   // Sweep 628fa29 seed 1264816: cluster 2's ore belt used up its repairs at ~90 min (nothing missing then); it worked from
   // ~125 min, lost a belt at ~150 min, and was never repaired again (300 game-min).

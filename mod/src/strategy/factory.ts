@@ -239,6 +239,8 @@ export interface FactoryState {
   /** M5b: measurement state (machines per node, counter ring, edge probes) and the reconciler's state. */
   meter?: MeterState
   reconciler?: ReconcileState
+  /** B253: reconciler reroutes deferred because a plan or build was in progress (remedy key -> tick); new plans wait. */
+  rerouteWaits?: Record<string, number>
   /**
    * D62: a search for ore past the home zone. `kind` goals wait while an outpost is built (`outpost`) and its radar's
    * nearby square is charted (`scan`), then plan again (`retry`); a plan of that kind ends the search.
@@ -988,6 +990,14 @@ function startGoal(ctx: Ctx, spec: GoalSpec, site?: FactoryGoal["site"], anchor?
     ctx.waiting.push(`${held}: waits for its old module to be deconstructed`)
     return false
   }
+  // B253 (bench15 seed 44444): a reroute the reconciler deferred for a plan in progress found another plan in progress
+  // each time it came back (53 plans in a row, a broken ore line for 2 game-hours). New plans wait until it has run;
+  // power and repairs do not, and the wait ends after `stall-ticks` in any case.
+  const rw = GH.rerouteWaiting(ctx.f, ctx.tick, ctx.config.stallTicks)
+  if (rw !== undefined && spec.kind !== "power" && spec.kind !== "repair") {
+    ctx.waiting.push(`${spec.kind} waits for the reconciler's deferred reroute (${rw}; B253)`)
+    return false
+  }
   const g: FactoryGoal = {
     id: IDS.goalId(`g${f.nextGoal++}`),
     kind: spec.kind,
@@ -1154,6 +1164,12 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   // growth changed the layout while it planned, and each attempt started over. Once a goal's plan has been discarded
   // so, growths wait while that goal plans again, so it can finish. Codex review: never power or its fuel (a blackout
   // costs more than another attempt).
+  // B253 (Codex review): a growth changes the layout too; it waits for a deferred reroute like a new plan.
+  const rw = GH.rerouteWaiting(ctx.f, ctx.tick, ctx.config.stallTicks)
+  if (rw !== undefined && !NF.servesPower(node, gr.role)) {
+    ctx.waiting.push(`${gr.role} growth waits for the reconciler's deferred reroute (${rw}; B253)`)
+    return "wait"
+  }
   const slow = planning(f)
   if (slow !== undefined && (slow.staleDiscards ?? 0) > 0 && !NF.servesPower(node, gr.role)) {
     ctx.waiting.push(`${gr.role} growth waits for goal ${slow.id}'s plan (discarded as stale before; B249)`)
@@ -1183,6 +1199,12 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   // B58 follow-up / 7718665: growth must obey the same underground cap as a normal plan. Before `logistics` that is 1
   // (no undergrounds); otherwise a growth can ghost underground belts with no craftable recipe and deadlock research.
   const tier = GROW.limitUnderground(RT.tiers()[0], maxUndergroundNow(ctx))
+  // Codex review (bench15 capped growth): a strip mine may have fewer ore-backed units than its shape allows; a request
+  // for all of them would fail outright and, three times over, mark it short. It grows as far as its ore runs.
+  if (node.kind === "outpost" && gr.reclaim !== true && gr.units > 1) {
+    const ore = GROW.maxExpandable(f.layout, RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t), false), prototypeFacts, policy, gr.node)
+    if (ore >= 1 && ore < gr.units) gr.units = ore
+  }
   const plan = GROW.planGrowth(f.layout, RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t), false), prototypeFacts, policy, tier, gr.node, gr.units, ctx.entities.pole ?? "small-electric-pole", `poles:g${f.nextGoal}:`, gr.reclaim === true, true, ctx.config.factoryGrowMaxPickup)
   if (!plan.ok) {
     f.growthDiagnostics ??= {}
@@ -2936,7 +2958,7 @@ function relocateDepleted(ctx: Ctx, n: LogicalNode, why: string, say: (this: voi
   say("retiring: it keeps producing until its replacement is built (D55, D76)")
 }
 
-type RemedySay = (this: void, result: string) => void
+type RemedySay = (this: void, result: string, deferred?: boolean) => void
 
 /** D69: one handler per remedy kind (was one ~270-line function branching on the kind and on the key's prefix). */
 const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: RemedySay) => void> = {
@@ -3028,7 +3050,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
       const busy = tree.find((rid) => placing[rid] !== undefined)
       if (busy !== undefined) {
-        say(`reroute waits for ${placing[busy]} to finish placing ${busy} (B180)`)
+        say(`reroute waits for ${placing[busy]} to finish placing ${busy} (B180)`, true)
         return true
       }
       let all = RT.tiers()
@@ -3102,7 +3124,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       const rep = r.edge !== undefined ? f.graph.edges[r.edge] : undefined
       if (rep === undefined) return
       if (planning(f) !== undefined) {
-        say("the shared port reroutes after the current plan")
+        say("the shared port reroutes after the current plan", true)
         return
       }
       const routes: IDS.RouteId[] = []
@@ -3176,7 +3198,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
           // ports as they are now (the edges stay: the design need not plan anything again; dropping them left the power
           // plant crew-fuelled for 400 game-min). A plan in progress works on a copy of the layout: wait for it.
           if (planning(f) !== undefined) {
-            say(`its routes do not reach ${e.to}.${e.toPort} in the layout: rerouted after the current plan (B83)`)
+            say(`its routes do not reach ${e.to}.${e.toPort} in the layout: rerouted after the current plan (B83)`, true)
             return
           }
           if (rerouteInPlace(own, r.why)) return
@@ -3206,7 +3228,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         const long = overlongTaps(f.layout, e.physical)
         if (long.length > 0) {
           if (planning(f) !== undefined) {
-            say(`${long.length} fluid taps share a segment past the pipeline extent: rerouted after the current plan (B248)`)
+            say(`${long.length} fluid taps share a segment past the pipeline extent: rerouted after the current plan (B248)`, true)
             return
           }
           say(`${long.length} fluid taps share a segment past the pipeline extent: routing them again with pumps (B248)`)
@@ -3330,8 +3352,11 @@ function growNode(ctx: Ctx, r: Remedy, say: RemedySay, n: LogicalNode, depleted:
 
 function applyRemedy(ctx: Ctx, r: Remedy): void {
   const st = ctx.f.reconciler!
-  REMEDIES[r.kind](ctx, r, (result) => {
-    recordRemedy(st, r, ctx.tick, result)
+  REMEDIES[r.kind](ctx, r, (result, deferred) => {
+    recordRemedy(st, r, ctx.tick, result, deferred !== true)
+    // B253: a deferred reroute holds new plans until it runs (each key apart: Codex review).
+    if (deferred === true) (ctx.f.rerouteWaits ??= {})[r.key] ??= ctx.tick
+    else if (ctx.f.rerouteWaits !== undefined) delete ctx.f.rerouteWaits[r.key]
     log(`[rival-engineers] faction ${ctx.faction.name}: reconciler ${r.kind} ${r.node ?? r.edge}: ${r.why} -> ${result}`)
   })
 }

@@ -1,4 +1,4 @@
-import { generate, GeneratorName } from "../src/modules/generators"
+import { generate, GeneratorName, miningOutpost } from "../src/modules/generators"
 import { ModuleDef, Port } from "../src/modules/types"
 import { rateOf } from "../src/modules/rates"
 import { moduleId } from "../src/shared/ids"
@@ -6,7 +6,7 @@ import { beltTiers } from "../src/planner/capacity"
 import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, newGraph, spareCapacity } from "../src/planner/logical"
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
-import { BUILD_STOCK_MIN, buildMaterials, crewSourced, buildStock, Design, checkEdges, design, DesignContext, DesignEdge, DesignNode, diffDesign, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock } from "../src/strategy/design"
+import { BUILD_STOCK_MIN, buildMaterials, crewSourced, buildStock, Design, checkEdges, design, DesignContext, DesignEdge, DesignNode, diffDesign, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor } from "../src/strategy/design"
 import { sharing, spareForNode } from "../src/strategy/stage"
 import { rolePower as isPowerRole } from "../src/strategy/node-facts"
 import { eq, near, ok, run, test } from "./harness"
@@ -1755,6 +1755,15 @@ test("B236: only a built stock row is a crew source for the late pole's machine-
   const ings = ["copper-cable", "iron-stick", "steel-plate"]
   const hand = (item: string): boolean => item !== "steel-plate"
   ok(!latePoleSourced(ings, hand, (item) => made[item] === true), "so the late pole waits for the steel stock row")
+})
+
+test("bench15 seed 44444: a provider asked for more than its remaining units grows by all of them", () => {
+  const def = miningOutpost(F, { resource: "coal", rows: 2, sides: 2 })
+  const per = def.expand!.perUnit.rates.outputs[0].perSecond
+  const max = def.expand!.maxUnits
+  eq(unitsFor(def, "coal", per * 1.5), 2, "a need of 1.5 units grows by 2")
+  eq(unitsFor(def, "coal", per * (max + 5)), max, "a need past the ceiling grows by every unit left")
+  eq(unitsFor({ ...def, expand: { ...def.expand!, maxUnits: 0 } }, "coal", per), undefined, "no unit left: unexpandable")
 })
 
 run("design")

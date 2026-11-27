@@ -106,3 +106,18 @@ export function stockWaits(f: FactoryState, specs: GoalSpec[], spec: GoalSpec, i
   }
   return out
 }
+
+/** B253: the first deferred reroute still holding new plans (keys older than `stall-ticks` are dropped), if any. */
+export function rerouteWaiting(f: FactoryState, tick: number, stallTicks: number): string | undefined {
+  const w = f.rerouteWaits
+  if (w === undefined) return undefined
+  const keys: string[] = []
+  for (const [k] of pairs(w)) keys.push(k as string)
+  keys.sort()
+  let out: string | undefined
+  for (const k of keys) {
+    if (tick - w[k] >= stallTicks) delete w[k]
+    else out ??= k
+  }
+  return out
+}
