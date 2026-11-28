@@ -1240,6 +1240,23 @@ function sourceRoom(furnace: LuaEntity, ore: string): number {
  * outputs, chest-site chests and pair drills' surplus coal. Only those within `supply-radius` of the hub (0 = any).
  * Stockpiles are not listed (the crew counts them anyway). Replaces B17's collect transfers to the depot.
  */
+/**
+ * Perf: a recipe's first product's name when that product is an item, "" when not (prototype data, fixed for a session: a
+ * non-persistent memo; `LuaRecipe.products` builds a new table per read, and this ran for every module assembler at each
+ * think).
+ */
+const firstProducts: Record<string, string> = {}
+
+function firstItemProduct(recipe: string): string | undefined {
+  let p = firstProducts[recipe]
+  if (p === undefined) {
+    const first = prototypes.recipe[recipe]?.products[0]
+    p = first !== undefined && first.type === "item" ? first.name : ""
+    firstProducts[recipe] = p
+  }
+  return p === "" ? undefined : p
+}
+
 function registerSupplies(ctx: Ctx): void {
   const points: SupplyPoint[] = []
   const seen: Record<number, boolean> = {}
@@ -1277,9 +1294,9 @@ function registerSupplies(ctx: Ctx): void {
   // units, an assembler-only recipe) is taken from the output slots of the modules making it, last.
   for (const e of moduleAssemblers(ctx.faction.name)) {
     const [recipe] = e.get_recipe()
-    const product = recipe?.products[0]
-    if (product === undefined || product.type !== "item" || handRecipe(ctx.force, product.name) !== undefined) continue
-    add(e, defines.inventory.crafter_output, "module-out", product.name)
+    const product = recipe !== undefined ? firstItemProduct(recipe.name) : undefined
+    if (product === undefined || handRecipe(ctx.force, product) !== undefined) continue
+    add(e, defines.inventory.crafter_output, "module-out", product)
   }
   // B197 (`m7-b195` seed 3333, min 330): the same for a built smelter module's furnaces: a product the crew can neither
   // hand-craft nor smelt from ore at a bootstrap site (steel, from plates). An oil refinery's craft waited for 3 steel

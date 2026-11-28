@@ -32,21 +32,38 @@ function handCategories(): Record<string, boolean> {
   return out
 }
 
+/**
+ * Perf: per item, the names of its plain hand recipes (a hand crafting category, not hidden, item ingredients only) in
+ * `recipeNamesProducing` order. Prototype data only (fixed for a session; a non-persistent memo), so `handRecipe` asks
+ * the force per candidate and no prototype property per call (it ran for every module assembler and furnace output
+ * at each brain think).
+ */
+const plainHand: Record<string, string[]> = {}
+
+function plainHandRecipes(item: string): string[] {
+  let names = plainHand[item]
+  if (names === undefined) {
+    names = []
+    const cats = handCategories()
+    for (const name of recipeNamesProducing(item)) {
+      const recipe = prototypes.recipe[name]
+      if (!cats[recipe.category] || recipe.hidden) continue
+      // Only plain recipes: item ingredients, the item as a product.
+      let plain = true
+      for (const ing of recipe.ingredients) if (ing.type !== "item") plain = false
+      if (plain) names.push(name)
+    }
+    plainHand[item] = names
+  }
+  return names
+}
+
 /** The hand-craft recipe for `item` (enabled or not), or undefined if it can't be hand-crafted at all. */
 export function handRecipe(force: LuaForce, item: string): { recipe: LuaRecipePrototype; enabled: boolean } | undefined {
-  const cats = handCategories()
-  let locked: LuaRecipePrototype | undefined
-  for (const name of recipeNamesProducing(item)) {
-    const recipe = prototypes.recipe[name]
-    if (!cats[recipe.category] || recipe.hidden) continue
-    // Only plain recipes: item ingredients, the item as a product.
-    let plain = true
-    for (const ing of recipe.ingredients) if (ing.type !== "item") plain = false
-    if (!plain) continue
-    if (force.recipes[name].enabled) return { recipe, enabled: true }
-    locked ??= recipe
-  }
-  return locked ? { recipe: locked, enabled: false } : undefined
+  const names = plainHandRecipes(item)
+  if (names.length === 0) return undefined
+  for (const name of names) if (force.recipes[name].enabled) return { recipe: prototypes.recipe[name], enabled: true }
+  return { recipe: prototypes.recipe[names[0]], enabled: false }
 }
 
 export function productAmount(recipe: LuaRecipePrototype, item: string): number {

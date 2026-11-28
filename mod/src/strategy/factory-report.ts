@@ -149,6 +149,18 @@ export function repairBuffers(factionName: string): void {
   }
 }
 
+/** Perf: entity prototype types by name (prototype data, fixed for a session: a non-persistent memo; "" for none). */
+const entityTypes: Record<string, string> = {}
+
+function entityType(name: string): string {
+  let t = entityTypes[name]
+  if (t === undefined) {
+    t = prototypes.entity[name]?.type ?? ""
+    entityTypes[name] = t
+  }
+  return t
+}
+
 /**
  * B36 (proposed, `supply-module-furnaces`, default off): the furnaces of built smelter modules, whose result slots
  * fill up when their output belt backs up. Taking from them may starve the module's belt.
@@ -166,7 +178,7 @@ export function moduleFurnaces(factionName: string, buildingOnly = false): LuaEn
     const m = findModule(f.layout, n.id)
     if (m === undefined) continue
     let any = false
-    for (const e of m.def.entities) if (prototypes.entity[e.name]?.type === "furnace") any = true
+    for (const e of m.def.entities) if (entityType(e.name) === "furnace") any = true
     if (!any) continue
     const area = { left_top: { x: m.rect.x, y: m.rect.y }, right_bottom: { x: m.rect.x + m.rect.w, y: m.rect.y + m.rect.h } }
     for (const e of findEntities(surface, { type: "furnace", force: faction.force, area })) out.push(e)
@@ -228,7 +240,7 @@ export function moduleAssemblers(factionName: string, buildingOnly = false): Lua
     const m = findModule(f.layout, n.id)
     if (m === undefined) continue
     let any = false
-    for (const e of m.def.entities) if (prototypes.entity[e.name]?.type === "assembling-machine") any = true
+    for (const e of m.def.entities) if (entityType(e.name) === "assembling-machine") any = true
     if (!any) continue
     const area = { left_top: { x: m.rect.x, y: m.rect.y }, right_bottom: { x: m.rect.x + m.rect.w, y: m.rect.y + m.rect.h } }
     for (const e of findEntities(surface, { type: "assembling-machine", force: faction.force, area })) out.push(e)
