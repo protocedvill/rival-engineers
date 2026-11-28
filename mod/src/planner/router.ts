@@ -97,6 +97,8 @@ export interface Search {
   closed: Record<number, boolean>
   hs: number[]
   hf: number[]
+  /** Heap size (`heapSize`; absent in searches saved before it). */
+  hn?: number
   taps: Record<number, TapStart>
   goalS: number
   hMin: number
@@ -124,6 +126,14 @@ export interface Search {
   sealed?: { side: "start" | "goal"; tiles: number; edge: boolean }
   /** Tiles the seal check visited (work). */
   sealSteps?: number
+  /**
+   * Perf: per expanded state, how many states back each heading last occurred on its path (`headingAges`). A move
+   * whose last `BELT_CROSS_DEPTH` states and itself lack a heading cannot cross that stretch, so it skips the
+   * self-crossing marks (`markHeld`). Absent (a search saved before it): every move is checked.
+   */
+  rt?: Record<number, number>
+  /** Perf: `underPassable` by window tile for this search's life (like `tc`; absent in searches saved before it). */
+  up?: Record<number, boolean>
   /** The window's margin and the box of its starts (and tapped routes) before it (`retargetSearch`). */
   m?: number
   sb?: { x1: number; y1: number; x2: number; y2: number }
@@ -142,6 +152,9 @@ export interface Search {
 interface Seal {
   fq: number[]
   fi: number
+  /** Perf: queue lengths (as `Heap.hn`; absent in seals saved before them). */
+  fn?: number
+  rn?: number
   fseen: Record<number, boolean>
   fedge: boolean
   rq: number[]
@@ -163,6 +176,7 @@ interface Coarse {
   closed: Record<number, boolean>
   hs: number[]
   hf: number[]
+  hn?: number
   /** Cell cost (entering it), -1 if impassable; evaluated lazily. */
   cost: Record<number, number>
   starts: number[]
@@ -173,12 +187,30 @@ interface Coarse {
 // Binary heap on parallel arrays (state, f). Ties: lower f first, then insertion order is not guaranteed but the
 // whole procedure is deterministic.
 
-function heapPush(s: { hs: number[]; hf: number[] }, state: number, f: number): void {
+/**
+ * Perf: the heap's size, kept beside its arrays. Factorio's Lua takes ~1 µs for `#` on a table of a million entries
+ * (a few hundredths on a small one), and every push and pop needed several. Heaps saved before it have none: counted once.
+ */
+interface Heap {
+  hs: number[]
+  hf: number[]
+  hn?: number
+}
+
+function heapSize(s: Heap): number {
+  let n = s.hn
+  if (n === undefined) {
+    n = s.hs.length
+    s.hn = n
+  }
+  return n
+}
+
+function heapPush(s: Heap, state: number, f: number): void {
   const hs = s.hs
   const hf = s.hf
-  let i = hs.length
-  hs.push(state)
-  hf.push(f)
+  let i = heapSize(s)
+  s.hn = i + 1
   while (i > 0) {
     const p = math.floor((i - 1) / 2)
     if (hf[p] <= f) break
@@ -190,15 +222,16 @@ function heapPush(s: { hs: number[]; hf: number[] }, state: number, f: number): 
   hf[i] = f
 }
 
-function heapPop(s: { hs: number[]; hf: number[] }): number {
+function heapPop(s: Heap): number {
   const hs = s.hs
   const hf = s.hf
   const top = hs[0]
-  const lastS = hs[hs.length - 1]
-  const lastF = hf[hf.length - 1]
-  hs.pop()
-  hf.pop()
-  const n = hs.length
+  const n = heapSize(s) - 1
+  const lastS = hs[n]
+  const lastF = hf[n]
+  ;(hs as (number | undefined)[])[n] = undefined
+  ;(hf as (number | undefined)[])[n] = undefined
+  s.hn = n
   if (n > 0) {
     let i = 0
     for (;;) {
@@ -443,6 +476,7 @@ export function newSearch(state: LayoutState, terrain: TerrainView, policy: Layo
     cell: C,
     cellsW: math.ceil((x2 - x1 + 2 * m + 1) / C),
     tc: {},
+    rt: {},
     m,
     sb,
   }
@@ -478,13 +512,40 @@ export function newSearch(state: LayoutState, terrain: TerrainView, policy: Layo
 
 /** Whether an underground from (x, y) heading d to the exit (ex, ey) may run there (the search's span rule). */
 function sealSpanOk(s: Search, state: LayoutState, x: number, y: number, ex: number, ey: number, d: number): boolean {
+  const list = state.spans[lineKey(x, y, d)]
+  if (list === undefined) return true
   const a = d % 2 === 1 ? math.min(x, ex) : math.min(y, ey)
   const b = d % 2 === 1 ? math.max(x, ex) : math.max(y, ey)
-  const conflicts = spanConflicts(state, lineKey(x, y, d), a, b)
-  if (conflicts.length === 0) return true
-  if (!s.rip) return false
-  for (const id of conflicts) if (state.routes[id]?.fixed) return false
+  for (const sp of list) {
+    if (sp.a <= b && a <= sp.b) {
+      if (!s.rip || state.routes[sp.route]?.fixed) return false
+    }
+  }
   return true
+}
+
+/** Perf: a heading's three belt moves (straight, clockwise, counter-clockwise) without a new table per expansion. */
+const TURNS: number[][] = [
+  [0, 1, 3],
+  [1, 2, 0],
+  [2, 3, 1],
+  [3, 0, 2],
+]
+
+/** `underPassable` (belt kind) of a tile, cached by window tile for the search's life (as `tc` caches costs). */
+function searchUnder(s: Search, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, x: number, y: number): boolean {
+  if (x < s.x0 || y < s.y0 || x >= s.x0 + s.w || y >= s.y0 + s.h) return underPassable(state, terrain, policy, x, y)
+  const t = (y - s.y0) * s.w + (x - s.x0)
+  let up = s.up
+  if (up === undefined) {
+    up = {}
+    s.up = up
+  }
+  const c = up[t]
+  if (c !== undefined) return c
+  const v = underPassable(state, terrain, policy, x, y)
+  up[t] = v
+  return v
 }
 
 
@@ -500,7 +561,7 @@ function sealSpanOk(s: Search, state: LayoutState, x: number, y: number, ex: num
  */
 export function retargetSearch(s: Search): boolean {
   const req = s.req
-  if (s.status !== "failed" || s.reason !== "no path" || s.expansions === 0 || s.hs.length > 0 || s.coarse !== undefined || s.corridor !== undefined) return false
+  if (s.status !== "failed" || s.reason !== "no path" || s.expansions === 0 || heapSize(s) > 0 || s.coarse !== undefined || s.corridor !== undefined) return false
   if (sealTile(s, req.goal.x, req.goal.y) < 0) return false
   if (req.goal.side !== undefined && req.merge !== true) return false
   // "No path" carries over only if the new goal's own window lies inside this one (a smaller window has no more
@@ -534,7 +595,7 @@ export function retargetSearch(s: Search): boolean {
     const t = math.floor(st / 4)
     heapPush(s, st, s.g[st] + s.hMin * (math.abs(s.x0 + (t % s.w) - req.goal.x) + math.abs(s.y0 + math.floor(t / s.w) - req.goal.y)))
   }
-  if (s.hs.length === 0) {
+  if (heapSize(s) === 0) {
     s.status = "failed"
     s.reason = "no path"
   }
@@ -558,17 +619,36 @@ function newSeal(s: Search, state: LayoutState, terrain: TerrainView, policy: La
   if (req.start) addStart(req.start.x, req.start.y, req.start.dir)
   for (const c of s.tapStarts) addStart(c.tap.x2 + DX[c.tap.dir], c.tap.y2 + DY[c.tap.dir], c.tap.dir)
   // No start: the search says "no start" itself.
-  if (seal.fq.length === 0) return undefined
+  if ((seal.fn ?? seal.fq.length) === 0) return undefined
   return seal
 }
 
 /** Adds a state to one side's flood; reaching a state the other side holds proves a path. */
 function sealAdd(seal: Seal, forward: boolean, st: number): void {
-  const seen = forward ? seal.fseen : seal.rseen
+  if (forward) sealAddF(seal, st)
+  else sealAddR(seal, st)
+}
+
+/** `sealAdd` to the flood from the starts. */
+function sealAddF(seal: Seal, st: number): void {
+  const seen = seal.fseen
   if (seen[st]) return
   seen[st] = true
-  ;(forward ? seal.fq : seal.rq).push(st)
-  if ((forward ? seal.rseen : seal.fseen)[st]) seal.met = true
+  const n = seal.fn ?? seal.fq.length
+  seal.fq[n] = st
+  seal.fn = n + 1
+  if (seal.rseen[st]) seal.met = true
+}
+
+/** `sealAdd` to the flood from the goal. */
+function sealAddR(seal: Seal, st: number): void {
+  const seen = seal.rseen
+  if (seen[st]) return
+  seen[st] = true
+  const n = seal.rn ?? seal.rq.length
+  seal.rq[n] = st
+  seal.rn = n + 1
+  if (seal.fseen[st]) seal.met = true
 }
 
 function sealPass(s: Search, seal: Seal, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, x: number, y: number): boolean {
@@ -585,23 +665,46 @@ function sealPass(s: Search, seal: Seal, state: LayoutState, terrain: TerrainVie
   return ok
 }
 
-/** Expands one state of the flood from the starts: `stepSearch`'s moves. */
+/** `sealSpanOk` with the line's spans already looked up (`list`: `state.spans` of the underground's line). */
+function spanListOk(s: Search, state: LayoutState, list: { a: number; b: number; route: string }[] | undefined, a: number, b: number): boolean {
+  if (list === undefined) return true
+  for (const sp of list) {
+    if (sp.a <= b && a <= sp.b) {
+      if (!s.rip || state.routes[sp.route]?.fixed) return false
+    }
+  }
+  return true
+}
+
+/**
+ * Expands one state of the flood from the starts: `stepSearch`'s moves. Perf: window-local coordinates (a tile is
+ * inside the window when 0 <= lx < w and 0 <= ly < h; its state is (ly·w + lx)·4 + heading, as `encode`).
+ */
 function sealForward(s: Search, seal: Seal, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, st: number): number {
   const d = st % 4
   const t = math.floor(st / 4)
-  const x = s.x0 + (t % s.w)
-  const y = s.y0 + math.floor(t / s.w)
+  const W = s.w
+  const H = s.h
+  const lx = t % W
+  const ly = math.floor(t / W)
+  const x = s.x0 + lx
+  const y = s.y0 + ly
   if (x === s.req.goal.x && y === s.req.goal.y) return 0
   if (!sealPass(s, seal, state, terrain, policy, x, y)) return 0
-  for (const nd of [d, cw(d), ccw(d)]) {
-    if (sealTile(s, x + DX[nd], y + DY[nd]) < 0) seal.fedge = true
-    else sealAdd(seal, true, encode(s, x + DX[nd], y + DY[nd], nd))
+  const turns = TURNS[d]
+  for (let j = 0; j < 3; j++) {
+    const nd = turns[j]
+    const nx = lx + DX[nd]
+    const ny = ly + DY[nd]
+    if (nx < 0 || ny < 0 || nx >= W || ny >= H) seal.fedge = true
+    else sealAddF(seal, (ny * W + nx) * 4 + nd)
   }
   let work = ROUTER_MOVE_WORK * 3
   // Tunnel crossings (`stepSearch`'s cross move): over the crossed tile to the one past it.
   const tun = s.req.tunnel
   if (tun !== undefined) {
-    for (const nd of [d, cw(d), ccw(d)]) {
+    for (let j = 0; j < 3; j++) {
+      const nd = turns[j]
       const tx = x + DX[nd]
       const ty = y + DY[nd]
       if (state.routeOcc[tkey(tx, ty)] === undefined || sealTile(s, tx, ty) < 0) continue
@@ -611,33 +714,47 @@ function sealForward(s: Search, seal: Seal, state: LayoutState, terrain: Terrain
       else sealAdd(seal, true, encode(s, tx + DX[nd], ty + DY[nd], nd))
     }
   }
-  for (let k = 2; k <= s.req.tier.maxUnderground; k++) {
+  const maxK = s.req.tier.maxUnderground
+  if (maxK < 2) return work
+  const dx = DX[d]
+  const dy = DY[d]
+  const list = state.spans[lineKey(x, y, d)]
+  for (let k = 2; k <= maxK; k++) {
     work += ROUTER_MOVE_WORK
-    if (!underPassable(state, terrain, policy, x + DX[d] * (k - 1), y + DY[d] * (k - 1))) break
-    const ex = x + DX[d] * k
-    const ey = y + DY[d] * k
-    if (sealTile(s, ex, ey) < 0) {
+    if (!searchUnder(s, state, terrain, policy, x + dx * (k - 1), y + dy * (k - 1))) break
+    const ex = lx + dx * k
+    const ey = ly + dy * k
+    if (ex < 0 || ey < 0 || ex >= W || ey >= H) {
       seal.fedge = true
       break
     }
-    if (!sealPass(s, seal, state, terrain, policy, ex, ey) || !sealSpanOk(s, state, x, y, ex, ey, d)) continue
-    if (sealTile(s, ex + DX[d], ey + DY[d]) < 0) seal.fedge = true
-    else sealAdd(seal, true, encode(s, ex + DX[d], ey + DY[d], d))
+    const wx = x + dx * k
+    const wy = y + dy * k
+    if (!sealPass(s, seal, state, terrain, policy, wx, wy)) continue
+    if (list !== undefined && !spanListOk(s, state, list, d % 2 === 1 ? math.min(x, wx) : math.min(y, wy), d % 2 === 1 ? math.max(x, wx) : math.max(y, wy))) continue
+    const ox = ex + dx
+    const oy = ey + dy
+    if (ox < 0 || oy < 0 || ox >= W || oy >= H) seal.fedge = true
+    else sealAddF(seal, (oy * W + ox) * 4 + d)
   }
   return work
 }
 
-/** Expands one state of the flood from the goal: the states `stepSearch` reaches it from. */
+/** Expands one state of the flood from the goal: the states `stepSearch` reaches it from (window-local, as `sealForward`). */
 function sealBackward(s: Search, seal: Seal, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, st: number): number {
   const d = st % 4
   const t = math.floor(st / 4)
+  const W = s.w
+  const H = s.h
   // A belt at P pointing d, arrived at heading d or turning into d.
-  const px = s.x0 + (t % s.w) - DX[d]
-  const py = s.y0 + math.floor(t / s.w) - DY[d]
-  if (sealTile(s, px, py) < 0) {
+  const lx = (t % W) - DX[d]
+  const ly = math.floor(t / W) - DY[d]
+  if (lx < 0 || ly < 0 || lx >= W || ly >= H) {
     seal.redge = true
     return 0
   }
+  const px = s.x0 + lx
+  const py = s.y0 + ly
   let work = ROUTER_MOVE_WORK * 3
   // A tunnel cross arriving here: its crossed tile is P (another route's run), entered from P0 = P − d.
   const tun = s.req.tunnel
@@ -647,23 +764,34 @@ function sealBackward(s: Search, seal: Seal, state: LayoutState, terrain: Terrai
     const qy = py - DY[d]
     if (sealTile(s, qx, qy) < 0) seal.redge = true
     else if (!s.req.avoid?.[tkey(px, py)] && sealPass(s, seal, state, terrain, policy, qx, qy) && tunnelSite(state, px, py, d, s.req.id, tun.busy, ownJoin(s.req)) !== undefined) {
-      for (const h of [d, cw(d), ccw(d)]) sealAdd(seal, false, encode(s, qx, qy, h))
+      const turns = TURNS[d]
+      for (let j = 0; j < 3; j++) sealAdd(seal, false, encode(s, qx, qy, turns[j]))
     }
   }
   if (!sealPass(s, seal, state, terrain, policy, px, py)) return work
-  for (const h of [d, cw(d), ccw(d)]) sealAdd(seal, false, encode(s, px, py, h))
+  const turns = TURNS[d]
+  const base = (ly * W + lx) * 4
+  for (let j = 0; j < 3; j++) sealAddR(seal, base + turns[j])
   // An underground ending at E = P, entered straight (heading d) at E − k·d.
-  for (let k = 2; k <= s.req.tier.maxUnderground; k++) {
+  const maxK = s.req.tier.maxUnderground
+  if (maxK < 2) return work
+  const dx = DX[d]
+  const dy = DY[d]
+  const list = state.spans[lineKey(px, py, d)]
+  for (let k = 2; k <= maxK; k++) {
     work += ROUTER_MOVE_WORK
-    if (!underPassable(state, terrain, policy, px - DX[d] * (k - 1), py - DY[d] * (k - 1))) break
-    const ix = px - DX[d] * k
-    const iy = py - DY[d] * k
-    if (sealTile(s, ix, iy) < 0) {
+    if (!searchUnder(s, state, terrain, policy, px - dx * (k - 1), py - dy * (k - 1))) break
+    const ix = lx - dx * k
+    const iy = ly - dy * k
+    if (ix < 0 || iy < 0 || ix >= W || iy >= H) {
       seal.redge = true
       break
     }
-    if (!sealPass(s, seal, state, terrain, policy, ix, iy) || !sealSpanOk(s, state, ix, iy, px, py, d)) continue
-    sealAdd(seal, false, encode(s, ix, iy, d))
+    const wx = px - dx * k
+    const wy = py - dy * k
+    if (!sealPass(s, seal, state, terrain, policy, wx, wy)) continue
+    if (list !== undefined && !spanListOk(s, state, list, d % 2 === 1 ? math.min(wx, px) : math.min(wy, py), d % 2 === 1 ? math.max(wx, px) : math.max(wy, py))) continue
+    sealAddR(seal, (iy * W + ix) * 4 + d)
   }
   return work
 }
@@ -681,8 +809,8 @@ function stepSeal(s: Search, state: LayoutState, terrain: TerrainView, policy: L
       done()
       return used
     }
-    const fLeft = seal.fq.length - seal.fi
-    const rLeft = seal.rq.length - seal.ri
+    const fLeft = (seal.fn ?? seal.fq.length) - seal.fi
+    const rLeft = (seal.rn ?? seal.rq.length) - seal.ri
     if (fLeft === 0 || rLeft === 0) {
       const forward = fLeft === 0
       const tiles: Record<number, boolean> = {}
@@ -810,7 +938,7 @@ function seedFine(s: Search): void {
     const st = push(t.x2 + DX[t.dir], t.y2 + DY[t.dir], t.dir, c.cost, -2)
     if (st !== undefined) s.taps[st] = t
   }
-  if (s.hs.length === 0) {
+  if (heapSize(s) === 0) {
     s.status = "failed"
     s.reason = "no start"
   }
@@ -858,7 +986,7 @@ function stepCoarse(s: Search, state: LayoutState, terrain: TerrainView, policy:
   const cellWork = (s.cell * s.cell) / 8
   let used = 0
   while (used < budget) {
-    if (co.hs.length === 0) {
+    if (heapSize(co) === 0) {
       // No cell path: search the whole window tile by tile.
       s.coarse = undefined
       seedFine(s)
@@ -934,6 +1062,51 @@ const BELT_CROSS_DEPTH = 24
 const heldMark: Record<number, number> = {}
 let heldStamp = 0
 
+/**
+ * Perf: heading ages (`Search.rt`): for each heading h, a digit (base `AGE_BASE`) holding how many states back along the
+ * path h last occurred (0: this state's own heading), `AGE_OUT` when not within the last `BELT_CROSS_DEPTH` states.
+ * Consecutive tiles of a path step forward along the later state's heading, and a heading turns a quarter at a time.
+ * If a stretch of path lacks one heading, its other three are consecutive: along the middle one's axis positions never
+ * go back, and a run along the other axis cannot reverse without a step along the middle one, so no tile repeats there
+ * (`markHeld` would find nothing).
+ */
+const AGE_BASE = 32
+const AGE_OUT = BELT_CROSS_DEPTH
+/** Every heading just seen: the code for a state whose path is unknown (every move is checked). */
+const AGES_ALL = 0
+const AGE_POW = [1, AGE_BASE, AGE_BASE * AGE_BASE, AGE_BASE * AGE_BASE * AGE_BASE]
+
+/** The heading ages of a state with heading `d` whose parent has `parent` ages (undefined: a start). */
+function headingAges(parent: number | undefined, d: number): number {
+  let out = 0
+  let rest = parent
+  for (let h = 0; h < 4; h++) {
+    let a = AGE_OUT
+    if (rest !== undefined) {
+      const digit = rest % AGE_BASE
+      rest = (rest - digit) / AGE_BASE
+      a = math.min(digit + 1, AGE_OUT)
+    }
+    if (h === d) a = 0
+    out += a * AGE_POW[h]
+  }
+  return out
+}
+
+/** The heading a state's last `BELT_CROSS_DEPTH` states lack (-1: none lacking; -2: two or more lack). */
+function missingHeading(ages: number): number {
+  let missing = -1
+  let rest = ages
+  for (let h = 0; h < 4; h++) {
+    const digit = rest % AGE_BASE
+    rest = (rest - digit) / AGE_BASE
+    if (digit < AGE_OUT) continue
+    if (missing !== -1) return -2
+    missing = h
+  }
+  return missing
+}
+
 function markHeld(s: Search, st: number): number {
   heldStamp++
   let cur = st
@@ -969,15 +1142,18 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
   }
   // The blocker tile behind a side-loaded port stays free. A merge side-loads into an existing belt: its own target
   // tile must keep that belt, so there is no blocker.
-  const blocked: Record<number, boolean> = {}
+  let bx = math.huge
+  let by = math.huge
   if (req.goal.side !== undefined && req.merge !== true) {
     const b = blockerTile(req.goal)
-    blocked[tkey(b.x, b.y)] = true
+    bx = b.x
+    by = b.y
   }
   const cost = (x: number, y: number): number => {
-    if (blocked[tkey(x, y)]) return -1
+    if (x === bx && y === by) return -1
     return cachedCost(s, state, terrain, policy, x, y)
   }
+  const rt = s.rt
   const push = (parent: number, x: number, y: number, d: number, g: number, mv: number): void => {
     if (!inWindow(s, x, y)) return
     const st = encode(s, x, y, d)
@@ -990,7 +1166,7 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
     heapPush(s, st, g + (s.hw ?? 1) * s.hMin * (math.abs(x - gx) + math.abs(y - gy)))
   }
   while (s.status === "running" && used < budget) {
-    if (s.hs.length === 0) {
+    if (heapSize(s) === 0) {
       if (s.corridor !== undefined) {
         // Two-level routing: no path inside the corridor; search the whole window instead.
         s.corridor = undefined
@@ -1035,59 +1211,81 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
     const c = cost(x, y)
     if (c < 0) continue
     const g = s.g[cur]
-    const held = markHeld(s, cur)
+    // The self-crossing marks, only for moves whose stretch of path has every heading (`headingAges`): `wide`, every
+    // move; else only a turn onto the one heading missing (`turnCheck`: its index in `TURNS`), or none.
+    let wide = true
+    let turnCheck = -1
+    if (rt !== undefined) {
+      const mv0 = s.mv[cur]
+      const p = mv0 === undefined || (mv0 < 0 && mv0 !== MV_CROSS) ? undefined : s.par[cur]
+      const ages = headingAges(p !== undefined ? rt[p] ?? AGES_ALL : undefined, d)
+      rt[cur] = ages
+      const miss = missingHeading(ages)
+      if (miss !== -1) {
+        wide = false
+        if (miss === cw(d)) turnCheck = 1
+        else if (miss === ccw(d)) turnCheck = 2
+      }
+    }
+    const held = wide || turnCheck >= 0 ? markHeld(s, cur) : -1
     // M7 (seed 11 g51, g78): an expansion's work counts the moves it tries (three turns, then one per underground
     // length), half a unit each. Counted as one unit, an expansion cost ~15-30 µs in T1 (more with longer undergrounds)
     // against the planner budget's ~4 µs a unit, and slow plans took 21-27 ms a tick of a 2 ms budget.
     used += ROUTER_MOVE_WORK * 3
-    for (const nd of [d, cw(d), ccw(d)]) {
+    const turns = TURNS[d]
+    for (let j = 0; j < 3; j++) {
+      const nd = turns[j]
       const nx = x + DX[nd]
       const ny = y + DY[nd]
-      if (inWindow(s, nx, ny) && heldMark[math.floor(encode(s, nx, ny, 0) / 4)] === held) continue
+      if ((wide || j === turnCheck) && inWindow(s, nx, ny) && heldMark[(ny - s.y0) * s.w + (nx - s.x0)] === held) continue
       push(cur, nx, ny, nd, g + c + (nd === d ? 0 : w.turn), 0)
     }
     // Tunnel crossings: over another route's straight run, which becomes an underground pair around the crossed tile.
     const tun = req.tunnel
     if (tun !== undefined) {
-      for (const nd of [d, cw(d), ccw(d)]) {
+      for (let j = 0; j < 3; j++) {
+        const nd = turns[j]
         const tx = x + DX[nd]
         const ty = y + DY[nd]
         if (state.routeOcc[tkey(tx, ty)] === undefined || !inWindow(s, tx, ty) || !inWindow(s, tx + DX[nd], ty + DY[nd])) continue
         used += ROUTER_MOVE_WORK
-        if (heldMark[math.floor(encode(s, tx, ty, 0) / 4)] === held || heldMark[math.floor(encode(s, tx + DX[nd], ty + DY[nd], 0) / 4)] === held) continue
+        if ((wide || j === turnCheck) && (heldMark[(ty - s.y0) * s.w + (tx - s.x0)] === held || heldMark[(ty + DY[nd] - s.y0) * s.w + (tx + DX[nd] - s.x0)] === held)) continue
         if (req.avoid?.[tkey(tx, ty)] || tunnelSite(state, tx, ty, nd, req.id, tun.busy, ownJoin(req)) === undefined) continue
         push(cur, tx + DX[nd], ty + DY[nd], nd, g + c + (nd === d ? 0 : w.turn) + 1 + tun.cost, MV_CROSS)
       }
     }
     // Undergrounds: entered straight, exit k tiles ahead.
-    const line = lineKey(x, y, d)
+    const spans = maxK >= 2 ? state.spans[lineKey(x, y, d)] : undefined
     for (let k = 2; k <= maxK; k++) {
       used += ROUTER_MOVE_WORK
       const mx = x + DX[d] * (k - 1)
       const my = y + DY[d] * (k - 1)
-      if (!underPassable(state, terrain, policy, mx, my)) break
+      if (!searchUnder(s, state, terrain, policy, mx, my)) break
       const ex = x + DX[d] * k
       const ey = y + DY[d] * k
       if (!inWindow(s, ex, ey)) break
       const ce = cost(ex, ey)
       if (ce < 0) continue
-      const a = d % 2 === 1 ? math.min(x, ex) : math.min(y, ey)
-      const b = d % 2 === 1 ? math.max(x, ex) : math.max(y, ey)
-      const conflicts = spanConflicts(state, line, a, b)
       let extra = 0
-      if (conflicts.length > 0) {
-        if (!s.rip) continue
+      if (spans !== undefined) {
+        const a = d % 2 === 1 ? math.min(x, ex) : math.min(y, ey)
+        const b = d % 2 === 1 ? math.max(x, ex) : math.max(y, ey)
+        let hit = false
         let fixed = false
-        for (const r of conflicts) {
-          if (state.routes[r]?.fixed) fixed = true
+        for (const sp of spans) {
+          if (sp.a > b || a > sp.b) continue
+          hit = true
+          if (state.routes[sp.route]?.fixed) fixed = true
           // B58: never run a branch's span through the trunk it taps for the same reason as `tileCost`.
-          if (req.taps !== undefined && req.taps.indexOf(r) >= 0) fixed = true
+          if (req.taps !== undefined && req.taps.indexOf(sp.route) >= 0) fixed = true
         }
-        if (fixed) continue
-        extra = w.rip
+        if (hit) {
+          if (!s.rip || fixed) continue
+          extra = w.rip
+        }
       }
-      if (heldMark[math.floor(encode(s, ex, ey, 0) / 4)] === held) continue
-      if (inWindow(s, ex + DX[d], ey + DY[d]) && heldMark[math.floor(encode(s, ex + DX[d], ey + DY[d], 0) / 4)] === held) continue
+      if (wide && heldMark[(ey - s.y0) * s.w + (ex - s.x0)] === held) continue
+      if (wide && inWindow(s, ex + DX[d], ey + DY[d]) && heldMark[(ey + DY[d] - s.y0) * s.w + (ex + DX[d] - s.x0)] === held) continue
       push(cur, ex + DX[d], ey + DY[d], d, g + w.underground + c + ce + extra, k)
     }
   }

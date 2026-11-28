@@ -644,8 +644,31 @@ export function unmarkModule(state: LayoutState, m: PlacedModule, facts: ProtoFa
   bumpLayout(state)
 }
 
+/**
+ * Perf: line keys by coordinate. Building a string costs ~2 µs in Factorio's Lua and the router asks for one per
+ * expansion and per underground candidate. A pure memo of the same strings (never saved; the same answer whenever asked).
+ */
+const H_LINES: Record<number, string> = {}
+const V_LINES: Record<number, string> = {}
+/** Lua 5.3+ (T1) only: a float coordinate prints as `43.0`, and the memo (keyed by value) must not mix it with `43`. */
+const mathType = (math as unknown as { type?: (this: void, x: number) => string }).type
+
 export function lineKey(x: number, y: number, dir: number): string {
-  return dir % 2 === 1 ? `h${y}` : `v${x}`
+  if (mathType !== undefined && mathType(dir % 2 === 1 ? y : x) === "float") return dir % 2 === 1 ? `h${y}` : `v${x}`
+  if (dir % 2 === 1) {
+    let k = H_LINES[y]
+    if (k === undefined) {
+      k = `h${y}`
+      H_LINES[y] = k
+    }
+    return k
+  }
+  let k = V_LINES[x]
+  if (k === undefined) {
+    k = `v${x}`
+    V_LINES[x] = k
+  }
+  return k
 }
 
 export function commitRoute(state: LayoutState, route: Route): void {
