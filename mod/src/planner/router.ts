@@ -132,8 +132,6 @@ export interface Search {
    * self-crossing marks (`markHeld`). Absent (a search saved before it): every move is checked.
    */
   rt?: Record<number, number>
-  /** Perf: `underPassable` by window tile for this search's life (like `tc`; absent in searches saved before it). */
-  up?: Record<number, boolean>
   /** The window's margin and the box of its starts (and tapped routes) before it (`retargetSearch`). */
   m?: number
   sb?: { x1: number; y1: number; x2: number; y2: number }
@@ -532,21 +530,6 @@ const TURNS: number[][] = [
   [3, 0, 2],
 ]
 
-/** `underPassable` (belt kind) of a tile, cached by window tile for the search's life (as `tc` caches costs). */
-function searchUnder(s: Search, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, x: number, y: number): boolean {
-  if (x < s.x0 || y < s.y0 || x >= s.x0 + s.w || y >= s.y0 + s.h) return underPassable(state, terrain, policy, x, y)
-  const t = (y - s.y0) * s.w + (x - s.x0)
-  let up = s.up
-  if (up === undefined) {
-    up = {}
-    s.up = up
-  }
-  const c = up[t]
-  if (c !== undefined) return c
-  const v = underPassable(state, terrain, policy, x, y)
-  up[t] = v
-  return v
-}
 
 
 /**
@@ -721,7 +704,7 @@ function sealForward(s: Search, seal: Seal, state: LayoutState, terrain: Terrain
   const list = state.spans[lineKey(x, y, d)]
   for (let k = 2; k <= maxK; k++) {
     work += ROUTER_MOVE_WORK
-    if (!searchUnder(s, state, terrain, policy, x + dx * (k - 1), y + dy * (k - 1))) break
+    if (!underPassable(state, terrain, policy, x + dx * (k - 1), y + dy * (k - 1))) break
     const ex = lx + dx * k
     const ey = ly + dy * k
     if (ex < 0 || ey < 0 || ex >= W || ey >= H) {
@@ -780,7 +763,7 @@ function sealBackward(s: Search, seal: Seal, state: LayoutState, terrain: Terrai
   const list = state.spans[lineKey(px, py, d)]
   for (let k = 2; k <= maxK; k++) {
     work += ROUTER_MOVE_WORK
-    if (!searchUnder(s, state, terrain, policy, px - dx * (k - 1), py - dy * (k - 1))) break
+    if (!underPassable(state, terrain, policy, px - dx * (k - 1), py - dy * (k - 1))) break
     const ix = lx - dx * k
     const iy = ly - dy * k
     if (ix < 0 || iy < 0 || ix >= W || iy >= H) {
@@ -1260,7 +1243,7 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
       used += ROUTER_MOVE_WORK
       const mx = x + DX[d] * (k - 1)
       const my = y + DY[d] * (k - 1)
-      if (!searchUnder(s, state, terrain, policy, mx, my)) break
+      if (!underPassable(state, terrain, policy, mx, my)) break
       const ex = x + DX[d] * k
       const ey = y + DY[d] * k
       if (!inWindow(s, ex, ey)) break

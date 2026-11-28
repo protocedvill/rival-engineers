@@ -673,7 +673,9 @@ const V_LINES: Record<number, string> = {}
 const mathType = (math as unknown as { type?: (this: void, x: number) => string }).type
 
 export function lineKey(x: number, y: number, dir: number): string {
-  if (mathType !== undefined && mathType(dir % 2 === 1 ? y : x) === "float") return dir % 2 === 1 ? `h${y}` : `v${x}`
+  const v = dir % 2 === 1 ? y : x
+  // Zero too: 0 and -0 are one table key but print as "0" and "-0" (Codex review), so they are never memoised.
+  if (v === 0 || (mathType !== undefined && mathType(v) === "float")) return dir % 2 === 1 ? `h${y}` : `v${x}`
   if (dir % 2 === 1) {
     let k = H_LINES[y]
     if (k === undefined) {
