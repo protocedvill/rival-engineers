@@ -241,9 +241,28 @@ export function bumpLayout(state: LayoutState): number {
   return state.revision
 }
 
+/**
+ * Perf: module positions by id per layout (never saved). A hit is checked against `state.modules` at that position; a
+ * stale or missing entry rebuilds the index from the list (first occurrence wins, as the scan), so the answer is always
+ * the scan's for layouts with unique module ids (checkLayoutIndexes). The strategy looked modules up per node per think.
+ */
+const modulePos = new WeakMap<LayoutState, { list: PlacedModule[]; at: Record<string, number> }>()
+
 export function findModule(state: LayoutState, id: string): PlacedModule | undefined {
-  for (const m of state.modules) if (m.id === id) return m
-  return undefined
+  const mods = state.modules
+  let idx = modulePos.get(state)
+  if (idx !== undefined && idx.list === mods) {
+    const i = idx.at[id]
+    if (i !== undefined) {
+      const m = mods[i]
+      if (m !== undefined && m.id === id) return m
+    }
+  }
+  idx = { list: mods, at: {} }
+  for (let i = 0; i < mods.length; i++) if (idx.at[mods[i].id] === undefined) idx.at[mods[i].id] = i
+  modulePos.set(state, idx)
+  const i = idx.at[id]
+  return i !== undefined ? mods[i] : undefined
 }
 
 export function findPort(m: PlacedModule, id: string): Port | undefined {
