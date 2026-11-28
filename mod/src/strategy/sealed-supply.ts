@@ -9,7 +9,7 @@
 // Pure: no Factorio globals (T1: mod/unit/sealed-supply.test.ts).
 
 import { rateIn } from "../planner/logical"
-import type { LogicalGraph } from "../planner/logical"
+import type { LogicalEdge, LogicalGraph } from "../planner/logical"
 
 /** A built module capped by a sealed input whose providers cannot grow. */
 export interface SealedLimit {
@@ -39,7 +39,19 @@ export function sealedLimits(g: LogicalGraph, noMerge: Record<string, boolean> |
   for (const [k, v] of pairs(short)) shortNow[k as string] = v
   const capsNow: Record<string, number> = {}
   for (const [k, v] of pairs(caps)) capsNow[k as string] = v
-  let out = onePass(g, noMerge, shortNow, capsNow)
+  // Perf: belt edges by target node, in edge order (each pass looked through every edge for every module, twice).
+  const into: Record<string, LogicalEdge[]> = {}
+  for (const id of g.edgeOrder) {
+    const e = g.edges[id]
+    if (e === undefined || e.kind !== "belt" || e.to === undefined) continue
+    let list = into[e.to]
+    if (list === undefined) {
+      list = []
+      into[e.to] = list
+    }
+    list.push(e)
+  }
+  let out = onePass(g, noMerge, shortNow, capsNow, into)
   for (let i = 0; i <= g.nodeOrder.length; i++) {
     let changed = false
     for (const [role, lim] of pairs(out)) {
@@ -51,12 +63,12 @@ export function sealedLimits(g: LogicalGraph, noMerge: Record<string, boolean> |
       }
     }
     if (!changed) break
-    out = onePass(g, noMerge, shortNow, capsNow)
+    out = onePass(g, noMerge, shortNow, capsNow, into)
   }
   return out
 }
 
-function onePass(g: LogicalGraph, noMerge: Record<string, boolean>, short: Record<string, boolean>, caps: Record<string, number>): Record<string, SealedLimit> {
+function onePass(g: LogicalGraph, noMerge: Record<string, boolean>, short: Record<string, boolean>, caps: Record<string, number>, into: Record<string, LogicalEdge[]>): Record<string, SealedLimit> {
   const out: Record<string, SealedLimit> = {}
   // Each provider's planned belt draw, to share its capacity among its consumers.
   const drawn: Record<string, number> = {}
@@ -72,9 +84,9 @@ function onePass(g: LogicalGraph, noMerge: Record<string, boolean>, short: Recor
     if (full <= EPS) continue
     let best: SealedLimit | undefined
     const ports: string[] = []
-    for (const eid of g.edgeOrder) {
-      const e = g.edges[eid]
-      if (e === undefined || e.kind !== "belt" || e.to !== n.id || e.toPort === undefined) continue
+    const inEdges = into[n.id] ?? []
+    for (const e of inEdges) {
+      if (e.toPort === undefined) continue
       // A fuel port is left out (b263 replay): a short coal supply needs more coal, not a parallel module of what it
       // fuels. Fuel ports are `in-fuel` in every generator (modules/generators.ts).
       if (e.toPort === FUEL_PORT) continue
@@ -85,9 +97,8 @@ function onePass(g: LogicalGraph, noMerge: Record<string, boolean>, short: Recor
       let supply = 0
       let item: string | undefined
       let open = false
-      for (const eid of g.edgeOrder) {
-        const e = g.edges[eid]
-        if (e === undefined || e.kind !== "belt" || e.to !== n.id || e.toPort !== port) continue
+      for (const e of inEdges) {
+        if (e.toPort !== port) continue
         const p = e.from !== undefined ? g.nodes[e.from] : undefined
         // A provider that can still grow (or is not built yet) may still raise the supply: no limit from this port.
         if (p === undefined || p.lifecycle !== "built" || short[p.role] !== true || caps[p.role] === undefined) {

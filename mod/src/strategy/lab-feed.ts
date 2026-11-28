@@ -20,17 +20,15 @@ import { mark } from "./milestone"
 const LAB = { low: 2, feed: 5 }
 
 export function packsAutomated(f: FactoryState): Record<string, boolean> {
-  const out: Record<string, boolean> = {}
-  for (const n of LG.nodesOf(f.graph)) if (n.lifecycle === "built" && n.kind === "module" && n.item !== undefined && edgesToLabs(f, n.id)) out[n.item] = true
-  return out
-}
-
-function edgesToLabs(f: FactoryState, node: string): boolean {
+  // Perf: the nodes with an edge into labs in one pass over the edges (it was one pass per node).
+  const toLabs: Record<string, boolean> = {}
   for (const id of f.graph.edgeOrder) {
     const e = f.graph.edges[id]
-    if (e.from === node && f.graph.nodes[e.to]?.kind === "labs") return true
+    if (e.from !== undefined && f.graph.nodes[e.to]?.kind === "labs") toLabs[e.from] = true
   }
-  return false
+  const out: Record<string, boolean> = {}
+  for (const n of LG.nodesOf(f.graph)) if (n.lifecycle === "built" && n.kind === "module" && n.item !== undefined && toLabs[n.id] === true) out[n.item] = true
+  return out
 }
 
 export function labsBuilt(f: FactoryState): LogicalNode[] {
