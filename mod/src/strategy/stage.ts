@@ -12,6 +12,7 @@ import * as OIL from "./oil"
 import { maxUnitTime, meanUnitTime, researchGoal } from "./research-queue"
 import type { FactoryState } from "./factory"
 import * as CS from "./constraints"
+import * as SS from "./sealed-supply"
 import type { Patch } from "../world/resources"
 import * as PC from "./power-choice"
 
@@ -347,7 +348,44 @@ export function providerCaps(f: FactoryState | undefined): Record<string, number
     const cap = rateIn(n.capacity.outputs, n.item)
     if (cap > 0) out[n.role] = math.max(out[n.role] ?? 0, cap)
   }
+  // B262: a module whose sealed input is fed only by unexpandable providers makes what that input carries.
+  for (const [role, lim] of pairs(SS.sealedLimits(f.graph, CS.flags(f.constraints, "noMerge"), CS.flags(f.constraints, "providerShort"), out))) {
+    out[role as string] = math.min(out[role as string] ?? lim.cap, lim.cap)
+  }
   return out
+}
+
+/**
+ * B262: marks the modules a sealed input caps (see `strategy/sealed-supply.ts`) as short providers, so the next design
+ * keeps them at that capacity and plans the rest as a parallel module (B60), and unmarks those it marked whose cap went
+ * (Codex review: a replacement feed restored it), unless their own failed growths made them short too.
+ */
+export function markSealedShort(faction: string, f: FactoryState): void {
+  const raw: Record<string, number> = {}
+  for (const id of f.graph.nodeOrder) {
+    const n = f.graph.nodes[id]
+    if (n.lifecycle !== "built" || n.item === undefined) continue
+    const cap = rateIn(n.capacity.outputs, n.item)
+    if (cap > 0) raw[n.role] = math.max(raw[n.role] ?? 0, cap)
+  }
+  const c = (f.constraints ??= {})
+  const limits = SS.sealedLimits(f.graph, CS.flags(c, "noMerge"), CS.flags(c, "providerShort"), raw)
+  for (const role of CS.keys(c, "sealedShort")) {
+    if (limits[role] !== undefined) continue
+    CS.remove(c, "sealedShort", role)
+    if ((CS.value(c, "growFails", role) ?? 0) >= GROW_MAX_FAILS) continue
+    CS.remove(c, "providerShort", role)
+    log(`[rival-engineers] faction ${faction}: ${role} is no longer capped by a sealed input (B262)`)
+  }
+  const roles: string[] = []
+  for (const [role] of pairs(limits)) roles.push(role as string)
+  roles.sort()
+  for (const role of roles) {
+    const lim = limits[role]
+    if (!CS.add(c, "providerShort", role)) continue
+    CS.add(c, "sealedShort", role)
+    log(string.format("[rival-engineers] faction %s: %s is capped by its sealed %s (%.3g of %.3g/s in, %.3g of %.3g/s out): keeping it and planning a parallel module (B262)", faction, role, lim.port, lim.supply, lim.need, lim.cap, lim.full))
+  }
 }
 
 /** B247: the labs each built lab array has (its canonical module), by role. */

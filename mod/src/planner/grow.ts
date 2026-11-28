@@ -372,6 +372,44 @@ export function maxExpandable(base: LayoutState, terrain: TerrainView, facts: Pr
   }
   const spec = m.canonical.expand
   if (spec === undefined || spec.maxUnits < 1) return 0
+  const view = freedView(layout, terrain, m, id)
+  // Try the original minimum-movement end first, then the opposite. This keeps established layouts exact while still
+  // allowing a mine on the edge of an irregular patch to grow back toward the ore.
+  for (let k = spec.maxUnits; k >= 1; k--) {
+    const moves = expandMoves(m.canonical, k)
+    const other = moves.originShift.x !== 0 || moves.originShift.y !== 0 ? "tail" : "head"
+    if (tryExpand(layout, view, facts, policy, id, k, "auto").ok) return k
+    if (tryExpand(layout, view, facts, policy, id, k, other).ok) return k
+  }
+  return 0
+}
+
+/**
+ * B263 (Codex review): whether a mine cannot grow because its ore runs out, not because something stands in the way:
+ * a one-unit growth fails at both ends for an ore reason (no ore under a drill, foreign ore), or a whole-patch mine's
+ * plan is complete. Ground blocked by a module, a claim or a reservation may clear later: not out of ore.
+ */
+export function outOfOre(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, id: string): boolean {
+  const layout = cloneLayout(base)
+  const m = findModule(layout, id)
+  if (m === undefined) return false
+  if (m.minePlan !== undefined) return m.minePlan.complete === true
+  const spec = m.canonical.expand
+  if (spec === undefined || spec.maxUnits < 1) return false
+  const view = freedView(layout, terrain, m, id)
+  const moves = expandMoves(m.canonical, 1)
+  const other = moves.originShift.x !== 0 || moves.originShift.y !== 0 ? "tail" : "head"
+  for (const end of ["auto", other] as const) {
+    const r = tryExpand(layout, view, facts, policy, id, 1, end)
+    if (r.ok) return false
+    const why = r.reason ?? ""
+    if (string.find(why, " under a drill at ", 1, true)[0] === undefined && string.sub(why, 1, 12) !== "foreign ore ") return false
+  }
+  return true
+}
+
+/** The terrain as a growth of module `m` sees it: its own footprint and the routes it would rip are free (rips them in `layout`). */
+function freedView(layout: LayoutState, terrain: TerrainView, m: PlacedModule, id: string): TerrainView {
   const routeTiles: Record<number, boolean> = {}
   const roots: Record<string, boolean> = {}
   for (const rid of [...layout.routeOrder]) {
@@ -395,15 +433,7 @@ export function maxExpandable(base: LayoutState, terrain: TerrainView, facts: Pr
     clearCost: (x, y) => terrain.clearCost?.(x, y) ?? 0,
     ore: (x, y) => terrain.ore(x, y),
   }
-  // Try the original minimum-movement end first, then the opposite. This keeps established layouts exact while still
-  // allowing a mine on the edge of an irregular patch to grow back toward the ore.
-  for (let k = spec.maxUnits; k >= 1; k--) {
-    const moves = expandMoves(m.canonical, k)
-    const other = moves.originShift.x !== 0 || moves.originShift.y !== 0 ? "tail" : "head"
-    if (tryExpand(layout, view, facts, policy, id, k, "auto").ok) return k
-    if (tryExpand(layout, view, facts, policy, id, k, other).ok) return k
-  }
-  return 0
+  return view
 }
 
 /** D82 a: one entity an upgrade swaps for its better version where it stands. */

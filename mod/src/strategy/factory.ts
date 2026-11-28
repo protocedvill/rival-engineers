@@ -588,6 +588,9 @@ function designNow(ctx: Ctx): Design | undefined {
   const targetKey = items.map((t) => `${t.item}=${string.format("%.6g", t.perSecond)}`).join(",")
   // The design is a pure function of the target, the force's tech and the graph: recompute it only when they change
   // (a session cache: rebuilt after load, same result, so it is deterministic).
+  // B262: modules a sealed input caps are short providers too (Codex review: before this design and its key, so a
+  // stage cannot advance on a design that never saw the mark).
+  ST.markSealedShort(ctx.faction.name, f)
   let researchedCount = 0
   for (const [, t] of pairs(ctx.force.technologies)) if (t.researched) researchedCount++
   let taps = 0
@@ -624,6 +627,8 @@ function designNow(ctx: Ctx): Design | undefined {
     if (gr.units >= 1 || gr.upgrade === true || gr.node === undefined) continue
     const node = f.graph.nodes[gr.node]
     if (node === undefined || (node.kind !== "module" && node.kind !== "outpost")) continue
+    // B262 (Codex review): this rule wants it short too; the sealed-input cleanup must not unmark it.
+    CS.remove((f.constraints ??= {}), "sealedShort", gr.role)
     if (CS.add((f.constraints ??= {}), "providerShort", gr.role)) {
       log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role} is an unexpandable provider (${string.format("%.3g", gr.have)}/${string.format("%.3g", gr.need)}); keeping it and planning a parallel provider`)
     }
@@ -948,7 +953,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     if (allBuilt && f.stage + 1 >= stages.length && activeGoal(f, "grow") === undefined && activeGoal(f, "repair") === undefined) f.idle = ST.researchDone(ctx.force) && !ctx.config.debugInfiniteResearch
     if (allBuilt && f.stage + 1 < stages.length) {
       f.stage++
-      for (const k of ["growFails", "providerShort", "providerSplit", "providerNoTap", "cluster1Caps", "noUpgrade"]) CS.clear(f.constraints, k as CS.ConstraintKind)
+      for (const k of ["growFails", "providerShort", "providerSplit", "providerNoTap", "cluster1Caps", "noUpgrade", "sealedShort"]) CS.clear(f.constraints, k as CS.ConstraintKind)
       mark(ctx.faction, `stage-${f.stage + 1}`)
       log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${stages.length}`)
     }
@@ -1222,6 +1227,8 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     // B60: after its growth attempts are spent, this provider is a fixed-capacity member of its group. The design
     // keeps it and adds a parallel provider for the residual; it is never deconstructed.
     if (fails >= ST.GROW_MAX_FAILS) {
+      // B262 (Codex review): this rule wants it short too; the sealed-input cleanup must not unmark it.
+      CS.remove(c, "sealedShort", gr.role)
       if (CS.add(c, "providerShort", gr.role)) {
         log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role} stays at its current capacity; planning a parallel provider`)
       }
@@ -1255,6 +1262,8 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   if (maxPickup > 0 && plan.remove.length > maxPickup && gr.reclaim !== true) {
     const c = (f.constraints ??= {})
     CS.setValue(c, "growFails", gr.role, ST.GROW_MAX_FAILS)
+    // B262 (Codex review): this rule wants it short too; the sealed-input cleanup must not unmark it.
+    CS.remove(c, "sealedShort", gr.role)
     CS.add(c, "providerShort", gr.role)
     recordDiagnostic(ctx.faction, { tick: ctx.tick, kind: "planner", decision: "growth-rejected", reason: "too disruptive", data: { node: gr.node, role: gr.role, units: gr.units, remove: plan.remove.length } })
     ctx.waiting.push(`${gr.role} short: its growth would pick up ${plan.remove.length} entities (cap ${maxPickup}); a parallel provider is planned`)
@@ -2984,6 +2993,8 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       say("cannot split: the node left the graph")
       return
     }
+    // B262 (Codex review): this rule wants it short too; the sealed-input cleanup must not unmark it.
+    CS.remove((f.constraints ??= {}), "sealedShort", n.role)
     if (!CS.add((f.constraints ??= {}), "providerShort", n.role)) {
       say("group remedy: already split")
       return
@@ -3328,7 +3339,17 @@ function growNode(ctx: Ctx, r: Remedy, say: RemedySay, n: LogicalNode, depleted:
     // D55: nothing left to expand over: the mine is planned again elsewhere.
     if (units < 1) {
       if (depleted) relocateDepleted(ctx, n, "no ore in its growth area", say)
-      else say("cannot grow: no ore in the growth area")
+      else {
+        // B263 (bench21 seed 3333): a mine with no ore to grow over cannot grow, whatever a growth goal tries. Waiting
+        // for `GROW_MAX_FAILS` failed growths left its consumers starved for 16+ game-min; as a short provider now, the
+        // next design plans the parallel provider (B60). The mark is cleared at the next stage like any other.
+        // Codex review: `maxExpandable` is 0 for blocked ground too; only a mine whose ore runs out is marked.
+        const view = RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t!), false)
+        if (GROW.outOfOre(f.layout, view, prototypeFacts, policyFor(ctx.config), n.id) && CS.add((f.constraints ??= {}), "providerShort", n.role)) {
+          CS.remove(f.constraints, "sealedShort", n.role)
+          say("cannot grow: no ore in the growth area; planning a parallel provider (B263)")
+        } else say("cannot grow: no ore in the growth area")
+      }
       return
     }
   }
