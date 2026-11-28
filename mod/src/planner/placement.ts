@@ -1323,8 +1323,27 @@ function siteStep(s: PlacementSearch, state: LayoutState, terrain: TerrainView, 
 
 /** The square of origins scanned at the current radius: its side in candidates, and the radius. */
 function scanSide(s: PlacementSearch, policy: LayoutPolicy): { n: number; R: number } {
-  const R = radii(s, policy)[s.radiusIdx]
+  const R = scanRadius(s, policy)
   return { n: math.floor((2 * R + 1 - 1) / s.stride) + 1, R }
+}
+
+/** `radii(s, policy)[s.radiusIdx]`; perf: a mine's one radius without a new list per candidate. */
+function scanRadius(s: PlacementSearch, policy: LayoutPolicy): number {
+  if (s.patch !== undefined && s.radiusIdx === 0) return s.patch.r
+  return radii(s, policy)[s.radiusIdx]
+}
+
+/** `sum` over the rect (x, y, w, h) without building it (perf: `precheck` runs per candidate). */
+function sumAt(s: PlacementSearch, layer: string, x: number, y: number, w: number, h: number): number | undefined {
+  const x1 = x - s.wx
+  const y1 = y - s.wy
+  const x2 = x1 + w
+  const y2 = y1 + h
+  if (x1 < 0 || y1 < 0 || x2 > s.ww || y2 > s.wh) return undefined
+  const a = s.sat[layer]
+  if (a === undefined) return 0
+  const W = s.ww + 1
+  return a[y2 * W + x2] - a[y1 * W + x2] - a[y2 * W + x1] + a[y1 * W + x1]
 }
 
 /** Scores the next candidate of the scan: transform `ti`, origin `ci` every `stride` tiles around the target. */
@@ -1335,15 +1354,21 @@ function scanSide(s: PlacementSearch, policy: LayoutPolicy): { n: number; R: num
  */
 function precheck(s: PlacementSearch, policy: LayoutPolicy, td: TDef, ox: number, oy: number): string | undefined {
   const def = td.def
-  const rect = { x: ox, y: oy, w: def.footprint.w, h: def.footprint.h }
-  if (!rectContains(s.req.region, rect.x, rect.y) || !rectContains(s.req.region, rect.x + rect.w - 1, rect.y + rect.h - 1)) return "region"
-  const hard = sum(s, "hard", rect)
-  if (hard !== 0 && !wetOnly(s, def, rect, hard)) return "hard"
-  for (const a of s.req.avoid ?? []) {
-    if (rect.x < a.x + a.w && a.x < rect.x + rect.w && rect.y < a.y + a.h && a.y < rect.y + rect.h) return "avoid"
+  const fw = def.footprint.w
+  const fh = def.footprint.h
+  const reg = s.req.region
+  if (!rectContains(reg, ox, oy) || !rectContains(reg, ox + fw - 1, oy + fh - 1)) return "region"
+  const hard = sumAt(s, "hard", ox, oy, fw, fh)
+  if (hard !== 0 && (def.anchor?.wet === undefined || !wetOnly(s, def, { x: ox, y: oy, w: fw, h: fh }, hard))) return "hard"
+  const avoid = s.req.avoid
+  if (avoid !== undefined) {
+    for (const a of avoid) {
+      if (ox < a.x + a.w && a.x < ox + fw && oy < a.y + a.h && a.y < oy + fh) return "avoid"
+    }
   }
-  if (policy.protectOre && !isMining(def) && def.anchor?.resource === undefined && sum(s, "ore", rect) !== 0) return "ore"
-  if (sum(s, "mods", inflate(rect, policy.corridor.min)) !== 0) return "corridor"
+  if (policy.protectOre && !isMining(def) && def.anchor?.resource === undefined && sumAt(s, "ore", ox, oy, fw, fh) !== 0) return "ore"
+  const m = policy.corridor.min
+  if (sumAt(s, "mods", ox - m, oy - m, fw + 2 * m, fh + 2 * m) !== 0) return "corridor"
   return undefined
 }
 
