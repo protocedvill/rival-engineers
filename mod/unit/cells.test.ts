@@ -2,6 +2,7 @@ import { assemblerRow, circuitBlock, engineCell, robotCell, smelterMaxFurnaces }
 import { portsOffEdge } from "../src/modules/geometry"
 import { rateOf } from "../src/modules/rates"
 import { expandModule } from "../src/modules/build"
+import { interactionTiles, spillTiles } from "../src/planner/layout"
 import { eq, ok, run, test } from "./harness"
 import { vanillaFacts as F } from "./vanilla-facts"
 
@@ -19,6 +20,19 @@ test("advanced-circuit block contains its copper cable", () => {
   ok(rateOf(block.rates.inputs, "electronic-circuit") > 0, "electronic circuits are an input")
   ok(rateOf(block.rates.inputs, "plastic-bar") > 0, "plastic is an input")
   ok(rateOf(block.rates.outputs, "advanced-circuit") > 0, "advanced circuits leave the module")
+})
+
+test("B258: an offshore pump keeps the tile its collision box reaches into, in every direction", () => {
+  const box = F.entity("offshore-pump")!.box!
+  // North-facing at (0.5, 0.5): the box reaches 0.55 into the tile north of it (y = -1), and only 0.1 east and west.
+  const key = (v: { x: number; y: number }) => `${v.x},${v.y}`
+  eq(spillTiles(box, 0.5, 0.5, 0).map((v) => key(v)).join(" "), "0,-1 0,0", "north: its own tile and the one it faces")
+  eq(spillTiles(box, 0.5, 0.5, 4).map((v) => key(v)).join(" "), "0,0 1,0", "east: the tile east of it")
+  eq(spillTiles(box, 0.5, 0.5, 8).map((v) => key(v)).join(" "), "0,0 0,1", "south")
+  eq(spillTiles(box, 0.5, 0.5, 12).map((v) => key(v)).join(" "), "-1,0 0,0", "west")
+  // A one-tile module holding an east-facing pump keeps (1, 0) free of routes (the b257fix replay's underground end).
+  const def = { id: "pump", footprint: { w: 1, h: 1 }, entities: [{ name: "offshore-pump", x: 0.5, y: 0.5, dir: 4 }], ports: [] } as never
+  eq(interactionTiles(def, F).map((v) => key(v)).join(" "), "1,0", "the faced tile is an interaction tile")
 })
 
 test("B255 (bench16 seed 3333): a grown split circuit block's copper belt reaches every unit's cable machines", () => {

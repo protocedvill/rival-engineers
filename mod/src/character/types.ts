@@ -106,6 +106,10 @@ export interface WalkState {
   escapes?: number
   escapeTo?: MapPosition
   escapeUntil?: number
+  /** B257: a concrete spot in reach the walk aims at instead of `goal` (after a no-path to the goal's radius). */
+  standIn?: MapPosition
+  /** B257: stand-in spots tried so far. */
+  standTries?: number
 }
 
 /** Counters reported with the result, for telemetry and tests. */

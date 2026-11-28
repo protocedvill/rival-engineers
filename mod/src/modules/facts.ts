@@ -32,6 +32,11 @@ export interface EntityFacts {
   tileH: number
   /** D82 a: what the upgrade planner replaces this entity with (the prototype's `next_upgrade`). */
   nextUpgrade?: string
+  /**
+   * B258: the north-facing collision box [left, top, right, bottom] about the entity's centre, kept only when it reaches
+   * more than 0.1 tile past the tile footprint (an offshore pump's reaches 0.55 into the water tile it faces).
+   */
+  box?: number[]
   /** Crafting machines. */
   craftingSpeed?: number
   craftingCategories?: string[]

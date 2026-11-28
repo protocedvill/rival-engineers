@@ -323,6 +323,31 @@ export function interactionTiles(def: ModuleDef, facts: ProtoFacts): Vec[] {
         add(e.x + v.x, e.y + v.y)
       }
     }
+    // B258 (b257fix replay, seed 3333): an offshore pump's box reaches 0.55 into the water tile it faces; a route put an
+    // underground end there and the player's build check refused it forever. Keep every tile the box reaches into by
+    // more than 0.1 (a neighbour's own box keeps that margin inside its tile).
+    if (f?.box !== undefined) for (const t of spillTiles(f.box, e.x, e.y, e.dir ?? 0)) add(t.x + 0.5, t.y + 0.5)
+  }
+  return out
+}
+
+/** B258: tiles a box (north-facing [l, t, r, b] about (x, y), turned to `dir`) reaches into by more than 0.1 tile. */
+export function spillTiles(box: number[], x: number, y: number, dir: number): Vec[] {
+  const [l, t, r, b] = box
+  const d = math.floor(dir / 4) % 4
+  // Clockwise quarter turns: (x, y) -> (-y, x).
+  const rot = d === 0 ? [l, t, r, b] : d === 1 ? [-b, l, -t, r] : d === 2 ? [-r, -b, -l, -t] : [t, -r, b, -l]
+  const x0 = x + rot[0]
+  const y0 = y + rot[1]
+  const x1 = x + rot[2]
+  const y1 = y + rot[3]
+  const out: Vec[] = []
+  for (let tx = math.floor(x0); tx <= math.floor(x1); tx++) {
+    if (math.min(tx + 1, x1) - math.max(tx, x0) <= 0.1 + 1e-6) continue
+    for (let ty = math.floor(y0); ty <= math.floor(y1); ty++) {
+      if (math.min(ty + 1, y1) - math.max(ty, y0) <= 0.1 + 1e-6) continue
+      out.push({ x: tx, y: ty })
+    }
   }
   return out
 }

@@ -19,6 +19,36 @@ const MAX_BUSY_RETRIES = 20
 /** Escapes per walk: a player wedged between machines steps out before heading off. */
 const MAX_ESCAPES = 3
 const ESCAPE_TICKS = 30
+/** B257: how close to a stand-in spot the pathfinder must end (tiles). */
+const STAND_RADIUS = 0.5
+/** B257 (agent): stand-in spots a reach walk tries after the pathfinder found no path to its goal's radius. */
+const MAX_STAND_TRIES = 3
+
+/**
+ * B257 (bench17/18 seed 3333): the pathfinder's goal radius did not match land that lies diagonally from a goal on a
+ * lake island (a ghost 6.4 tiles from a reachable shore pocket: no path at radius 7, 8 or 9, even from the pocket), so
+ * every build walk to it failed. A reach walk then aims at a concrete standable tile within `radius` of the goal,
+ * nearest to the walker first, skipping the `skip` nearest ones already tried. Deterministic: ties go by y, then x.
+ */
+function standInSpot(character: LuaEntity, goal: MapPosition, radius: number, skip: number): MapPosition | undefined {
+  const s = character.surface
+  const cands: { p: MapPosition; d: number }[] = []
+  const r = math.floor(radius)
+  const gx = math.floor(goal.x)
+  const gy = math.floor(goal.y)
+  for (let dy = -r; dy <= r; dy++) {
+    for (let dx = -r; dx <= r; dx++) {
+      const p = { x: gx + dx + 0.5, y: gy + dy + 0.5 }
+      const d = distance(p, goal)
+      if (d > radius || !s.can_place_entity({ name: "character", position: p })) continue
+      // Codex review: ranked by distance from the walker, not the goal: standable tiles next to the goal (on its own
+      // island) would otherwise use up every try before a shore tile on the walker's side is tried.
+      cands.push({ p, d: distance(p, character.position) })
+    }
+  }
+  cands.sort((a, b) => (a.d !== b.d ? a.d - b.d : a.p.y !== b.p.y ? a.p.y - b.p.y : a.p.x - b.p.x))
+  return cands[skip]?.p
+}
 
 /**
  * A free spot about a tile away, for stepping out of a place the pathfinder can't start from (the grid
@@ -200,7 +230,7 @@ export function stepWalk(character: LuaEntity, walk: WalkState, stats: ActionSta
 
   if (walk.phase === "request") {
     stopWalking(character)
-    walk.requestId = requestCharacterPath(character, walk.goal, pathRadiusFor(character, walk.reach, walk.radius))
+    walk.requestId = walk.standIn !== undefined ? requestCharacterPath(character, walk.standIn, STAND_RADIUS) : requestCharacterPath(character, walk.goal, pathRadiusFor(character, walk.reach, walk.radius))
     walk.phase = "pending"
     return "running"
   }
@@ -231,6 +261,17 @@ export function stepWalk(character: LuaEntity, walk: WalkState, stats: ActionSta
           walk.phase = "escape"
           return "running"
         }
+      }
+      // B257: a reach walk tries concrete spots in reach before it gives up.
+      if (!request.tryAgainLater && walk.reach !== undefined && (walk.standTries ?? 0) < MAX_STAND_TRIES) {
+        const spot = standInSpot(character, walk.goal, pathRadiusFor(character, walk.reach, walk.radius), walk.standTries ?? 0)
+        walk.standTries = (walk.standTries ?? 0) + 1
+        if (spot !== undefined) {
+          walk.standIn = spot
+          walk.phase = "request"
+          return "running"
+        }
+        walk.standTries = MAX_STAND_TRIES
       }
       if (!request.tryAgainLater) log(string.format("[rival-engineers] walk: no path from %.1f,%.1f to %.1f,%.1f (radius %.2f, %d escapes)", character.position.x, character.position.y, walk.goal.x, walk.goal.y, pathRadiusFor(character, walk.reach, walk.radius), walk.escapes ?? 0))
       return { fail: "no-path", detail: request.tryAgainLater ? "pathfinder busy" : "pathfinder found no path" }

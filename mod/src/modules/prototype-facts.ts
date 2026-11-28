@@ -34,6 +34,11 @@ function entityFacts(p: LuaEntityPrototype): EntityFacts {
     burner: p.burner_prototype !== undefined,
     nextUpgrade: p.next_upgrade?.name,
   }
+  // B258: a collision box past the tile footprint blocks the neighbouring tile for the player's build check.
+  const cb = p.collision_box
+  if (cb.left_top.x < -p.tile_width / 2 - 0.1 || cb.left_top.y < -p.tile_height / 2 - 0.1 || cb.right_bottom.x > p.tile_width / 2 + 0.1 || cb.right_bottom.y > p.tile_height / 2 + 0.1) {
+    f.box = [cb.left_top.x, cb.left_top.y, cb.right_bottom.x, cb.right_bottom.y]
+  }
   const t = p.type
   if (t === "assembling-machine" || t === "furnace") {
     f.craftingSpeed = p.get_crafting_speed()

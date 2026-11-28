@@ -453,6 +453,35 @@ describe("character controller", () => {
     })
   })
 
+  // B257: this geometry did not reproduce the soak's pathfinder failure (the radius walk succeeds here); it pins that a
+  // crew member builds a lake-island ghost from the shore. The stand-in fallback was validated by replaying the soak.
+  test("B257: a build walk reaches a lake-island ghost whose only land in reach lies diagonally", () => {
+    const lab = createLab(24)
+    const character = spawnEngineer(lab, -18, 4)
+    character.insert({ name: "inserter", count: 1 })
+    // Water everywhere except a corridor (row 4, x -20..1) ending in a pocket 6.4 tiles from the island ghost at (6, 0):
+    // the bench17/18 seed 3333 lake crossing, whose ghosts no walk with a radius of 7 ever reached.
+    const tiles = []
+    for (let x = -24; x < 24; x++) {
+      for (let y = -24; y < 24; y++) {
+        const land = (y === 4 && x >= -20 && x <= 1) || ((x === 5 || x === 6) && (y === 0 || y === 1))
+        tiles.push({ name: land ? "grass-1" : "water", position: at(lab, x, y) })
+      }
+    }
+    lab.surface.set_tiles(tiles)
+    character.teleport(at(lab, -17.5, 4.5))
+    // The island's other half is taken (a built underground belt there in the soak): the ghost's tile is land of its own.
+    for (const y of [0.5, 1.5]) lab.surface.create_entity({ name: "stone-wall", position: at(lab, 5.5, y), force: "player" })
+    const ghost = lab.surface.create_entity({ name: "entity-ghost", inner_name: "inserter", position: at(lab, 6.5, 0.5), direction: defines.direction.east, force: "player" })!
+    assert(ghost !== undefined && ghost.valid, "the island ghost exists")
+    const ctrl = createController(character)
+    const id = enqueue(ctrl, { kind: "place", item: "inserter", position: ghost.position, direction: defines.direction.east, ghost })
+    awaitAction(id, 3600, (a) => {
+      assert(a.status === "succeeded", describeAction(a))
+      assert(!ghost.valid && a.placed !== undefined && a.placed.valid, "the ghost was built")
+    })
+  })
+
   test("cancel stops a walk and the queue moves on", () => {
     const lab = createLab(32)
     const character = spawnEngineer(lab, -20, 0)
