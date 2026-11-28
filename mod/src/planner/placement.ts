@@ -1321,12 +1321,6 @@ function siteStep(s: PlacementSearch, state: LayoutState, terrain: TerrainView, 
   return { used, stop: false }
 }
 
-/** The square of origins scanned at the current radius: its side in candidates, and the radius. */
-function scanSide(s: PlacementSearch, policy: LayoutPolicy): { n: number; R: number } {
-  const R = scanRadius(s, policy)
-  return { n: math.floor((2 * R + 1 - 1) / s.stride) + 1, R }
-}
-
 /** `radii(s, policy)[s.radiusIdx]`; perf: a mine's one radius without a new list per candidate. */
 function scanRadius(s: PlacementSearch, policy: LayoutPolicy): number {
   if (s.patch !== undefined && s.radiusIdx === 0) return s.patch.r
@@ -1373,7 +1367,9 @@ function precheck(s: PlacementSearch, policy: LayoutPolicy, td: TDef, ox: number
 }
 
 function scanStep(s: PlacementSearch, state: LayoutState, policy: LayoutPolicy): number {
-  const { n, R } = scanSide(s, policy)
+  // The square of origins scanned at the current radius: its side in candidates (perf: no result table per candidate).
+  const R = scanRadius(s, policy)
+  const n = math.floor((2 * R + 1 - 1) / s.stride) + 1
   const td = s.tdefs[s.ti]
   const t = s.target!
   const cx = (s.ci % n) * s.stride

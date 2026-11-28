@@ -116,6 +116,7 @@ interface PipeCoarse {
   closed: Record<number, boolean>
   hs: number[]
   hf: number[]
+  hn?: number
   goal: number
   starts: number[]
 }
@@ -135,9 +136,10 @@ export interface PipeSearch {
   nrun: number[]
   npar: number[]
   nmv: number[]
-  /** Heap of node indices by f. */
+  /** Heap of node indices by f (`hn`: its size, `heapSize`). */
   hs: number[]
   hf: number[]
+  hn?: number
   /** Best cost per (tile, heading) state. */
   best: Record<number, number>
   /**
@@ -168,12 +170,27 @@ export interface PipeSearch {
   sealed?: SealProof
 }
 
-function heapPush(s: { hs: number[]; hf: number[] }, v: number, f: number): void {
+/** Perf: heap size beside the arrays (as router.ts `Heap`: `#` on a big table costs ~1 µs in Factorio's Lua). */
+interface Heap {
+  hs: number[]
+  hf: number[]
+  hn?: number
+}
+
+function heapSize(s: Heap): number {
+  let n = s.hn
+  if (n === undefined) {
+    n = s.hs.length
+    s.hn = n
+  }
+  return n
+}
+
+function heapPush(s: Heap, v: number, f: number): void {
   const hs = s.hs
   const hf = s.hf
-  let i = hs.length
-  hs.push(v)
-  hf.push(f)
+  let i = heapSize(s)
+  s.hn = i + 1
   while (i > 0) {
     const p = math.floor((i - 1) / 2)
     if (hf[p] <= f) break
@@ -185,15 +202,16 @@ function heapPush(s: { hs: number[]; hf: number[] }, v: number, f: number): void
   hf[i] = f
 }
 
-function heapPop(s: { hs: number[]; hf: number[] }): number {
+function heapPop(s: Heap): number {
   const hs = s.hs
   const hf = s.hf
   const top = hs[0]
-  const lastS = hs[hs.length - 1]
-  const lastF = hf[hf.length - 1]
-  hs.pop()
-  hf.pop()
-  const n = hs.length
+  const n = heapSize(s) - 1
+  const lastS = hs[n]
+  const lastF = hf[n]
+  ;(hs as (number | undefined)[])[n] = undefined
+  ;(hf as (number | undefined)[])[n] = undefined
+  s.hn = n
   if (n > 0) {
     let i = 0
     for (;;) {
@@ -489,7 +507,7 @@ function stepCoarse(s: PipeSearch, cb: PipeCallbacks, budget: number): number {
   const C = cellSize(s)
   let used = 0
   while (used < budget) {
-    if (co.hs.length === 0) {
+    if (heapSize(co) === 0) {
       // The traversable tiles do not connect the ends: no move sequence can either.
       s.coarse = undefined
       s.status = "failed"
@@ -553,14 +571,15 @@ function visit(s: PipeSearch, x: number, y: number, d: number, g: number, run: n
   if (b !== undefined && b <= g && br !== undefined && br <= run) return
   if (b === undefined || g < b) s.best[key] = g
   if (br === undefined || run < br) s.bestRun[key] = run
+  // Perf: one length, then plain stores (each `push` takes a `#`, ~1 µs on a big table in Factorio's Lua).
   const i = s.nx.length
-  s.nx.push(x)
-  s.ny.push(y)
-  s.nd.push(d)
-  s.ng.push(g)
-  s.nrun.push(run)
-  s.npar.push(par)
-  s.nmv.push(mv)
+  s.nx[i] = x
+  s.ny[i] = y
+  s.nd[i] = d
+  s.ng[i] = g
+  s.nrun[i] = run
+  s.npar[i] = par
+  s.nmv[i] = mv
   heapPush(s, i, g + tilesToGoal(s, x, y, cells) * perTile(s.p) * PIPE_HEURISTIC_WEIGHT)
 }
 
@@ -573,6 +592,7 @@ function seedTiles(s: PipeSearch): void {
   s.npar = []
   s.nmv = []
   s.hs = []
+  s.hn = 0
   s.hf = []
   s.best = {}
   s.bestRun = {}
@@ -758,7 +778,7 @@ export function stepPipeSearch(s: PipeSearch, cb: PipeCallbacks, budget: number)
     // corridor led north of a module block into ground closed by belt bands wider than a span, took the whole budget
     // there, and open ground just outside it reached the goal.
     const widen = s.corridor !== undefined && s.work + used >= s.p.budget * PIPE_CORRIDOR_SHARE
-    if (s.hs.length === 0 || widen) {
+    if (heapSize(s) === 0 || widen) {
       if (s.corridor !== undefined) {
         // The corridor search ran out (or used its share): search without it (the coarse path exists, so there is one).
         s.corridor = undefined
