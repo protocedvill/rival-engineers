@@ -77,6 +77,8 @@ export function rekeyRequest(request: PlanRequest): void {
 function rekeyTerrain(t: TerrainState): void {
   t.chunks = rekeyMap(t.chunks) ?? {}
   t.queued = rekeyMap(t.queued) ?? {}
+  // B249: the island memo is keyed by tile key too.
+  t.waterRev = (t.waterRev ?? 0) + 1
   const queue = rekeyArray(t.queue)
   if (queue !== undefined) t.queue = queue
 }

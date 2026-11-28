@@ -32,6 +32,11 @@ export interface TerrainView {
   oreTiles?(resource: string, rect: Rect): number[]
   /** D57: changes whenever a chunk under `rect` is scanned again (absent: no dead-patch memory). */
   stamp?(rect: Rect): string
+  /**
+   * B249: a memo of island answers (`runtime.ts` `islands`) for this view's blocks that outlives the view (absent: a
+   * fresh memo per view). Only a view whose water and unscanned tiles are exactly the terrain's may offer it.
+   */
+  islandMemo?(): Record<number, boolean>
 }
 
 export interface Vec {

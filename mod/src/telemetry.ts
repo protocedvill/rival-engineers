@@ -168,6 +168,11 @@ export function writeTelemetry(): void {
   // The same interval by on_tick subsystem (soak.py: the profile table).
   const parts = profiling.partProfilers
   if (parts !== undefined) for (let i = 0; i < PROFILE_PARTS.length; i++) log(["", `[re-profile] tick=${tick} ticks=${tick - profiledFrom} part=${PROFILE_PARTS[i]} `, parts[i]])
+  // B249: the planner's cumulative work counters, so a soak's planner time can be read per work unit (diff two lines).
+  if (parts !== undefined) {
+    const t = storage.work?.total ?? {}
+    log(string.format("[re-work] tick=%d plannerWork=%.0f routerExpansions=%.0f placementCandidates=%.0f", tick, t.plannerWork ?? 0, t.routerExpansions ?? 0, t.placementCandidates ?? 0))
+  }
   profiler = helpers.create_profiler(true)
   profiledFrom = tick
   setAiProfiler(profiler)

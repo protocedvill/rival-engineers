@@ -4,6 +4,7 @@
 // ghost is selected), then ghosts on the faction's force with place (and fuel) jobs, so the crew build it physically.
 // The Factory Graph of a plan is exported to JSON for tools/render (D29).
 
+import * as PF from "../profiling"
 import { evictableTiles } from "../strategy/evict"
 import type { JobId } from "../shared/ids"
 import { hardGhostFailure, preflightSpecs, staleUnderRoutes, staleUnderSpecs, tuneMergeSplitters } from "./conflicts"
@@ -273,21 +274,20 @@ export function claimView(name: string | undefined, surface: string, base: Terra
       return base.clearCost?.(x, y) ?? 0
     },
     block: (x, y) => {
-      if (blast && raw(x, y) === CLIFF) {
-        const k = tkey(x, y)
+      // B249: the tile's raw block and key once per call (each `raw` is a terrain lookup plus the island check).
+      const b = raw(x, y)
+      const k = tkey(x, y)
+      if (blast && b === CLIFF) {
         if (others.length > 0 && claimed(others, k)) return FOREIGN
         return ROCK
       }
       // B37: the faction's own pole-line poles (built or ghosts) are clearable ground: the layout's pole tag carries
       // the eviction cost, and a plan that takes the tile evicts the line.
-      if (poles && isPoleTag(layout!.occ[tkey(x, y)]) && raw(x, y) === OWN) return FREE
-      if (evictable !== undefined && evictable[tkey(x, y)] && (layout === undefined || (layout.occ[tkey(x, y)] === undefined && layout.routeOcc[tkey(x, y)] === undefined))) {
-        const r = raw(x, y)
-        if (r === FREE || r === TREE || r === ROCK || r === OWN) return TREE
+      if (poles && b === OWN && isPoleTag(layout!.occ[k])) return FREE
+      if (evictable !== undefined && evictable[k] && (layout === undefined || (layout.occ[k] === undefined && layout.routeOcc[k] === undefined))) {
+        if (b === FREE || b === TREE || b === ROCK || b === OWN) return TREE
       }
-      const b = raw(x, y)
       if (b !== FREE && b !== TREE && b !== ROCK) return b
-      const k = tkey(x, y)
       if (others.length > 0 && claimed(others, k)) return FOREIGN
       if (reserved === undefined || !reserved[k]) return b
       if (layout !== undefined && (layout.occ[k] !== undefined || layout.routeOcc[k] !== undefined || layout.reserved[k] !== undefined || layout.mine?.[k] !== undefined)) return b
@@ -328,12 +328,20 @@ export function stepEntry(entry: PlannerEntry, budget?: number): void {
   if (entry.phase === "plan") {
     entry.planTicks++
     // Rescans of dirty chunks keep running under budget while planning.
+    PF.partStart(PF.PART_PLANNER_SCAN)
     stepTerrain(t, c.terrainChunksPerTick)
+    PF.partStop(PF.PART_PLANNER_SCAN)
     const st = entry.job!.stats
     const w0 = st.work
     const c0 = st.candidates ?? 0
     const e0 = st.expansions
-    const finished = stepPlan(entry.job!, factionView(entry, terrainView(t)), prototypeFacts, entryPolicy(entry), budget ?? c.plannerWorkPerTick)
+    PF.partStart(PF.PART_PLANNER_VIEW)
+    const view = factionView(entry, terrainView(t))
+    const policy = entryPolicy(entry)
+    PF.partStop(PF.PART_PLANNER_VIEW)
+    PF.partStart(PF.PART_PLANNER_STEP)
+    const finished = stepPlan(entry.job!, view, prototypeFacts, policy, budget ?? c.plannerWorkPerTick)
+    PF.partStop(PF.PART_PLANNER_STEP)
     countWork("plannerWork", st.work - w0)
     countWork("placementCandidates", (st.candidates ?? 0) - c0)
     countWork("routerExpansions", st.expansions - e0)
@@ -435,11 +443,15 @@ export const ISLAND_MAX_TILES = 256
  * Memoized per view; every tile a fill visits shares its answer.
  */
 export function islands(base: TerrainView): (this: void, x: number, y: number) => boolean {
-  const known: Record<number, boolean> = {}
+  const known: Record<number, boolean> = base.islandMemo?.() ?? {}
   return (x, y) => {
     const k0 = tkey(x, y)
     const hit = known[k0]
     if (hit !== undefined) return hit
+    // Codex review (B249): water or unscanned ground is no island, and a flood from it would cross the water and
+    // poison the shared memo (an island reached over a one-tile channel read as mainland).
+    const b0 = base.block(x, y)
+    if (b0 === WATER || b0 === UNKNOWN) return false
     const seen: Record<number, boolean> = { [k0]: true }
     const qx = [x]
     const qy = [y]

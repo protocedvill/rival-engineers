@@ -28,6 +28,8 @@ export interface TerrainState {
   resourceIndex: Record<string, number>
   /** Chunks scanned so far (telemetry). */
   scans: number
+  /** B249: bumped when a scan adds a chunk or changes which of its tiles are water or out of the map. */
+  waterRev?: number
 }
 
 declare global {
@@ -176,8 +178,38 @@ export function scanChunk(t: TerrainState, surface: LuaSurface, cx: number, cy: 
     // M7 (seed 11 g113): a diagonal cliff's box is turned (`orientation`): its tiles are the turned rectangle's.
     for (const p of boxTiles(box.left_top, box.right_bottom, box.orientation)) set(p.x, p.y, b)
   }
+  const prev = t.chunks[tkey(cx, cy)]
+  if (prev === undefined || landChanged(prev, scan)) t.waterRev = (t.waterRev ?? 0) + 1
   t.chunks[tkey(cx, cy)] = scan
   t.scans++
+}
+
+/** Water, unscanned or land: all the island check reads of a tile. */
+function landClass(b: number | undefined): number {
+  return b === WATER ? 1 : b === UNKNOWN ? 2 : 0
+}
+
+/** B249: whether a rescan changed which tiles of the chunk are water or out of the map. */
+function landChanged(a: ChunkScan, b: ChunkScan): boolean {
+  for (let i = 0; i < 1024; i++) if (landClass(a.block[i]) !== landClass(b.block[i])) return true
+  return false
+}
+
+/**
+ * B249: the island memo (`runtime.ts` `islands`) of each terrain, kept across planner views. An island answer depends
+ * only on which tiles are water or unscanned, and the memo gives the same answers in any order of queries, so it
+ * stays exact until `waterRev` changes. Never saved: after a load it starts empty and gives the same answers.
+ */
+const islandMemos: Record<string, { t: TerrainState; rev: number; known: Record<number, boolean> }> = {}
+
+function islandMemo(t: TerrainState): Record<number, boolean> {
+  const rev = t.waterRev ?? 0
+  const m = islandMemos[t.id]
+  // Codex review: a terrain replaced under the same id (a new state) starts a new memo.
+  if (m !== undefined && m.t === t && m.rev === rev) return m.known
+  const fresh = { t, rev, known: {} }
+  islandMemos[t.id] = fresh
+  return fresh.known
 }
 
 /**
@@ -283,6 +315,7 @@ export function terrainView(t: TerrainState): TerrainView {
       out.sort((a, b) => a - b)
       return out
     },
+    islandMemo: () => islandMemo(t),
     stamp: (rect) => {
       let n = 0
       let last = 0

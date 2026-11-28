@@ -11,7 +11,8 @@ import { factoryCheckDebug, factoryClaimDebug, factoryDesignDebug, factoryEdgeDe
 import { factoryPowerDebug } from "./strategy/power-debug"
 import { factoryGhostDebug } from "./strategy/ghost-debug"
 import { exportFactoryGraph, factoryReport } from "./strategy/factory-report"
-import { claimView, entryPolicy, exportGraph, getPlannerEntry, startPlan, StartPlanOptions, tiers } from "./planner/runtime"
+import { claimView, entryPolicy, exportGraph, getPlannerEntry, islands, startPlan, StartPlanOptions, tiers } from "./planner/runtime"
+import { claimed, otherClaims } from "./world/claims"
 import { tkey } from "./planner/grid"
 import { planGrowth } from "./planner/grow"
 import { prototypeFacts } from "./modules/prototype-facts"
@@ -63,6 +64,56 @@ export function registerRemoteInterface(): void {
         out.push({ id, dead: m.dead, pos: m.character.valid ? m.character.position : undefined, claims, actions: m.actions.length, running: cur && { kind: cur.spec.kind, status: cur.status, phase: (cur as unknown as { phase?: string }).phase, reason: cur.reason } })
       }
       return out
+    },
+    /**
+     * B249 probe: times `reps` passes of block lookups over a `w`×`h` window at (x, y) through the base terrain view, the
+     * faction's claim view built once, and the claim view rebuilt per pass (as the planner does per tick); logs them.
+     */
+    view_bench: (name: string, x: number, y: number, w: number, h: number, reps: number) => {
+      const faction = mustFaction(name)
+      let t: ReturnType<typeof getTerrain>
+      for (const [, x] of pairs(storage.terrains ?? {})) if (x.force === faction.force && x.surface === faction.surface) t = x
+      if (t === undefined) return "no terrain"
+      const base = terrainView(t)
+      const p0 = helpers.create_profiler()
+      let sink = 0
+      for (let r = 0; r < reps; r++) for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) sink += base.block(x + dx, y + dy)
+      p0.stop()
+      const view = claimView(name, faction.surface, base)
+      const p1 = helpers.create_profiler()
+      for (let r = 0; r < reps; r++) for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) sink += view.block(x + dx, y + dy)
+      p1.stop()
+      const p2 = helpers.create_profiler()
+      for (let r = 0; r < reps; r++) {
+        const v = claimView(name, faction.surface, base)
+        for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) sink += v.block(x + dx, y + dy)
+      }
+      p2.stop()
+      const p3 = helpers.create_profiler()
+      for (let r = 0; r < reps; r++) claimView(name, faction.surface, base)
+      p3.stop()
+      const isle = islands(base)
+      const p4 = helpers.create_profiler()
+      for (let r = 0; r < reps; r++) for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) if (isle(x + dx, y + dy)) sink++
+      p4.stop()
+      const others = otherClaims(name, faction.surface)
+      const p5 = helpers.create_profiler()
+      for (let r = 0; r < reps; r++) for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) if (claimed(others, tkey(x + dx, y + dy))) sink++
+      p5.stop()
+      const reserved = faction.brain?.reserved
+      const layout = storage.factories?.[name]?.layout
+      const p6 = helpers.create_profiler()
+      for (let r = 0; r < reps; r++)
+        for (let dy = 0; dy < h; dy++)
+          for (let dx = 0; dx < w; dx++) {
+            const k = tkey(x + dx, y + dy)
+            if (reserved?.[k] === true) sink++
+            if (layout !== undefined && (layout.occ[k] !== undefined || layout.routeOcc[k] !== undefined)) sink++
+          }
+      p6.stop()
+      log(["", `[view-bench2] others=${others.length} isle `, p4, ` | claimed `, p5, ` | reserved+layout `, p6])
+      log(["", `[view-bench] ${w}x${h}x${reps} lookups: base `, p0, ` | claim (one view) `, p1, ` | claim (view per pass) `, p2, ` | view builds only `, p3, ` (${sink})`])
+      return w * h * reps
     },
     /** Debug probe: the board's recent claim/done/fail/release events, newest last (bounded by CLAIM_LOG_KEPT). */
     board_events: (name: string) => {

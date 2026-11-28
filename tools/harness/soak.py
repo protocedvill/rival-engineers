@@ -294,16 +294,21 @@ def library_save(cfg, seed, milestone):
 
 
 def setup_dir(cfg, seed):
-    """A run's own dir: write-data (the mod as a symlinked build, the helper mod, a mod list), config.ini, the map."""
+    """A run's own dir: write-data (a copy of the mod build, the helper mod, a mod list), config.ini, the map.
+
+    The build is copied, not linked: a run with snapshots restarts the game per segment, and a link made each segment
+    load whatever `mod/build` held then (a rebuild during a long soak silently changed its code)."""
     run_dir = SOAK_DIR / cfg["run"]["name"] / f"seed-{seed}"
     data = run_dir / "data"
     mods = data / "mods"
     mods.mkdir(parents=True, exist_ok=True)
     (run_dir / "config.ini").write_text(f"[path]\nread-data={READ_DATA}\nwrite-data={data}\n")
     link = mods / "rival-engineers"
-    if link.is_symlink() or link.exists():
+    if link.is_symlink():
         link.unlink()
-    link.symlink_to(ROOT / "mod" / "build")
+    elif link.exists():
+        shutil.rmtree(link)
+    shutil.copytree(ROOT / "mod" / "build", link)
     helper = mods / "rival-engineers-harness"
     shutil.rmtree(helper, ignore_errors=True)
     helper.mkdir()

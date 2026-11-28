@@ -224,8 +224,21 @@ function replay(name: string, opts: ReplayOptions = {}): void {
     const tJob = os.clock()
     const view = fixtureView(fx)
     const free = opts.free ?? []
+    // REPLAY_LOOKUPS: count the view's block lookups, the distinct tiles they hit and the lookups per planner step (B249:
+    // can a memo kept across steps pay?).
+    const lookups = os.getenv("REPLAY_LOOKUPS") !== undefined ? { calls: 0, tiles: 0, seen: {} as Record<number, boolean>, stepSeen: {} as Record<number, boolean>, stepRepeat: 0 } : undefined
     const terrain: TerrainView = {
       block: (x, y) => {
+        if (lookups !== undefined) {
+          lookups.calls++
+          const k = x * 65536 + y
+          if (!lookups.seen[k]) {
+            lookups.seen[k] = true
+            lookups.tiles++
+          }
+          if (lookups.stepSeen[k]) lookups.stepRepeat++
+          else lookups.stepSeen[k] = true
+        }
         for (const [x1, y1, x2, y2] of free) if (x >= x1 && x <= x2 && y >= y1 && y <= y2 && view.block(x, y) === OWN) return FREE
         return view.block(x, y)
       },
@@ -238,9 +251,14 @@ function replay(name: string, opts: ReplayOptions = {}): void {
     const stepBudget = tonumber(os.getenv("REPLAY_BUDGET") ?? "") ?? 100000
     let steps = 0
     if (stepBudget !== 100000) {
-      while (!stepPlan(job, terrain, F, fx.policy, stepBudget)) steps++
+      for (;;) {
+        if (lookups !== undefined) lookups.stepSeen = {}
+        if (stepPlan(job, terrain, F, fx.policy, stepBudget)) break
+        steps++
+      }
       print(`REPLAY steps ${steps} at ${stepBudget}`)
     } else runJob(job, terrain, F, fx.policy, 100000)
+    if (lookups !== undefined) print(string.format("  LOOKUPS %d calls, %d distinct tiles (%.1f per tile), %d repeats within a step (%.0f%%)", lookups.calls, lookups.tiles, lookups.calls / math.max(1, lookups.tiles), lookups.stepRepeat, (100 * lookups.stepRepeat) / math.max(1, lookups.calls)))
     const tRan = os.clock()
     if (stopProfile !== undefined) stopProfile()
     if (os.getenv("REPLAY_TIME") !== undefined) print(`  TIME ${name}: load ${string.format("%.2f", tLoaded - tLoad)}s, job ${string.format("%.2f", tJob - tLoaded)}s, run ${string.format("%.2f", tRan - tJob)}s (${job.stats.work} work)`)
