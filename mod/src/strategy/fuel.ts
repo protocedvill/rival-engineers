@@ -256,6 +256,24 @@ function noMergePorts(f: FactoryState): Record<string, boolean> | undefined {
   return out
 }
 
+/** B261: consumer ports (`node.port`) that a goal still planning or building connects to. */
+function pendingPorts(f: FactoryState): Record<string, boolean> {
+  const idOf: Record<string, string> = {}
+  for (const id of f.graph.nodeOrder) {
+    const n = f.graph.nodes[id]
+    if (n !== undefined) idOf[n.role] = id
+  }
+  const out: Record<string, boolean> = {}
+  for (const g of f.goals) {
+    if (g.status !== "planning" && g.status !== "building") continue
+    for (const e of g.edges) {
+      const id = idOf[e.to]
+      if (id !== undefined) out[`${id}.${e.toPort}`] = true
+    }
+  }
+  return out
+}
+
 /** Every belt feed in the graph: provider role → consumer port, and whether the provider is built. */
 function retireFeeds(g: LogicalGraph): RE.RetireFeed[] {
   const out: RE.RetireFeed[] = []
@@ -292,11 +310,18 @@ export function serviceRetiring(ctx: FuelCtx): void {
   for (const r of RE.pruneRetiring(f.retiring, roles)) log(`[rival-engineers] faction ${ctx.faction.name}: retiring ${r} dropped: its role left the graph`)
   const feeds = retireFeeds(f.graph)
   const noMerge = noMergePorts(f)
+  const pending = pendingPorts(f)
+  const repairing = f.goals.some((g) => g.kind === "repair" && (g.status === "planning" || g.status === "building"))
   for (const [role] of pairs(f.retiring)) {
     const rec = f.retiring[role as string]
     const n = f.graph.nodes[rec.node]
     if (n === undefined) continue
-    const heir = RE.replacement(rec, feeds, noMerge)
+    let heir = RE.replacement(rec, feeds, noMerge)
+    // B261 (Codex review): a replacement counts once its module stands (B135), before the plan's belt into the port is
+    // finished. A goal still planning or building a feed into one of this provider's ports finishes first, or its
+    // consumers (a steam block's fuel included) lose the old belt before the new one carries anything.
+    // A route repair (an in-place reroute: no edges of its own) may be rebuilding the replacement's belt: wait for it too.
+    if (heir !== undefined && (repairing || feeds.some((x) => x.role === rec.role && pending[x.port] === true))) heir = undefined
     if (heir === undefined && !mineDry(ctx, n)) continue
     delete f.retiring[role as string]
     const sealed = heir === "" && RE.replacement(rec, feeds) !== "" ? ": the ports it feeds take no merge, so their new feed waits for it to go (B259)" : ""
