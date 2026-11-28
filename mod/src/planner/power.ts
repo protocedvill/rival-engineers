@@ -142,11 +142,61 @@ function union(job: PoleJob, a: number, b: number): void {
   if (p) job.powered[rb] = true
 }
 
+/**
+ * Perf: the job's nodes by `NODE_CELL`-tile cell, so `addNode` looks only at nodes near the new one (a large base's
+ * pole init compared every pair: O(poles²) in one step). Never saved: rebuilt when its count is not the node count, and
+ * `addNode` visits its candidates in index order, so its answers are exactly the full scan's.
+ */
+const NODE_CELL = 8
+const nodeIndex = new WeakMap<PoleJob, { count: number; cells: Record<number, number[]> }>()
+
+function nodeCells(job: PoleJob): { count: number; cells: Record<number, number[]> } {
+  let idx = nodeIndex.get(job)
+  if (idx === undefined || idx.count !== job.nodes.length) {
+    idx = { count: 0, cells: {} }
+    for (let j = 0; j < job.nodes.length; j++) indexNode(idx, job.nodes[j], j)
+    nodeIndex.set(job, idx)
+  }
+  return idx
+}
+
+function indexNode(idx: { count: number; cells: Record<number, number[]> }, n: PoleNode, i: number): void {
+  const k = tkey(math.floor(n.x / NODE_CELL), math.floor(n.y / NODE_CELL))
+  let list = idx.cells[k]
+  if (list === undefined) {
+    list = []
+    idx.cells[k] = list
+  }
+  list.push(i)
+  idx.count = i + 1
+}
+
+/** Indices of the nodes before `i` that may lie within `n`'s wire reach (a wire's reach is at most `n.reach`), ascending. */
+function nearNodes(idx: { count: number; cells: Record<number, number[]> }, n: PoleNode, i: number): number[] {
+  const out: number[] = []
+  const r = math.ceil(n.reach / NODE_CELL) + 1
+  const cx = math.floor(n.x / NODE_CELL)
+  const cy = math.floor(n.y / NODE_CELL)
+  for (let dx = -r; dx <= r; dx++) {
+    for (let dy = -r; dy <= r; dy++) {
+      const list = idx.cells[tkey(cx + dx, cy + dy)]
+      if (list === undefined) continue
+      for (const j of list) if (j < i) out.push(j)
+    }
+  }
+  out.sort((a, b) => a - b)
+  return out
+}
+
 function addNode(job: PoleJob, n: PoleNode): number {
   if (job.degree === undefined || job.degree.length !== job.nodes.length) job.degree = degrees(job.nodes)
   const deg = job.degree
   const i = job.nodes.length
+  // Perf: the candidates within reach, from the node index (before `n` joins it).
+  const idx = nodeCells(job)
+  const near = nearNodes(idx, n, i)
   job.nodes.push(n)
+  indexNode(idx, n, i)
   job.parent.push(i)
   deg.push(0)
   // B210: two built poles in reach are wired only if the game put them on one electric network (m7-b208 seed 222: a
@@ -163,7 +213,7 @@ function addNode(job: PoleJob, n: PoleNode): number {
     if (built !== undefined) job.nets[i] = built.net
   }
   const wires = job.wires
-  for (let j = 0; j < i; j++) {
+  for (const j of near) {
     if (!inWireReach(job.nodes[j], n)) continue
     if (wires !== undefined) {
       const wj = wires[j] ?? -1
