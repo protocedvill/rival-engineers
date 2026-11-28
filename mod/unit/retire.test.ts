@@ -55,9 +55,23 @@ test("retire: records of roles gone from the graph are dropped", () => {
   const records: Record<string, RetireRecord> = {}
   beginRetire(records, "a", "n1", 0, "x", [])
   beginRetire(records, "b", "n2", 0, "y", [])
-  eq(pruneRetiring(records, ["b"]), true)
+  eq(pruneRetiring(records, ["b"]).join(","), "a")
   eq(records.a, undefined)
-  eq(pruneRetiring(records, []), false)
+  eq(pruneRetiring(records, []).join(","), "b")
+  eq(pruneRetiring(records, []).length, 0)
+})
+
+test("B259: a depleting provider whose every port takes no merge goes without waiting", () => {
+  const records: Record<string, RetireRecord> = {}
+  const two = [feed("ore>plate", "n2.in-ore"), feed("ore>plate", "n3.in-ore")]
+  beginRetire(records, "ore>plate", "n1", 0, "runs out", two, true)
+  const burner = [feed("burner", "n2.in-ore")]
+  beginRetire(records, "burner", "n9", 0, "electric drills", burner)
+  const r = records["ore>plate"]
+  eq(replacement(r, two), undefined, "without the constraint its ports wait")
+  eq(replacement(r, two, { "n2.in-ore": true, "n3.in-ore": true }), "", "every port sealed: it goes now")
+  eq(replacement(r, two, { "n2.in-ore": true }), undefined, "an open port waits, and so does the sealed one (its heir would go with it)")
+  eq(replacement(records.burner, burner, { "n2.in-ore": true }), undefined, "a provider retired for a better one keeps producing")
 })
 
 run("retire")

@@ -24,6 +24,8 @@ export interface RetireRecord {
   why: string
   /** Built providers that already fed one of its consumer ports when it began retiring (`role@port`): none replaces it. */
   had: string[]
+  /** B259: it retires because its ore runs out (D55, D67), not to make way for a better provider (D54). */
+  depleting?: boolean
 }
 
 /** One belt feed between two graph nodes, as the retirement decision sees it. */
@@ -43,22 +45,30 @@ function portsOf(feeds: RetireFeed[], role: string): string[] {
 }
 
 /** Marks `role` as retiring. Returns false when it already is (the first reason and tick are kept). */
-export function beginRetire(records: Record<string, RetireRecord>, role: string, node: string, tick: number, why: string, feeds: RetireFeed[]): boolean {
+export function beginRetire(records: Record<string, RetireRecord>, role: string, node: string, tick: number, why: string, feeds: RetireFeed[], depleting = false): boolean {
   if (records[role] !== undefined) return false
   const ports = portsOf(feeds, role)
   const had: string[] = []
   for (const f of feeds) if (f.built && f.role !== role && ports.indexOf(f.port) >= 0) had.push(`${f.role}@${f.port}`)
-  records[role] = { role, node, since: tick, why, had }
+  records[role] = { role, node, since: tick, why, had, depleting: depleting || undefined }
   return true
 }
 
 /**
  * The provider that replaced `r` on its first consumer port, once every port it feeds is fed by a built provider that
- * did not feed that port when it began retiring; `""` when it feeds nothing; undefined while any port waits.
+ * did not feed that port when it began retiring; `""` when it feeds nothing (ports in `noMerge` do not count: B259);
+ * undefined while any port waits.
  */
-export function replacement(r: RetireRecord, feeds: RetireFeed[]): string | undefined {
+export function replacement(r: RetireRecord, feeds: RetireFeed[], noMerge?: Record<string, boolean>): string | undefined {
+  // B259 (proposed, bench19b seed 44444): a port that takes no merge (B71) cannot get a replacement feed while this
+  // provider's belt still holds it: the design plans that feed only once the provider is gone. Waiting for it kept a
+  // dying mine as the port's only supply until its drills ran dry (a copper smelter starved for over an hour). A
+  // depleting provider whose every port takes no merge goes now, and its consumers are fed again like any other.
+  // Only then: with an open port too, that port's replacement merges into this provider's belt and would go with it
+  // (Codex review); a provider retired for a better one (D54) still has ore and keeps producing.
   const ports = portsOf(feeds, r.role)
   if (ports.length === 0) return ""
+  if (r.depleting === true && noMerge !== undefined && ports.every((p) => noMerge[p] === true)) return ""
   let first: string | undefined
   for (const port of ports) {
     let by: string | undefined
@@ -74,12 +84,11 @@ export function shouldRetire(r: RetireRecord, dry: boolean, feeds: RetireFeed[])
   return dry || replacement(r, feeds) !== undefined
 }
 
-/** Drops records whose role is no longer in the graph; returns whether any remain. */
-export function pruneRetiring(records: Record<string, RetireRecord>, roles: string[]): boolean {
-  let left = 0
-  for (const [role] of pairs(records)) {
-    if (roles.indexOf(role as string) < 0) delete records[role as string]
-    else left++
-  }
-  return left > 0
+/** Drops records whose role is no longer in the graph; returns the dropped roles (sorted). */
+export function pruneRetiring(records: Record<string, RetireRecord>, roles: string[]): string[] {
+  const dropped: string[] = []
+  for (const [role] of pairs(records)) if (roles.indexOf(role as string) < 0) dropped.push(role as string)
+  dropped.sort()
+  for (const role of dropped) delete records[role]
+  return dropped
 }

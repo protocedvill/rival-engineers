@@ -1049,6 +1049,15 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   is not starved and beats a hand-craft (`strategy/stock-wait.ts`). The robot gate
   stays (proposed). D79's comparison with a curated or fused generated mall is still open.
 
+- **P58, a dying provider behind a sealed port goes first (proposed 2026-11-28, B259; changes D76):** D76 keeps a
+  retiring provider producing until a replacement feeds every port it fed, or its drills run dry. A port that takes no
+  merge (B71) can only get a new feed once the old belt is gone, so such a provider always ran until dry, its consumer
+  on a trickle (bench19b seed 44444: a copper smelter for over an hour). Proposed: a provider retiring because its ore
+  runs out (D55, D67) whose every consumer port takes no merge is deconstructed at once, and its consumers are fed again
+  like any other; they go without that input while the new feed is planned and built (5 game-min in the replay).
+  Unchanged: steam blocks keep their dying fuel supply; a provider retired for a better one (D54) or that also feeds an
+  open port still waits. Alternative: keep D76 as is and accept the starvation. Not approved.
+
 ## 12. References
 
 - Factorio Learning Environment (LLM agents via RCON/Python, NeurIPS 2025): https://arxiv.org/abs/2503.09617.

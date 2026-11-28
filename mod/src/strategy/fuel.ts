@@ -135,7 +135,7 @@ export function checkMineOre(ctx: FuelCtx, busy: boolean): string | undefined {
     const why = string.format("runs out (%.1f min of %s left at %.2f/s%s)", minutes, resource, rate, left.dry ? ", every drill dry" : "")
     // D76: a producer that still has ore keeps producing while its replacement is planned and built.
     if (!left.dry) {
-      if (beginRetire(ctx, n, what, why)) return n.role
+      if (beginRetire(ctx, n, what, why, true)) return n.role
       continue
     }
     relocate(ctx, n, what, why)
@@ -237,6 +237,25 @@ function sealedConsumers(ctx: FuelCtx, ids: string[]): LogicalNode[] {
   return out
 }
 
+/**
+ * B259: the consumer ports (`node.port`, as `retireFeeds` names them) whose `noMerge` constraint is set. The constraint
+ * is keyed by the consumer's role (`role.port`), like the design's demands.
+ */
+function noMergePorts(f: FactoryState): Record<string, boolean> | undefined {
+  const flags = CS.flags(f.constraints, "noMerge")
+  if (flags === undefined) return undefined
+  const out: Record<string, boolean> = {}
+  for (const id of f.graph.edgeOrder) {
+    const e = f.graph.edges[id]
+    if (e === undefined || e.toPort === undefined) continue
+    const to = f.graph.nodes[e.to]
+    // A steam block keeps its dying fuel supply until the new one is built (D76): tearing it down first would black
+    // out the base, the crews' power poles and the replacement's own drills included.
+    if (to !== undefined && to.kind !== "power" && flags[`${to.role}.${e.toPort}`] === true) out[`${e.to}.${e.toPort}`] = true
+  }
+  return out
+}
+
 /** Every belt feed in the graph: provider role → consumer port, and whether the provider is built. */
 function retireFeeds(g: LogicalGraph): RE.RetireFeed[] {
   const out: RE.RetireFeed[] = []
@@ -253,10 +272,10 @@ function retireFeeds(g: LogicalGraph): RE.RetireFeed[] {
  * D76: mark a provider as retiring. The design plans a parallel provider for its consumers (the old role still exists
  * in the graph); the old one keeps producing until `serviceRetiring` deconstructs it.
  */
-export function beginRetire(ctx: FuelCtx, n: LogicalNode, what: string, why: string): boolean {
+export function beginRetire(ctx: FuelCtx, n: LogicalNode, what: string, why: string, depleting = false): boolean {
   const f = ctx.f
   f.retiring ??= {}
-  if (!RE.beginRetire(f.retiring, n.role, n.id, ctx.tick, why, retireFeeds(f.graph))) return false
+  if (!RE.beginRetire(f.retiring, n.role, n.id, ctx.tick, why, retireFeeds(f.graph), depleting)) return false
   log(`[rival-engineers] faction ${ctx.faction.name}: ${what} (${n.id}) ${why}: retiring, it keeps producing until a replacement is built or its drills run dry (D76)`)
   return true
 }
@@ -270,16 +289,18 @@ export function serviceRetiring(ctx: FuelCtx): void {
   if (f.retiring === undefined || ctx.tick % FUEL_CHECK_TICKS >= ctx.config.brainIntervalTicks) return
   const roles: string[] = []
   for (const id of f.graph.nodeOrder) roles.push(f.graph.nodes[id].role)
-  RE.pruneRetiring(f.retiring, roles)
+  for (const r of RE.pruneRetiring(f.retiring, roles)) log(`[rival-engineers] faction ${ctx.faction.name}: retiring ${r} dropped: its role left the graph`)
   const feeds = retireFeeds(f.graph)
+  const noMerge = noMergePorts(f)
   for (const [role] of pairs(f.retiring)) {
     const rec = f.retiring[role as string]
     const n = f.graph.nodes[rec.node]
     if (n === undefined) continue
-    const heir = RE.replacement(rec, feeds)
+    const heir = RE.replacement(rec, feeds, noMerge)
     if (heir === undefined && !mineDry(ctx, n)) continue
     delete f.retiring[role as string]
-    relocate(ctx, n, `retire ${n.role}`, heir !== undefined ? `replaced${heir !== "" ? ` by ${heir}` : ""} (${rec.why})` : `drills dry (${rec.why})`)
+    const sealed = heir === "" && RE.replacement(rec, feeds) !== "" ? ": the ports it feeds take no merge, so their new feed waits for it to go (B259)" : ""
+    relocate(ctx, n, `retire ${n.role}`, heir !== undefined ? `replaced${heir !== "" ? ` by ${heir}` : sealed} (${rec.why})` : `drills dry (${rec.why})`)
   }
 }
 

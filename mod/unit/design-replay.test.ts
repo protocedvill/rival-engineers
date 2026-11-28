@@ -75,6 +75,20 @@ test("B235: a member whose feed from the fresh group's built namesake was blocke
   eq(into("mall").join(","), "iron-plate*>mall", "the mall keeps the smelter built for it")
 })
 
+test("B259: a sealed port fed by a retiring provider gets no new feed while it lives (seed 44444, min 306)", () => {
+  // The premise of B259: the copper smelter's in-ore port takes no merge and its mine is retiring, so the design plans
+  // no copper-ore for it at all. The fix retires such a provider at once instead of waiting for a replacement.
+  const c = load("m7-seed44444-retire-copper")
+  const d = design(contextOf(c), c.target)
+  const smelter = "copper-plate*>logistic-science-pack>labs#2"
+  ok(d.nodes.some((n) => n.role === smelter), "the smelter is in the design")
+  eq(d.edges.filter((e) => e.to === smelter && e.item === "copper-ore").length, 0, "no copper-ore feeds it")
+  c.ctx.noMerge = { ...(c.ctx.noMerge ?? {}) }
+  c.ctx.noMerge[`${smelter}.in-ore`] = undefined as unknown as boolean
+  const open = design(contextOf(c), c.target)
+  ok(open.edges.some((e) => e.to === smelter && e.item === "copper-ore"), "without the seal a replacement feeds it")
+})
+
 const adhoc = os.getenv("DESIGN_REPLAY")
 if (adhoc !== undefined) {
   test(`design replay ${adhoc}`, () => {

@@ -2959,7 +2959,7 @@ function relocateSealed(ctx: Ctx, g: FactoryGoal, evidence: PlanEvidence[]): str
 function relocateDepleted(ctx: Ctx, n: LogicalNode, why: string, say: (this: void, result: string) => void): void {
   // D76: nothing is deconstructed here. The provider is marked as retiring and the design plans a replacement for its
   // consumers; `serviceRetiring` deconstructs it once that replacement is built or its drills run dry.
-  FU.beginRetire(ctx, n, `D55 ${n.role}`, `is worked out (${why})`)
+  FU.beginRetire(ctx, n, `D55 ${n.role}`, `is worked out (${why})`, true)
   say("retiring: it keeps producing until its replacement is built (D55, D76)")
 }
 
