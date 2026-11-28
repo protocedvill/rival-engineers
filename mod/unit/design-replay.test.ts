@@ -89,6 +89,17 @@ test("B259: a sealed port fed by a retiring provider gets no new feed while it l
   ok(open.edges.some((e) => e.to === smelter && e.item === "copper-ore"), "without the seal a replacement feeds it")
 })
 
+test("B260: a sealed port of a retiring provider is not handed to another provider's spare (seed 3333, min 489)", () => {
+  // The engine smelter's in-ore port takes no merge and its mine is retiring. The port's demand went to a built mine's
+  // spare before the sealed-port check, that mine was split, and two parallel mines were routed into the sealed port:
+  // eight plans failed "no path" in a row.
+  const c = load("m7-seed3333-sealed-iron")
+  const d = design(contextOf(c), c.target)
+  const port = "iron-plate*>engine-unit>chemical-science-pack>labs/2~2"
+  eq(d.edges.filter((e) => e.to === port && e.toPort === "in-ore").map((e) => e.from).join(", "), "", "no new feed into the sealed port")
+  ok(d.nodes.some((n) => n.role === port), "the smelter stays in the design")
+})
+
 const adhoc = os.getenv("DESIGN_REPLAY")
 if (adhoc !== undefined) {
   test(`design replay ${adhoc}`, () => {

@@ -1124,6 +1124,10 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
     if (p !== undefined && shared.blocked?.[`${p}=>${d.to}.${d.toPort}`] === true) p = undefined
     // D76: the provider is retiring. Its consumer needs a replacement that side-loads into the belt it still feeds.
     if (p !== undefined && w.ctx.retiring?.[p] === true) {
+      // B260 (bench19 seed 3333): a port that takes no merge keeps the retiring provider's belt until that provider
+      // is gone (see the heirs below). Dropped here, before the spare taps and the fallback: handed to a built
+      // provider's spare, the sealed port got parallel mines routed into it, and every plan failed "no path".
+      if (w.ctx.noMerge?.[`${d.to}.${d.toPort}`] === true) continue
       mergePorts[`${d.to}.${d.toPort}`] = true
       heirOf[`${d.to}.${d.toPort}`] = p
       p = undefined
