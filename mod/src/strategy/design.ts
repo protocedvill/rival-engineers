@@ -881,6 +881,25 @@ interface Walk {
   builtUsed: Record<string, number>
 }
 
+/**
+ * The built roles (`providerCaps` keys) of each provider family, each list sorted. Built once per `design` call for its
+ * `providerCaps` table (never kept across calls: `design` clears it on entry), so it matches sorting the keys and
+ * filtering by family on every call, which cost most of a large base's design.
+ */
+let familyIndex: { caps: Record<string, number> | undefined; byFamily: Record<string, string[]> } | undefined
+
+function familyRoles(ctx: DesignContext, family: string): string[] {
+  if (familyIndex === undefined || familyIndex.caps !== ctx.providerCaps) {
+    const roles: string[] = []
+    for (const [r] of pairs(ctx.providerCaps ?? {})) roles.push(r as string)
+    roles.sort()
+    const byFamily: Record<string, string[]> = {}
+    for (const r of roles) (byFamily[roleFamily(r)] ??= []).push(r)
+    familyIndex = { caps: ctx.providerCaps, byFamily }
+  }
+  return familyIndex.byFamily[family] ?? []
+}
+
 /** B199: what is left of a built provider's capacity after the walks so far. */
 function builtLeft(w: Walk, role: string): number | undefined {
   const cap = w.ctx.providerCaps?.[role]
@@ -983,17 +1002,15 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   // group was planned there, all three consumers on `~3`, and the built `~2` feeding the same ports was left out.
   if (fixedCapacity === undefined && ctx.providerFeeds !== undefined) {
     const family = roleFamily(role)
-    const roles: string[] = []
-    for (const [r] of pairs(ctx.providerCaps ?? {})) roles.push(r as string)
-    roles.sort()
     const joins: Record<string, boolean> = { ...(mergePorts ?? {}) }
-    for (const r of roles) {
+    for (const r of familyRoles(ctx, family)) {
       const cap = builtLeft(w, r)!
       const feeds = ctx.providerFeeds[r]
-      if (r === role || roleFamily(r) !== family || cap <= EPS || feeds === undefined || ctx.retiring?.[r] === true) continue
-      if (w.nodes.some((n) => n.role === r)) continue
+      if (r === role || cap <= EPS || feeds === undefined || ctx.retiring?.[r] === true) continue
+      // Both checks are pure: the consumer test first, it is the cheap one that usually fails.
       const kept = consumers.filter((c) => feeds[`${c.to}.${c.toPort}`] === true)
       if (kept.length === 0) continue
+      if (w.nodes.some((n) => n.role === r)) continue
       consumers = consumers.filter((c) => feeds[`${c.to}.${c.toPort}`] !== true)
       const split = splitDemand(kept, cap)
       let keptRate = 0
@@ -1855,6 +1872,7 @@ export function mergeSharedEdges(edges: DesignEdge[]): void {
 
 /** Solves and designs the factory for a stage target. */
 export function design(ctx: DesignContext, target: DesignTarget): Design {
+  familyIndex = undefined
   // B194: forced solar whose buildings machines can't make yet (no batteries without crude oil) stays steam for now.
   if (ctx.solarPower === true && !solarBuildable(ctx)) {
     const steam = { ...ctx, solarPower: false }
