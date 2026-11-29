@@ -290,7 +290,10 @@ export function claimView(name: string | undefined, surface: string, base: Terra
   const poles = (layout?.poles?.length ?? 0) > 0
   // M7d (D83, proposed): once the faction can blast cliffs, a cliff tile is a clearable obstacle (like a rock) that
   // costs `planner-cliff-clear-cost` more to take: the plan blasts it when that beats the detour.
-  const blast = canBlast(faction)
+  // Perf: asked at the first cliff tile only (it reads every supply point's inventory: up to ~12 s a game-minute while a
+  // large base planned). A view is used within the tick it was made, so the answer is the one construction would get.
+  let blastKnown: boolean | undefined
+  const blast = (): boolean => (blastKnown ??= canBlast(faction))
   const cliffCost = getConfig().plannerCliffClearCost
   // D83: once it can make landfill, water stays WATER (shore sites need it) but costs `planner-landfill-cost` to fill.
   const fill = faction !== undefined && canFillFor(game.forces[faction.force])
@@ -321,7 +324,8 @@ export function claimView(name: string | undefined, surface: string, base: Terra
     nearLand[k] = found
     return found
   }
-  if (name === undefined && reserved === undefined && others.length === 0 && evictable === undefined && !poles && !blast && !fill) return base
+  // (No faction: `canBlast` is false.)
+  if (name === undefined && reserved === undefined && others.length === 0 && evictable === undefined && !poles && !fill) return base
   const raw = (x: number, y: number): number => {
     const b = base.block(x, y)
     return b !== WATER && b !== UNKNOWN && isle(x, y) ? WATER : b
@@ -329,7 +333,7 @@ export function claimView(name: string | undefined, surface: string, base: Terra
   return {
     clearCost: (x, y) => {
       const b = raw(x, y)
-      if (blast && b === CLIFF) return cliffCost
+      if (b === CLIFF && blast()) return cliffCost
       if (fill && b === WATER) return (others.length > 0 && claimed(others, tkey(x, y))) || !shore(x, y) || base.block(x, y) !== WATER ? 0 : fillCost
       return base.clearCost?.(x, y) ?? 0
     },
@@ -337,7 +341,7 @@ export function claimView(name: string | undefined, surface: string, base: Terra
       // B249: the tile's raw block and key once per call (each `raw` is a terrain lookup plus the island check).
       const b = raw(x, y)
       const k = tkey(x, y)
-      if (blast && b === CLIFF) {
+      if (b === CLIFF && blast()) {
         if (others.length > 0 && claimed(others, k)) return FOREIGN
         return ROCK
       }
