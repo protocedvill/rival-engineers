@@ -18,7 +18,7 @@ import type { RouteId } from "../shared/ids"
 import { BeltTier } from "./capacity"
 import { routeClaimConflict } from "./claims"
 import { ccw, cw, DX, DY, FREE, keyX, keyY, OWN, ROCK, TerrainView, tkey, TREE, UNKNOWN, WATER } from "./grid"
-import { isPoleTag, LayoutState, lineKey, PlacedModule, PortRef, Route, RouteStep, spanConflicts } from "./layout"
+import { findModule, isPoleTag, LayoutState, lineKey, PlacedModule, PortRef, Route, RouteStep, spanConflicts } from "./layout"
 import type { ModuleDef } from "../modules/types"
 import { LayoutPolicy } from "./policy"
 import { joinTiles, tunnelSite } from "./tunnel"
@@ -335,19 +335,15 @@ export function minTileCost(policy: LayoutPolicy): number {
   return w.corridorFactor * math.min(1, w.bundleFactor ?? 1)
 }
 
-/** Modules by id, per layout (rebuilt when an id is missing). Lookup speed only: never changes a result. */
-const moduleIndex = new WeakMap<LayoutState, Record<string, PlacedModule>>()
 /** Whether a module definition holds undergrounds of a kind (belt or pipe) of its own, cached by definition. */
 const defUnderground = new WeakMap<ModuleDef, Record<string, boolean>>()
 
+/**
+ * Modules by id through the layout's validated index (`findModule`). Codex review: a router-local cache rebuilt only
+ * on a missing id kept reading a module replaced under the same id (`commitModule`), which a load would not.
+ */
 function moduleById(state: LayoutState, id: string): PlacedModule | undefined {
-  let index = moduleIndex.get(state)
-  if (index?.[id] === undefined) {
-    index = {}
-    for (const m of state.modules) index[m.id] = m
-    moduleIndex.set(state, index)
-  }
-  return index[id]
+  return findModule(state, id)
 }
 
 /** The entity name part that marks an underground of each kind (vanilla names: `*underground-belt`, `pipe-to-ground`). */
