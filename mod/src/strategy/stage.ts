@@ -173,7 +173,12 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
       // module for expansion units (and, through `supplyPass`, its feed chain for the ore). Forking a whole new chain
       // (mine + smelter + routes) is the fallback for a provider at its expansion ceiling, not the first answer.
       // B254 (Codex review): spare plus room to grow, also when some spare is left (0.2/s spare hid 1.8/s of growth).
-      const grow = growableInPlace(f, id as string, p.item)
+      // B265 (Codex review): a short provider is offered only while idle (no belt edge out: the Layers14 case), with no
+      // sealed input of its own. A short mark can also mean a full belt (`reconcile.ts`), whose route a tap would join
+      // without more throughput; and a sealed input can cap it without a `sealedShort` mark (another rule marked it first).
+      const short = CS.has(f.constraints, "providerShort", p.role)
+      if (short && ((used as number) > 0 || hasBeltOut(f, id as string) || sealedInput(f, p.role))) continue
+      const grow = short ? 0 : growableInPlace(f, id as string, p.item)
       if (room + grow <= 0) continue
       spare[p.item] ??= {}
       spare[p.item][p.role] = room + grow
@@ -182,9 +187,30 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
   return { keep, spare, fallback: fallbackProducers(f), split: CS.flags(f?.constraints, "providerSplit"), blocked: CS.flags(f?.constraints, "providerNoTap"), draw }
 }
 
-/** D69: whether new consumers may tap provider `role` (not marked no-tap or short, not retiring, not running out). */
+/** B265: whether node `id` has a belt edge out (any consumer, built or planned). */
+function hasBeltOut(f: FactoryState, id: string): boolean {
+  for (const eid of f.graph.edgeOrder) {
+    const e = f.graph.edges[eid]
+    if (e !== undefined && e.kind === "belt" && e.from === id) return true
+  }
+  return false
+}
+
+/** B265: whether one of `role`'s own input ports takes no merge (`noMerge`, keyed `role.port`). */
+function sealedInput(f: FactoryState, role: string): boolean {
+  const prefix = `${role}.`
+  for (const k of CS.keys(f.constraints, "noMerge")) if (string.sub(k, 1, prefix.length) === prefix) return true
+  return false
+}
+
+/**
+ * D69: whether new consumers may tap provider `role` (not marked no-tap, not retiring, not running out). B265 (b264
+ * replay, seed 3333 min 350): a short provider (it cannot grow) still offers the room it has; only its growth is not
+ * offered (`spare`). Excluded, a built 15/s iron mine with no consumer left idled while its smelter waited on a new mine
+ * 490 tiles away. A module capped by a sealed input (B262, `sealedShort`) offers nothing: its nameplate overstates it.
+ */
 function tappable(f: FactoryState, role: string): boolean {
-  return !CS.has(f.constraints, "noTap", role) && !CS.has(f.constraints, "providerShort", role) && f.retiring?.[role] === undefined && !oreRunsOut(f, role)
+  return !CS.has(f.constraints, "noTap", role) && !CS.has(f.constraints, "sealedShort", role) && f.retiring?.[role] === undefined && !oreRunsOut(f, role)
 }
 
 /** M7c: steps per item/s of over-planned measured draw in the design cache key (agent guess: a quarter item/s). */
