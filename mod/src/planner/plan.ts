@@ -13,7 +13,7 @@ import { dirIndex, DX, DY, FREE, keyX, keyY, manhattan, Rect, TerrainView, tkey,
 import { mergeGoals } from "./merge"
 import { tunnelRoute, tunnelSite } from "./tunnel"
 import type { MergeGoal } from "./merge"
-import { commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, PlacedModule, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pumpPoleLine, rerootTap, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, RouteStep, tapTree, unmarkModule } from "./layout"
+import { commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, PlacedModule, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, RouteStep, tapTree, unmarkModule } from "./layout"
 import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch"
 import { commitPlacement, expansionCandidate, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
 import { LayoutPolicy } from "./policy"
@@ -1174,11 +1174,6 @@ const PIPE_BUDGET = 200000
 /** B157: multiplier for the one resumed search after `budget exhausted` (a 2× budget; one retry only). */
 const PIPE_BUDGET_RETRY = 2
 
-/** The line key of pipe-to-ground spans (apart from belt undergrounds: the two never connect). */
-function pipeLine(x: number, y: number, axis: number): string {
-  return `p${axis === 1 ? `h${y}` : `v${x}`}`
-}
-
 /** The fluid route whose pipe-to-ground span on `axis` covers (x, y), if any. */
 function pipeSpanAt(layout: LayoutState, x: number, y: number, axis: number): string | undefined {
   const c = axis === 1 ? x : y
@@ -1450,16 +1445,13 @@ export function ripForReplace(layout: LayoutState, mid: string, requested: Recor
 function rerootOrRip(layout: LayoutState, rid: RouteId, mid: string): RouteId[] {
   const r = layout.routes[rid]
   if (r !== undefined && r.from !== undefined && r.from.module !== mid) {
-    const at: Record<number, number> = {}
-    for (let i = 0; i < r.steps.length; i++) at[tkey(r.steps[i].x, r.steps[i].y)] = i
     let best: RouteId | undefined
     let bestLen = 0
     for (const id of layout.routeOrder) {
       const t = layout.routes[id]
-      const s0 = t.steps[0]
-      if (t.tapOf !== rid || t.to.module === mid || s0?.kind !== "splitter") continue
-      const i = at[tkey(s0.x, s0.y)]
-      if (i === undefined || i + t.length <= bestLen) continue
+      if (t.tapOf !== rid || t.to.module === mid) continue
+      const i = tapJoinIndex(r, t)
+      if (i < 0 || i + t.length <= bestLen) continue
       best = id
       bestLen = i + t.length
     }

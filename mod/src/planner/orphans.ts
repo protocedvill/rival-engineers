@@ -1,7 +1,7 @@
 // B202 (`m7-b199` seed 44444, min 283-316): what a relocation's dropped graph nodes leave behind. Pure (T1).
 
 import type { RouteId } from "../shared/ids"
-import { LayoutState, rerootTap, routeDangles, tapTree } from "./layout"
+import { LayoutState, rerootTap, routeDangles, tapJoinIndex, tapTree } from "./layout"
 import { tkey } from "./grid"
 import * as LG from "./logical"
 
@@ -53,17 +53,16 @@ export function rerootInputs(layout: LayoutState, mid: string): { renamed: Recor
   const joined: RouteId[] = []
   for (const rid of [...layout.routeOrder]) {
     const r = layout.routes[rid]
-    if (r === undefined || r.to.module !== mid || r.from === undefined || r.from.module === mid || r.fluid !== undefined) continue
-    const at: Record<number, number> = {}
-    for (let i = 0; i < r.steps.length; i++) if (r.steps[i].kind === "belt") at[tkey(r.steps[i].x, r.steps[i].y)] = i
+    // B270: a fluid line into it keeps its taps too (seed 44444 min 778: a plastic row's gas trunk went with the row, and
+    // with it every tap of the oil complex's gas: the blue chain stopped for 2.5 game-hours).
+    if (r === undefined || r.to.module !== mid || r.from === undefined || r.from.module === mid) continue
     let best: RouteId | undefined
     let bestAt = -1
     for (const id of layout.routeOrder) {
       const t = layout.routes[id]
-      const s0 = t?.steps[0]
-      if (t === undefined || t.tapOf !== rid || t.to.module === mid || s0?.kind !== "splitter") continue
-      const i = at[tkey(s0.x, s0.y)]
-      if (i !== undefined && i > bestAt) {
+      if (t === undefined || t.tapOf !== rid || t.to.module === mid) continue
+      const i = tapJoinIndex(r, t)
+      if (i >= 0 && i > bestAt) {
         best = id
         bestAt = i
       }

@@ -6,6 +6,7 @@ import { laneLeadsOut, layoutLaneGround, portLaneEnd, sealedInputs } from "../sr
 import { ConnectionRequest, moduleFluidRun, newPlanJob, newRoutingJob, PlanRequest, pumpPoleSpot, runJob } from "../src/planner/plan"
 import { selectPolicy } from "../src/planner/policy"
 import { planReroute } from "../src/planner/reroute"
+import { rerootInputs } from "../src/planner/orphans"
 import { unpoweredModules } from "../src/planner/power"
 import { fluidChain, oilComplex, pumpjackField } from "../src/modules/generators"
 import { beltTiers } from "../src/planner/capacity"
@@ -382,6 +383,52 @@ test("fluid route: B120 two chains fed from one field's port: the second taps th
   ok(a !== undefined && b !== undefined, "both chains are piped")
   ok(a.tapOf !== undefined || b.tapOf !== undefined, "one line taps the other")
   eq(checkLayout(job.layout, terrain, () => 10).problems.join("; "), "")
+})
+
+test("B270: a relocated consumer's fluid trunk keeps its taps: the tap takes over the pipes up to the one it joins", () => {
+  const terrain = asciiTerrain(field(260, 40))
+  const state = newLayout()
+  const gen = { ...box("gen", 5, 3, []), entities: [{ name: "steam-engine", x: 2.5, y: 1.5, dir: EAST as 0 }, { name: "small-electric-pole", x: 0.5, y: 0.5 }] }
+  const src = box("src", 1, 1, [{ id: "out", kind: "pipe-out", pos: { x: 0.5, y: 0.5 }, dir: EAST as 0, item: "crude-oil" }])
+  const b = box("b", 1, 1, [{ id: "in", kind: "pipe-in", pos: { x: 0.5, y: 0.5 }, dir: EAST as 0, item: "crude-oil" }])
+  const c = box("c", 1, 1, [{ id: "in", kind: "pipe-in", pos: { x: 0.5, y: 0.5 }, dir: SOUTH as 0, item: "crude-oil" }])
+  place(state, gen, 2, 2)
+  place(state, src, 2, 10)
+  // The trunk bends (plain pipes there): a straight one is all pipe-to-ground pairs, which nothing can tap.
+  place(state, b, 230, 30)
+  place(state, c, 120, 38)
+  const fluid = { ...FLUID, extent: 60 }
+  const cb: ConnectionRequest = { id: connectionId("sb"), from: { module: "src", port: "out" }, to: { module: "b", port: "in" }, fluid }
+  const cc: ConnectionRequest = { id: connectionId("sc"), from: { module: "src", port: "out" }, to: { module: "c", port: "in" }, fluid }
+  const req = { ...request([gen, src, b, c], [cb, cc], 260, 40), poles: "small-electric-pole" }
+  const jc = runJob(newRoutingJob(req, YELLOW, state, ["sb", "sc"]), terrain, F, policy)
+  eq(jc.phase, "done", `both lines: ${Object.values(jc.failures ?? {}).join("; ")}`)
+  const tap = state.routes["route:sc"]
+  eq(tap.tapOf, "route:sb", "c's line taps the trunk to b")
+  const trunk = state.routes["route:sb"]
+  const s0 = tap.steps[0]
+  let at = -1
+  for (let i = 0; i < trunk.steps.length; i++) if (trunk.steps[i].kind === "pipe" && math.abs(trunk.steps[i].x - s0.x) + math.abs(trunk.steps[i].y - s0.y) === 1) at = i
+  ok(at >= 0, "the tap starts beside a trunk pipe")
+  const keptPumps = trunk.steps.slice(0, at + 1).filter((st) => st.kind === "pump").length
+  ok(keptPumps > 0, `the kept part has a pump (${keptPumps}; joined at step ${at} of ${trunk.steps.length})`)
+  const tail: Record<number, boolean> = {}
+  for (let i = at + 1; i < trunk.steps.length; i++) tail[tkey(trunk.steps[i].x, trunk.steps[i].y)] = true
+  const fmt = (es: { name: string; x: number; y: number; dir: number }[]) => es.map((e) => `${e.name}@${e.x},${e.y}/${e.dir}`).sort().join(" ")
+  const before = routeEntities(state).filter((e) => !tail[tkey(math.floor(e.x), math.floor(e.y))] && !(e.name === "pump" && tail[tkey(math.floor(e.x - 0.5), math.floor(e.y - 0.5))]))
+  const tapLength = tap.length
+  const out = rerootInputs(state, "b")
+  eq(out.renamed["route:sb"], "route:sc", "the tap carries the trunk now")
+  eq(state.routes["route:sb"], undefined, "the trunk to b is gone")
+  const r = state.routes["route:sc"]
+  eq(r.tapOf, undefined, "no longer a tap")
+  eq(r.from?.module, "src", "starts at the source's port")
+  eq(r.length, tapLength + at + 1, "the trunk's pieces up to the joined pipe joined it")
+  eq(fmt(routeEntities(state)), fmt(before), "the same pieces, minus the trunk's tail")
+  const poles = (state.poles ?? []).filter((p) => p.line === "pump:route:sc").length
+  ok(poles >= keptPumps, `the kept pumps keep their poles (${poles} poles, ${keptPumps} kept pumps)`)
+  eq((state.poles ?? []).filter((p) => p.line === "pump:route:sb").length, 0, "no pole is left on the trunk's line")
+  eq(checkLayout(state, terrain, () => 10).problems.join("; "), "")
 })
 
 test("fluid route: pumps on a long line get a pole each, joined to the power network by the pole step", () => {

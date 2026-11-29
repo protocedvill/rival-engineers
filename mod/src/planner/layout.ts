@@ -7,7 +7,7 @@ import { portOutsideTile, Transform, transformRect } from "../modules/geometry"
 import { rateOf, rotateVec } from "../modules/rates"
 import { ModuleDef, Port, Rate } from "../modules/types"
 import type { ConnectionId, LayoutClaimTag, ModuleId, PoleId, PoleLineId, RouteId } from "../shared/ids"
-import { claimInteractionTile, claimMineTile, claimModuleTile, claimRouteTile, claimSoftTile, releaseInteractionTile, releaseMineClaims, releaseModuleTile, releasePoleTile, releaseReservation, releaseRouteTile, releaseSoftClaims, reserveFreeTile, reserveTile } from "./claims"
+import { claimInteractionTile, claimMineTile, claimModuleTile, claimPoleTile, claimRouteTile, claimSoftTile, releaseInteractionTile, releaseMineClaims, releaseModuleTile, releasePoleTile, releaseReservation, releaseRouteTile, releaseSoftClaims, reserveFreeTile, reserveTile } from "./claims"
 import { isPoleTag, moduleTag, poleTag, portTag } from "./claim-tags"
 import { CLIFF, DX, DY, FOREIGN, keyX, keyY, OWN, Rect, rectContains, TerrainView, tkey, UNKNOWN, Vec, WATER } from "./grid"
 
@@ -735,7 +735,8 @@ export function rerootTap(state: LayoutState, id: RouteId, tapId: RouteId, built
   const trunk = state.routes[id]
   const tap = state.routes[tapId]
   // `built` (B231): the faction's own layout, where built routes are `fixed` for plans but its relocation may re-root them.
-  if (trunk === undefined || tap === undefined || tap.tapOf !== id || (!built && (trunk.fixed || tap.fixed)) || trunk.fluid !== undefined) return undefined
+  if (trunk === undefined || tap === undefined || tap.tapOf !== id || (!built && (trunk.fixed || tap.fixed))) return undefined
+  if (trunk.fluid !== undefined) return rerootFluidTap(state, trunk, tap)
   const sp = tap.steps[0]
   if (sp === undefined || sp.kind !== "splitter") return undefined
   let at = -1
@@ -799,6 +800,123 @@ export function rerootTap(state: LayoutState, id: RouteId, tapId: RouteId, built
   for (const k of tiles) own[k] = true
   const tunnels = (trunk.tunnels ?? []).filter((t) => (own[tkey(t.x - 1, t.y)] && own[tkey(t.x + 1, t.y)]) || (own[tkey(t.x, t.y - 1)] && own[tkey(t.x, t.y + 1)]))
   if (tunnels.length > 0) tap.tunnels = [...tunnels, ...(tap.tunnels ?? [])]
+  bumpLayout(state)
+  return removed
+}
+
+/** The line key of pipe-to-ground spans (apart from belt undergrounds: the two never connect). */
+export function pipeLine(x: number, y: number, axis: number): string {
+  return `p${axis === 1 ? `h${y}` : `v${x}`}`
+}
+
+/**
+ * The step of `trunk` that tap `r` joins, or -1: the belt its splitter stands on, or (a fluid tap) the trunk's last plain
+ * pipe beside the tap's first piece (a pipe joins every neighbouring pipe).
+ */
+export function tapJoinIndex(trunk: Route, r: Route): number {
+  const s0 = r.steps[0]
+  if (s0 === undefined) return -1
+  if (trunk.fluid === undefined) {
+    if (s0.kind !== "splitter") return -1
+    for (let i = 0; i < trunk.steps.length; i++) if (trunk.steps[i].kind === "belt" && trunk.steps[i].x === s0.x && trunk.steps[i].y === s0.y) return i
+    return -1
+  }
+  let at = -1
+  for (let i = 0; i < trunk.steps.length; i++) {
+    const st = trunk.steps[i]
+    if (st.kind === "pipe" && math.abs(st.x - s0.x) + math.abs(st.y - s0.y) === 1) at = i
+  }
+  return at
+}
+
+/**
+ * B270: `rerootTap` for a fluid line. The tap takes over the trunk's pieces up to the pipe it joins (that pipe included,
+ * every built piece unchanged); the tail past it goes, with its taps. Taps and joining lines on the kept part move to the
+ * re-rooted route, and so do the kept pumps' poles.
+ */
+function rerootFluidTap(state: LayoutState, trunk: Route, tap: Route): RouteId[] | undefined {
+  const id = trunk.id
+  const tapId = tap.id
+  if (tap.fluid === undefined || tap.fluid.name !== trunk.fluid!.name) return undefined
+  const at = tapJoinIndex(trunk, tap)
+  if (at < 0) return undefined
+  const prefix = trunk.steps.slice(0, at + 1)
+  // The joined pipe now leads on into the tap (a plain pipe's direction is the route's, not the entity's).
+  const j = prefix[at]
+  const s0 = tap.steps[0]
+  for (let d = 0; d < 4; d++) if (j.x + DX[d] === s0.x && j.y + DY[d] === s0.y) prefix[at] = { ...j, dir: d }
+  const owned: Record<number, boolean> = {}
+  for (const k of trunk.tiles) owned[k] = true
+  const tiles: number[] = []
+  const kept: Record<number, boolean> = {}
+  for (const st of prefix) {
+    const ks = [tkey(st.x, st.y)]
+    if (st.kind === "pump") ks.push(tkey(st.x + DX[st.dir], st.y + DY[st.dir]))
+    for (const k of ks) {
+      if (owned[k] !== true || kept[k] === true) continue
+      kept[k] = true
+      tiles.push(k)
+    }
+  }
+  // Taps on the kept part move to the re-rooted route (the rip below spares them), and so do lines joining it (B149).
+  const keptPipe = (x: number, y: number): boolean => {
+    for (const st of prefix) if (st.kind === "pipe" && math.abs(st.x - x) + math.abs(st.y - y) === 1) return true
+    return false
+  }
+  for (const rid of state.routeOrder) {
+    const r = state.routes[rid]
+    if (rid === tapId) continue
+    if (r.tapOf === id) {
+      const j = tapJoinIndex(trunk, r)
+      if (j >= 0 && j <= at) r.tapOf = tapId
+    }
+    const last = r.steps[r.steps.length - 1]
+    if (r.joins === id && last !== undefined && keptPipe(last.x, last.y)) r.joins = tapId
+  }
+  // The kept pumps' poles: their line is the trunk's, which the rip removes.
+  const oldLine = pumpPoleLine(id)
+  const newLine = pumpPoleLine(tapId)
+  const pumpTiles: Record<number, boolean> = {}
+  for (const st of prefix) if (st.kind === "pump") pumpTiles[tkey(st.x, st.y)] = true
+  const movedPoles: PoleId[] = []
+  for (const p of state.poles ?? []) {
+    if (p.line !== oldLine) continue
+    let near = false
+    for (let dx = -2; dx <= 2 && !near; dx++) for (let dy = -2; dy <= 2 && !near; dy++) if (pumpTiles[tkey(p.x + dx, p.y + dy)]) near = true
+    if (!near) continue
+    releasePoleTile(state, tkey(p.x, p.y), oldLine)
+    p.line = newLine
+    p.id = `${p.id}:r` as PoleId
+    claimPoleTile(state, tkey(p.x, p.y), newLine)
+    movedPoles.push(p.id)
+  }
+  tap.tapOf = trunk.tapOf
+  const removed = ripRoute(state, id)
+  if (movedPoles.length > 0) {
+    const line = (state.poleLines ?? []).find((l) => l.id === newLine)
+    if (line !== undefined) for (const pid of movedPoles) line.poles.push(pid)
+    else state.poleLines = [...(state.poleLines ?? []), { id: newLine, to: tapId as unknown as ModuleId, from: "pump", poles: movedPoles }]
+  }
+  const spans: Route["spans"] = []
+  let ugs = 0
+  for (let i = 0; i < prefix.length; i++) {
+    const st = prefix[i]
+    const out = prefix[i + 1]
+    if (st.kind !== "pipe-ug-in" || out === undefined) continue
+    ugs++
+    const axis = st.dir % 2
+    spans.push({ line: pipeLine(st.x, st.y, axis), span: { a: axis === 1 ? math.min(st.x, out.x) : math.min(st.y, out.y), b: axis === 1 ? math.max(st.x, out.x) : math.max(st.y, out.y), route: tapId } })
+  }
+  for (const k of tiles) claimRouteTile(state, k, tapId)
+  for (const sp of spans) (state.spans[sp.line] ??= []).push(sp.span)
+  tap.steps = [...prefix, ...tap.steps]
+  tap.tiles = [...tiles, ...tap.tiles]
+  tap.spans = [...spans, ...tap.spans]
+  tap.from = trunk.from
+  tap.startDir = trunk.startDir
+  tap.length += prefix.length
+  tap.undergrounds += ugs
+  tap.cost += trunk.cost * (prefix.length / math.max(1, trunk.length))
   bumpLayout(state)
   return removed
 }
