@@ -12,8 +12,8 @@ import { HOME_SCANS } from "./arms"
 import { claimed, claimOreField, otherClaims } from "../world/claims"
 import { releaseWorldTile, reserveWorldTile, siteClaim } from "../world/claim-index"
 import { requiredResources } from "../world/spawn"
-import { buildCatalog, depotChests, expandRecipe, handRecipe } from "./catalog"
-import { moduleAssemblers, moduleFurnaces, repairBuffers, stockRowWaits, supplyChests, tempCells } from "./factory-report"
+import { buildCatalog, depotChests, expandRecipe, handRecipe, hasHandRecipe } from "./catalog"
+import { moduleAssemblers, moduleFurnaceLists, repairBuffers, stockRowWaits, supplyChests, tempCells } from "./factory-report"
 import { pickTreeItem } from "./tree-products"
 import { bufferChests } from "../modules/buffers"
 import { setSupplies, SupplyKind, SupplyPoint, supplyStock } from "../jobs/supply"
@@ -1286,27 +1286,30 @@ function registerSupplies(ctx: Ctx): void {
   }
   // B134: a module still being built has no finished output belt; its furnace output is the only source for a craft in
   // the same plan (the blue line's pumpjack waited 44 game-min for steel from its own building smelter).
-  for (const e of moduleFurnaces(ctx.faction.name, true)) add(e, defines.inventory.furnace_result, "module-furnace")
+  const furnaces = moduleFurnaceLists(ctx.faction.name)
+  for (const e of furnaces.building) add(e, defines.inventory.furnace_result, "module-furnace")
   // B36 (proposed, default off): smelter modules' furnace outputs, last (buffers and bootstrap furnaces first).
-  if (ctx.config.supplyModuleFurnaces) for (const e of moduleFurnaces(ctx.faction.name)) add(e, defines.inventory.furnace_result, "module-furnace")
+  if (ctx.config.supplyModuleFurnaces) for (const e of furnaces.all) add(e, defines.inventory.furnace_result, "module-furnace")
   // M7c.8 (seed 11, minute 657–743: g108's four crude-line pumps waited 85 game-min for engine units while the faction's
   // engine assemblers stood full with 244 made): a product nothing else supplies and the crew can't hand-craft (engine
   // units, an assembler-only recipe) is taken from the output slots of the modules making it, last.
   for (const e of moduleAssemblers(ctx.faction.name)) {
     const [recipe] = e.get_recipe()
     const product = recipe !== undefined ? firstItemProduct(recipe.name) : undefined
-    if (product === undefined || handRecipe(ctx.force, product) !== undefined) continue
+    if (product === undefined || hasHandRecipe(product)) continue
     add(e, defines.inventory.crafter_output, "module-out", product)
   }
   // B197 (`m7-b195` seed 3333, min 330): the same for a built smelter module's furnaces: a product the crew can neither
   // hand-craft nor smelt from ore at a bootstrap site (steel, from plates). An oil refinery's craft waited for 3 steel
   // ("no source for steel-plate") while the faction's steel column fed every plate to its engine row.
   const catalog = ctx.brain.catalog
-  for (const e of moduleFurnaces(ctx.faction.name)) {
+  for (const e of furnaces.all) {
+    // Perf: `add` ignores an entity already registered (most of these, once supplyModuleFurnaces is on).
+    if (!e.valid || e.unit_number === undefined || seen[e.unit_number]) continue
     const result = e.get_inventory(defines.inventory.furnace_result)
     if (result === undefined) continue
     for (const it of result.get_contents()) {
-      if (handRecipe(ctx.force, it.name) !== undefined || catalog.oreOf[it.name] !== undefined || catalog.materialSmelts?.[it.name] !== undefined) continue
+      if (hasHandRecipe(it.name) || catalog.oreOf[it.name] !== undefined || catalog.materialSmelts?.[it.name] !== undefined) continue
       add(e, defines.inventory.furnace_result, "module-furnace", it.name)
     }
   }

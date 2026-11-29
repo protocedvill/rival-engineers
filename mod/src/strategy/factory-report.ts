@@ -166,24 +166,37 @@ function entityType(name: string): string {
  * fill up when their output belt backs up. Taking from them may starve the module's belt.
  */
 export function moduleFurnaces(factionName: string, buildingOnly = false): LuaEntity[] {
+  const both = moduleFurnaceLists(factionName)
+  return buildingOnly ? both.building : both.all
+}
+
+/**
+ * Perf: `moduleFurnaces(name, true)` and `moduleFurnaces(name)` from one search of the surface (`registerSupplies`
+ * wants both each think). Each list is in the order its own call would give.
+ */
+export function moduleFurnaceLists(factionName: string): { building: LuaEntity[]; all: LuaEntity[] } {
   const out: LuaEntity[] = []
+  const building: LuaEntity[] = []
   const f = getFactory(factionName)
-  if (f === undefined) return out
+  if (f === undefined) return { building, all: out }
   const faction = storage.factions[factionName]
   const surface = game.surfaces[faction.surface]
   for (const n of nodesOf(f.graph)) {
     // B134: a module inside a plan still being built can already run (the blue line's steel smelter). Its output must
     // be a supply point, or the same plan's pumpjack craft waits for steel that the smelter has made.
-    if (buildingOnly ? n.lifecycle !== "building" : n.lifecycle !== "built" && n.lifecycle !== "building") continue
+    if (n.lifecycle !== "built" && n.lifecycle !== "building") continue
     const m = findModule(f.layout, n.id)
     if (m === undefined) continue
     let any = false
     for (const e of m.def.entities) if (entityType(e.name) === "furnace") any = true
     if (!any) continue
     const area = { left_top: { x: m.rect.x, y: m.rect.y }, right_bottom: { x: m.rect.x + m.rect.w, y: m.rect.y + m.rect.h } }
-    for (const e of findEntities(surface, { type: "furnace", force: faction.force, area })) out.push(e)
+    for (const e of findEntities(surface, { type: "furnace", force: faction.force, area })) {
+      out.push(e)
+      if (n.lifecycle === "building") building.push(e)
+    }
   }
-  return out
+  return { building, all: out }
 }
 
 /**

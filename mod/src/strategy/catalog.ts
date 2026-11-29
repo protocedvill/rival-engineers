@@ -59,6 +59,11 @@ function plainHandRecipes(item: string): string[] {
 }
 
 /** The hand-craft recipe for `item` (enabled or not), or undefined if it can't be hand-crafted at all. */
+/** Whether `handRecipe(force, item)` is defined, for any force (no recipe lookups: plain prototype data, memoised). */
+export function hasHandRecipe(item: string): boolean {
+  return plainHandRecipes(item).length > 0
+}
+
 export function handRecipe(force: LuaForce, item: string): { recipe: LuaRecipePrototype; enabled: boolean } | undefined {
   const names = plainHandRecipes(item)
   if (names.length === 0) return undefined
