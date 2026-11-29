@@ -23,6 +23,14 @@ const entityCache: Record<string, EntityFacts | false> = {}
 const recipeCache: Record<string, RecipeFacts | false> = {}
 let unlocks: Record<string, string> | undefined
 const recipeForItemCache: Record<string, string | false> = {}
+// Perf: the design asks these per node and per edge every redesign; each was a prototype API read. `false` stands for
+// undefined (prototypes are fixed for the session, so a memo returns what the read would).
+const resourceProductCache: Record<string, string | false> = {}
+const miningTimeCache: Record<string, number | false> = {}
+const fuelValueCache: Record<string, number> = {}
+const unlockedByCache: Record<string, string | false> = {}
+const isFluidCache: Record<string, boolean> = {}
+const itemToPlaceCache: Record<string, string | false> = {}
 
 function entityFacts(p: LuaEntityPrototype): EntityFacts {
   const f: EntityFacts = {
@@ -146,20 +154,43 @@ export const prototypeFacts: ProtoFacts = {
     return c === false ? undefined : c
   },
   resourceMiningTime(resource: string): number | undefined {
-    return prototypes.entity[resource]?.mineable_properties.mining_time
+    let c = miningTimeCache[resource]
+    if (c === undefined) {
+      c = prototypes.entity[resource]?.mineable_properties.mining_time ?? false
+      miningTimeCache[resource] = c
+    }
+    return c === false ? undefined : c
   },
   resourceProduct(resource: string): string | undefined {
-    const products = prototypes.entity[resource]?.mineable_properties.products
-    return products !== undefined && products.length > 0 ? products[0].name : undefined
+    let c = resourceProductCache[resource]
+    if (c === undefined) {
+      const products = prototypes.entity[resource]?.mineable_properties.products
+      c = products !== undefined && products.length > 0 ? products[0].name : false
+      resourceProductCache[resource] = c
+    }
+    return c === false ? undefined : c
   },
   fuelValue(item: string): number {
-    return prototypes.item[item]?.fuel_value ?? 0
+    let c = fuelValueCache[item]
+    if (c === undefined) {
+      c = prototypes.item[item]?.fuel_value ?? 0
+      fuelValueCache[item] = c
+    }
+    return c
   },
   unlockedBy(recipe: string): string | undefined {
-    const r = prototypes.recipe[recipe]
-    if (r === undefined || r.enabled) return undefined
-    unlocks ??= buildUnlocks()
-    return unlocks[recipe]
+    let c = unlockedByCache[recipe]
+    if (c === undefined) {
+      // The prototype's `enabled` (enabled at game start), not the force's recipe: fixed for the session.
+      const r = prototypes.recipe[recipe]
+      if (r === undefined || r.enabled) c = false
+      else {
+        unlocks ??= buildUnlocks()
+        c = unlocks[recipe] ?? false
+      }
+      unlockedByCache[recipe] = c
+    }
+    return c === false ? undefined : c
   },
   recipeForItem(item: string): string | undefined {
     let c = recipeForItemCache[item]
@@ -182,7 +213,12 @@ export const prototypeFacts: ProtoFacts = {
     return c === false ? undefined : c
   },
   isFluid(name: string): boolean {
-    return prototypes.fluid[name] !== undefined
+    let c = isFluidCache[name]
+    if (c === undefined) {
+      c = prototypes.fluid[name] !== undefined
+      isFluidCache[name] = c
+    }
+    return c
   },
   handCategories(): Record<string, boolean> {
     const out: Record<string, boolean> = {}
@@ -191,7 +227,12 @@ export const prototypeFacts: ProtoFacts = {
     return out
   },
   itemToPlace(entity: string): string | undefined {
-    const items = prototypes.entity[entity]?.items_to_place_this
-    return items !== undefined && items.length > 0 ? items[0].name : undefined
+    let c = itemToPlaceCache[entity]
+    if (c === undefined) {
+      const items = prototypes.entity[entity]?.items_to_place_this
+      c = items !== undefined && items.length > 0 ? items[0].name : false
+      itemToPlaceCache[entity] = c
+    }
+    return c === false ? undefined : c
   },
 }
