@@ -2224,7 +2224,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     const mineTaken: Record<number, boolean> = {}
     for (const s of add) mineTaken[tkey(math.floor(s.x), math.floor(s.y))] = true
     for (const e of evictSites(ctx.faction, ctx.surface, mineTaken, `goal ${g.id} (${g.kind}) mine completion`)) AR.queueClear(ctx.faction, b, e, ctx.config.factoryBuildPriority)
-    for (const e of RT.obstaclesUnder(ctx.surface, layout, { modules: [completion.module], routes: [], poles: [] }, RT.canBlast(ctx.faction))) AR.queueClear(ctx.faction, b, e, ctx.config.factoryBuildPriority)
+    for (const e of RT.obstaclesUnder(ctx.surface, layout, { modules: [completion.module], routes: [], poles: [] }, RT.blastUnlocked(ctx.faction))) AR.queueClear(ctx.faction, b, e, ctx.config.factoryBuildPriority)
     // B25: the completion's new entities replace the faction's own earlier structures on their tiles (pole lines
     // and routes placed before the mine's claim): pick them up first, then ghost. The reconcile layer turns the
     // broken edge into a repair goal.
@@ -2361,6 +2361,28 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
     }
   }
   if (g.rework !== undefined && !rework(ctx, g, b)) return
+  // B266 (bench23 seed 3333, g89): a cliff on the plan waits for a blasting item the faction cannot get (`canBlast` now
+  // says no: none in stock, a leaf of its chain without a source). Give up the location once a round; the design plans
+  // it again, and the planner leaves cliffs alone while the item has no source.
+  let blastWaits = false
+  if (b.phase === "clear" && ctx.tick - (g.lastRound ?? 0) >= BUILD_ROUND_TICKS) {
+    for (const id of b.clearJobs) {
+      const j = getJob(ctx.faction.board, id)
+      if (j !== undefined && j.status === "open" && j.payload.kind === "clear" && j.payload.blast !== undefined) blastWaits = true
+    }
+  }
+  if (blastWaits && !RT.canBlast(ctx.faction)) {
+    g.lastRound = ctx.tick
+    g.reason = "a cliff blast waits for a blasting item with no source (B266)"
+    log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} ${g.reason}`)
+    // Codex review: the abandoned blast jobs go too, or a capsule arriving later is spent on a cliff no plan uses.
+    for (const id of b.clearJobs) {
+      const j = getJob(ctx.faction.board, id)
+      if (j !== undefined && j.status === "open" && j.payload.kind === "clear" && j.payload.blast !== undefined) failJob(ctx.faction.board, id, "B266: location given up", ctx.tick)
+    }
+    relocateGoal(ctx, g, entry, `build stuck: ${g.reason}`)
+    return
+  }
   // B138: the plan is still in its clear phase because a ghost could not be created. Count the retry rounds and give up
   // the location after `build-stuck-rounds` instead of leaving the goal building forever.
   if (b.phase === "clear" && (b.failed?.length ?? 0) > 0) {

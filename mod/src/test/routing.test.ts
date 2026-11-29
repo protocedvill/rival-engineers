@@ -12,7 +12,7 @@ import { fillReachTiles } from "../character/cliffs"
 import { commitModule, findModule, LayoutState, newLayout, PlacedModule } from "../planner/layout"
 import { newRoutingJob, PlanRequest, runJob } from "../planner/plan"
 import { selectPolicy } from "../planner/policy"
-import { claimView, getPlannerEntry, islands as islandsOf, obstaclesUnder, PlannerEntry, removePlan, stampLayout, startBuild, startPlan } from "../planner/runtime"
+import { canBlast, claimView, getPlannerEntry, islands as islandsOf, obstaclesUnder, PlannerEntry, removePlan, stampLayout, startBuild, startPlan } from "../planner/runtime"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { setAiProfiler } from "../profiling"
 import { at, createLab } from "./lab"
@@ -526,12 +526,35 @@ describe("M4b routing", () => {
     plan(`d83-${tag}-a`)
     async(60 * 60 * 20)
     let stage = "without"
+    let chest: LuaEntity | undefined
     on_tick(() => {
       if (stage === "without") {
         const e = getPlannerEntry(`d83-${tag}-a`)!
         if (e.phase === "scan" || e.phase === "plan") return
         assert(e.phase === "failed", `without ${item} the obstacle blocks every route`)
         game.forces[faction.force].recipes[recipe].enabled = true
+        // B266: the planner takes cliffs only when the blasting item can be had (an unlocked recipe whose explosives
+        // nothing makes is not enough); stock it before planning.
+        if (kind === "blast") {
+          assert(!canBlast(faction), "an unlocked blasting recipe without a source for its ingredients blasts nothing")
+          plan(`d83-${tag}-n`)
+          stage = "nosource"
+          return
+        }
+        chest = s.create_entity({ name: "iron-chest", position: at(lab, -30, 34), force: faction.force })!
+        chest.insert({ name: item, count: 40 })
+        addStockpile(faction, chest)
+        plan(`d83-${tag}-b`)
+        stage = "with"
+        return
+      }
+      if (stage === "nosource") {
+        const n = getPlannerEntry(`d83-${tag}-n`)!
+        if (n.phase === "scan" || n.phase === "plan") return
+        assert(n.phase === "failed", `with ${recipe} unlocked but nothing to make it from, the obstacle still blocks every route`)
+        chest = s.create_entity({ name: "iron-chest", position: at(lab, -30, 34), force: faction.force })!
+        chest.insert({ name: item, count: 40 })
+        addStockpile(faction, chest)
         plan(`d83-${tag}-b`)
         stage = "with"
         return
@@ -542,10 +565,7 @@ describe("M4b routing", () => {
         assert(e.phase === "done", `plan failed with ${item}: ${failures(e)}`)
         const route = e.job!.layout.routes["route:c"]
         log(`[d83] ${tag}: route of ${route.length} tiles across`)
-        const chest = s.create_entity({ name: "iron-chest", position: at(lab, -30, 34), force: faction.force })!
-        chest.insert({ name: item, count: 40 })
-        for (const [it, n] of pairs(layoutBill(routeEntities(e.job!.layout), {}))) chest.insert({ name: it as string, count: n })
-        addStockpile(faction, chest)
+        for (const [it, n] of pairs(layoutBill(routeEntities(e.job!.layout), {}))) chest!.insert({ name: it as string, count: n })
         const build = startBuild(e, {})
         let removals = 0
         for (const id of build.clearJobs) {

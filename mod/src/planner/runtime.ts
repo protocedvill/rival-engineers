@@ -11,7 +11,7 @@ import { hardGhostFailure, preflightSpecs, staleUnderRoutes, staleUnderSpecs, tu
 
 export { tuneMergeSplitters }
 export { requestCorridor } from "./terrain"
-import { LuaEntity, LuaSurface, MapPosition } from "factorio:runtime"
+import { LuaEntity, LuaForce, LuaSurface, MapPosition } from "factorio:runtime"
 import { Config, getConfig } from "../config"
 import { getJob } from "../jobs/board"
 import { addClearJob, addFillJob, addPlaceJob, clearJobFor, getFaction } from "../jobs/faction"
@@ -30,7 +30,9 @@ import { LayoutPolicy, selectPolicy } from "./policy"
 import { markDirty, newTerrain, requestArea, stepTerrain, terrainReady, terrainView } from "./terrain"
 import { chunkKnown, KnownGround } from "../strategy/arms"
 import { countWork, findEntities } from "../work"
-import { canBlastFor, canFillFor, fillItemFor, fillReachTiles, obstacleTypes } from "../character/cliffs"
+import { blastItemFor, canBlastFor, canFillFor, fillItemFor, fillReachTiles, obstacleTypes } from "../character/cliffs"
+import { takeable } from "../jobs/supply"
+import { expandRecipe, handRecipe } from "../strategy/catalog"
 
 export interface BuildState {
   /**
@@ -210,7 +212,65 @@ export function factionView(entry: PlannerEntry, base: TerrainView): TerrainView
 
 /** M7d (D83): whether `faction`'s plans may take cliff tiles (it can make cliff explosives; the cost setting allows it). */
 export function canBlast(faction: FactionState | undefined): boolean {
+  if (faction === undefined) return false
+  const force = game.forces[faction.force]
+  return canBlastFor(force) && blastSourced(faction, force)
+}
+
+/** B266: whether a build clears cliffs under its parts (the recipe is unlocked; `canBlast` decides what plans take). */
+export function blastUnlocked(faction: FactionState | undefined): boolean {
   return faction !== undefined && canBlastFor(game.forces[faction.force])
+}
+
+let naturalItems: Record<string, boolean> | undefined
+
+/** Items mined from resources, trees and rocks (prototype data: computed once per load). */
+function natural(item: string): boolean {
+  if (naturalItems === undefined) {
+    naturalItems = {}
+    for (const [, proto] of pairs(prototypes.get_entity_filtered([{ filter: "type", type: ["resource", "tree", "simple-entity"] }]))) {
+      for (const p of proto.mineable_properties.products ?? []) if (p.type === "item") naturalItems[p.name] = true
+    }
+  }
+  return naturalItems[item] === true
+}
+
+/**
+ * B266 (bench23 seed 3333, goal g89): whether the faction can get its blasting item. An unlocked recipe is not enough:
+ * cliff explosives need explosives, which no hand-craft makes, and a copper mine planned through a cliff waited 2.3
+ * game-hours in its clear phase for a capsule nothing could make while the stage waited for the mine. The item is in
+ * stock, or every leaf of its hand-craft chain is covered by the stock, mined (resources, trees, rocks), smelted from
+ * ore, or made by a built module of the faction's factory.
+ */
+export function blastSourced(faction: FactionState, force: LuaForce): boolean {
+  const item = blastItemFor(force)
+  if (item === undefined) return false
+  const have: Record<string, number> = {}
+  for (const h of takeable(faction, getConfig().supplyMinTake)) have[h.item] = (have[h.item] ?? 0) + h.amount
+  if ((have[item] ?? 0) >= 1) return true
+  const hand = handRecipe(force, item)
+  const before: Record<string, number> = {}
+  for (const [k, v] of pairs(have)) before[k as string] = v
+  const raw: Record<string, number> = hand !== undefined && hand.enabled ? expandRecipe(force, hand.recipe, 1, undefined, 0, have).raw : { [item]: 1 }
+  const catalog = faction.brain?.catalog
+  let made: Record<string, boolean> | undefined
+  for (const [k, n] of pairs(raw)) {
+    const it = k as string
+    if ((before[it] ?? 0) >= n || natural(it) || catalog?.oreOf[it] !== undefined || catalog?.materialSmelts?.[it] !== undefined) continue
+    if (made === undefined) {
+      made = {}
+      const graph = storage.factories?.[faction.name]?.graph
+      if (graph !== undefined) {
+        for (const id of graph.nodeOrder) {
+          const node = graph.nodes[id]
+          if (node === undefined || node.lifecycle !== "built") continue
+          for (const o of node.capacity.outputs) made[o.item] = true
+        }
+      }
+    }
+    if (made[it] !== true) return false
+  }
+  return true
 }
 
 /** Entity types `faction`'s builds clear off their tiles first (`character/cliffs.ts` `obstacleTypes`). */
@@ -738,7 +798,9 @@ export function startBuild(entry: PlannerEntry, opts: { fuel?: { item: string; c
     }
     clearJobs.push(addClearJob(faction, e, opts.priority))
   }
-  for (const e of obstaclesUnder(surface, entry.job.layout, opts.parts, canBlast(faction))) queueClear(e)
+  // B266 (Codex review): the build clears every cliff under its parts once the recipe is unlocked, even if the item ran
+  // out since planning: the blast job then waits, and the factory gives the location up if the item has no source.
+  for (const e of obstaclesUnder(surface, entry.job.layout, opts.parts, blastUnlocked(faction))) queueClear(e)
   // M7d (D83): water under routes and poles is filled first (the plan only crosses it when the faction can make landfill).
   const fillState: { wetLeft?: number } = {}
   for (const id of queueFills(faction, surface, wetSpecs(entry.job.layout, opts.parts), opts.priority, fillState)) clearJobs.push(id)
