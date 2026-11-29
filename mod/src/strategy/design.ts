@@ -2230,14 +2230,15 @@ export function goalsFrom(diff: DesignDiff, researched: Record<string, boolean>,
   const byKind: Record<string, GoalSpec> = {}
   const goalOf: Record<string, GoalSpec> = {}
   const keys: string[] = []
-  const get = (kind: GoalKind, cluster = 1, late = false, layer: ProductionLayer = "other", stock?: string): GoalSpec => {
+  // `late`: "" (buildable now), "~research" (B267: waits on a technology the labs can research) or "~trigger" (M7c).
+  const get = (kind: GoalKind, cluster = 1, late = "", layer: ProductionLayer = "other", stock?: string): GoalSpec => {
     const suffix = splitProduction && kind === "production" ? (stock !== undefined ? `@stock:${stock}` : `@${layer}`) : ""
-    const key = (kind === "production" || kind === "labs" ? `${kind}#${cluster}` : kind) + suffix + (late ? "~trigger" : "")
+    const key = (kind === "production" || kind === "labs" ? `${kind}#${cluster}` : kind) + suffix + late
     let gs = byKind[key]
     if (gs === undefined) {
       gs = { kind, nodes: [], edges: [], techs: [], key }
       if (kind === "production" || kind === "labs") gs.cluster = cluster
-      if (splitProduction && kind === "production") gs.phase = (stock !== undefined ? `stock:${stock}` : layer) + (late ? "~trigger" : "")
+      if (splitProduction && kind === "production") gs.phase = (stock !== undefined ? `stock:${stock}` : layer) + late
       byKind[key] = gs
       keys.push(key)
     }
@@ -2252,9 +2253,16 @@ export function goalsFrom(diff: DesignDiff, researched: Record<string, boolean>,
     // M7c: a node needing a technology that a trigger blocks (`oil-processing` fires when crude is first mined, and
     // `plastics`, `advanced-circuit`... come after it) goes in a later goal of its kind, so the rest (the pumpjack field
     // that fires the trigger) is built first instead of the whole goal waiting for a research no lab can do.
-    let late = false
+    let late = ""
     // Only goals that wait for their technologies (production, mall): labs and power never did.
-    if (waitsOnTrigger !== undefined && (kind === "production" || kind === "mall")) for (const t of n.def.requiresTech) if (!researched[t] && waitsOnTrigger(t)) late = true
+    // B267 (`acc1` seed 44444, min 220-322): any unresearched technology, not only a trigger's. The replacement copper
+    // smelter of the red chain sat in the goal of the plastics/advanced-circuit rows and waited with it for research
+    // that needed red packs, which needed that copper: science fell to 0 and the run stalled.
+    if (waitsOnTrigger !== undefined && (kind === "production" || kind === "mall")) for (const t of n.def.requiresTech) {
+      if (researched[t]) continue
+      if (waitsOnTrigger(t)) late = "~trigger"
+      else if (late === "") late = "~research"
+    }
     // B211: a generated stock row and the rows feeding only it plan as their own goal (`get` keys it after every layer).
     const [stock] = string.match(roleFamily(n.role), "stock:([^>]+)$")
     const apart = kind === "production" && stock !== undefined && generated[stock] === true ? stock : undefined
@@ -2265,7 +2273,7 @@ export function goalsFrom(diff: DesignDiff, researched: Record<string, boolean>,
   }
   // A missing edge whose endpoints are both built already still needs a route; create its production goal before the
   // order is fixed (it would otherwise fall outside every goal). B209: in the `restore` layer, first.
-  for (const e of diff.missingEdges) if (goalOf[e.from] === undefined && goalOf[e.to] === undefined) get("production", 1, false, "restore")
+  for (const e of diff.missingEdges) if (goalOf[e.from] === undefined && goalOf[e.to] === undefined) get("production", 1, "", "restore")
   // Build order: power, then each cluster's labs and production layers in turn (cluster 1 first), the mall after
   // cluster 1. An edge belongs to the later endpoint's goal in this order: a consumer's input route is planned with
   // the consumer, and a provider feeding a built consumer is planned with the provider.
@@ -2278,13 +2286,13 @@ export function goalsFrom(diff: DesignDiff, researched: Record<string, boolean>,
   for (let c = 1; c <= clusters; c++) {
     order.push(`labs#${c}`)
     if (splitProduction) {
-      for (const layer of PRODUCTION_LAYERS) order.push(`production#${c}@${layer}`, `production#${c}@${layer}~trigger`)
+      for (const layer of PRODUCTION_LAYERS) order.push(`production#${c}@${layer}`, `production#${c}@${layer}~research`, `production#${c}@${layer}~trigger`)
     } else {
-      order.push(`production#${c}`, `production#${c}~trigger`)
+      order.push(`production#${c}`, `production#${c}~research`, `production#${c}~trigger`)
     }
     if (c === 1) order.push("mall")
   }
-  order.push("mall~trigger")
+  order.push("mall~research", "mall~trigger")
   // B211: generated stock goals last, in the order the design met them.
   for (const k of keys) if (string.find(k, "@stock:", 1, true)[0] !== undefined) order.push(k)
   const orderIndex: Record<string, number> = {}
@@ -2299,7 +2307,7 @@ export function goalsFrom(diff: DesignDiff, researched: Record<string, boolean>,
       const bi = b.key !== undefined ? (orderIndex[b.key] ?? -1) : -1
       gs = bi > ai ? b : a
     }
-    gs ??= get("production", 1, false, "restore")
+    gs ??= get("production", 1, "", "restore")
     gs.edges.push(e)
   }
   // B233: a goal emptied by `pullProvidersForward` plans nothing.
@@ -2353,8 +2361,11 @@ function pullProvidersForward(
     goalOf[role] = to
     if (from.key !== undefined) pulledFrom[from.key] = true
   }
+  // B267: a goal that waits on research (its key's `~research`/`~trigger` part): a chain fed from it follows it.
+  const gated = (gs: GoalSpec): boolean => gs.key !== undefined && (string.find(gs.key, "~research", 1, true)[0] !== undefined || string.find(gs.key, "~trigger", 1, true)[0] !== undefined)
   const blocked = (role: string): boolean => {
-    for (const t of nodeOf[role].def.requiresTech) if (!researched[t] && waitsOnTrigger !== undefined && waitsOnTrigger(t)) return true
+    // B267: a provider waiting on any research stays in its later goal; its consumer follows it (it could not run before).
+    for (const t of nodeOf[role].def.requiresTech) if (!researched[t] && waitsOnTrigger !== undefined) return true
     return false
   }
   // A node that went to a later goal (its provider waits on a trigger technology, or it is a relocated provider pinned
@@ -2371,6 +2382,9 @@ function pullProvidersForward(
       const a = goalOf[from]
       const b = goalOf[coPlan[from]]
       if (a === undefined || b === undefined || a === b || nodeOf[from] === undefined) continue
+      // B267 (Codex review): a provider buildable now never follows its consumer into a goal that waits on research (a
+      // relocated red-chain smelter pinned to an unresearched row would wait for research that needs its own output).
+      if (idx(a) < idx(b) && !blocked(from) && nodeOf[coPlan[from]] !== undefined && blocked(coPlan[from])) continue
       // The pinned provider joins its consumer's goal wherever that goal went; an earlier consumer follows it instead.
       if (idx(a) < idx(b)) move(from, a, b)
       else {
@@ -2382,8 +2396,19 @@ function pullProvidersForward(
     for (const e of diff.missingEdges) {
       const a = goalOf[e.from]
       const b = goalOf[e.to]
-      if (a === undefined || b === undefined || a === b || idx(a) <= idx(b)) continue
+      if (a === undefined || b === undefined || a === b) continue
       if (a.kind === "power" || b.kind === "power" || a.kind === "labs" || b.kind === "labs") continue
+      // B267 (Codex review): a consumer in a later goal than its research-gated provider would start without it (the
+      // provider's goal waits) and finish with that input route dropped. It follows the provider instead.
+      if (idx(a) < idx(b)) {
+        // Codex review: a `coPlan`-pinned consumer follows too (left in its buildable goal, it started without its input).
+        if (!gated(a) || gated(b)) continue
+        move(e.to, b, a)
+        pinned[e.to] = true
+        changed = true
+        continue
+      }
+      if (idx(a) === idx(b)) continue
       if (pinned[e.from] === true || blocked(e.from)) {
         move(e.to, b, a)
         pinned[e.to] = true

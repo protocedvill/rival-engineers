@@ -22,6 +22,9 @@ const ESCAPE_TICKS = 30
 /** B257: how close to a stand-in spot the pathfinder must end (tiles). */
 const STAND_RADIUS = 0.5
 /** B257 (agent): stand-in spots a reach walk tries after the pathfinder found no path to its goal's radius. */
+/** B268 (agent): a stand-in tile with fewer standable 8-neighbours is a gap the grid pathfinder may not enter. */
+const STAND_OPEN_MIN = 5
+const NEIGHBOURS: [number, number][] = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]]
 const MAX_STAND_TRIES = 3
 
 /**
@@ -32,7 +35,7 @@ const MAX_STAND_TRIES = 3
  */
 function standInSpot(character: LuaEntity, goal: MapPosition, radius: number, skip: number): MapPosition | undefined {
   const s = character.surface
-  const cands: { p: MapPosition; d: number }[] = []
+  const cands: { p: MapPosition; d: number; open: number }[] = []
   const r = math.floor(radius)
   const gx = math.floor(goal.x)
   const gy = math.floor(goal.y)
@@ -41,12 +44,20 @@ function standInSpot(character: LuaEntity, goal: MapPosition, radius: number, sk
       const p = { x: gx + dx + 0.5, y: gy + dy + 0.5 }
       const d = distance(p, goal)
       if (d > radius || !s.can_place_entity({ name: "character", position: p })) continue
+      // B268 (bench24 seed 3333, g107): open ground first. The character fits in the 1-tile gaps between furnaces, but
+      // the grid pathfinder treats them as blocked; nearest-first spent every try in such gaps beside a ghost on water
+      // while an open shore tile in reach stayed untried. Count the standable 8-neighbours.
+      let open = 0
+      for (const [nx, ny] of NEIGHBOURS) if (s.can_place_entity({ name: "character", position: { x: p.x + nx, y: p.y + ny } })) open++
       // Codex review: ranked by distance from the walker, not the goal: standable tiles next to the goal (on its own
       // island) would otherwise use up every try before a shore tile on the walker's side is tried.
-      cands.push({ p, d: distance(p, character.position) })
+      cands.push({ p, d: distance(p, character.position), open })
     }
   }
-  cands.sort((a, b) => (a.d !== b.d ? a.d - b.d : a.p.y !== b.p.y ? a.p.y - b.p.y : a.p.x - b.p.x))
+  // Codex review: openness only splits gaps from open ground (bounded), so a far bank more open than the walker's shore
+  // does not use up every try; within each class the walker's side still goes first (B257).
+  const gap = (c: { open: number }): number => (c.open >= STAND_OPEN_MIN ? 0 : 1)
+  cands.sort((a, b) => (gap(a) !== gap(b) ? gap(a) - gap(b) : a.d !== b.d ? a.d - b.d : a.p.y !== b.p.y ? a.p.y - b.p.y : a.p.x - b.p.x))
   return cands[skip]?.p
 }
 

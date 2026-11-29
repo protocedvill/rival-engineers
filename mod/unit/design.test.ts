@@ -1218,6 +1218,40 @@ test("M7c: nodes behind an unresearched trigger technology go in a later goal; t
   eq(goalsFrom(diff, {}).filter((g) => g.kind === "production").length < prod.length, true, "v1: no split")
 })
 
+test("B267: nodes waiting on any research go in a later goal; the rest build now (acc1 seed 44444)", () => {
+  const blue = ctx({
+    enabled: { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true },
+    resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"],
+    assemblers: ["assembling-machine-1", "assembling-machine-2"],
+    rowInputs: 3,
+    packs: [RED, "logistic-science-pack", "chemical-science-pack"],
+  })
+  const d = design(blue, { item: "chemical-science-pack", perSecond: 10 / 60 })
+  const diff = diffDesign(d, newGraph(), () => undefined)
+  // Plastic and what consumes it wait on a lab technology (no trigger); every other module needs nothing.
+  for (const n of diff.missing) n.def = { ...n.def, requiresTech: n.item === "plastic-bar" ? ["tech:plastics"] : [] }
+  const prod = goalsFrom(diff, {}, () => false).filter((g) => g.kind === "production")
+  ok(prod.length >= 2, `the production goal is split (${prod.length})`)
+  const free = prod.filter((g) => g.techs.length === 0)
+  ok(free.length >= 1, "a part waits for no research")
+  ok(free.some((g) => g.nodes.some((n) => n.item === "copper-plate")), "the copper smelting builds now")
+  for (const g of prod) if (g.nodes.some((n) => n.item === "plastic-bar")) eq(g.techs.join(","), "tech:plastics", "plastic waits for its research")
+  for (const g of free) for (const n of g.nodes) ok(n.item !== "plastic-bar", `no plastic in a free goal (${n.role})`)
+  // Codex review: no buildable-now goal consumes from a gated one (it would start, and its input route would be dropped).
+  for (const split of [false, true]) {
+    // Labs and power goals are left alone (labs come first and are fed by hand at first; power is always first).
+    const goals = goalsFrom(diff, {}, () => false, split).filter((g) => g.kind !== "grow" && g.kind !== "labs" && g.kind !== "power")
+    const goalOf: Record<string, string> = {}
+    for (const g of goals) for (const n of g.nodes) goalOf[n.role] = g.key ?? ""
+    for (const e of diff.missingEdges) {
+      const a = goalOf[e.from]
+      const b = goalOf[e.to]
+      if (a === undefined || b === undefined || a === b || string.find(a, "~", 1, true)[0] === undefined) continue
+      ok(string.find(b, "~", 1, true)[0] !== undefined, `split ${split}: ${e.to} (${b}) is fed from gated ${e.from} (${a})`)
+    }
+  }
+})
+
 test("M7c.9: a crude edge over a belt's capacity is a pipe: it never splits the design into clusters", () => {
   const blue = ctx({
     enabled: { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true },
