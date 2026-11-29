@@ -631,6 +631,15 @@ export function growthArea(m: PlacedModule): Rect | undefined {
 export function fillSoftUnits(state: LayoutState): void {
   if (state.soft === undefined) return
   state.softUnit ??= {}
+  // Perf: a no-op when every soft tile has its unit (layouts marked since B52); cloneLayout calls this on every copy.
+  let missing = false
+  for (const [k] of pairs(state.soft)) {
+    if (state.softUnit[k as number] === undefined) {
+      missing = true
+      break
+    }
+  }
+  if (!missing) return
   for (const m of state.modules) {
     const units = growthUnitRects(m)
     for (let i = 0; i < units.length; i++) {
