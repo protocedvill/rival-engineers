@@ -5,7 +5,7 @@
 
 import { ProtoFacts } from "../modules/facts"
 import type { PoleId, RouteId } from "../shared/ids"
-import { BuildParts, bystanderDiff, entityDiff, EntitySpec, partEntities } from "./build-list"
+import { BuildParts, bystanderDiff, entityDiff, EntitySpec, partEntities, routeEntitiesById } from "./build-list"
 import { BeltTier } from "./capacity"
 import { isPoleTag } from "./claim-tags"
 import { FOREIGN, FREE, OWN, Rect, TerrainView, tkey } from "./grid"
@@ -69,13 +69,15 @@ export function planReroute(base: LayoutState, terrain: TerrainView, facts: Prot
     // The route and what depends on it (B88/B91: its taps at any depth, as `ripRoute` takes them, and the provider-group
     // joins onto its belt): their entities and tiles before they are ripped.
     const group: RouteId[] = dependentRoutes(layout, [id])
+    const groupEntities = routeEntitiesById(layout, group)
     for (const rid of group) {
       if (seen[rid]) continue
       seen[rid] = true
       const r = layout.routes[rid]
       for (const k of r.tiles) freed[k] = true
       // B248 (Codex review): a fluid route's pump poles go with it (`ripRoute`); they are part of its entities.
-      for (const e of partEntities(layout, { modules: [], routes: [rid], poles: pumpPoles(layout, rid) })) before.push(e)
+      for (const e of groupEntities[rid]) before.push(e)
+      for (const e of partEntities(layout, { modules: [], routes: [], poles: pumpPoles(layout, rid) })) before.push(e)
       // B75: a provider-group merge is routed as one again (side-load or splitter onto the trunk), not as a second
       // belt into the port that the trunk then blocks (vps-b72 4410923: the steam block never grew).
       // B147 (seed 11 g154): a fluid route is routed again with pipes. Without its fluid the routing job took it for a

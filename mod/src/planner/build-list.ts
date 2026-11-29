@@ -61,11 +61,27 @@ export function moduleEntities(layout: LayoutState): EntitySpec[] {
 }
 
 export function routeEntities(layout: LayoutState): EntitySpec[] {
+  const parts = routeEntityParts(layout, undefined)
+  for (const e of parts.splitters) parts.belts.push(e)
+  return parts.belts
+}
+
+/**
+ * The entities of the routes in `only` (all: undefined), in `routeEntities` order: every belt, underground and pipe
+ * (those under a splitter of any route left out), then every splitter. Perf: the other routes are scanned for splitters
+ * only, not turned into entity specs.
+ */
+function routeEntityParts(layout: LayoutState, only: Record<string, boolean> | undefined): { belts: EntitySpec[]; splitters: EntitySpec[] } {
   const out: EntitySpec[] = []
   const splitters: EntitySpec[] = []
   const replaced: Record<number, boolean> = {}
   for (const id of layout.routeOrder) {
     const r = layout.routes[id]
+    if (only !== undefined && !only[id]) {
+      for (const s of r.steps) if (s.kind === "splitter") replaced[tkey(s.x, s.y)] = true
+      if (r.blocker !== undefined && r.blocker.kind === "splitter") replaced[tkey(r.blocker.x, r.blocker.y)] = true
+      continue
+    }
     const steps = r.blocker ? [...r.steps, r.blocker] : r.steps
     for (const s of steps) {
       if (s.kind === "splitter") {
@@ -85,8 +101,22 @@ export function routeEntities(layout: LayoutState): EntitySpec[] {
   }
   const kept: EntitySpec[] = []
   for (const e of out) if (!replaced[tkey(math.floor(e.x), math.floor(e.y))]) kept.push(e)
-  for (const s of splitters) kept.push(s)
-  return kept
+  return { belts: kept, splitters }
+}
+
+/**
+ * Perf: `partEntities(layout, { modules: [], routes: [id], poles: [] })` for each of `ids`, by route id, from one pass
+ * over the layout (a growth's rip took one pass over every route per route of the group).
+ */
+export function routeEntitiesById(layout: LayoutState, ids: RouteId[]): Record<string, EntitySpec[]> {
+  const want: Record<string, boolean> = {}
+  for (const id of ids) want[id] = true
+  const parts = routeEntityParts(layout, want)
+  const out: Record<string, EntitySpec[]> = {}
+  for (const id of ids) out[id] = []
+  for (const e of parts.belts) out[e.owner]?.push(e)
+  for (const e of parts.splitters) out[e.owner]?.push(e)
+  return out
 }
 
 /**
@@ -122,7 +152,11 @@ export function partEntities(layout: LayoutState, parts: BuildParts): EntitySpec
   for (const m of layout.modules) if (mods[m.id]) for (const e of m.def.entities) out.push({ ...worldEntity(e, m.origin, m.id), carries: `module:${m.id}` })
   const routes: Record<string, boolean> = {}
   for (const id of parts.routes) routes[id] = true
-  for (const e of routeEntities(layout)) if (routes[e.owner]) out.push(e)
+  if (parts.routes.length > 0) {
+    const rp = routeEntityParts(layout, routes)
+    for (const e of rp.belts) if (routes[e.owner]) out.push(e)
+    for (const e of rp.splitters) if (routes[e.owner]) out.push(e)
+  }
   const poles: Record<string, boolean> = {}
   for (const id of parts.poles) poles[id] = true
   for (const p of layout.poles ?? []) if (poles[p.id]) out.push({ name: p.name, x: p.x + 0.5, y: p.y + 0.5, dir: 0, owner: p.line })

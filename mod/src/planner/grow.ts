@@ -12,7 +12,7 @@ import { upgradedDef, upgradePairs } from "../modules/upgrade"
 import type { PoleId, RouteId } from "../shared/ids"
 import { ProtoFacts } from "../modules/facts"
 import { BeltTier } from "./capacity"
-import { BuildParts, bystanderDiff, entityDiff, EntitySpec, partEntities } from "./build-list"
+import { BuildParts, bystanderDiff, entityDiff, EntitySpec, partEntities, routeEntitiesById } from "./build-list"
 import { FREE, TerrainView, tkey } from "./grid"
 import { dependentRoutes, findModule, growthUnitRects, LayoutState, markModule, PlacedModule, portOutside, ripRoute, unmarkModule } from "./layout"
 import { cloneLayout, ConnectionRequest, newRoutingJob, PlanJob, runJob } from "./plan"
@@ -178,11 +178,12 @@ function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts,
     // tiles freed and their connections routed again (seed 11: a tap's belts were left standing, untracked, and the
     // grown coal outpost's drill ghost overlapped them forever).
     const group = rootFirst(dependentRoutes(layout, [root]), root)
+    const groupEntities = routeEntitiesById(layout, group)
     for (const gid of group) {
       const gr = layout.routes[gid]
       if (gr.tapOf !== undefined) taps = true
       for (const k of gr.tiles) routeTiles[k] = true
-      for (const e of partEntities(layout, { modules: [], routes: [gid], poles: [] })) before.push(e)
+      for (const e of groupEntities[gid]) before.push(e)
       // B75: a provider-group merge is routed as one again (side-load or splitter onto the trunk), not as a second
       // belt into the port that the trunk then blocks (vps-b72 4410923: the steam block never grew).
       conns.push({ id: gr.conn, from: gr.from, to: gr.to, belt: gr.belt, merge: gr.merge !== undefined || gr.mergeSplitter !== undefined || undefined })
