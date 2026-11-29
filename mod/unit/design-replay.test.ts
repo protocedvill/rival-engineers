@@ -100,6 +100,26 @@ test("B260: a sealed port of a retiring provider is not handed to another provid
   ok(d.nodes.some((n) => n.role === port), "the smelter stays in the design")
 })
 
+test("B264: a coal mine of the power group that feeds no power node is no power supply (seed 3333, min 323)", () => {
+  // bench22 seed 3333: per-consumer coal mines for stock rows and smelters, named `coal>power~N` after the shared group,
+  // went into power goals before their consumers and were built with no connections; 25 such mines in a loop.
+  const c = load("m7-seed3333-power-loop")
+  const d = design(contextOf(c), c.target)
+  const power: Record<string, boolean> = {}
+  for (const n of d.nodes) if (n.kind === "power") power[n.role] = true
+  const wrong: string[] = []
+  let parallel = 0
+  for (const n of d.nodes) {
+    if (n.kind === "power" || n.serves !== "power") {
+      if (string.find(n.role, "coal>power~", 1, true)[0] !== undefined) parallel++
+      continue
+    }
+    if (!d.edges.some((e) => e.from === n.role && power[e.to] === true)) wrong.push(n.role)
+  }
+  eq(wrong.join(", "), "", "every power supply feeds a power node")
+  ok(parallel > 0, "the fixture has power-group mines that feed other consumers")
+})
+
 const adhoc = os.getenv("DESIGN_REPLAY")
 if (adhoc !== undefined) {
   test(`design replay ${adhoc}`, () => {

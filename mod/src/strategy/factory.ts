@@ -619,6 +619,12 @@ function designNow(ctx: Ctx): Design | undefined {
   // M7d.5 (D77): construction robots and roboports are stocked once their technology is researched.
   // B185: a design with a solar field adds the stock rows of its buildings itself (`DS.design`).
   const d = DS.design(dctx, { item: items[0].item, perSecond: items[0].perSecond, also: items.slice(1), mall, stock })
+  // B264 (Codex review): a graph node keeps what the design last said it serves (a built `coal>power~N` mine that feeds
+  // only a smelter is production, not a power supply, for its growth's priority and goal order).
+  for (const dn of d.nodes) {
+    const gn = LG.nodeByRole(f.graph, dn.role)
+    if (gn !== undefined && gn.family !== undefined && gn.serves !== dn.serves) gn.serves = dn.serves
+  }
   const canMake = canMakeEntity(ctx)
   const diff = DS.diffDesign(d, f.graph, (node) => { const m = LO.findModule(f.layout, node); return m !== undefined ? LO.growthDef(m) : undefined }, ctx.config.factoryUpgrades ? (node) => (CS.value(f.constraints, "noUpgrade", node) === undefined ? GROW.upgradeFor(f.layout, node, prototypeFacts, canMake) : undefined) : undefined)
   // B60: remember built providers with no expansion unit. The next design keeps their capacity and plans the
@@ -1892,7 +1898,7 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
       for (const x of failures) {
         const id = string.match(x.key, "^module:(.*)$")[0]
         const n = id !== undefined ? g.nodes.find((m) => m.id === id) : undefined
-        if (n === undefined || !NF.rolePower(n.role) || n.generator === "steam-block" || (x.failure.kind !== "no-patch" && x.failure.kind !== "no-position")) continue
+        if (n === undefined || NF.nodeServes(n) !== "power" || n.generator === "steam-block" || (x.failure.kind !== "no-patch" && x.failure.kind !== "no-position")) continue
         if (!CS.has(f.constraints, "solarPower", gone.what)) log(`[rival-engineers] faction ${ctx.faction.name}: no ${gone.what} for ${n.role} (goal ${g.id}): new power comes from solar fields (B185)`)
         CS.setValue((f.constraints ??= {}), "solarPower", gone.what, ST.patchCount(ctx.faction.brain!.patches, gone.what))
       }

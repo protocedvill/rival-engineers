@@ -1959,10 +1959,29 @@ function designOnce(ctx: DesignContext, target: DesignTarget): Design {
   mergeSharedEdges(edges)
   supplyPass(ctx, nodes, edges)
   for (const n of nodes) stampNodeFacts(n)
+  servesByFeeds(nodes, edges)
   const techs: string[] = []
   for (const n of nodes) for (const t of n.def.requiresTech) if (!ctx.researched[t] && techs.indexOf(t) < 0) techs.push(t)
   techs.sort()
   return { target, nodes, edges, electricW: electric, clusters, techs, overflow, errors, solve: solveJob.result }
+}
+
+/**
+ * B264 (bench22 seed 3333, game-hour 5.4): a supply serves power only if it feeds a power node. Named after the group
+ * whose first consumer was the steam block (`coal>power`), per-consumer parallel coal mines for stock rows and smelters
+ * read as power supplies: each went into a power goal, built before its consumers' production goals, so it was built
+ * with no connections (an edge belongs to the later endpoint's goal); the next design planned new parallel mines for
+ * the same consumers, again in a power goal, and 25 unconnected mines were built while science fell to a third.
+ */
+export function servesByFeeds(nodes: DesignNode[], edges: DesignEdge[]): void {
+  const power: Record<string, boolean> = {}
+  for (const n of nodes) if (n.kind === "power") power[n.role] = true
+  const feedsPower: Record<string, boolean> = {}
+  for (const e of edges) if (power[e.to] === true) feedsPower[e.from] = true
+  for (const n of nodes) {
+    if (n.serves !== "power" || n.kind === "power" || feedsPower[n.role] === true) continue
+    n.serves = undefined
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------
