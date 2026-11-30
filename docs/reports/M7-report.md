@@ -1915,6 +1915,22 @@ measurement counts what each module's buffer chests take in, the reconciler read
 production module's buffer holds `module-buffer-minutes` (5) of its planned output in whole stacks, at least one
 slot. The advanced-circuit block now gets one slot (200 circuits, ~10 game-min once) instead of two.
 
+### Performance round 3 (large bases, 2026-11-30)
+
+The four commits below are pure speedups: in every A/B arm the `[re-work]` counters, the faction log and the whole `telemetry.json` (timing keys dropped) matched the base run exactly. Measured on one game-hour from each `acc2` 14 h save, `-j 1`, with one other game running (about ±5% wall noise):
+
+| Save | Wall before | Wall after | AI ms/tick |
+|---|---|---|---|
+| seed 44444 | 1768 s | 999 s (-43%) | 7.26 → 3.57 |
+| seed 3333 | 609 s | 509 s (-16%) | 2.01 → 1.58 |
+
+- `relocation.ts`: active jobs are looked up in a set instead of with `indexOf` per job. `startGoal` had cost 20-60 s per game-minute while a big relocation's clear jobs sat on a board of thousands of jobs. Most of the 44444 gain.
+- `conflicts.ts`: a growth's or repair's stamp, preflight, orphan sweep and `hardGhostFailure` share one lazily built planned-key map (`hardGhostFailure` 74.8 s → ~0 per game-hour).
+- `board.ts`, `crew.ts`: urgent-refuel preemption scans only the active refuels (a session-only cache keyed by a counter the active list's two writers bump). Crew part 105.5 → 29.4 s per game-hour.
+- `runtime.ts`: `stepBuild`'s "any job still open?" check retries the last open index first (planner part 111 → 46 s per game-hour on 3333).
+
+Left for the user: the biggest remaining cost in soak wall time is plan captures (`exportPlanInput`, soak-only). Each takes 10-22 s, and `acc2` seed 44444 wrote 124 of them (~30 min of its 3.4 h wall). Capturing less often changes no AI decision but changes what a soak saves, so it was not done. T1 all, T2 268/268 on the merged branch.
+
 ### Magic numbers for the user (M7)
 
 | Name | Where | Value | Why | Setting? |
