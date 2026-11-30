@@ -9,22 +9,37 @@ import type { JobId } from "../shared/ids"
  */
 export function pendingRelocation(relocation: Record<string, JobId[]> | undefined, roles: string[], active: number[]): string | undefined {
   if (relocation === undefined) return undefined
+  // A set of the active ids: `active.indexOf` per job made this O(jobs x active) (seed 44444 min 846-870: ~25 s a
+  // game-minute while a 1943-entity relocation's clear jobs stood on a board of thousands).
+  let live: Record<number, boolean> | undefined
   for (const role of roles) {
     const jobs = relocation[role]
     if (jobs === undefined) continue
-    for (const id of jobs) if (active.indexOf(id) >= 0) return role
+    live ??= activeSet(active)
+    for (const id of jobs) if (live[id] === true) return role
   }
   return undefined
 }
 
 /** Drops entries whose clear jobs are all done or failed; returns whether any remain. */
 export function pruneRelocations(relocation: Record<string, JobId[]>, active: number[]): boolean {
+  const live = activeSet(active)
   let left = 0
   for (const [role, jobs] of pairs(relocation)) {
     let busy = false
-    for (const id of jobs as JobId[]) if (active.indexOf(id) >= 0) busy = true
+    for (const id of jobs as JobId[]) {
+      if (live[id] !== true) continue
+      busy = true
+      break
+    }
     if (busy) left++
     else delete relocation[role as string]
   }
   return left > 0
+}
+
+function activeSet(active: number[]): Record<number, boolean> {
+  const out: Record<number, boolean> = {}
+  for (const id of active) out[id] = true
+  return out
 }
