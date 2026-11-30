@@ -507,10 +507,21 @@ export const ISLAND_MAX_TILES = 256
  * Memoized per view; every tile a fill visits shares its answer.
  */
 export function islands(base: TerrainView): (this: void, x: number, y: number) => boolean {
-  const known: Record<number, boolean> = base.islandMemo?.() ?? {}
+  const byChunk: Record<number, Record<number, boolean>> = base.islandMemo?.() ?? {}
+  // Perf: answers are kept per chunk so a rescan forgets only those near it (terrain.ts `forgetIslands`).
+  const known = (x: number, y: number, k: number): boolean | undefined => byChunk[tkey(math.floor(x / 32), math.floor(y / 32))]?.[k]
+  const remember = (x: number, y: number, v: boolean): void => {
+    const ck = tkey(math.floor(x / 32), math.floor(y / 32))
+    let c = byChunk[ck]
+    if (c === undefined) {
+      c = {}
+      byChunk[ck] = c
+    }
+    c[tkey(x, y)] = v
+  }
   return (x, y) => {
     const k0 = tkey(x, y)
-    const hit = known[k0]
+    const hit = known(x, y, k0)
     if (hit !== undefined) return hit
     // Codex review (B249): water or unscanned ground is no island, and a flood from it would cross the water and
     // poison the shared memo (an island reached over a one-tile channel read as mainland).
@@ -532,7 +543,7 @@ export function islands(base: TerrainView): (this: void, x: number, y: number) =
         if (seen[k]) continue
         const b = base.block(nx, ny)
         if (b === WATER) continue
-        if (b === UNKNOWN || known[k] === false) {
+        if (b === UNKNOWN || known(nx, ny, k) === false) {
           island = false
           break
         }
@@ -542,7 +553,7 @@ export function islands(base: TerrainView): (this: void, x: number, y: number) =
       }
       if (!island) break
     }
-    for (let i = 0; i < qx.length; i++) known[tkey(qx[i], qy[i])] = island
+    for (let i = 0; i < qx.length; i++) remember(qx[i], qy[i], island)
     return island
   }
 }
@@ -1090,6 +1101,7 @@ export function exportPlanInput(entry: PlannerEntry, file: string, maxSide = 400
   const view = factionView(entry, terrainView(t))
   const blockChars = [".", "T", "R", "#", "X", "~", "C", "?"]
   const oreChars: Record<string, string> = { "iron-ore": "i", "copper-ore": "c", coal: "k", stone: "s" }
+  const unknownChar = blockChars[UNKNOWN] ?? "?"
   const blocks: string[] = []
   const ores: string[] = []
   // Perf: rows are run-length encoded as they are read (a large base's capture spans ~2,500 tiles a side: building
@@ -1101,21 +1113,46 @@ export function exportPlanInput(entry: PlannerEntry, file: string, maxSide = 400
     let bn = 0
     let oc = ""
     let on = 0
-    for (let x = area.x; x < area.x + area.w; x++) {
-      const cb = blockChars[view.block(x, y)] ?? "?"
-      if (cb === bc) bn++
-      else {
-        if (bn > 0) b.push(`${bn}${bc}`)
-        bc = cb
-        bn = 1
+    const xEnd = area.x + area.w
+    const cy = math.floor(y / 32)
+    let x = area.x
+    while (x < xEnd) {
+      const spanEnd = math.min(xEnd, (math.floor(x / 32) + 1) * 32)
+      // Perf (soak captures): an unscanned chunk reads UNKNOWN with no ore through every view (`claimView` returns
+      // UNKNOWN as is), so its span joins the runs whole: ~29% of a large base's 1800x1950 capture region.
+      if (t.chunks[tkey(math.floor(x / 32), cy)] === undefined) {
+        const n = spanEnd - x
+        if (bc === unknownChar) bn += n
+        else {
+          if (bn > 0) b.push(`${bn}${bc}`)
+          bc = unknownChar
+          bn = n
+        }
+        if (oc === ".") on += n
+        else {
+          if (on > 0) o.push(`${on}${oc}`)
+          oc = "."
+          on = n
+        }
+        x = spanEnd
+        continue
       }
-      const ore = view.ore(x, y)
-      const co = ore === undefined ? "." : (oreChars[ore] ?? "o")
-      if (co === oc) on++
-      else {
-        if (on > 0) o.push(`${on}${oc}`)
-        oc = co
-        on = 1
+      for (; x < spanEnd; x++) {
+        const cb = blockChars[view.block(x, y)] ?? "?"
+        if (cb === bc) bn++
+        else {
+          if (bn > 0) b.push(`${bn}${bc}`)
+          bc = cb
+          bn = 1
+        }
+        const ore = view.ore(x, y)
+        const co = ore === undefined ? "." : (oreChars[ore] ?? "o")
+        if (co === oc) on++
+        else {
+          if (on > 0) o.push(`${on}${oc}`)
+          oc = co
+          on = 1
+        }
       }
     }
     if (bn > 0) b.push(`${bn}${bc}`)

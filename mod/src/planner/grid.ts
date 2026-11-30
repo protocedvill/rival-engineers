@@ -36,7 +36,8 @@ export interface TerrainView {
    * B249: a memo of island answers (`runtime.ts` `islands`) for this view's blocks that outlives the view (absent: a
    * fresh memo per view). Only a view whose water and unscanned tiles are exactly the terrain's may offer it.
    */
-  islandMemo?(): Record<number, boolean>
+  /** Island answers by chunk key, then tile key (`runtime.ts` `islands`). */
+  islandMemo?(): Record<number, Record<number, boolean>>
 }
 
 export interface Vec {
