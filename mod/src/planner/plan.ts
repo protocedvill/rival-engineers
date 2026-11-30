@@ -1269,7 +1269,10 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
     own[laneTag(portTag(fm.id, fp.id))] = true
     const taps = sameSource(job, from, c.id)
     if (taps.length > 0) {
-      if (policy.topology !== "splitter-tap") return planFailure("other", `port ${from.module}.${from.port} already feeds a route (point-to-point topology; use splitter-tap)`)
+      // B284 (`acc8` seed 44444, 8 plans in a row): the factory's B84 check reads the connection's own source, but here
+      // it resolves through the plan's aliases (a new mine folded into a built one) to a port that already feeds a route.
+      // With splitters researched, tap it like a splitter-tap plan would.
+      if (policy.topology !== "splitter-tap" && job.request.splitters !== true) return planFailure("other", `port ${from.module}.${from.port} already feeds a route (point-to-point topology; use splitter-tap)`)
       req.taps = taps
       req.noSplit = noSplit
     } else {

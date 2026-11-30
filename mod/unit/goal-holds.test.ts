@@ -1,4 +1,4 @@
-import { buildsRobotsAll, feedsBuildingAll, goalStalled, placingOwners, stockWaits } from "../src/strategy/goal-holds"
+import { buildsRobotsAll, upgradeStalled, feedsBuildingAll, goalStalled, placingOwners, stockWaits } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -88,6 +88,14 @@ test("B271 (acc2): the goals building the robot hub row and its own feeders, onc
   eq(buildsRobotsAll(f, specs, "stock:construction-robot").join(","), "false,true,true,false", "the science goal no; the steel feeder and the row yes; the battery row waits for its unbuilt acid")
   const failed = { ...f, goals: [{ status: "failed", nodes: [{ role: "stock:construction-robot" }] }, { status: "done", deferred: true, nodes: [{ role: "stock:construction-robot" }] }] } as unknown as FactoryState
   eq(buildsRobotsAll(failed, specs, "stock:construction-robot")[2], false, "a row that failed twice keeps its place in the order")
+})
+
+test("B285: an upgrade with open swap jobs and no progress for stallTicks is stuck", () => {
+  const g = { createdTick: 100, plannedTick: 100, progressTick: undefined }
+  eq(upgradeStalled(g, true, 100 + 999, 1000), false, "not yet")
+  eq(upgradeStalled(g, true, 100 + 1000, 1000), true, "no progress for stallTicks")
+  eq(upgradeStalled({ ...g, progressTick: 900 }, true, 1100, 1000), false, "a finished swap is progress")
+  eq(upgradeStalled(g, false, 5000, 1000), false, "jobs through: the round count decides (stuckRound)")
 })
 
 run("goal-holds")

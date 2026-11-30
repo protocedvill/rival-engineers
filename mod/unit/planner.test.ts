@@ -673,6 +673,25 @@ test("router: splitter tap feeds a second consumer from an existing route (split
   eq(g.logical.edges[1].physical.length, 2, "the tapped flow maps to trunk + branch")
 })
 
+test("B284: with splitters researched, a point-to-point plan taps a source port that already feeds a route", () => {
+  // acc8 seed 44444: a new mine folded into a built one (plan alias) resolved to a port that already fed a route; the
+  // factory's topology check read the unaliased source, and 8 plans in a row failed "already feeds a route".
+  const terrain = asciiTerrain(field(40, 30))
+  const state = newLayout()
+  const a = source("a", EAST)
+  const b = sink("b", EAST)
+  const c = sink("c", SOUTH)
+  place(state, a, 2, 10)
+  place(state, b, 30, 10)
+  place(state, c, 20, 22)
+  const req = request([a, b, c], [conn("ab", "a", "b"), conn("ac", "a", "c")], 40, 30)
+  req.splitters = true
+  const job = runJob(newRoutingJob(req, YELLOW, state, ["ab", "ac"]), terrain, F, policy())
+  eq(job.phase, "done", `tapped without the splitter-tap policy: ${serpentLine(job.failures)}`)
+  eq(state.routes["route:ac"]?.tapOf ?? "", "route:ab", "a tap of the first route")
+  noProblems(state, terrain, "B284 tap")
+})
+
 test("B151: a pipe port's lane is protected like a belt port's", () => {
   // Placement only saw belt-in/belt-out lanes, so a later module could wall in a pipe-in port (the sulfur row's
   // petroleum port at 367,-145): every new oil complex then failed "no pipe path".

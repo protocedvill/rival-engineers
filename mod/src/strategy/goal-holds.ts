@@ -164,3 +164,12 @@ export function buildsRobotsAll(f: FactoryState, specs: GoalSpec[], robotRole: s
   return out
 }
 
+
+/**
+ * B285 (`acc8` seed 222): an in-place upgrade whose swap jobs are still open and that has made no progress (no swap or
+ * clear finished) for `stallTicks` is stuck: its jobs wait for an item nobody makes, and as the active growth it holds
+ * every other growth. The factory rolls it back.
+ */
+export function upgradeStalled(g: Pick<FactoryGoal, "progressTick" | "plannedTick" | "createdTick">, jobsOpen: boolean, tick: number, stallTicks: number): boolean {
+  return jobsOpen && tick - (g.progressTick ?? g.plannedTick ?? g.createdTick) >= stallTicks
+}
