@@ -8,6 +8,7 @@ import { bufferChests, registerBuffer } from "../modules/buffers"
 import { addClearJob, addFillJob, addPlaceJob, addStockpile, addUpgradeJob, createFaction, destroyFaction, planGhosts } from "../jobs/faction"
 import { FactionState, JobPayload } from "../jobs/types"
 import { setAiProfiler } from "../profiling"
+import { latePoleFlowing, LATE_POLE_START_POLES } from "../strategy/late-pole"
 import { at, createLab, itemCount, Lab } from "./lab"
 
 // M2 acceptance (SPEC §8): crews build ghost layouts through the Job Board. Debug parity toggles stay off.
@@ -188,6 +189,27 @@ describe("job board", () => {
     setConfigOverride("factoryPowerBuildPriority", 40)
     const low = addPlaceJob(faction, ghost("small-electric-pole", 9.5), { priority: 90 })!
     assert(faction.board.jobs[low].priority === 90, `never below the build's own priority: ${faction.board.jobs[low].priority}`)
+  })
+
+  test("B275: medium poles start only once the crew can take enough steel, and then stay", () => {
+    // acc4/acc5 seed 3333: a built steel stock row switched new builds to medium poles while it held 1-4 plates; every
+    // pole job and its craft waited on steel and the crew idled until fail fast.
+    const lab = createLab(24)
+    const faction = createFaction(newFactionName("late-pole"), { position: at(lab, 0, 0), crew: 1, starterItems: {} })
+    faction.paused = true
+    const force = game.forces[faction.force]
+    const steel = [{ item: "steel-plate", amount: 2 }]
+    const state: { latePoleOn?: boolean; latePoleChecked?: number } = {}
+    const chest = stockpile(lab, faction, 3, 3, { "steel-plate": 4 })
+    assert(!latePoleFlowing(state, faction, force, steel, 5, 1000), "4 steel: small poles")
+    chest.insert({ name: "steel-plate", count: 2 * LATE_POLE_START_POLES })
+    // The crew's holdings are read once per game tick.
+    after_ticks(1, () => {
+      assert(!latePoleFlowing(state, faction, force, steel, 5, 1100), "not checked again within 600 ticks")
+      assert(latePoleFlowing(state, faction, force, steel, 5, 1600), "enough steel: medium poles")
+      chest.clear_items_inside()
+      assert(latePoleFlowing(state, faction, force, steel, 5, 99999), "and they stay when the stock dips")
+    })
   })
 
   test("two crew jointly build a 40-entity ghost layout from a stockpile", () => {

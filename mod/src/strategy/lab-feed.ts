@@ -15,6 +15,8 @@ import type { Design } from "./design"
 import type { Ctx, FactoryState } from "./factory"
 import { startResearch } from "./research-queue"
 import { mark } from "./milestone"
+// B275: re-exported so factory.ts reaches it without another main-chunk local.
+export { latePoleFlowing } from "./late-pole"
 
 /** Hand-fed labs: a feed job when a lab holds fewer than `low` of a pack; each job brings `feed`. */
 const LAB = { low: 2, feed: 5 }
