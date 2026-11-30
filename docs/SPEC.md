@@ -1068,6 +1068,18 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   building the construction-robot stock row (the network's hub) and its own feeders go before every other production
   goal once their other inputs are built, and may start while another production goal builds. Before, neither
   acceptance seed built a roboport in 16 game-hours. Not approved.
+- **P61, the steel smelter switches builds to medium poles only once steel flows (proposed 2026-11-30, B275):** builds
+  used medium poles as soon as the recipe was researched; a stock row holding a few steel plates starved every pole job
+  and the factory deadlocked (`acc5` seed 3333). Proposed: switch once the crew can take 20 steel (10 poles' worth,
+  `LATE_POLE_START_POLES`), then stay switched. Not approved.
+- **P62, growths and later clusters wait less (proposed 2026-11-30, B276/B277; changes goal ordering):** a growth no
+  longer waits for robot cell goals (they lay no routes), and once the current stage has run
+  `factory-stage-max-minutes`, a later cluster's labs and production wait only for *active* growths and production,
+  not pending ones. `acc5`/`acc6` seed 44444 spent 3 game-hours at 5/5/5 science with labs #2/#3 waiting for upkeep that
+  never ends. Not approved.
+- **P63, a cap on one plan's work (proposed 2026-11-30, B279):** `planner-max-plan-work` (default 50 million units, ~35
+  game-min at the default budget; 0 = no cap). A plan past it fails and its goal takes the next attempt. One plan
+  (`acc6` seed 3333 g66) planned for over an hour of game time while every goal waited. Not approved.
 
 ## 12. References
 
