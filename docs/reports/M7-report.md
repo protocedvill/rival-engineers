@@ -1935,6 +1935,7 @@ Left for the user: the biggest remaining cost in soak wall time is plan captures
 
 | Name | Where | Value | Why | Setting? |
 |---|---|---|---|---|
+| Steel before medium poles | `strategy/late-pole.ts` `LATE_POLE_START_POLES` | 10 poles' worth (20 steel) | Agent guess (B275, proposed): enough for a short pole line before builds switch to medium poles; a stock row holding a few plates starved every pole job. Checked every 600 ticks (not a tuning number worth a setting). | no |
 | Stage time limit once its packs are automated | `settings.ts` `factory-stage-max-minutes` | 120 game-min | Agent value (B272, proposed): long enough for the stage's chains to be built and measured, short enough that stage 4 (30 blue) is planned hours before the 16 h deadline; upkeep goals never all finish on a large base. 0 = the old "everything built" rule only. | yes |
 | Robot-first failures | `strategy/goal-holds.ts` `ROBOT_FIRST_MAX_FAILS` | 2 | Agent guess (B271, proposed): a robot hub row that failed or was deferred twice keeps its place in the order, so it cannot hold every other production goal back. | no |
 | Open neighbours of a good stand-in spot | `character/walk.ts` `STAND_OPEN_MIN` | 5 of 8 | Agent guess (B268, proposed): a spot with at least 5 standable neighbours is open ground the pathfinder can end on; fewer (a shore or a gap between machines) goes after every open spot. | no |
