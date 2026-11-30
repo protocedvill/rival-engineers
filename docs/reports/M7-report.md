@@ -1919,6 +1919,9 @@ slot. The advanced-circuit block now gets one slot (200 circuits, ~10 game-min o
 
 | Name | Where | Value | Why | Setting? |
 |---|---|---|---|---|
+| Stage time limit once its packs are automated | `settings.ts` `factory-stage-max-minutes` | 120 game-min | Agent value (B272, proposed): long enough for the stage's chains to be built and measured, short enough that stage 4 (30 blue) is planned hours before the 16 h deadline; upkeep goals never all finish on a large base. 0 = the old "everything built" rule only. | yes |
+| Robot-first failures | `strategy/goal-holds.ts` `ROBOT_FIRST_MAX_FAILS` | 2 | Agent guess (B271, proposed): a robot hub row that failed or was deferred twice keeps its place in the order, so it cannot hold every other production goal back. | no |
+| Open neighbours of a good stand-in spot | `character/walk.ts` `STAND_OPEN_MIN` | 5 of 8 | Agent guess (B268, proposed): a spot with at least 5 standable neighbours is open ground the pathfinder can end on; fewer (a shore or a gap between machines) goes after every open spot. | no |
 | Buffer depot minutes | `settings.ts` `module-buffer-minutes` | 5 game-min | Agent value (D87): the user asked for smaller buffers on very slow products; 5 min of output in whole stacks gives slow products one slot and leaves fast ones at `module-buffer-slots`. | yes |
 | Sealed-port moves per role | `strategy/fuel.ts` `NOFEED_MAX_MOVES` | 2 | Agent guess (B256): one move usually lands the module where its input can be fed; a second covers a replacement that the next plan walled in again. More would keep demolishing a module (a lab array) whose place the design keeps choosing. | no |
 | Walk stand-in spots | `character/walk.ts` `MAX_STAND_TRIES` | 3 | Agent guess (B257): the nearest standable tiles in reach after a no-path; the first worked in the replay, more would spend path requests on a target that is truly cut off. | no |
