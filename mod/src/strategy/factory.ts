@@ -1417,7 +1417,9 @@ function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     }
     if (b.retryAt !== undefined && ctx.tick < b.retryAt) return
     if (clearObstacles(ctx, b)) return
-    const d = applyDiff(ctx.surface, ctx.faction, [], b.add, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority ?? ctx.config.factoryBuildPriority }, ctx.f.layout)
+    // One planned-key map for the stamp and its failure check (nothing changes a layout in between).
+    const planned = EX.lazyPlanned(ctx.faction, ctx.f.layout)
+    const d = applyDiff(ctx.surface, ctx.faction, [], b.add, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority ?? ctx.config.factoryBuildPriority }, ctx.f.layout, planned)
     for (const gh of d.ghosts) b.ghosts.push(gh)
     for (const id of d.placeJobs) b.placeJobs.push(id)
     // B99: say so (a clear job that failed leaves its entity standing, and the goal ends with nothing placed).
@@ -1428,7 +1430,7 @@ function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     b.failedSpecs = d.failedSpecs
     if (d.failed.length > 0) {
       // B144: a blocker a retry cannot clear rejects this growth at once (same cleanup as the stuck-round exit below).
-      const hard = EX.hardGhostFailure(ctx.surface, ctx.faction, ctx.f.layout, d.failedSpecs ?? [])
+      const hard = EX.hardGhostFailure(ctx.surface, ctx.faction, ctx.f.layout, d.failedSpecs ?? [], planned)
       if (hard !== undefined) {
         EX.recordBadBuild(ctx.faction, g.nodes.map((n) => n.role), hard.tiles, ctx.tick, `grow: ${hard.reason}`)
         for (const gh of b.ghosts) if (gh.valid) destroyEntity(gh)

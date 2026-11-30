@@ -192,8 +192,11 @@ export function livePlannedKeys(faction: FactionState, layout: LayoutState): Rec
   return out
 }
 
-/** The planned-key map, built on first use (most stamps meet no foreign ghost and never need it). */
-function lazyPlanned(faction: FactionState, layout: LayoutState): (this: void) => Record<string, boolean> {
+/**
+ * The planned-key map, built on first use (most stamps meet no foreign ghost and never need it). Building it walks every
+ * live layout (~0.6 s in game on a late base): calls that run back to back with no layout change in between share one.
+ */
+export function lazyPlanned(faction: FactionState, layout: LayoutState): (this: void) => Record<string, boolean> {
   let planned: Record<string, boolean> | undefined
   return () => (planned ??= livePlannedKeys(faction, layout))
 }
@@ -224,8 +227,8 @@ function removeOrphanGhost(faction: FactionState, gh: LuaEntity, where: string):
 }
 
 /** B144: remove (and report) the faction's own ghosts on `specs`' tiles that no live plan owns (a failed add's retry). */
-export function sweepOrphanGhostsAt(surface: LuaSurface, faction: FactionState, layout: LayoutState, specs: EntitySpec[], where = "a build's tiles"): number {
-  const planned = lazyPlanned(faction, layout)
+export function sweepOrphanGhostsAt(surface: LuaSurface, faction: FactionState, layout: LayoutState, specs: EntitySpec[], where = "a build's tiles", plannedKeys?: (this: void) => Record<string, boolean>): number {
+  const planned = plannedKeys ?? lazyPlanned(faction, layout)
   const seen: Record<number, boolean> = {}
   let swept = 0
   for (const e of specs) {
@@ -278,8 +281,8 @@ export function overlappingSpecs(specs: EntitySpec[]): { a: EntitySpec; b: Entit
  * Every ghost whose box covers a spec tile counts (review fix, risk 7: a multi-tile ghost centred on a neighbouring
  * tile was skipped and then deleted by the create). Built entities are not checked here (`ghostBlockerKind` does).
  */
-export function preflightSpecs(surface: LuaSurface, faction: FactionState, layout: LayoutState, specs: EntitySpec[], where = "a build's tiles"): { blocked: Record<string, { reason: string; at: Vec }>; swept: number } {
-  const planned = lazyPlanned(faction, layout)
+export function preflightSpecs(surface: LuaSurface, faction: FactionState, layout: LayoutState, specs: EntitySpec[], where = "a build's tiles", plannedKeys?: (this: void) => Record<string, boolean>): { blocked: Record<string, { reason: string; at: Vec }>; swept: number } {
+  const planned = plannedKeys ?? lazyPlanned(faction, layout)
   const blocked: Record<string, { reason: string; at: Vec }> = {}
   const overlaps = overlappingSpecs(specs)
   for (const o of overlaps) blocked[specKey(o.b)] = { reason: `overlap with ${o.a.name} at ${o.tile.x},${o.tile.y}`, at: o.tile }
@@ -348,12 +351,12 @@ export function ghostBlockerKind(surface: LuaSurface, faction: FactionState, lay
  * B144: whether failed ghosts include a blocker a retry cannot clear. `orphan`/`stale` are retryable (the sweep or the
  * crew's clear jobs remove them); everything else means this plan is wrong for the ground and should be rejected.
  */
-export function hardGhostFailure(surface: LuaSurface, faction: FactionState, layout: LayoutState, specs: EntitySpec[]): { reason: string; tiles: Vec[] } | undefined {
+export function hardGhostFailure(surface: LuaSurface, faction: FactionState, layout: LayoutState, specs: EntitySpec[], plannedKeys?: (this: void) => Record<string, boolean>): { reason: string; tiles: Vec[] } | undefined {
   const tiles: Vec[] = []
   const reasons: string[] = []
   let hard = false
   // Review fix (risk 6): one planned-key map for every failed spec (it was rebuilt over the whole layout per spec).
-  const planned = lazyPlanned(faction, layout)
+  const planned = plannedKeys ?? lazyPlanned(faction, layout)
   for (const e of specs) {
     const b = ghostBlockerKind(surface, faction, layout, e, planned)
     if (b.kind === "orphan" || b.kind === "stale") continue
@@ -619,7 +622,7 @@ export function obstaclesFor(surface: LuaSurface, specs: EntitySpec[], types: st
   return out
 }
 
-export function applyDiff(surface: LuaSurface, faction: FactionState, remove: EntitySpec[], add: EntitySpec[], opts: { fuel?: { item: string; count: number }; priority?: number }, layout?: LayoutState): { ghosts: LuaEntity[]; placeJobs: JobId[]; clearJobs: JobId[]; failed: string[]; failedSpecs: EntitySpec[] } {
+export function applyDiff(surface: LuaSurface, faction: FactionState, remove: EntitySpec[], add: EntitySpec[], opts: { fuel?: { item: string; count: number }; priority?: number }, layout?: LayoutState, plannedKeys?: (this: void) => Record<string, boolean>): { ghosts: LuaEntity[]; placeJobs: JobId[]; clearJobs: JobId[]; failed: string[]; failedSpecs: EntitySpec[] } {
   const force = faction.force
   const clearJobs: JobId[] = []
   for (const e of remove) {
@@ -635,10 +638,11 @@ export function applyDiff(surface: LuaSurface, faction: FactionState, remove: En
   const failedSpecs: EntitySpec[] = []
   // B144: find blockers before creating anything. Creating a ghost over a different ghost deletes that ghost (an engine
   // fact), so creation must not be the first time we look.
-  const pre = layout !== undefined ? preflightSpecs(surface, faction, layout, add, "an add list's tiles") : undefined
   // Review fix (risk 6): one planned-key map for the whole add list, built only when a blocker needs it. Each spec
-  // without a ghost used to rebuild the keys of the whole layout.
-  const planned = layout !== undefined ? lazyPlanned(faction, layout) : undefined
+  // without a ghost used to rebuild the keys of the whole layout. The preflight shares it: removing orphan ghosts and
+  // creating ghosts change no layout.
+  const planned = layout !== undefined ? plannedKeys ?? lazyPlanned(faction, layout) : undefined
+  const pre = layout !== undefined ? preflightSpecs(surface, faction, layout, add, "an add list's tiles", planned) : undefined
   for (const e of add) {
     if (ownBuilt(surface, force, e) !== undefined) continue
     const key = specKey(e)
@@ -664,7 +668,7 @@ export function applyDiff(surface: LuaSurface, faction: FactionState, remove: En
           break
         }
         if (blocker.kind === "orphan") {
-          if (sweepOrphanGhostsAt(surface, faction, layout, [e], "an add list's tiles") === 0) break
+          if (sweepOrphanGhostsAt(surface, faction, layout, [e], "an add list's tiles", planned) === 0) break
           continue
         }
       }
