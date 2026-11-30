@@ -1,5 +1,5 @@
 import { eq, run, test } from "./harness"
-import { escalateWidenedSeals, FailedPlanFacts, idleProviderMoves, learnFromFailure, noFeedPorts, retryCannotHelp, SealEvidence, strongestReplan, unreachableFuel } from "../src/strategy/failure-rules"
+import { escalateWidenedSeals, unexpandableProvider, FailedPlanFacts, idleProviderMoves, learnFromFailure, noFeedPorts, retryCannotHelp, SealEvidence, strongestReplan, unreachableFuel } from "../src/strategy/failure-rules"
 import { EAST, ModuleDef, Port, WEST } from "../src/modules/types"
 import { IDENTITY } from "../src/modules/geometry"
 import { asciiTerrain } from "../src/planner/grid"
@@ -152,6 +152,14 @@ test("B281: a goal seal cut by the window edge on an already widened port is esc
   eq(ev[0].sealed.edge, false, "its proof now counts as enclosure")
   eq(ev[1].sealed.edge, true, "a port not widened yet keeps the edge (the wider window answers it first)")
   eq(ev[2].sealed.edge, true, "pipes are not widened")
+})
+
+test("B283: a lab array with no expansion unit is an unexpandable provider (a parallel lab array is planned)", () => {
+  eq(unexpandableProvider("labs", { units: 0 }), true, "labs, no unit")
+  eq(unexpandableProvider("module", { units: 0 }), true, "module, no unit")
+  eq(unexpandableProvider("labs", { units: 2 }), false, "labs that can grow")
+  eq(unexpandableProvider("labs", { units: 0, upgrade: true }), false, "an upgrade")
+  eq(unexpandableProvider("power", { units: 0 }), false, "power blocks grow their own way")
 })
 
 run("failure-rules")

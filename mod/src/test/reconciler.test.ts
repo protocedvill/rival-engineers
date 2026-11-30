@@ -616,6 +616,25 @@ describe("M5b reconciler", () => {
     })
   })
 
+  test("B282: a power repair re-places a lost layout pole of another pole line", () => {
+    // acc7 seed 44444: pole islands hung off the grid through other lines' poles the world had lost; every repair checked
+    // only the edge's own line and said "nothing missing (the layout's poles reach it)".
+    const c = chainLab()
+    const s = c.lab.surface
+    const g = c.f.graph
+    const tick = game.tick
+    addNode(g, { id: moduleId("pw"), role: "power", kind: "power", item: "electricity", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: tick, builtTick: tick })
+    addEdge(g, { id: "e:power=>gears", role: "power=>gears", kind: "power", item: "electricity", from: moduleId("pw"), to: moduleId("gears"), plannedRate: 0, physical: [] })
+    const px = c.gears.rect.x - 3
+    const py = c.gears.rect.y
+    ;(c.f.layout.poles ??= []).push({ id: "pole:b282" as never, name: "small-electric-pole", x: px, y: py, line: "line:other" as never })
+    const said = remedyNow(c.faction, c.f, { key: "repair:e:power=>gears", kind: "repair", edge: "e:power=>gears", why: "B282 test" })
+    const goal = c.f.goals.filter((x) => x.kind === "repair")[0]
+    const add = goal?.growBuild?.add ?? []
+    const ghosts = s.find_entities_filtered({ ghost_name: "small-electric-pole", position: { x: px + 0.5, y: py + 0.5 }, radius: 0.6 })
+    assert(ghosts.length === 1 || add.some((e) => e.name === "small-electric-pole" && math.floor(e.x) === px && math.floor(e.y) === py), `the other line's lost pole is re-placed (${serpent.line(add.map((e) => `${e.name}@${e.x},${e.y}`))}; ${serpent.line(said)})`)
+  })
+
   test("B201: a belt gone from inside the consumer module is re-placed through the edge's repair (not its machines)", () => {
     // m7-b199 seed 3333: an abandoned growth had picked up the mall smelter's tail; the route stood whole, every repair
     // found "nothing missing" and research stopped for 90 game-min.

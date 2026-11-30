@@ -223,3 +223,13 @@ export function escalateWidenedSeals(
   }
   return out
 }
+
+/**
+ * B60/B283: a built node whose growth has no expansion unit is an unexpandable provider (`providerShort`): the design
+ * keeps it and plans a parallel one for the rest. Lab arrays count too (B247 plans `labs/2`); `acc7b` seed 222 skipped
+ * them and stayed at 6 of 34 labs.
+ */
+export function unexpandableProvider(kind: string | undefined, growth: { units: number; upgrade?: boolean }): boolean {
+  if (growth.units >= 1 || growth.upgrade === true) return false
+  return kind === "module" || kind === "outpost" || kind === "labs"
+}

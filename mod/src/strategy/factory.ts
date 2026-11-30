@@ -647,9 +647,9 @@ function designNow(ctx: Ctx): Design | undefined {
   // B60: remember built providers with no expansion unit. The next design keeps their capacity and plans the
   // residual as a parallel provider; it never relocates this one.
   for (const gr of diff.grow) {
-    if (gr.units >= 1 || gr.upgrade === true || gr.node === undefined) continue
+    if (gr.node === undefined) continue
     const node = f.graph.nodes[gr.node]
-    if (node === undefined || (node.kind !== "module" && node.kind !== "outpost")) continue
+    if (node === undefined || !FR.unexpandableProvider(node.kind, gr)) continue
     // B262 (Codex review): this rule wants it short too; the sealed-input cleanup must not unmark it.
     CS.remove((f.constraints ??= {}), "sealedShort", gr.role)
     if (CS.add((f.constraints ??= {}), "providerShort", gr.role)) {
@@ -3253,7 +3253,10 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
     if (e === undefined) return
     const parts: BuildParts = { modules: [], routes: [], poles: [] }
     if (e.kind === "power") {
-      for (const p of f.layout.poles ?? []) if (e.physical.indexOf(p.line) >= 0) parts.poles.push(p.id)
+      // B282 (`acc7` seed 44444, 10 h): four pole islands (55 machines unpowered) hung off the grid through poles of
+      // *other* lines the world had lost (gaps of 10-18 tiles, no ghosts). Only this edge's own line was checked, so every
+      // repair said "nothing missing (the layout's poles reach it)". A power repair re-places every lost layout pole.
+      for (const p of f.layout.poles ?? []) parts.poles.push(p.id)
     } else {
       for (const rid of e.physical) if (f.layout.routes[rid] !== undefined) parts.routes.push(IDS.routeId(rid))
       // M7c.8: a fluid route's pump poles are part of it (plan deltas before the fix never built them).
