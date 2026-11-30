@@ -133,6 +133,20 @@ test("B277 (acc6): after the stage's time, a later cluster's labs wait only for 
   eq(idle.decisions[0].action, "start", "only pending upkeep: labs #2 starts")
 })
 
+test("B288 (b286): once growths have waited stall-ticks, new production waits for a growth's turn", () => {
+  const grow = spec("grow", { growth: { role: "advanced-circuit", have: 1, need: 2, units: 1, power: false, failed: 0 } })
+  const prod = spec("production")
+  const fresh = selectGoals([prod, grow], state({ powerNodeExists: true }))
+  eq(fresh.decisions[0].action, "start", "before: production starts first")
+  eq(fresh.growPending, true, "a growth is pending")
+  const starved = selectGoals([prod, grow], state({ powerNodeExists: true, growsStarved: true }))
+  eq(starved.decisions[0].action, "skip", "starved growths: production waits")
+  eq(starved.decisions[0].waiting ?? "", "production waits for the built modules' growth (its turn, B288)")
+  eq(starved.decisions[1].action, "start", "and the growth starts")
+  const noGrow = selectGoals([prod], state({ powerNodeExists: true, growsStarved: true }))
+  eq(noGrow.decisions[0].action, "start", "no growth pending: nothing to wait for")
+})
+
 test("a planning goal freezes new starts", () => {
   const result = selectGoals([spec("power")], state({ planning: true }))
   eq(result.decisions.length, 0)

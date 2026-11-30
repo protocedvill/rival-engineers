@@ -46,6 +46,11 @@ export interface GoalSelectionState {
    * for active goals, not for pending ones (upkeep keeps some pending forever on a large base).
    */
   holdsExpired?: boolean
+  /**
+   * B288: growths have been pending for `stall-ticks` without one starting. New production and mall goals then wait for
+   * a growth's turn (an active production goal holds every growth, B52).
+   */
+  growsStarved?: boolean
 }
 
 export interface GoalDecision {
@@ -62,6 +67,8 @@ export interface GoalSelection {
   /** Decisions in source order. The adapter stops after the first successfully started goal. */
   decisions: GoalDecision[]
   pending: number
+  /** B288: a growth is pending (not blocked by failed expansions). */
+  growPending?: boolean
 }
 
 function growthBlocked(spec: GoalSelectionSpec, maxFails: number): boolean {
@@ -156,6 +163,10 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
         if (state.active[kind]) blocked.push(kind)
       }
       if (spec.kind !== "grow" && (powerGrow || state.growingPower)) blocked.push("the steam block's growth")
+      // B288 (`b286` seed 44444, 12-16 h): 13 deferred production goals were retried one after another, so production
+      // was always active and every growth waited for it (B52); the advanced-circuit row that capped blue science at
+      // 5/min never grew. After `stall-ticks` of waiting growths get a turn.
+      if (spec.kind !== "grow" && anyGrow && state.growsStarved === true) blocked.push("the built modules' growth (its turn, B288)")
       if (blocked.length > 0) {
         decisions.push({ index, action: "skip", waiting: `${spec.kind} waits for ${blocked.join(", ")}` })
         continue
@@ -172,5 +183,5 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
     }
     decisions.push({ index, action: "start" })
   }
-  return { waiting, decisions, pending: pending.length }
+  return { waiting, decisions, pending: pending.length, growPending: anyGrow }
 }

@@ -1080,6 +1080,10 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
 - **P63, a cap on one plan's work (proposed 2026-11-30, B279):** `planner-max-plan-work` (default 50 million units, ~35
   game-min at the default budget; 0 = no cap). A plan past it fails and its goal takes the next attempt. One plan
   (`acc6` seed 3333 g66) planned for over an hour of game time while every goal waited. Not approved.
+- **P64, a turn for waiting growths (proposed 2026-11-30, B288):** growths that have waited `stall-ticks` with none
+  started get a turn: new production and mall goals wait until one starts, at most `stall-ticks` per `2 × stall-ticks`.
+  `b286` seed 44444: an always-active production goal held every growth (B52) and the advanced-circuit row capping blue
+  science at 5/min never grew. Not approved.
 
 ## 12. References
 

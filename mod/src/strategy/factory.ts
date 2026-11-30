@@ -163,6 +163,8 @@ export interface FactoryState extends LatePoleState {
   stageReadyTick?: number
   /** B277: tick the current stage began (undefined: before B277, counts as tick 0). */
   stageStartTick?: number
+  /** B288: since when a growth has been pending without one starting (reset when one starts). */
+  growWaitSince?: number
   goals: FactoryGoal[]
   /** Last failed in-place growth plan by layout node, for diagnostics and the growth overlay. */
   growthDiagnostics?: Record<string, { tick: number; reason: string; units: number }>
@@ -819,6 +821,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       researched,
       growMaxFails: ST.GROW_MAX_FAILS,
       holdsExpired: getConfig().factoryStageMaxMinutes > 0 && game.tick - (f.stageStartTick ?? 0) >= getConfig().factoryStageMaxMinutes * 3600,
+      growsStarved: GH.growsStarved(f.growWaitSince, game.tick, getConfig().stallTicks),
     },
   }
 }
@@ -969,6 +972,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   const snapshot = selectionSnapshot(ctx.faction.name, f, specs, researchedTechs(ctx.force), `stock:${ctx.entities["construction-robot"] ?? "construction-robot"}`)
   const selection = selectGoals(snapshot.specs, snapshot.state)
   for (const reason of selection.waiting) ctx.waiting.push(reason)
+  f.growWaitSince = GH.nextGrowWait(f.growWaitSince, selection.growPending === true, ctx.tick, ctx.config.stallTicks)
   f.idle = false
   // B272: a stage whose packs are all automated ends after `factory-stage-max-minutes`, pending upkeep or not.
   const due = ST.stageOverdue(ST.parseStages(ctx.config.factoryTargets), f.stage, LF.packsAutomated(f), f.stageReadyTick, ctx.tick, ctx.config.factoryStageMaxMinutes)
@@ -1020,6 +1024,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
       continue
     }
     if (spec.kind === "grow") {
+      f.growWaitSince = ctx.tick
       if (startGrow(ctx, spec) === true) return
       continue
     }

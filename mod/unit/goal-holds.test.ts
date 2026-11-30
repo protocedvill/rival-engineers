@@ -1,4 +1,4 @@
-import { buildsRobotsAll, upgradeStalled, feedsBuildingAll, goalStalled, placingOwners, stockWaits } from "../src/strategy/goal-holds"
+import { buildsRobotsAll, growsStarved, nextGrowWait, upgradeStalled, feedsBuildingAll, goalStalled, placingOwners, stockWaits } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -96,6 +96,16 @@ test("B285: an upgrade with open swap jobs and no progress for stallTicks is stu
   eq(upgradeStalled(g, true, 100 + 1000, 1000), true, "no progress for stallTicks")
   eq(upgradeStalled({ ...g, progressTick: 900 }, true, 1100, 1000), false, "a finished swap is progress")
   eq(upgradeStalled(g, false, 5000, 1000), false, "jobs through: the round count decides (stuckRound)")
+})
+
+test("B288: growths starve after stallTicks; the hold starts over after stallTicks more", () => {
+  eq(nextGrowWait(undefined, false, 100, 1000), undefined, "no growth pending: no wait")
+  eq(nextGrowWait(undefined, true, 100, 1000), 100, "pending from now")
+  eq(nextGrowWait(100, true, 1099, 1000), 100, "still waiting")
+  eq(growsStarved(100, 1099, 1000), false, "not yet starved")
+  eq(growsStarved(100, 1100, 1000), true, "starved after stallTicks")
+  eq(nextGrowWait(100, true, 2100, 1000), 2100, "after a hold of stallTicks it starts over (production never waits for good)")
+  eq(nextGrowWait(100, false, 500, 1000), undefined, "a growth started or none pending: reset")
 })
 
 run("goal-holds")

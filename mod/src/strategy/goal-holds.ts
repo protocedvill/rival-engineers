@@ -173,3 +173,22 @@ export function buildsRobotsAll(f: FactoryState, specs: GoalSpec[], robotRole: s
 export function upgradeStalled(g: Pick<FactoryGoal, "progressTick" | "plannedTick" | "createdTick">, jobsOpen: boolean, tick: number, stallTicks: number): boolean {
   return jobsOpen && tick - (g.progressTick ?? g.plannedTick ?? g.createdTick) >= stallTicks
 }
+
+/**
+ * B288: growths have waited `stallTicks` since `since` (pending, none started): new production waits for a growth's
+ * turn. Bounded: see `nextGrowWait`.
+ */
+export function growsStarved(since: number | undefined, tick: number, stallTicks: number): boolean {
+  return since !== undefined && tick - since >= stallTicks
+}
+
+/**
+ * B288: the next `growWaitSince`. None while no growth is pending; the first tick one is pending otherwise. After a
+ * hold of `stallTicks` more (no growth could start, e.g. each one's reroute was refused) it starts over, so production
+ * waits at most half the time and never for good.
+ */
+export function nextGrowWait(since: number | undefined, growPending: boolean, tick: number, stallTicks: number): number | undefined {
+  if (!growPending) return undefined
+  if (since === undefined || tick - since >= 2 * stallTicks) return tick
+  return since
+}
