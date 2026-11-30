@@ -4,7 +4,7 @@
 // the planner uses.
 
 import { LuaEntity, LuaSurface, MapPosition } from "factorio:runtime"
-import { boxTiles, CLIFF, FOREIGN, IslandMemo, keyX, keyY, OWN, Rect, ROCK, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
+import { boxTiles, CLIFF, FOREIGN, keyX, keyY, OWN, Rect, ROCK, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
 import { findEntities } from "../work"
 
 export interface ChunkScan {
@@ -179,9 +179,7 @@ export function scanChunk(t: TerrainState, surface: LuaSurface, cx: number, cy: 
     for (const p of boxTiles(box.left_top, box.right_bottom, box.orientation)) set(p.x, p.y, b)
   }
   const prev = t.chunks[tkey(cx, cy)]
-  // Perf: a new or changed chunk clears only the island answers that can depend on it (was every answer of the terrain,
-  // on every newly scanned chunk: exploration kept the memo cold, ~11 s of a 1800x1950 plan capture).
-  if (prev === undefined || landChanged(prev, scan)) forgetIslands(t, cx, cy)
+  if (prev === undefined || landChanged(prev, scan)) t.waterRev = (t.waterRev ?? 0) + 1
   t.chunks[tkey(cx, cy)] = scan
   t.scans++
 }
@@ -202,37 +200,16 @@ function landChanged(a: ChunkScan, b: ChunkScan): boolean {
  * only on which tiles are water or unscanned, and the memo gives the same answers in any order of queries, so it
  * stays exact until `waterRev` changes. Never saved: after a load it starts empty and gives the same answers.
  */
-const islandMemos: Record<string, { t: TerrainState; rev: number; known: IslandMemo }> = {}
+const islandMemos: Record<string, { t: TerrainState; rev: number; known: Record<number, boolean> }> = {}
 
-function islandMemo(t: TerrainState): IslandMemo {
+function islandMemo(t: TerrainState): Record<number, boolean> {
   const rev = t.waterRev ?? 0
   const m = islandMemos[t.id]
   // Codex review: a terrain replaced under the same id (a new state) starts a new memo.
   if (m !== undefined && m.t === t && m.rev === rev) return m.known
-  const fresh = { t, rev, known: { known: {}, byChunk: {} } }
+  const fresh = { t, rev, known: {} }
   islandMemos[t.id] = fresh
   return fresh.known
-}
-
-/**
- * Chunks around a changed chunk whose island answers can depend on it. An answer reads only the first
- * `ISLAND_MAX_TILES` + 1 tiles of the tile's land component, all within that many steps of it: 257 tiles, 9 chunks.
- */
-const ISLAND_CHUNK_REACH = 9
-
-/** Drops the island answers within `ISLAND_CHUNK_REACH` chunks of chunk cx,cy (the rest stay exact). */
-function forgetIslands(t: TerrainState, cx: number, cy: number): void {
-  const m = islandMemos[t.id]
-  if (m === undefined || m.t !== t) return
-  for (let dy = -ISLAND_CHUNK_REACH; dy <= ISLAND_CHUNK_REACH; dy++) {
-    for (let dx = -ISLAND_CHUNK_REACH; dx <= ISLAND_CHUNK_REACH; dx++) {
-      const ck = tkey(cx + dx, cy + dy)
-      const keys = m.known.byChunk[ck]
-      if (keys === undefined) continue
-      for (const k of keys) delete m.known.known[k]
-      delete m.known.byChunk[ck]
-    }
-  }
 }
 
 /**

@@ -507,20 +507,7 @@ export const ISLAND_MAX_TILES = 256
  * Memoized per view; every tile a fill visits shares its answer.
  */
 export function islands(base: TerrainView): (this: void, x: number, y: number) => boolean {
-  const memo = base.islandMemo?.() ?? { known: {}, byChunk: {} }
-  const known = memo.known
-  // Perf: each chunk lists the keys answered in it, so a rescan forgets only answers near it (terrain.ts
-  // `forgetIslands`); lookups stay one table read.
-  const remember = (x: number, y: number, v: boolean): void => {
-    const k = tkey(x, y)
-    if (known[k] === undefined) {
-      const ck = tkey(math.floor(x / 32), math.floor(y / 32))
-      const list = memo.byChunk[ck]
-      if (list === undefined) memo.byChunk[ck] = [k]
-      else list.push(k)
-    }
-    known[k] = v
-  }
+  const known: Record<number, boolean> = base.islandMemo?.() ?? {}
   return (x, y) => {
     const k0 = tkey(x, y)
     const hit = known[k0]
@@ -555,7 +542,7 @@ export function islands(base: TerrainView): (this: void, x: number, y: number) =
       }
       if (!island) break
     }
-    for (let i = 0; i < qx.length; i++) remember(qx[i], qy[i], island)
+    for (let i = 0; i < qx.length; i++) known[tkey(qx[i], qy[i])] = island
     return island
   }
 }

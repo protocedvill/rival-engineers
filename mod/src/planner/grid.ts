@@ -18,12 +18,6 @@ export const UNKNOWN = 7
 
 export const BLOCK_NAMES = ["free", "tree", "rock", "own", "foreign", "water", "cliff", "unknown"]
 
-/** Island answers by tile key (`known`), and each chunk's answered keys (`byChunk`) so a rescan forgets only those. */
-export interface IslandMemo {
-  known: Record<number, boolean>
-  byChunk: Record<number, number[]>
-}
-
 export interface TerrainView {
   /** Obstacle class of a tile (integer tile coordinates: the tile whose top-left corner is (x, y)). */
   block(x: number, y: number): number
@@ -42,8 +36,7 @@ export interface TerrainView {
    * B249: a memo of island answers (`runtime.ts` `islands`) for this view's blocks that outlives the view (absent: a
    * fresh memo per view). Only a view whose water and unscanned tiles are exactly the terrain's may offer it.
    */
-  /** Island answers by tile key, and the keys answered in each chunk (`runtime.ts` `islands`). */
-  islandMemo?(): IslandMemo
+  islandMemo?(): Record<number, boolean>
 }
 
 export interface Vec {
