@@ -14,6 +14,7 @@ import { exportFactoryGraph, factoryReport } from "./strategy/factory-report"
 import { claimView, entryPolicy, exportGraph, getPlannerEntry, islands, startPlan, StartPlanOptions, tiers } from "./planner/runtime"
 import { claimed, otherClaims } from "./world/claims"
 import { tkey } from "./planner/grid"
+import { planTrace } from "./planner/trace"
 import { planGrowth } from "./planner/grow"
 import { prototypeFacts } from "./modules/prototype-facts"
 import { getTerrain, terrainView } from "./planner/terrain"
@@ -50,6 +51,10 @@ function factionStats(name: string) {
 export function registerRemoteInterface(): void {
   remote.add_interface("rival-engineers", {
     version: () => script.active_mods["rival-engineers"],
+    /** Debug: logs every finished route search of every plan (`[plan-search]` lines; B279 diagnosis). Not saved. */
+    plan_trace: (on: boolean) => {
+      planTrace.searches = on ? (line: string) => log(`[plan-search] tick=${game.tick} ${line}`) : undefined
+    },
     /** Debug probes: each crew member's position, claims (job kind and position) and running action. */
     crew_debug: () => {
       const out: unknown[] = []

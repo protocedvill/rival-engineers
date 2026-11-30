@@ -652,6 +652,7 @@ export function applyDiff(surface: LuaSurface, faction: FactionState, remove: En
       continue
     }
     let gh: LuaEntity | undefined
+    let why = "create_entity refused"
     // B144: at most two local rounds. An orphan ghost of a different type on the tile (an abandoned route's, or one
     // this add list's earlier piece created) is removed; any other blocker is left for the caller's retry or rejection.
     for (let round = 0; round < 2 && gh === undefined; round++) {
@@ -661,6 +662,7 @@ export function applyDiff(surface: LuaSurface, faction: FactionState, remove: En
       if (gh !== undefined) break
       if (layout !== undefined) {
         const blocker = ghostBlockerKind(surface, faction, layout, e, planned)
+        why = `blocked: ${blocker.kind}`
         if (blocker.kind === "planned" || blocker.kind === "foreign" || blocker.kind === "structure") break
         if (blocker.kind === "stale") {
           // Own built belt pieces the plan does not want there: the crew picks them up first (B56). The retry stamps it.
@@ -679,7 +681,9 @@ export function applyDiff(surface: LuaSurface, faction: FactionState, remove: En
       if (gh !== undefined && e.buffer) registerBuffer(surface, force, gh)
     }
     if (gh === undefined) {
-      failed.push(`${e.owner}: ${e.name}@${e.x},${e.y}`)
+      // B280: say why (repairs of one belt failed "could not be created" on three seeds with no cause in the log).
+      const at = surface.find_entities_filtered({ position: { x: e.x, y: e.y } }).map((x) => (x.type === "entity-ghost" ? `ghost:${x.ghost_name}` : x.name)).join("+")
+      failed.push(`${e.owner}: ${e.name}@${e.x},${e.y} (${why}; at: ${at === "" ? "nothing" : at})`)
       failedSpecs.push(e)
       continue
     }
