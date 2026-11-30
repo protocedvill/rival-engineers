@@ -895,6 +895,30 @@ export function polesPending(faction: FactionState, poleJobs: JobId[], opts: { f
   return pending
 }
 
+/**
+ * Perf (session-only, keyed by the list): the index of a job last found unfinished in a build's job list. `stepBuild`
+ * asks every tick whether any job of a list is unfinished; a big build scanned thousands of finished jobs per tick to
+ * reach its few open ones. The witness is checked first (still that id at that index, still open or claimed); any other
+ * answer comes from the full scan, so it is the scan's answer. A load starts empty.
+ */
+const unfinishedAt = new WeakMap<JobId[], number>()
+
+function anyUnfinished(faction: FactionState, ids: JobId[]): boolean {
+  const w = unfinishedAt.get(ids)
+  if (w !== undefined && w < ids.length) {
+    const j = getJob(faction.board, ids[w])
+    if (j !== undefined && j.status !== "done" && j.status !== "failed") return true
+  }
+  for (let i = 0; i < ids.length; i++) {
+    const j = getJob(faction.board, ids[i])
+    if (j !== undefined && j.status !== "done" && j.status !== "failed") {
+      unfinishedAt.set(ids, i)
+      return true
+    }
+  }
+  return false
+}
+
 export function stepBuild(entry: PlannerEntry): void {
   const b = entry.build!
   const faction = getFaction(b.faction)
@@ -908,10 +932,7 @@ export function stepBuild(entry: PlannerEntry): void {
     return
   }
   if (b.phase === "clear") {
-    for (const id of b.clearJobs) {
-      const j = getJob(faction.board, id)
-      if (j !== undefined && j.status !== "done" && j.status !== "failed") return
-    }
+    if (anyUnfinished(faction, b.clearJobs)) return
     // M7d (D83): water still under the parts (a tile no land was within reach of) gets another round of fills, starting
     // from the land the last round made.
     const more = queueFills(faction, game.surfaces[entry.surface], wetSpecs(entry.job!.layout, b.parts), b.priority, b)
@@ -1006,10 +1027,7 @@ export function stepBuild(entry: PlannerEntry): void {
     return
   }
   if (b.phase === "place") {
-    for (const id of b.placeJobs) {
-      const j = getJob(faction.board, id)
-      if (j !== undefined && j.status !== "done" && j.status !== "failed") return
-    }
+    if (anyUnfinished(faction, b.placeJobs)) return
     b.phase = "done"
   }
 }
