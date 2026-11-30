@@ -180,6 +180,12 @@ export interface DesignContext {
   /** B194: `powerCaps` as in steam mode, for a forced-solar design whose solar fields can't be built yet. */
   steamCaps?: { role: string; capacity: number }[]
   /**
+   * B286: every built steam block whose growth keeps failing, by role, with its real capacity. In a design where each
+   * cluster has its own steam block (`power#c`) these keep that capacity and new blocks take the rest (`powerCaps` only
+   * covers the shared block and the chain after it).
+   */
+  blockedSteam?: Record<string, number>
+  /**
    * B185 (user, 2026-11-11): tiles from the base to the nearest known coal patch no mine uses (`math.huge`: none). A new
    * power role is a solar field when that builds faster than a steam block with a mine there and a belt back
    * (`solarFaster`). Absent: never compared (steam unless `solarPower`).
@@ -1692,6 +1698,41 @@ function extraSteam(ctx: DesignContext, w: Walk, electric: number, caps: { role:
   }
 }
 
+/** B286 (agent guess): new steam blocks one design may add for the per-cluster blocks that cannot grow. */
+const MAX_EXTRA_STEAM = 8
+
+/**
+ * B286 (`acc9` seed 44444, 12 h): per-cluster steam blocks (`power`, `power#2`, ... when no single block is big enough)
+ * that cannot grow (`blockedSteam`) keep their real capacity; the rest goes to new blocks in cluster 1 after the last
+ * cluster's role (`power#<clusters+1>`, ...), each as big as one block can be. Before, the three blocks were asked to
+ * grow forever (3 failed expansions each) and no other block was planned: power stayed 14 MW short.
+ */
+function extraClusterSteam(ctx: DesignContext, walks: Walk[]): void {
+  const blocked = ctx.blockedSteam
+  if (blocked === undefined) return
+  let rest = 0
+  for (const w of walks) {
+    for (const n of w.nodes) {
+      const cap = blocked[n.role]
+      if (n.kind !== "power" || cap === undefined || n.need <= cap + EPS) continue
+      rest += n.need - cap
+      n.need = cap
+    }
+  }
+  for (let i = walks.length + 1; rest > EPS && i <= walks.length + MAX_EXTRA_STEAM; i++) {
+    const role = `power#${i}`
+    const cap = blocked[role]
+    let take = rest
+    if (cap !== undefined) take = math.min(rest, cap)
+    else {
+      const s = sizeModule(ctx, "steam-block", "electricity", rest, steamExtra(ctx, role))
+      if (s !== undefined && s.capacity > EPS) take = math.min(rest, s.capacity)
+    }
+    addSteam(ctx, walks[0], role, take, cap)
+    rest -= take
+  }
+}
+
 /**
  * B185: solar fields for `need` W, from role `power#first` on: each as big as needed up to `SOLAR_MAX_UNITS`, the rest
  * in the next. Nothing to feed: no fuel, no water.
@@ -1978,6 +2019,7 @@ function designOnce(ctx: DesignContext, target: DesignTarget): Design {
       })
       for (const [r] of pairs(builtUsed)) builtUsed[r as string] = usedSnap[r as string]
       for (const w of walks) electric += designPower(ctx, w)
+      extraClusterSteam(ctx, walks)
     }
     for (const w of walks) {
       // A shared steam block's flows don't shrink with more clusters: they never split the target.

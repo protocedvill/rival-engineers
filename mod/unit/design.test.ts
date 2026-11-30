@@ -272,6 +272,41 @@ test("B66: steam blocks that cannot grow keep their capacity and the excess goes
   ok(two.edges.some((e) => e.to === "power#3" && e.item === "coal"), "the third block gets coal")
 })
 
+test("B286: per-cluster steam blocks that cannot grow keep their capacity and a new block takes the rest", () => {
+  // acc9 seed 44444, 12 h: three clusters, each with its own steam block (no single block was big enough); all three
+  // failed to grow, the per-cluster path ignored the caps, kept asking them to grow, and planned no fourth block.
+  const small = (gen: string, params: Record<string, unknown>): ModuleDef => {
+    // Test equipment: one boiler is the biggest steam block there is, so the design gives every cluster its own.
+    if (gen === "steam-block" && ((params.boilers as number | undefined) ?? 0) > 1) error("too big")
+    return generate(F, gen as GeneratorName, params)
+  }
+  const show = (d: Design): string => d.nodes.filter((n) => n.kind === "power").map((n) => `${n.role}=${string.format("%.3g", n.need)}/${string.format("%.3g", n.capacity)}`).join(",")
+  const base = design(ctx({ enabled: ELECTRIC, make: small }), { item: RED, perSecond: 5 })
+  const blocked: Record<string, number> = {}
+  let total = 0
+  for (const n of base.nodes) {
+    if (n.kind !== "power") continue
+    total += n.need
+    ok(n.need > n.capacity, `per-cluster blocks short of their need (the deadlock's shape): ${show(base)}`)
+    blocked[n.role] = n.capacity
+  }
+  const d = design(ctx({ enabled: ELECTRIC, make: small, blockedSteam: blocked }), { item: RED, perSecond: 5 })
+  let pooled = 0
+  let extra = 0
+  for (const n of d.nodes) {
+    if (n.kind !== "power") continue
+    pooled += n.need
+    if (blocked[n.role] !== undefined) ok(n.need <= blocked[n.role] + 1e-6, `${n.role} is not asked to grow: ${show(d)}`)
+    else {
+      extra++
+      ok(n.need <= n.capacity + 1e-6, `new ${n.role} needs no more than one block makes: ${show(d)}`)
+      ok(d.edges.some((e) => e.to === n.role && e.item === "coal"), `${n.role} gets coal`)
+    }
+  }
+  ok(extra > 0, `new blocks for the rest: ${show(d)}`)
+  ok(math.abs(pooled - total) < 1, `the blocks together carry the same load (${pooled} vs ${total})`)
+})
+
 test("B200: a capped steam block is not asked for the excess the next block carries (steam mode)", () => {
   const d = design(ctx({ enabled: ELECTRIC, powerCaps: [{ role: "power", capacity: 1e5 }] }), { item: RED, perSecond: 1 })
   const main = byRole(d.nodes, "power")!

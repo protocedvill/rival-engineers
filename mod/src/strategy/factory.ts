@@ -580,6 +580,7 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     powerCaps: ST.noCoal(getFactory(ctx.faction.name), brain.patches) ? ST.fuelledSteamCaps(getFactory(ctx.faction.name), brain.catalog.fuel) ?? ST.powerCaps(getFactory(ctx.faction.name)) : ST.powerCaps(getFactory(ctx.faction.name)),
     solarPower: ST.noCoal(getFactory(ctx.faction.name), brain.patches),
     steamCaps: ST.powerCaps(getFactory(ctx.faction.name)),
+    blockedSteam: ST.blockedSteam(getFactory(ctx.faction.name)),
     coalDistance: ST.coalDistance(getFactory(ctx.faction.name), brain.patches, brain.hub ?? brain.base, brain.catalog.fuel),
     cluster1Max: ST.cluster1Max(getFactory(ctx.faction.name)),
     noFeed: CS.flags(getFactory(ctx.faction.name)?.constraints, "noFeed"),
@@ -1149,33 +1150,13 @@ function setNodeDef(node: LG.LogicalNode, def: ModuleDef): void {
   node.module = def.id
 }
 
-/** D82 a: the module goes back to its old definition and is not upgraded again this stage (`noUpgrade`). */
-function rollBackUpgrade(ctx: Ctx, g: FactoryGoal): void {
-  const b = g.growBuild!
-  const up = b.upgrade!
-  const node = ctx.f.graph.nodes[g.growth?.node ?? ""]
-  GROW.setModuleDef(ctx.f.layout, g.growth?.node ?? "", up.prev, prototypeFacts, policyFor(ctx.config).corridor.preferred)
-  if (node !== undefined) {
-    setNodeDef(node, up.prev)
-    node.lifecycle = "built"
-    node.builtTick = ctx.tick
-    CS.setValue((ctx.f.constraints ??= {}), "noUpgrade", node.id, 1)
-  }
-  // B285: swap jobs still open (waiting for an item nobody makes) go with it.
-  for (const id of b.clearJobs) failJob(ctx.faction.board, id, "upgrade rolled back", ctx.tick)
-  b.upgrade = undefined
-  b.phase = "done"
-  transitionGoal(g, "failed")
-  log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} upgrade rolled back: ${g.reason}`)
-}
-
 /**
  * D82 a: once its jobs are through, an upgrade checks the world. Swaps still undone get new jobs (a member that could
  * not reach one, a job failed by stall recovery); after `build-stuck-rounds` rounds without progress the module rolls
  * back to its old definition and is not upgraded again this stage (`noUpgrade`). Entities already swapped stay: they
  * only make the module faster than its declared rates. True while the upgrade is still working.
  */
-function upgradeUnfinished(ctx: Ctx, g: FactoryGoal): boolean {
+function upgradeUnfinished(ctx: Ctx, g: FactoryGoal, stalled = false): boolean {
   const b = g.growBuild!
   const up = b.upgrade
   if (up === undefined) return false
@@ -1192,12 +1173,28 @@ function upgradeUnfinished(ctx: Ctx, g: FactoryGoal): boolean {
     b.retryAt = undefined
     return false
   }
-  if (b.retryAt !== undefined && ctx.tick < b.retryAt) return true
-  g.rounds++
-  g.lastRound = ctx.tick
-  g.reason = `${left.length} entities not upgraded yet: ${failureReasons(ctx, b.clearJobs)}`
-  if (stuckRound(ctx, g, left.length)) {
-    rollBackUpgrade(ctx, g)
+  if (!stalled && b.retryAt !== undefined && ctx.tick < b.retryAt) return true
+  if (!stalled) {
+    g.rounds++
+    g.lastRound = ctx.tick
+    g.reason = `${left.length} entities not upgraded yet: ${failureReasons(ctx, b.clearJobs)}`
+  }
+  // B285: `stalled` (open jobs, no progress for `stall-ticks`) rolls back at once.
+  if (stalled || stuckRound(ctx, g, left.length)) {
+    const node = ctx.f.graph.nodes[g.growth?.node ?? ""]
+    GROW.setModuleDef(ctx.f.layout, g.growth?.node ?? "", up.prev, prototypeFacts, policyFor(ctx.config).corridor.preferred)
+    if (node !== undefined) {
+      setNodeDef(node, up.prev)
+      node.lifecycle = "built"
+      node.builtTick = ctx.tick
+      CS.setValue((ctx.f.constraints ??= {}), "noUpgrade", node.id, 1)
+    }
+    // B285: swap jobs still open (waiting for an item nobody makes) go with it.
+    for (const id of b.clearJobs) failJob(ctx.faction.board, id, "upgrade rolled back", ctx.tick)
+    b.upgrade = undefined
+    b.phase = "done"
+    transitionGoal(g, "failed")
+    log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} upgrade rolled back: ${g.reason}`)
     return true
   }
   b.clearJobs = []
@@ -1442,7 +1439,7 @@ function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     // growth (the steam block's too, so all production). Open jobs with no progress for `stall-ticks` roll it back.
     if (b.upgrade !== undefined && GH.upgradeStalled(g, open, ctx.tick, ctx.config.stallTicks)) {
       g.reason = `upgrade made no progress for ${ctx.config.stallTicks} ticks: ${failureReasons(ctx, b.clearJobs)}`
-      rollBackUpgrade(ctx, g)
+      upgradeUnfinished(ctx, g, true)
       return
     }
     if (open) return

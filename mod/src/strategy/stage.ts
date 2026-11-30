@@ -307,6 +307,18 @@ export function powerCaps(f: FactoryState | undefined): { role: string; capacity
   return out.length > 0 ? out : undefined
 }
 
+/** B286: every built steam block whose own growth keeps failing, by role, with its capacity. Undefined: none. */
+export function blockedSteam(f: FactoryState | undefined): Record<string, number> | undefined {
+  if (f === undefined) return undefined
+  let out: Record<string, number> | undefined
+  for (const id of f.graph.nodeOrder) {
+    const n = f.graph.nodes[id]
+    if (n === undefined || n.kind !== "power" || n.generator !== "steam-block" || (CS.value(f.constraints, "growFails", n.role) ?? 0) < GROW_MAX_FAILS) continue
+    ;(out ??= {})[n.role] = rateIn(n.capacity.outputs, "electricity")
+  }
+  return out
+}
+
 /**
  * B185: in solar mode every built steam block (`power`, `power#2`... up to the first that is not a built steam block)
  * keeps its capacity; the rest of the power is solar. Undefined without a built `power` steam block.
