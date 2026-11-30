@@ -507,21 +507,23 @@ export const ISLAND_MAX_TILES = 256
  * Memoized per view; every tile a fill visits shares its answer.
  */
 export function islands(base: TerrainView): (this: void, x: number, y: number) => boolean {
-  const byChunk: Record<number, Record<number, boolean>> = base.islandMemo?.() ?? {}
-  // Perf: answers are kept per chunk so a rescan forgets only those near it (terrain.ts `forgetIslands`).
-  const known = (x: number, y: number, k: number): boolean | undefined => byChunk[tkey(math.floor(x / 32), math.floor(y / 32))]?.[k]
+  const memo = base.islandMemo?.() ?? { known: {}, byChunk: {} }
+  const known = memo.known
+  // Perf: each chunk lists the keys answered in it, so a rescan forgets only answers near it (terrain.ts
+  // `forgetIslands`); lookups stay one table read.
   const remember = (x: number, y: number, v: boolean): void => {
-    const ck = tkey(math.floor(x / 32), math.floor(y / 32))
-    let c = byChunk[ck]
-    if (c === undefined) {
-      c = {}
-      byChunk[ck] = c
+    const k = tkey(x, y)
+    if (known[k] === undefined) {
+      const ck = tkey(math.floor(x / 32), math.floor(y / 32))
+      const list = memo.byChunk[ck]
+      if (list === undefined) memo.byChunk[ck] = [k]
+      else list.push(k)
     }
-    c[tkey(x, y)] = v
+    known[k] = v
   }
   return (x, y) => {
     const k0 = tkey(x, y)
-    const hit = known(x, y, k0)
+    const hit = known[k0]
     if (hit !== undefined) return hit
     // Codex review (B249): water or unscanned ground is no island, and a flood from it would cross the water and
     // poison the shared memo (an island reached over a one-tile channel read as mainland).
@@ -543,7 +545,7 @@ export function islands(base: TerrainView): (this: void, x: number, y: number) =
         if (seen[k]) continue
         const b = base.block(nx, ny)
         if (b === WATER) continue
-        if (b === UNKNOWN || known(nx, ny, k) === false) {
+        if (b === UNKNOWN || known[k] === false) {
           island = false
           break
         }

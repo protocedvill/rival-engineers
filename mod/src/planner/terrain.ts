@@ -4,7 +4,7 @@
 // the planner uses.
 
 import { LuaEntity, LuaSurface, MapPosition } from "factorio:runtime"
-import { boxTiles, CLIFF, FOREIGN, keyX, keyY, OWN, Rect, ROCK, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
+import { boxTiles, CLIFF, FOREIGN, IslandMemo, keyX, keyY, OWN, Rect, ROCK, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
 import { findEntities } from "../work"
 
 export interface ChunkScan {
@@ -202,14 +202,14 @@ function landChanged(a: ChunkScan, b: ChunkScan): boolean {
  * only on which tiles are water or unscanned, and the memo gives the same answers in any order of queries, so it
  * stays exact until `waterRev` changes. Never saved: after a load it starts empty and gives the same answers.
  */
-const islandMemos: Record<string, { t: TerrainState; rev: number; known: Record<number, Record<number, boolean>> }> = {}
+const islandMemos: Record<string, { t: TerrainState; rev: number; known: IslandMemo }> = {}
 
-function islandMemo(t: TerrainState): Record<number, Record<number, boolean>> {
+function islandMemo(t: TerrainState): IslandMemo {
   const rev = t.waterRev ?? 0
   const m = islandMemos[t.id]
   // Codex review: a terrain replaced under the same id (a new state) starts a new memo.
   if (m !== undefined && m.t === t && m.rev === rev) return m.known
-  const fresh = { t, rev, known: {} }
+  const fresh = { t, rev, known: { known: {}, byChunk: {} } }
   islandMemos[t.id] = fresh
   return fresh.known
 }
@@ -225,7 +225,13 @@ function forgetIslands(t: TerrainState, cx: number, cy: number): void {
   const m = islandMemos[t.id]
   if (m === undefined || m.t !== t) return
   for (let dy = -ISLAND_CHUNK_REACH; dy <= ISLAND_CHUNK_REACH; dy++) {
-    for (let dx = -ISLAND_CHUNK_REACH; dx <= ISLAND_CHUNK_REACH; dx++) delete m.known[tkey(cx + dx, cy + dy)]
+    for (let dx = -ISLAND_CHUNK_REACH; dx <= ISLAND_CHUNK_REACH; dx++) {
+      const ck = tkey(cx + dx, cy + dy)
+      const keys = m.known.byChunk[ck]
+      if (keys === undefined) continue
+      for (const k of keys) delete m.known.known[k]
+      delete m.known.byChunk[ck]
+    }
   }
 }
 
