@@ -18,6 +18,11 @@ export interface GoalSelectionSpec {
   feedsBuilding?: boolean
   /** B185: stock rows (roles) that must be built before this goal starts (a solar field's machine-made buildings). */
   waitsFor?: string[]
+  /**
+   * B271: the goal builds the robot network's hub row or its own feeders, every other input built (`buildsRobotsAll`).
+   * It goes before the other production goals and, like `feedsBuilding`, may start while one builds.
+   */
+  buildsRobots?: boolean
 }
 
 export interface GoalSelectionState {
@@ -75,6 +80,14 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
     else pending.push({ spec, index })
   }
   if (pending.length === 0 || state.planning) return { waiting, decisions: [], pending: pending.length }
+  // B271: the robot hub's goals first (stable: the rest keep their order).
+  const first = pending.filter((p) => p.spec.buildsRobots === true)
+  if (first.length > 0) {
+    const rest = pending.filter((p) => p.spec.buildsRobots !== true)
+    pending.length = 0
+    for (const p of first) pending.push(p)
+    for (const p of rest) pending.push(p)
+  }
 
   let powerGrow = false
   let anyGrow = false
@@ -89,7 +102,7 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
 
   const decisions: GoalDecision[] = []
   for (const { spec, index } of pending) {
-    if (state.active[spec.kind] && !(spec.kind === "production" && spec.feedsBuilding === true)) {
+    if (state.active[spec.kind] && !(spec.kind === "production" && (spec.feedsBuilding === true || spec.buildsRobots === true))) {
       decisions.push({ index, action: "skip" })
       continue
     }

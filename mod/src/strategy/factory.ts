@@ -755,7 +755,7 @@ export interface FactoryGoalSelectionSnapshot {
  * Plain-data input to the goal scheduler. Capture this through the remote interface when a live game chooses the
  * wrong next goal, then paste it into a T1 fixture: replay does not need the save or any Factorio object.
  */
-function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], researched: Record<string, boolean>): FactoryGoalSelectionSnapshot {
+function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], researched: Record<string, boolean>, robotRole = "stock:construction-robot"): FactoryGoalSelectionSnapshot {
   const active: Partial<Record<GoalKind, boolean>> = {}
   const stalled: Partial<Record<GoalKind, boolean>> = {}
   const completed: Partial<Record<GoalKind, boolean>> = {}
@@ -769,6 +769,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
   }
   const activeGrowth = activeGoal(f, "grow")
   const feeds = GH.feedsBuildingAll(f, specs, f.goals.some((g) => g.kind === "production" && GH.goalStalled(game.tick, getConfig().stallTicks, g)))
+  const robots = GH.buildsRobotsAll(f, specs, robotRole)
   return {
     version: 1,
     faction,
@@ -778,6 +779,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       cluster: spec.cluster,
       techs: spec.techs,
       feedsBuilding: spec.kind === "production" ? feeds[i] : undefined,
+      buildsRobots: robots[i] ? true : undefined,
       waitsFor: spec.kind === "power" ? GH.stockWaits(f, specs, spec, (e) => prototypeFacts.itemToPlace(e) ?? e, (item) => (prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item) ?? "") !== "" && researched[prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item)!] !== true) : undefined,
       growth: spec.growth === undefined ? undefined : {
         role: spec.growth.role,
@@ -945,7 +947,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   }
   const specs = (d as Design & { goals?: GoalSpec[] }).goals ?? []
   if (d.errors.length > 0) ctx.waiting.push(`design: ${d.errors.join("; ")}`)
-  const snapshot = selectionSnapshot(ctx.faction.name, f, specs, researchedTechs(ctx.force))
+  const snapshot = selectionSnapshot(ctx.faction.name, f, specs, researchedTechs(ctx.force), `stock:${ctx.entities["construction-robot"] ?? "construction-robot"}`)
   const selection = selectGoals(snapshot.specs, snapshot.state)
   for (const reason of selection.waiting) ctx.waiting.push(reason)
   f.idle = false

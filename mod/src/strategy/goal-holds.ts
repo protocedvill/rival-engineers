@@ -121,3 +121,46 @@ export function rerouteWaiting(f: FactoryState, tick: number, stallTicks: number
   }
   return out
 }
+
+/**
+ * B271 (agent, proposed): failed or deferred goals over a spec's nodes after which it is no longer moved to the front
+ * (a robot row that cannot be placed must not hold every other production goal back).
+ */
+export const ROBOT_FIRST_MAX_FAILS = 2
+
+/**
+ * B271 (`acc2`, both seeds): the goals that build the construction-robot stock row (the robot network's hub) and its
+ * own feeders (roles ending in `robotRole`), when every other input they take is already built. The design orders them
+ * by dependency layer behind the science chain's goals, and relocations, replacements and parallel providers refilled
+ * those layers all game: in 16 game-hours neither seed started the row, so no roboport was built and every build went at
+ * crew speed. Such goals go first (`selectGoals`).
+ */
+export function buildsRobotsAll(f: FactoryState, specs: GoalSpec[], robotRole: string): boolean[] {
+  const suffix = `>${robotRole}`
+  const forRobots = (role: string): boolean => role === robotRole || (role.length > suffix.length && string.sub(role, -suffix.length) === suffix)
+  const out: boolean[] = []
+  const ready: Record<string, boolean> = {}
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i]
+    let ok = spec.kind === "production" && (spec.nodes.length > 0 || spec.edges.length > 0)
+    const own: Record<string, boolean> = {}
+    for (const n of spec.nodes) {
+      own[n.role] = true
+      if (!forRobots(n.role)) ok = false
+    }
+    for (const e of spec.edges) {
+      if (!ok) break
+      if (!forRobots(e.to)) ok = false
+      else if (own[e.from] !== true && ready[e.from] !== true && LG.nodeByRole(f.graph, e.from)?.lifecycle !== "built") ok = false
+    }
+    if (ok) {
+      let fails = 0
+      for (const g of f.goals) if ((g.status === "failed" || g.deferred === true) && g.nodes.some((n) => own[n.role] === true)) fails++
+      if (fails >= ROBOT_FIRST_MAX_FAILS) ok = false
+    }
+    out.push(ok)
+    if (ok) for (const n of spec.nodes) ready[n.role] = true
+  }
+  return out
+}
+

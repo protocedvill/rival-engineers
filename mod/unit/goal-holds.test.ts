@@ -1,4 +1,4 @@
-import { feedsBuildingAll, goalStalled, placingOwners, stockWaits } from "../src/strategy/goal-holds"
+import { buildsRobotsAll, feedsBuildingAll, goalStalled, placingOwners, stockWaits } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -70,6 +70,24 @@ test("B198: with a production goal stalled, a chain restoring a built module's u
   addEdge(g, { id: "e1", role: "x=>engines.in-gear", kind: "belt", item: "gear", to: "n2", toPort: "in-gear" } as never)
   eq(feedsBuildingAll(f, [mine, smelter, other], true).join(","), "true,true,false", "the smelter restores steel's input; the mine feeds the smelter; engines are fed")
   eq(feedsBuildingAll(f, [mine, smelter, other], false).join(","), "false,false,false", "no stalled production: built modules wait their turn")
+})
+
+
+test("B271 (acc2): the goals building the robot hub row and its own feeders, once their other inputs are built", () => {
+  const g = newGraph()
+  addNode(g, { id: "n1", role: "electronic-circuit*>stock:construction-robot", kind: "module", lifecycle: "built" } as never)
+  addNode(g, { id: "n2", role: "iron-plate*>mall", kind: "module", lifecycle: "built" } as never)
+  const f = { graph: g, goals: [] } as unknown as FactoryState
+  const sp = (nodes: string[], edges: [string, string][]): GoalSpec => ({ kind: "production", nodes: nodes.map((role) => ({ role })), edges: edges.map(([from, to]) => ({ from, to })), techs: [] }) as unknown as GoalSpec
+  const specs = [
+    sp(["copper-plate>labs"], [["copper-ore>labs", "copper-plate>labs"]]),
+    sp(["steel-plate>stock:construction-robot"], [["iron-plate*>mall", "steel-plate>stock:construction-robot"]]),
+    sp(["stock:construction-robot"], [["steel-plate>stock:construction-robot", "stock:construction-robot"], ["electronic-circuit*>stock:construction-robot", "stock:construction-robot"]]),
+    sp(["battery>stock:construction-robot"], [["sulfuric-acid>battery>stock:construction-robot", "battery>stock:construction-robot"]]),
+  ]
+  eq(buildsRobotsAll(f, specs, "stock:construction-robot").join(","), "false,true,true,false", "the science goal no; the steel feeder and the row yes; the battery row waits for its unbuilt acid")
+  const failed = { ...f, goals: [{ status: "failed", nodes: [{ role: "stock:construction-robot" }] }, { status: "done", deferred: true, nodes: [{ role: "stock:construction-robot" }] }] } as unknown as FactoryState
+  eq(buildsRobotsAll(failed, specs, "stock:construction-robot")[2], false, "a row that failed twice keeps its place in the order")
 })
 
 run("goal-holds")

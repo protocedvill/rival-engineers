@@ -44,6 +44,17 @@ test("M7c: a production goal feeding a building goal's unfed input starts while 
   eq(research.decisions[0].waiting, "production waits for research: steel-processing", "research still gates it")
 })
 
+test("B271: the robot hub's goals go before the other production goals, and may start while one builds", () => {
+  const specs = [spec("production"), spec("production"), spec("production", { buildsRobots: true })]
+  const idle = selectGoals(specs, state())
+  eq(idle.decisions[0].index, 2, "the robot row's goal is decided first")
+  eq(idle.decisions[0].action, "start")
+  const busy = selectGoals(specs, state({ active: { production: true } }))
+  eq(busy.decisions.filter((d) => d.action === "start").map((d) => d.index).join(","), "2", "only the robot row's goal starts beside the active one")
+  const research = selectGoals([spec("production", { buildsRobots: true, techs: ["robotics"] })], state())
+  eq(research.decisions[0].waiting, "production waits for research: robotics", "it still waits for its research")
+})
+
 test("power growth goes before other growth and consumers", () => {
   const specs = [
     spec("grow", { growth: { role: "iron", have: 1, need: 2, units: 1, power: false, failed: 0 } }),
