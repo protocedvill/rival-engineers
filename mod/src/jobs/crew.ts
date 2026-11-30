@@ -27,6 +27,7 @@ import {
   selectJob,
   addJob,
   Board,
+  activeOfKind,
 } from "./board"
 import { addPlaceJob, clearJobFor, factionSurface } from "./faction"
 import { Holding, reserveAt, takeable, unreserveAt } from "./supply"
@@ -138,7 +139,8 @@ function preemptForUrgent(faction: FactionState, config: Config, tick: number): 
   }
   if (floor === math.huge) return
   let jobs: CrewJob[] | undefined
-  for (const id of board.active) {
+  // Only a refuel can preempt (`canPreempt`): the active refuels, in board order.
+  for (const id of activeOfKind(board, "fuel")) {
     const job = board.jobs[id]
     if (job.priority <= floor || !canPreempt(job) || !isReady(board, job, tick)) continue
     // `isUrgent` reads the target's burner (game API calls) for every ready refuel every tick; it is only asked for a job

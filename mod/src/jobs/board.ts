@@ -102,6 +102,13 @@ export interface Board<P = unknown> {
 
 export const CLAIM_LOG_KEPT = 512
 
+/**
+ * Perf: bumped on every change to any board's `active` list (only `addJob` and `removeActive` change it). A derived,
+ * session-only cache key: a load starts a new Lua state, so the caches below are rebuilt from storage.
+ */
+let activeEpoch = 0
+const kindLists = new Map<Board<unknown>, { epoch: number; kind: string; ids: number[] }>()
+
 export function newBoard<P>(): Board<P> {
   return {
     jobs: {},
@@ -135,6 +142,7 @@ export function addJob<P>(board: Board<P>, spec: JobSpec<P>, tick: number): Job<
   }
   board.jobs[id] = job
   board.active.push(id)
+  activeEpoch++
   board.counters.added++
   return job
 }
@@ -224,6 +232,20 @@ export function claim(board: Board<unknown>, ids: number[], member: number, tick
 function removeActive(board: Board<unknown>, id: number): void {
   const index = board.active.indexOf(id)
   if (index >= 0) board.active.splice(index, 1)
+  activeEpoch++
+}
+
+/**
+ * The active job ids of kind `kind`, in `board.active` order (a job's kind never changes). `preemptForUrgent` asks for
+ * the refuels every tick; scanning the whole active list (~900 clear jobs on a late base) cost ~0.4 ms a tick in game.
+ */
+export function activeOfKind(board: Board<unknown>, kind: string): number[] {
+  const c = kindLists.get(board)
+  if (c !== undefined && c.epoch === activeEpoch && c.kind === kind) return c.ids
+  const ids: number[] = []
+  for (const id of board.active) if (board.jobs[id].kind === kind) ids.push(id)
+  kindLists.set(board, { epoch: activeEpoch, kind, ids })
+  return ids
 }
 
 /** Marks a claimed job done by its claimant. Returns false if `member` does not hold the claim. */
