@@ -122,6 +122,17 @@ test("B276 (acc5): a growth does not wait for roboport cells building (they lay 
   eq(selectGoals([grow], state({ active: { robots: true, radar: true } })).decisions[0].waiting, "grow waits for radar", "other kinds still hold it")
 })
 
+test("B277 (acc6): after the stage's time, a later cluster's labs wait only for active goals", () => {
+  const labs2 = spec("labs", { cluster: 2 })
+  const upkeep = [spec("production", { cluster: 1 }), spec("grow", { growth: { role: "iron", have: 1, need: 2, units: 1, power: false, failed: 0 } })]
+  const before = selectGoals([...upkeep, labs2], state({ powerNodeExists: true, active: { production: true, grow: true } }))
+  eq(before.decisions.find((d) => d.index === 2)?.action ?? "none", "skip", "pending and active upkeep hold labs #2")
+  const pendingOnly = selectGoals([...upkeep, labs2], state({ powerNodeExists: true, active: { production: true, grow: true }, holdsExpired: true }))
+  eq(pendingOnly.decisions.find((d) => d.index === 2)?.waiting ?? "", "labs #2 waits for the previous cluster's production, growth of the built modules", "active ones still hold it")
+  const idle = selectGoals([labs2, ...upkeep], state({ powerNodeExists: true, holdsExpired: true, active: {} }))
+  eq(idle.decisions[0].action, "start", "only pending upkeep: labs #2 starts")
+})
+
 test("a planning goal freezes new starts", () => {
   const result = selectGoals([spec("power")], state({ planning: true }))
   eq(result.decisions.length, 0)

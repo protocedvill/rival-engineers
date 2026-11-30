@@ -41,6 +41,11 @@ export interface GoalSelectionState {
   growingPower: boolean
   researched: Record<string, boolean>
   growMaxFails: number
+  /**
+   * B277: the current stage has run `factory-stage-max-minutes`. A later cluster's labs and production then wait only
+   * for active goals, not for pending ones (upkeep keeps some pending forever on a large base).
+   */
+  holdsExpired?: boolean
 }
 
 export interface GoalDecision {
@@ -117,8 +122,11 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
     }
     if (cluster > 1 && (spec.kind === "labs" || spec.kind === "production")) {
       const blocked: string[] = []
-      if (spec.kind === "labs" && (state.active.production || (earlierProduction !== undefined && earlierProduction < cluster))) blocked.push("the previous cluster's production")
-      if (anyGrow || state.active.grow) blocked.push("growth of the built modules")
+      // B277 (`acc6` seed 44444): with upkeep pending forever, labs #2 and #3 never started; research ran at what labs #1
+      // could take (5/5/5 per minute for 3 game-hours). After `holdsExpired` only active goals hold them.
+      const pendingHolds = state.holdsExpired !== true
+      if (spec.kind === "labs" && (state.active.production || (pendingHolds && earlierProduction !== undefined && earlierProduction < cluster))) blocked.push("the previous cluster's production")
+      if ((pendingHolds && anyGrow) || state.active.grow) blocked.push("growth of the built modules")
       if (blocked.length > 0) {
         decisions.push({ index, action: "skip", waiting: `${spec.kind} #${cluster} waits for ${blocked.join(", ")}` })
         continue

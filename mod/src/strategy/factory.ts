@@ -161,6 +161,8 @@ export interface FactoryState extends LatePoleState {
   stage: number
   /** B272: tick the current stage's packs were first all automated (cleared on each stage change). */
   stageReadyTick?: number
+  /** B277: tick the current stage began (undefined: before B277, counts as tick 0). */
+  stageStartTick?: number
   goals: FactoryGoal[]
   /** Last failed in-place growth plan by layout node, for diagnostics and the growth overlay. */
   growthDiagnostics?: Record<string, { tick: number; reason: string; units: number }>
@@ -815,6 +817,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       growingPower: activeGrowth?.growth !== undefined && NF.servesPower(f.graph.nodes[activeGrowth.growth.node], ""),
       researched,
       growMaxFails: ST.GROW_MAX_FAILS,
+      holdsExpired: getConfig().factoryStageMaxMinutes > 0 && game.tick - (f.stageStartTick ?? 0) >= getConfig().factoryStageMaxMinutes * 3600,
     },
   }
 }
@@ -973,6 +976,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   if (due.overdue && selection.pending > 0) {
     f.stage++
     f.stageReadyTick = undefined
+    f.stageStartTick = ctx.tick
     for (const k of ["growFails", "providerShort", "providerSplit", "providerNoTap", "cluster1Caps", "noUpgrade", "sealedShort"]) CS.clear(f.constraints, k as CS.ConstraintKind)
     mark(ctx.faction, `stage-${f.stage + 1}`)
     log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${ST.parseStages(ctx.config.factoryTargets).length} (B272: the last stage's packs were automated ${ctx.config.factoryStageMaxMinutes} game-min ago; ${selection.pending} goals still pending)`)
@@ -989,6 +993,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     if (allBuilt && f.stage + 1 < stages.length) {
       f.stage++
       f.stageReadyTick = undefined
+      f.stageStartTick = ctx.tick
       for (const k of ["growFails", "providerShort", "providerSplit", "providerNoTap", "cluster1Caps", "noUpgrade", "sealedShort"]) CS.clear(f.constraints, k as CS.ConstraintKind)
       mark(ctx.faction, `stage-${f.stage + 1}`)
       log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${stages.length}`)
