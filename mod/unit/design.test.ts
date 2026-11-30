@@ -7,7 +7,7 @@ import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, newGraph
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
 import { BUILD_STOCK_MIN, buildMaterials, crewSourced, buildStock, Design, checkEdges, design, DesignContext, DesignEdge, DesignNode, diffDesign, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor } from "../src/strategy/design"
-import { sharing, spareForNode } from "../src/strategy/stage"
+import { parseStages, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
 import { rolePower as isPowerRole } from "../src/strategy/node-facts"
 import { eq, near, ok, run, test } from "./harness"
 import { vanillaFacts as F } from "./vanilla-facts"
@@ -1798,6 +1798,18 @@ test("bench15 seed 44444: a provider asked for more than its remaining units gro
   eq(unitsFor(def, "coal", per * 1.5), 2, "a need of 1.5 units grows by 2")
   eq(unitsFor(def, "coal", per * (max + 5)), max, "a need past the ceiling grows by every unit left")
   eq(unitsFor({ ...def, expand: { ...def.expand!, maxUnits: 0 } }, "coal", per), undefined, "no unit left: unexpandable")
+})
+
+
+test("B272 (acc2): a stage whose packs are all automated ends after factory-stage-max-minutes, pending goals or not", () => {
+  const stages = parseStages("a=10;a=30,b=30;a=30,b=30,c=10;a=30,b=30,c=30")
+  eq(stageOverdue(stages, 2, { a: true, b: true }, undefined, 0, 120).ready, false, "blue not automated yet")
+  const ready = stageOverdue(stages, 2, { a: true, b: true, c: true }, undefined, 1000, 120)
+  eq(ready.ready && !ready.overdue, true, "automated: the clock starts")
+  eq(stageOverdue(stages, 2, { a: true, b: true, c: true }, 1000, 1000 + 120 * 3600 - 1, 120).overdue, false, "not yet")
+  eq(stageOverdue(stages, 2, { a: true, b: true, c: true }, 1000, 1000 + 120 * 3600, 120).overdue, true, "after 120 game-min")
+  eq(stageOverdue(stages, 3, { a: true, b: true, c: true }, 0, 1e9, 120).overdue, false, "the last stage never ends")
+  eq(stageOverdue(stages, 2, { a: true, b: true, c: true }, 0, 1e9, 0).overdue, false, "0 turns it off")
 })
 
 run("design")

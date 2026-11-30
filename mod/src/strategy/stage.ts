@@ -498,6 +498,19 @@ export function researchDone(force: LuaForce): boolean {
   return true
 }
 
+/**
+ * B272 (`acc2`, both seeds): whether the factory moves on from stage `stage` although goals are still pending. On a
+ * large base at crew speed, replacements of worked-out mines, repairs and growths never all finish, so the "everything
+ * planned and built" rule held both seeds in stage 3 (10 blue/min) for 10+ game-hours and the design never planned the
+ * 30 blue of stage 4. Once every pack of the stage is automated (`readyTick`, `packsAutomated`), the stage ends after
+ * `maxMinutes` (setting `factory-stage-max-minutes`; 0 = never).
+ */
+export function stageOverdue(stages: { item: string; perMinute: number }[][], stage: number, automated: Record<string, boolean>, readyTick: number | undefined, tick: number, maxMinutes: number): { ready: boolean; overdue: boolean } {
+  if (maxMinutes <= 0 || stage + 1 >= stages.length) return { ready: false, overdue: false }
+  for (const t of stages[stage] ?? []) if (automated[t.item] !== true) return { ready: false, overdue: false }
+  return { ready: true, overdue: readyTick !== undefined && tick - readyTick >= maxMinutes * 3600 }
+}
+
 /** Once per game minute: packs made and used, the `automated:<pack>`, `science-sustained`, `research-goal-done` and `v1-done` milestones. */
 export function sampleScience(ctx: { f: FactoryState; faction: FactionState; force: LuaForce; surface: LuaSurface; tick: number; config: Config }, automated: Record<string, boolean>, mark: (this: void, name: string) => void): void {
   const f = ctx.f

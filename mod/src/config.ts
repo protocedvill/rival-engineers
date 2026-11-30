@@ -239,6 +239,11 @@ export interface Config {
   /** D67: any other factory mine with less than this many minutes of ore left starts retiring (D76; 0 = never). */
   factoryMineLeadMinutes: number
   factorySiteRetryMinutes: number
+  /**
+   * B272: game minutes a production stage may run once its packs are all automated before the factory moves to the next
+   * stage although goals are still pending (upkeep never empties the queue on a large base). 0 = only when all is built.
+   */
+  factoryStageMaxMinutes: number
   /** B54: Job Board priority of electric-pole place jobs in factory builds (above every other job: power first). */
   factoryPowerBuildPriority: number
   /** P36 (b): when a new fuel producer can't be placed, new consumers tap the nearest built one (which grows). */

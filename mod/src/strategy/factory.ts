@@ -158,6 +158,8 @@ export interface FactoryState {
   layout: LayoutState
   graph: LogicalGraph
   stage: number
+  /** B272: tick the current stage's packs were first all automated (cleared on each stage change). */
+  stageReadyTick?: number
   goals: FactoryGoal[]
   /** Last failed in-place growth plan by layout node, for diagnostics and the growth overlay. */
   growthDiagnostics?: Record<string, { tick: number; reason: string; units: number }>
@@ -951,6 +953,18 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   const selection = selectGoals(snapshot.specs, snapshot.state)
   for (const reason of selection.waiting) ctx.waiting.push(reason)
   f.idle = false
+  // B272: a stage whose packs are all automated ends after `factory-stage-max-minutes`, pending upkeep or not.
+  const due = ST.stageOverdue(ST.parseStages(ctx.config.factoryTargets), f.stage, LF.packsAutomated(f), f.stageReadyTick, ctx.tick, ctx.config.factoryStageMaxMinutes)
+  if (!due.ready) f.stageReadyTick = undefined
+  else f.stageReadyTick ??= ctx.tick
+  if (due.overdue && selection.pending > 0) {
+    f.stage++
+    f.stageReadyTick = undefined
+    for (const k of ["growFails", "providerShort", "providerSplit", "providerNoTap", "cluster1Caps", "noUpgrade", "sealedShort"]) CS.clear(f.constraints, k as CS.ConstraintKind)
+    mark(ctx.faction, `stage-${f.stage + 1}`)
+    log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${ST.parseStages(ctx.config.factoryTargets).length} (B272: the last stage's packs were automated ${ctx.config.factoryStageMaxMinutes} game-min ago; ${selection.pending} goals still pending)`)
+    return
+  }
   if (selection.pending === 0) {
     // The stage is fully planned: once everything is built, move to the next stage.
     let allBuilt = true
@@ -961,6 +975,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     if (allBuilt && f.stage + 1 >= stages.length && activeGoal(f, "grow") === undefined && activeGoal(f, "repair") === undefined) f.idle = ST.researchDone(ctx.force) && !ctx.config.debugInfiniteResearch
     if (allBuilt && f.stage + 1 < stages.length) {
       f.stage++
+      f.stageReadyTick = undefined
       for (const k of ["growFails", "providerShort", "providerSplit", "providerNoTap", "cluster1Caps", "noUpgrade", "sealedShort"]) CS.clear(f.constraints, k as CS.ConstraintKind)
       mark(ctx.faction, `stage-${f.stage + 1}`)
       log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${stages.length}`)
