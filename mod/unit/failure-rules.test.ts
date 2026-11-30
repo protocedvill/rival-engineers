@@ -1,5 +1,5 @@
 import { eq, run, test } from "./harness"
-import { FailedPlanFacts, idleProviderMoves, learnFromFailure, noFeedPorts, retryCannotHelp, SealEvidence, strongestReplan, unreachableFuel } from "../src/strategy/failure-rules"
+import { escalateWidenedSeals, FailedPlanFacts, idleProviderMoves, learnFromFailure, noFeedPorts, retryCannotHelp, SealEvidence, strongestReplan, unreachableFuel } from "../src/strategy/failure-rules"
 import { EAST, ModuleDef, Port, WEST } from "../src/modules/types"
 import { IDENTITY } from "../src/modules/geometry"
 import { asciiTerrain } from "../src/planner/grid"
@@ -137,6 +137,21 @@ test("B191: a power goal's fuel route with no path after every plan names its st
   eq(unreachableFuel(facts({ failures: [failed("water>power")], edges: [fuelEdge, water, ore] }), "coal", isPower).join(","), "", "water is not the fuel")
   eq(unreachableFuel(facts({ failures: [failed("coal>smelter")], edges: [fuelEdge, water, ore] }), "coal", isPower).join(","), "", "coal to a non-power consumer is not power's fuel")
   eq(unreachableFuel(facts({ failures: [failed("module:n1")], edges: [fuelEdge] }), "coal", isPower).join(","), "", "a placement failure is not a route failure")
+})
+
+test("B281: a goal seal cut by the window edge on an already widened port is escalated to enclosure", () => {
+  const port = { module: "labs", port: "in-chemical-science-pack" } as never
+  const other = { module: "labs", port: "in-automation-science-pack" } as never
+  const ev = [
+    { kind: "route", subject: "blue", sealed: { side: "goal" as const, port, edge: true } },
+    { kind: "route", subject: "red", sealed: { side: "goal" as const, port: other, edge: true } },
+    { kind: "route", subject: "pipe", mode: "pipe", sealed: { side: "goal" as const, port, edge: true } },
+  ]
+  const out = escalateWidenedSeals(ev, (p) => (p as { port: string }).port === "in-chemical-science-pack")
+  eq(out.join(","), "blue", "only the widened belt port")
+  eq(ev[0].sealed.edge, false, "its proof now counts as enclosure")
+  eq(ev[1].sealed.edge, true, "a port not widened yet keeps the edge (the wider window answers it first)")
+  eq(ev[2].sealed.edge, true, "pipes are not widened")
 })
 
 run("failure-rules")

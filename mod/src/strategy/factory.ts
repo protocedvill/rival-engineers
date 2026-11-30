@@ -1858,6 +1858,14 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
     RT.removePlan(entry.id)
     // B57/B61: a sealed consumer port is authoritative even while relocation waits. Mark it now, so the next design
     // plans no provider for a port that cannot receive one.
+    // B281 (`acc6`/`acc7` seed 3333, labs' blue input): a port already given a wider window (`wideJoin`) and walled in
+    // again is enclosed for good: wider windows never proved the seal (the floods met), each search failed anyway, at up
+    // to 13.5M work units a window, and the goal looped (B279). Treat the edge-cut proof as enclosure: `noFeed`, then
+    // relocation (B57/B256) move the consumer instead.
+    for (const subject of FR.escalateWidenedSeals(entry.job?.evidence ?? [], (port) => {
+      const n = f.graph.nodes[port.module]
+      return n !== undefined && CS.has(f.constraints, "wideJoin", CS.portKey(n.role, port.port))
+    })) log(`[rival-engineers] faction ${ctx.faction.name}: B281 ${subject}: its consumer port is walled in again after a wider window (goal ${g.id}): treated as sealed`)
     markSealedNoFeed(ctx, entry.job?.evidence ?? [], g)
     // B63: a consumer's own input port was proved boxed in (or the window cut it). Re-plan this goal with a wider route
     // window first: the blockage was built by the plan's other routes under the narrow window, so widening a single

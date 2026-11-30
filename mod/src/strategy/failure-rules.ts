@@ -204,3 +204,22 @@ export function noFeedPorts(layout: LayoutState, terrain: TerrainView, evidence:
   }
   return out
 }
+
+/**
+ * B281 (`acc6`/`acc7` seed 3333, labs' blue input): a goal-side seal cut by the window edge on a port whose window was
+ * already widened (`widened`) is enclosure: wider windows never proved it and every search failed anyway. Clears `edge`
+ * on such evidence (so `noFeed` and relocation act) and returns the subjects it escalated.
+ */
+export function escalateWidenedSeals(
+  evidence: { kind: string; subject: string; mode?: string; sealed?: { side: "start" | "goal"; port: PortRef; edge?: boolean } }[],
+  widened: (this: void, port: PortRef) => boolean,
+): string[] {
+  const out: string[] = []
+  for (const ev of evidence) {
+    if (ev.kind !== "route" || ev.mode === "pipe" || ev.sealed === undefined || ev.sealed.side !== "goal" || ev.sealed.edge !== true) continue
+    if (!widened(ev.sealed.port)) continue
+    ev.sealed.edge = false
+    out.push(ev.subject)
+  }
+  return out
+}
