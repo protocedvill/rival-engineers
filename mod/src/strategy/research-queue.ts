@@ -105,7 +105,12 @@ export function pickResearch(force: LuaForce, wanted: string[], packs: Record<st
   // B273: `first` (the robot network's technologies) and their prerequisites go before the rest of the research goal,
   // with automated packs only. Cheapest first, the goal's optional technologies held construction robotics back until
   // 12.3 game-hours (acc3 seed 3333), so every later build of the factory went at crew speed.
+  // acc4 seed 3333: from the start it pulled steel processing ahead of the early game; medium-pole jobs then waited on
+  // steel nothing made yet and the crew stalled at 3.2 h. Only once every pack `w` needs is automated.
   for (const w of [...first].sort()) {
+    let packsReady = true
+    for (const ing of prototypes.technology[w].research_unit_ingredients) if (goalPacks[ing.name] !== true) packsReady = false
+    if (!packsReady) continue
     const need: string[] = []
     closure(force, w, need, {})
     const pick = cheapest(need.filter((n) => researchable(force, n, goalPacks)))

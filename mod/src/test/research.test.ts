@@ -73,6 +73,9 @@ describe("research goal", () => {
       for (const [pre] of pairs(prototypes.technology[name].prerequisites ?? {})) walk(pre as string)
     }
     walk("construction-robotics")
+    const early = { "automation-science-pack": true, "logistic-science-pack": true }
+    const before = pickResearch(force, [], early, early, false, ["construction-robotics"])
+    assert(before === undefined || !before.reason.startsWith("robots first"), `not before blue is automated (${before?.tech}: ${before?.reason})`)
     const plain = pickResearch(force, [], packs, packs, false)
     assert(plain !== undefined && !need[plain.tech], `without it the cheapest goal technology goes first (${plain?.tech})`)
     // Research the chain as picked: every pick is in construction robotics' closure until it is done.
