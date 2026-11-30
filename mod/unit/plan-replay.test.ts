@@ -1059,6 +1059,19 @@ replay("m7-b208-g238-pump-pole", { expect: "done" })
 // line per route search: where the work goes). Its test names hold the file name, so `-t` can pick one.
 for (const [f] of string.gmatch(os.getenv("REPLAY_ADHOC") ?? "", "([^,]+)")) replay(f, { expect: "any" })
 
+// B279 (acc6 seed 3333, g66): a plan past `planner-max-plan-work` units fails, its failure says why.
+test("B279: a plan that uses up the per-plan work cap fails", () => {
+  const fx = load("m6a2-seed222-mall-iron")
+  const tier = tierByBelt(fx.tiers, fx.belt) ?? fx.tiers[0]
+  const job = newPlanJob(fx.request, tier, fx.base, fx.tiers)
+  const view = fixtureView(fx)
+  let steps = 0
+  while (!stepPlan(job, view, F, fx.policy, 400, 2000) && steps < 100) steps++
+  ok(job.phase === "failed", `phase ${job.phase} after ${steps} steps`)
+  ok(job.stats.work >= 2000 && job.stats.work < 2000 + 400 + 50, `stopped at the cap (work ${job.stats.work})`)
+  ok(string.find(job.failures["plan"] ?? "", "B279", 1, true)[0] !== undefined, `failure ${job.failures["plan"]}`)
+})
+
 // Ad hoc: PLAN_REPLAY=<absolute .input.lua path> replays any captured plan (REPLAY_DUMP / REPLAY_MAP work as usual).
 const adhocPlan = os.getenv("PLAN_REPLAY")
 if (adhocPlan !== undefined) replay(adhocPlan, { expect: "any" })

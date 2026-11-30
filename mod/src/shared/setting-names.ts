@@ -48,6 +48,7 @@ export const Settings = {
   layoutTopology: "rival-engineers-layout-topology",
   beltUtilization: "rival-engineers-belt-utilization",
   plannerWorkPerTick: "rival-engineers-planner-work-per-tick",
+  plannerMaxPlanWork: "rival-engineers-planner-max-plan-work",
   terrainChunksPerTick: "rival-engineers-terrain-chunks-per-tick",
   factoryEnabled: "rival-engineers-factory-enabled",
   factoryTargets: "rival-engineers-factory-targets",

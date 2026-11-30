@@ -404,7 +404,7 @@ export function stepEntry(entry: PlannerEntry, budget?: number): void {
     const policy = entryPolicy(entry)
     PF.partStop(PF.PART_PLANNER_VIEW)
     PF.partStart(PF.PART_PLANNER_STEP)
-    const finished = stepPlan(entry.job!, view, prototypeFacts, policy, budget ?? c.plannerWorkPerTick)
+    const finished = stepPlan(entry.job!, view, prototypeFacts, policy, budget ?? c.plannerWorkPerTick, c.plannerMaxPlanWork)
     PF.partStop(PF.PART_PLANNER_STEP)
     countWork("plannerWork", st.work - w0)
     countWork("placementCandidates", (st.candidates ?? 0) - c0)

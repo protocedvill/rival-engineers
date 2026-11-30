@@ -414,6 +414,15 @@ data.extend([
   },
   {
     type: "int-setting",
+    name: Settings.plannerMaxPlanWork,
+    setting_type: "runtime-global",
+    default_value: 50000000,
+    minimum_value: 0,
+    maximum_value: 2000000000,
+    order: "i-fa",
+  },
+  {
+    type: "int-setting",
     name: Settings.terrainChunksPerTick,
     setting_type: "runtime-global",
     default_value: 2,

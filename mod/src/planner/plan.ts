@@ -2422,7 +2422,7 @@ function poleStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy:
 }
 
 /** Advances the job by about `budget` work units. Returns true when it has finished (done or failed). */
-export function stepPlan(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, budget: number): boolean {
+export function stepPlan(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, budget: number, maxWork = 0): boolean {
   let used = 0
   // B57: the base's open lanes, before the plan changes anything (comparison branches route on a copy: not theirs).
   if (job.lanes === undefined && job.phase === "place" && job.placeIdx === 0 && job.compareProbe !== true) {
@@ -2442,6 +2442,12 @@ export function stepPlan(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, 
   job.stats.steps++
   job.stats.work += used
   job.stats.maxStepWork = math.max(job.stats.maxStepWork, used)
+  // B279 (`acc6` seed 3333, goal g66): a plan routing into a boxed-in port ran for over an hour of game time, at up to
+  // 100 µs a work unit, and every other goal waited for it. Past `maxWork` it fails like any plan; its goal retries.
+  if (maxWork > 0 && job.stats.work >= maxWork && job.phase !== "done" && job.phase !== "failed") {
+    fail(job, "plan", planFailure("other", `plan work over ${maxWork} units (B279)`))
+    job.phase = "failed"
+  }
   const finished = job.phase === "done" || job.phase === "failed"
   if (finished && job.laneBase !== undefined) {
     // B57: the lane reservations only bind this plan; the base copy is no longer needed.

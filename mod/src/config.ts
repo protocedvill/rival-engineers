@@ -104,6 +104,8 @@ export interface Config {
    * equally by the plans running; one plan alone gets all of it.
    */
   plannerWorkPerTick: number
+  /** B279: a plan that has used this many work units fails (0: no cap). */
+  plannerMaxPlanWork: number
   /** Terrain model budget: chunks scanned per tick. */
   terrainChunksPerTick: number
   /** M5 strategy layer: takes over from the burner bootstrap once the first-electricity materials are gathered. */
