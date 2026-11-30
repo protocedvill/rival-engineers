@@ -2916,6 +2916,14 @@ export function growNow(faction: FactionState, f: FactoryState, growth: NonNulla
   return r
 }
 
+/** Test hook: applies one reconciler remedy now, as the reconciler would (B278 T2). */
+export function remedyNow(faction: FactionState, f: FactoryState, r: Remedy): string[] {
+  const ctx: Ctx = { faction, f, config: getConfig(), force: JF.factionForce(faction), surface: JF.factionSurface(faction), tick: game.tick, entities: parsePairs(getConfig().factoryEntities, JF.factionForce(faction), f, faction), waiting: [] }
+  const said: string[] = []
+  REMEDIES[r.kind](ctx, r, (text) => said.push(text))
+  return said
+}
+
 /**
  * B57/B61: mark every consumer port the failed plan proved sealed as `noFeed`, before relocation (which may wait for
  * another goal) and even when the plan is contested. The design then stops planning providers for a port that cannot
@@ -3162,6 +3170,21 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         return false
       }
       f.layout = plan.layout
+      // B278 (`acc6` seed 44444, 9.4 h): the plan is a layout-to-layout diff, so a piece the old layout had but the world
+      // lost (B102's belt back under a picked-up splitter failed) stays "unchanged" and is never placed. Three reroutes of
+      // the copper ore port each left that hole, used up the edge's remedies, and the main copper smelter starved for good.
+      // Pieces of the new routes missing from the world are built too.
+      const planned: Record<string, boolean> = {}
+      for (const s of plan.add) planned[`${s.name}@${s.x},${s.y}`] = true
+      const lost = checkBuild(ctx.surface, ctx.faction.force, plan.layout, { modules: [], routes: plan.routes, poles: [] }, undefined, ctx.faction).missing
+      let restored = 0
+      for (const s of lost) {
+        if (planned[`${s.name}@${s.x},${s.y}`] === true) continue
+        planned[`${s.name}@${s.x},${s.y}`] = true
+        plan.add.push(s)
+        restored++
+      }
+      if (restored > 0) log(`[rival-engineers] faction ${ctx.faction.name}: B278 reroute also re-places ${restored} lost piece(s) of its routes (first ${lost[0].name} at ${lost[0].x},${lost[0].y})`)
       const reserved = ctx.faction.brain!.reserved
       for (const k of partTiles(plan.layout, { modules: [], routes: plan.routes, poles: [] })) reserved[k] = true
       resyncReserved(ctx.faction, plan.layout)

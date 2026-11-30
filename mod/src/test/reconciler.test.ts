@@ -17,7 +17,7 @@ import { stampParts } from "../planner/runtime"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { startBootstrap } from "../strategy/bootstrap"
 import { beginRetire, checkMineOre, powerFuelled, serviceRetiring } from "../strategy/fuel"
-import { FactoryGoal, FactoryState, getFactory, growNow, reconcileNow, refuelBoilers, startFactory } from "../strategy/factory"
+import { FactoryGoal, FactoryState, getFactory, growNow, reconcileNow, refuelBoilers, remedyNow, startFactory } from "../strategy/factory"
 import { describeMachines, newMeter, sampleNodes } from "../strategy/measure"
 import { at, createLab, everyTickFor, Lab } from "./lab"
 import { feed, followRoute } from "./route-lab"
@@ -387,6 +387,30 @@ describe("M5b reconciler", () => {
       assert(getFactory(c.faction.name) === c.f, "same factory")
       done()
     })
+  })
+
+  test("B278: a shared-port reroute in place re-places a route piece the world lost (the layout still lists it)", () => {
+    // acc6 seed 44444: B102's belt back under a picked-up splitter failed; three reroutes of the copper ore port diffed the
+    // old layout against the new one, so the lost belt was "unchanged" and never placed again.
+    const c = chainLab()
+    const s = c.lab.surface
+    const route = c.f.layout.routes["route:ore"]
+    const step = route.steps[math.floor(route.steps.length / 2)]
+    const cut = s.find_entities_filtered({ position: { x: step.x + 0.5, y: step.y + 0.5 }, type: "transport-belt" })[0]
+    assert(cut !== undefined, "a belt to cut")
+    cut.destroy()
+    // The faction's own terrain (the reroute's view), scanned with the routes built and the belt gone.
+    const t = storage.terrains![c.f.terrain]
+    const r = c.lab.radius
+    requestArea(t, { x: math.floor(c.lab.origin.x) - r, y: math.floor(c.lab.origin.y) - r, w: 2 * r, h: 2 * r })
+    while (stepTerrain(t, 100) > 0) {
+      // synchronous scan for the test
+    }
+    const said = remedyNow(c.faction, c.f, { key: "shared:ore", kind: "repair", edge: "ore", why: "B278 test" })
+    const goal = c.f.goals.filter((x) => x.kind === "repair")[0]
+    assert(goal !== undefined, `a repair goal: ${serpent.line(said)}`)
+    const add = goal.growBuild?.add ?? []
+    assert(add.some((e) => e.name === "transport-belt" && math.floor(e.x) === step.x && math.floor(e.y) === step.y), `the lost belt at ${step.x},${step.y} is rebuilt: ${serpent.line(add.map((e) => `${e.name}@${e.x},${e.y}`))} (${serpent.line(said)})`)
   })
 
   test("B101: a repair whose belt tile a tree from the next tile overlaps clears the tree first, then places the belt", () => {
