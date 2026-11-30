@@ -1057,6 +1057,17 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   like any other; they go without that input while the new feed is planned and built (5 game-min in the replay).
   Unchanged: steam blocks keep their dying fuel supply; a provider retired for a better one (D54) or that also feeds an
   open port still waits. Alternative: keep D76 as is and accept the starvation. Not approved.
+- **P59, a stage ends on a timer once its packs are automated (proposed 2026-11-30, B272; changes the stage rule):** a
+  production stage ended only when nothing was pending and every node was built. On a large base at crew speed, mine
+  replacements, repairs and growths never all finish: both acceptance seeds (`acc2`) sat in stage 3 (10 blue/min) from
+  ~6 h to 16 h and never planned stage 4's 30 blue. Proposed: once every pack of the stage is automated, the stage ends
+  after `factory-stage-max-minutes` (default 120, a setting; 0 = the old rule only), pending goals or not. Alternatives:
+  end the stage when its target rate is met (it was not met either: blue topped out near 8/min), or plan the last
+  stage's rates from the start. Not approved.
+- **P60, the robot hub's goals go first (proposed 2026-11-30, B271):** with construction robotics researched, the goals
+  building the construction-robot stock row (the network's hub) and its own feeders go before every other production
+  goal once their other inputs are built, and may start while another production goal builds. Before, neither
+  acceptance seed built a roboport in 16 game-hours. Not approved.
 
 ## 12. References
 
