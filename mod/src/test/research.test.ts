@@ -1,5 +1,6 @@
 import { clearConfigOverrides } from "../config"
 import { computeResearchGoal } from "../strategy/research"
+import { pickResearch } from "../strategy/research-queue"
 
 // SPEC §3.2 (D30): the v1 research goal is computed from prototypes, never hardcoded.
 
@@ -51,4 +52,37 @@ describe("research goal", () => {
       assert(!has[name], `${name} is not in the goal`)
     }
   })
+
+  test("B273: the robot network's technologies go before the rest of the research goal", () => {
+    if (script.active_mods["space-age"]) return
+    const force = game.forces["b273"] ?? game.create_force("b273")
+    force.reset()
+    // Everything blue science needs, as in acc3 at ~5 h.
+    const done = (name: string): void => {
+      const t = force.technologies[name]
+      if (t.researched) return
+      for (const [pre] of pairs(prototypes.technology[name].prerequisites ?? {})) done(pre as string)
+      t.researched = true
+    }
+    done("chemical-science-pack")
+    const packs = { "automation-science-pack": true, "logistic-science-pack": true, "chemical-science-pack": true }
+    const need: Record<string, boolean> = {}
+    const walk = (name: string): void => {
+      if (need[name]) return
+      need[name] = true
+      for (const [pre] of pairs(prototypes.technology[name].prerequisites ?? {})) walk(pre as string)
+    }
+    walk("construction-robotics")
+    const plain = pickResearch(force, [], packs, packs, false)
+    assert(plain !== undefined && !need[plain.tech], `without it the cheapest goal technology goes first (${plain?.tech})`)
+    // Research the chain as picked: every pick is in construction robotics' closure until it is done.
+    for (let i = 0; i < 20 && !force.technologies["construction-robotics"].researched; i++) {
+      const pick = pickResearch(force, [], packs, packs, false, ["construction-robotics"])
+      assert(pick !== undefined && need[pick.tech], `pick ${i}: ${pick?.tech} (${pick?.reason}) is on the way to construction robotics`)
+      force.technologies[pick!.tech].researched = true
+    }
+    assert(force.technologies["construction-robotics"].researched, "construction robotics within 20 picks")
+    force.reset()
+  })
+
 })

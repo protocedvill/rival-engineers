@@ -47,6 +47,17 @@ function packsAvailable(ctx: Ctx): Record<string, boolean> {
   return out
 }
 
+/** B273: with robots on, the technologies that unlock the roboport and construction-robot recipes (from prototypes). */
+function robotTechs(ctx: Ctx): string[] {
+  if (!ctx.config.factoryRobots) return []
+  const out: string[] = []
+  for (const item of [ctx.entities.roboport ?? "roboport", ctx.entities["construction-robot"] ?? "construction-robot"]) {
+    const t = prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item)
+    if (t !== undefined && ctx.force.technologies[t] !== undefined && !ctx.force.technologies[t].researched) out.push(t)
+  }
+  return out
+}
+
 export function research(ctx: Ctx, d: Design | undefined): void {
   const f = ctx.f
   const cur = ctx.force.current_research
@@ -54,7 +65,7 @@ export function research(ctx: Ctx, d: Design | undefined): void {
   if (cur !== undefined) return
   if (labsBuilt(f).length === 0) return
   const wanted = d?.techs ?? []
-  const pick = startResearch(ctx.force, wanted, packsAvailable(ctx), packsAutomated(f), ctx.config.debugInfiniteResearch)
+  const pick = startResearch(ctx.force, wanted, packsAvailable(ctx), packsAutomated(f), ctx.config.debugInfiniteResearch, robotTechs(ctx))
   if (pick !== undefined) {
     f.research.current = pick.tech
     f.research.reason = pick.reason

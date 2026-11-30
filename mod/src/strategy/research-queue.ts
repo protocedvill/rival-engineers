@@ -93,7 +93,7 @@ export interface ResearchPick {
  * The next technology to research: unblocking `wanted` first (with `packs`, hand-fed ones included), then the research
  * goal (with `goalPacks`: automated packs only, so the crew don't hand-craft packs for research nothing waits on).
  */
-export function pickResearch(force: LuaForce, wanted: string[], packs: Record<string, boolean>, goalPacks: Record<string, boolean> = packs, infinite = false): ResearchPick | undefined {
+export function pickResearch(force: LuaForce, wanted: string[], packs: Record<string, boolean>, goalPacks: Record<string, boolean> = packs, infinite = false, first: string[] = []): ResearchPick | undefined {
   const sorted = [...wanted].sort()
   for (const w of sorted) {
     const need: string[] = []
@@ -101,6 +101,15 @@ export function pickResearch(force: LuaForce, wanted: string[], packs: Record<st
     const ready = need.filter((n) => researchable(force, n, packs))
     const pick = cheapest(ready)
     if (pick !== undefined) return { tech: pick, reason: `unblocks ${w}` }
+  }
+  // B273: `first` (the robot network's technologies) and their prerequisites go before the rest of the research goal,
+  // with automated packs only. Cheapest first, the goal's optional technologies held construction robotics back until
+  // 12.3 game-hours (acc3 seed 3333), so every later build of the factory went at crew speed.
+  for (const w of [...first].sort()) {
+    const need: string[] = []
+    closure(force, w, need, {})
+    const pick = cheapest(need.filter((n) => researchable(force, n, goalPacks)))
+    if (pick !== undefined) return { tech: pick, reason: `robots first: ${w}` }
   }
   const ready = researchGoal().filter((n) => researchable(force, n, goalPacks))
   const pick = cheapest(ready)
@@ -121,9 +130,9 @@ export function pickResearch(force: LuaForce, wanted: string[], packs: Record<st
 }
 
 /** Starts the picked research if the force has none running. Returns what was started. */
-export function startResearch(force: LuaForce, wanted: string[], packs: Record<string, boolean>, goalPacks: Record<string, boolean> = packs, infinite = false): ResearchPick | undefined {
+export function startResearch(force: LuaForce, wanted: string[], packs: Record<string, boolean>, goalPacks: Record<string, boolean> = packs, infinite = false, first: string[] = []): ResearchPick | undefined {
   if (force.current_research !== undefined) return undefined
-  const pick = pickResearch(force, wanted, packs, goalPacks, infinite)
+  const pick = pickResearch(force, wanted, packs, goalPacks, infinite, first)
   if (pick === undefined) return undefined
   return force.add_research(pick.tech) ? pick : undefined
 }
