@@ -169,6 +169,8 @@ export type PlanEvidence =
        * i.e. the proof is only "no path *inside this window*".
        */
       sealed?: { side: "start" | "goal"; port: PortRef; edge?: boolean }
+      /** B281: the connection's consumer port, resolved (set whether or not a seal was proved). */
+      goal?: PortRef
     }
 
 export interface PlanJob {
@@ -432,12 +434,12 @@ function pushRouteEvidence(job: PlanJob, conn: string, failure: RouteFailure, mo
   job.evidence ??= []
   let sealed: { side: "start" | "goal"; port: PortRef; edge?: boolean } | undefined
   const proof = failure.sealed
+  const c = connection(job, conn)
   if (proof !== undefined) {
-    const c = connection(job, conn)
     const ref = proof.side === "goal" ? c.to : c.from
     if (ref !== undefined) sealed = { side: proof.side, port: resolve(job, ref), edge: proof.edge }
   }
-  job.evidence.push({ kind: "route", subject: conn, reason: failure.reason, mode, rip, windowScale: windowScale ?? 1, expansions: failure.work, sealed })
+  job.evidence.push({ kind: "route", subject: conn, reason: failure.reason, mode, rip, windowScale: windowScale ?? 1, expansions: failure.work, sealed, goal: resolve(job, c.to) })
 }
 
 /** B156/B157: a failed fluid route's evidence, including the goal seal its flood proved (`provePipeSeal`). */

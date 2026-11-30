@@ -152,6 +152,17 @@ test("B281: a goal seal cut by the window edge on an already widened port is esc
   eq(ev[0].sealed.edge, false, "its proof now counts as enclosure")
   eq(ev[1].sealed.edge, true, "a port not widened yet keeps the edge (the wider window answers it first)")
   eq(ev[2].sealed.edge, true, "pipes are not widened")
+  // acc7 b281: the wider windows' searches carried no proof at all; the plan ended at the work cap (B279).
+  const bare: { kind: string; subject: string; rip?: boolean; goal?: never; sealed?: { side: "start" | "goal"; port: never; edge?: boolean } }[] = [
+    { kind: "route", subject: "blue", rip: false, goal: port },
+    { kind: "route", subject: "blue", rip: true, goal: port },
+    { kind: "route", subject: "red", rip: true, goal: other },
+  ]
+  eq(escalateWidenedSeals(bare, (p) => (p as { port: string }).port === "in-chemical-science-pack").join(","), "blue", "a rip-mode failure into the widened port")
+  eq(bare[0].sealed === undefined, true, "not without rip mode")
+  eq(bare[1].sealed?.side ?? "", "goal", "it gets a goal seal")
+  eq(bare[1].sealed?.edge ?? true, false, "counted as enclosure")
+  eq(bare[2].sealed === undefined, true, "a port not widened yet")
 })
 
 test("B283: a lab array with no expansion unit is an unexpandable provider (a parallel lab array is planned)", () => {

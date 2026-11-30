@@ -206,20 +206,26 @@ export function noFeedPorts(layout: LayoutState, terrain: TerrainView, evidence:
 }
 
 /**
- * B281 (`acc6`/`acc7` seed 3333, labs' blue input): a goal-side seal cut by the window edge on a port whose window was
- * already widened (`widened`) is enclosure: wider windows never proved it and every search failed anyway. Clears `edge`
- * on such evidence (so `noFeed` and relocation act) and returns the subjects it escalated.
+ * B281 (`acc6`/`acc7` seed 3333, labs' blue input): a belt route into a port whose window was already widened
+ * (`widened`) that fails again in rip mode is enclosure: wider windows never proved the seal, every search failed
+ * anyway (up to 13.5M work units each), and the goal looped (B279). An edge-cut goal seal on such a port loses its
+ * `edge`; a rip-mode failure with no proof gets a goal seal (so `noFeed` and relocation act). Returns the subjects.
  */
 export function escalateWidenedSeals(
-  evidence: { kind: string; subject: string; mode?: string; sealed?: { side: "start" | "goal"; port: PortRef; edge?: boolean } }[],
+  evidence: { kind: string; subject: string; mode?: string; rip?: boolean; reason?: string; sealed?: { side: "start" | "goal"; port: PortRef; edge?: boolean }; goal?: PortRef }[],
   widened: (this: void, port: PortRef) => boolean,
 ): string[] {
   const out: string[] = []
   for (const ev of evidence) {
-    if (ev.kind !== "route" || ev.mode === "pipe" || ev.sealed === undefined || ev.sealed.side !== "goal" || ev.sealed.edge !== true) continue
-    if (!widened(ev.sealed.port)) continue
-    ev.sealed.edge = false
-    out.push(ev.subject)
+    if (ev.kind !== "route" || ev.mode === "pipe") continue
+    if (ev.sealed !== undefined) {
+      if (ev.sealed.side !== "goal" || ev.sealed.edge !== true || !widened(ev.sealed.port)) continue
+      ev.sealed.edge = false
+      out.push(ev.subject)
+    } else if (ev.rip === true && ev.goal !== undefined && widened(ev.goal) && out.indexOf(ev.subject) < 0) {
+      ev.sealed = { side: "goal", port: ev.goal, edge: false }
+      out.push(ev.subject)
+    }
   }
   return out
 }
