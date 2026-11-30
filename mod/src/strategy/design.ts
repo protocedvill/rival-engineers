@@ -932,6 +932,24 @@ function splitDemand(consumers: Demand[], capacity: number): { keep: Demand[]; r
   return { keep, rest }
 }
 
+/** B274: roles the walk knows (its nodes and the built providers). */
+function knownRole(w: Walk, role: string): boolean {
+  if (w.ctx.providerCaps?.[role] !== undefined) return true
+  for (const node of w.nodes) if (node.role === role) return true
+  return false
+}
+
+/** B274: `candidate` is `<item>>R` for a known role R, or a known role is `<item>>candidate`. */
+function collides(w: Walk, candidate: string): boolean {
+  const [rest] = string.match(candidate, "^[^>]+>(.+)$")
+  if (rest !== undefined && knownRole(w, rest)) return true
+  const tail = `>${candidate}`
+  const hit = (r: string): boolean => r.length > tail.length && string.sub(r, -tail.length) === tail && string.find(string.sub(r, 1, r.length - tail.length), ">", 1, true)[0] === undefined
+  for (const [r] of pairs(w.ctx.providerCaps ?? {})) if (hit(r as string)) return true
+  for (const node of w.nodes) if (hit(node.role)) return true
+  return false
+}
+
 /**
  * The next free provider role for a parallel provider (`coal>power`, `coal>power~2`, ...). B68: `~N`, not `#N`: `#N` is
  * also a consumer's suffix (`power#2`, `labs#2`), so `coal>power#2` was both the second coal provider of `power` and the
@@ -950,6 +968,12 @@ function parallelRole(w: Walk, role: string, avoidBuilt = false, spent = false):
     // B199: a built provider another cluster's walk already used up.
     if (spent && (builtLeft(w, candidate) ?? 1) <= EPS) used = true
     for (const node of w.nodes) if (node.role === candidate) used = true
+    // B274 (acc4 seed 44444, 10.4 h): `~N` is also the suffix of a parallel consumer, so a provider's name can be
+    // `<item>><parallel consumer>`. The second steel row of the first engine row (`steel>engine…labs~2`) was the very
+    // name of the second engine row's own steel row: the design bound engine row 2's steel feed to the built row that
+    // fed engine row 1, its port was taken, and 8 plans failed "no start". Skip a number whose name is a known role's
+    // provider name, or whose providers already exist under it.
+    if (!used && collides(w, candidate)) used = true
     if (!used) return candidate
     n++
   }

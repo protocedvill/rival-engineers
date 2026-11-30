@@ -1812,4 +1812,34 @@ test("B272 (acc2): a stage whose packs are all automated ends after factory-stag
   eq(stageOverdue(stages, 2, { a: true, b: true, c: true }, 0, 1e9, 0).overdue, false, "0 turns it off")
 })
 
+
+test("B274 (acc4 seed 44444): a parallel provider's name is never another node's own provider name", () => {
+  // Parallel providers and parallel consumers both take `~N`. A built second ore mine of the first iron smelter
+  // (`iron-ore>iron-plate>…~2`, feeding that smelter) is the very name of a second smelter's own mine: the design bound
+  // the new smelter's ore feed to the built mine whose port was taken.
+  const probe = design(ctx({ enabled: ELECTRIC }), { item: RED, perSecond: 1 })
+  const smelter = probe.nodes.find((n) => n.item === "iron-plate" && probe.edges.some((e) => e.from === n.role && e.to === `${RED}>labs`))!
+  const ore = probe.edges.find((e) => e.to === smelter.role && e.item === "iron-ore")!
+  const port = `${smelter.role}.${ore.toPort}`
+  const d = design(ctx({
+    enabled: ELECTRIC,
+    providerShort: { [smelter.role]: true, [ore.from]: true },
+    providerCaps: { [smelter.role]: 0.05, [ore.from]: 0.05, [`${ore.from}~2`]: 0.05 },
+    providerFeeds: { [ore.from]: { [port]: true }, [`${ore.from}~2`]: { [port]: true } },
+  }), { item: RED, perSecond: 1 })
+  const roles: Record<string, boolean> = {}
+  for (const n of d.nodes) roles[n.role] = true
+  const parallel = d.nodes.filter((n) => n.item === "iron-plate" && n.role !== smelter.role && d.edges.some((e) => e.from === n.role && e.to === `${RED}>labs`))
+  ok(parallel.length > 0, `a parallel smelter: ${d.nodes.map((n) => n.role).join(", ")}`)
+  ok(roles[`${smelter.role}~2`] !== true, `not named ${smelter.role}~2, whose mine name is taken by the built mine of the first smelter`)
+  let checked = 0
+  for (const n of d.nodes) {
+    const [rest] = string.match(n.role, "^[^>]+>(.+)$")
+    if (rest === undefined || roles[rest] !== true) continue
+    checked++
+    ok(d.edges.some((e) => e.from === n.role && e.to === rest), `${n.role} feeds ${rest}: ${d.edges.filter((e) => e.from === n.role).map((e) => e.to).join(",")}`)
+  }
+  ok(checked >= 3, `checked ${checked} provider names`)
+})
+
 run("design")
