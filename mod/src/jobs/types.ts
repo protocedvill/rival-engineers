@@ -111,6 +111,8 @@ export interface CrewStats {
   byKind?: Record<string, number>
   /** Busy ticks by the controller action under way (`walk`, `place`, `craft`, `take`, ...): where the time goes. */
   byAction?: Record<string, number>
+  /** Hand-craft jobs taken, per recipe: crafts queued (diagnostics: what the crew crafts instead of a mall). */
+  craftedBy?: Record<string, number>
   /** Busy ticks hand-crafting, by recipe (telemetry: what the mall leaves to the crew). */
   craftTicks?: Record<string, number>
   deposits?: number

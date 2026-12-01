@@ -128,7 +128,9 @@ function stock(surface: LuaSurface, faction: FactionState, chests: LuaEntity[], 
 
 function runArena(layout: LayoutName, mode: Mode): void {
   const arena = makeArena(layout)
-  const name = `arena-${layout}-${mode}`
+  // One faction name (so one force) for every run: Factorio allows 64 forces, and with every T2 file in one game (-j 1)
+  // twelve per-run forces went past it ("Too many forces"). Each run destroys its faction and clears the area first.
+  const name = "arena"
   const faction = createFaction(name, { surface: arena.surface.name, position: arena.hub, crew: 2 })
   // As a factory faction's crew works (they have a brain): background crafts (D38) and deposits between jobs.
   faction.depositBetweenJobs = true

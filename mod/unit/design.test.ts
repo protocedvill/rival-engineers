@@ -1877,6 +1877,38 @@ test("B274 (acc4 seed 44444): a parallel provider's name is never another node's
   ok(checked >= 3, `checked ${checked} provider names`)
 })
 
+test("B305 (acc12 seed 44444): a built idle parallel provider is reused, its own input rows are no name clash", () => {
+  // Nine engine cells were built before the blue row: each replan read cell ~2's own steel row (`steel-plate>…~2`) as
+  // B274's clash, skipped ~2 and planned a new cell. None of them was ever connected.
+  const blue = ctx({
+    enabled: { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true },
+    resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"],
+    assemblers: ["assembling-machine-1"],
+    rowInputs: 3,
+    packs: [RED, "logistic-science-pack", "chemical-science-pack"],
+  })
+  const target = { item: "chemical-science-pack", perSecond: 0.3 }
+  const probe = design(blue, target)
+  const engine = probe.nodes.find((n) => n.item === "engine-unit")!
+  const steel = probe.edges.find((e) => e.to === engine.role && e.item === "steel-plate")!
+  const iron = probe.edges.find((e) => e.to === engine.role && e.item === "iron-plate")
+  const cell2 = `${engine.role}~2`
+  const caps: Record<string, number> = { [engine.role]: 0.1, [cell2]: 0.1, [steel.from]: 1, [`steel-plate>${cell2}`]: 1 }
+  const feeds: Record<string, Record<string, boolean>> = {
+    [steel.from]: { [`${engine.role}.${steel.toPort}`]: true },
+    [`steel-plate>${cell2}`]: { [`${cell2}.${steel.toPort}`]: true },
+  }
+  if (iron !== undefined) {
+    caps[`iron-plate>${cell2}`] = 1
+    feeds[`iron-plate>${cell2}`] = { [`${cell2}.${iron.toPort}`]: true }
+  }
+  const d = design({ ...blue, providerShort: { [engine.role]: true }, providerCaps: caps, providerFeeds: feeds }, target)
+  const cells = d.nodes.filter((n) => n.item === "engine-unit").map((n) => n.role)
+  ok(cells.indexOf(cell2) >= 0, `the built idle cell ~2 is used: ${cells.join(", ")}`)
+  ok(cells.indexOf(`${engine.role}~3`) < 0 || d.nodes.find((n) => n.role === cell2) !== undefined, `no new cell skips past it: ${cells.join(", ")}`)
+  ok(d.edges.some((e) => e.from === cell2 && e.item === "engine-unit"), "cell ~2 feeds the blue row")
+})
+
 test("B301: a short provider with capacity to spare keeps only the consumers it feeds; new ones go to a parallel provider", () => {
   // v299 seed 3333: a walled-in oil complex (B299 marked it short) had petroleum to spare, so the battery chain was drawn
   // from its sealed port three more times, and the output-seal remedy relocated the whole complex.

@@ -968,8 +968,19 @@ function collides(w: Walk, candidate: string): boolean {
   if (rest !== undefined && knownRole(w, rest)) return true
   const tail = `>${candidate}`
   const hit = (r: string): boolean => r.length > tail.length && string.sub(r, -tail.length) === tail && string.find(string.sub(r, 1, r.length - tail.length), ">", 1, true)[0] === undefined
-  for (const [r] of pairs(w.ctx.providerCaps ?? {})) if (hit(r as string)) return true
-  for (const node of w.nodes) if (hit(node.role)) return true
+  // B305 (acc12 seed 44444, 6-9 h): a role `<item>>candidate` that feeds the candidate itself is the candidate's own
+  // input, not another node's provider. A built engine cell `~2` with no consumer yet has its own steel and iron rows
+  // (`steel-plate>…~2`): read as a clash, every replan skipped `~2` and planned a new cell. Nine cells (54 engines/min)
+  // were built and never connected.
+  const prefix = `${candidate}.`
+  const feedsCandidate = (r: string): boolean => {
+    const feeds = w.ctx.providerFeeds?.[r]
+    if (feeds !== undefined) for (const [port] of pairs(feeds)) if (string.sub(port as string, 1, prefix.length) === prefix) return true
+    for (const e of w.edges) if (e.from === r && e.to === candidate) return true
+    return false
+  }
+  for (const [r] of pairs(w.ctx.providerCaps ?? {})) if (hit(r as string) && !feedsCandidate(r as string)) return true
+  for (const node of w.nodes) if (hit(node.role) && !feedsCandidate(node.role)) return true
   return false
 }
 

@@ -1173,6 +1173,12 @@ function startCraft(member: CrewMember, job: CrewJob): void {
   if (p.kind !== "craft") return
   member.actions.push({ action: enqueue(member.controller, { kind: "craft", recipe: p.recipe, count: p.count, mode: "start" }), job: job.id })
   member.stats.backgroundCrafts = (member.stats.backgroundCrafts ?? 0) + 1
+  countCraft(member, p.recipe, p.count)
+}
+
+function countCraft(member: CrewMember, recipe: string, count: number): void {
+  const by = member.stats.craftedBy ?? (member.stats.craftedBy = {})
+  by[recipe] = (by[recipe] ?? 0) + count
 }
 
 /**
@@ -1532,6 +1538,7 @@ function enqueueWork(faction: FactionState, member: CrewMember, job: CrewJob): v
       break
     case "craft":
       push(enqueue(ctrl, { kind: "craft", recipe: payload.recipe, count: payload.count }))
+      countCraft(member, payload.recipe, payload.count)
       if (payload.deliverTo && payload.item && !keepCrafted(faction, payload.deliverTo, payload.item)) {
         push(enqueue(ctrl, { kind: "insert", entity: payload.deliverTo, item: payload.item, count: payload.count * craftYield(payload.recipe, payload.item), allowPartial: true }))
       }
