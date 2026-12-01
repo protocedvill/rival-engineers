@@ -17,6 +17,7 @@ import { laneLeadsOut, openPortEnds, sealedInputs } from "../src/planner/placeme
 import { EARLY_COMPACT, LayoutPolicy } from "../src/planner/policy"
 import { newSearch, RouteRequest, stepSearch } from "../src/planner/router"
 import { checkClaimOwners } from "../src/planner/claims"
+import { defPipeFluids } from "../src/planner/fluids"
 import { unpoweredModules } from "../src/planner/power"
 import { finishReplay, startTrace } from "./dump"
 import { planTrace } from "../src/planner/trace"
@@ -295,8 +296,44 @@ function replay(name: string, opts: ReplayOptions = {}): void {
       if (fx.base !== undefined) for (const id of unpoweredModules(fx.base, F)) wasOff[id] = true
       const off = unpoweredModules(job.layout, F).filter((id) => !wasOff[id])
       ok(off.length === 0, `everything powered: ${off.slice(0, 3).join("; ")}`)
+      // B295: no module the plan adds has another fluid's route beside a plain pipe on its edge (it would join it).
+      const rim = rimFluidProblems(job.layout, fx.base)
+      ok(rim.length === 0, `no fluid route beside a new module's edge pipe: ${rim.slice(0, 3).join("; ")}`)
     }
   })
+}
+
+/** B295: plain pipes on the edge of modules not in `base` with another fluid's plain route pipe on an outside neighbour (port tiles aside). */
+function rimFluidProblems(layout: LayoutState, base: LayoutState | undefined): string[] {
+  const fluids: Record<number, string> = {}
+  for (const rid of layout.routeOrder) {
+    const r = layout.routes[rid]
+    if (r.fluid !== undefined) for (const st of r.steps) if (st.kind === "pipe") fluids[tkey(st.x, st.y)] = r.fluid.name
+  }
+  const out: string[] = []
+  for (const m of layout.modules) {
+    if (base !== undefined && findModule(base, m.id) !== undefined) continue
+    const ports: Record<number, boolean> = {}
+    for (const p of m.def.ports) {
+      const o = portOutside(m, p)
+      ports[tkey(o.x, o.y)] = true
+    }
+    const carries = defPipeFluids(m.def)
+    for (const e of m.def.entities) {
+      if (e.name !== "pipe") continue
+      const lx = math.floor(e.x)
+      const ly = math.floor(e.y)
+      const own = carries[tkey(lx, ly)]
+      for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+        const ox = lx + dx
+        const oy = ly + dy
+        if (ox >= 0 && oy >= 0 && ox < m.def.footprint.w && oy < m.def.footprint.h) continue
+        const k = tkey(m.origin.x + ox, m.origin.y + oy)
+        if (!ports[k] && fluids[k] !== undefined && fluids[k] !== own) out.push(`${m.id} edge pipe ${m.origin.x + lx},${m.origin.y + ly} beside a ${fluids[k]} route`)
+      }
+    }
+  }
+  return out
 }
 
 // Seed 222, the stage-1 production cluster (7 modules, 7 flows) on top of power + labs, first attempt. Without
@@ -1058,6 +1095,9 @@ replay("m7-b208-g238-pump-pole", { expect: "done" })
 // B290 (acc9 seed 222 g86): a tap's route that loops back over its own splitter's tile to tunnel under the trunk is
 // retried with no splitter there, not with that tile avoided (which sealed the port's pocket: 4 failed attempts).
 replay("acc9-seed222-g86-selftap", { expect: "done" })
+// B295 (acc10b seed 44444 g109): oil complex #2 was placed with its west-edge water riser beside a built crude line's
+// pipe; crude filled its water network and a pump of the water line could never be placed (the replay's rim check).
+replay("acc10b-seed44444-g109-rim", { expect: "done" })
 // REPLAY_ADHOC=<file>[,<file>...]: replay soak captures by absolute path, reporting only (with REPLAY_SEARCHES=1, a
 // line per route search: where the work goes). Its test names hold the file name, so `-t` can pick one.
 for (const [f] of string.gmatch(os.getenv("REPLAY_ADHOC") ?? "", "([^,]+)")) replay(f, { expect: "any" })

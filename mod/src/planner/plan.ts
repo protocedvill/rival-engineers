@@ -24,6 +24,7 @@ import type { PipeCallbacks, PipeSearch, PipeStep } from "./pipe-router"
 import type { RouteFailure } from "./route-failure"
 import { planTrace, traceEvent, traceRouteFailure } from "./trace"
 import { ModuleDef, Port } from "../modules/types"
+import { defPortSegment } from "./fluids"
 import { moduleId, poleId, routeId } from "../shared/ids"
 import type { ConnectionId, PoleId, RouteId } from "../shared/ids"
 
@@ -658,7 +659,24 @@ function newPipeJob(job: PlanJob, policy: LayoutPolicy, c: ConnectionRequest, fa
   const fluids: Record<number, boolean> = {}
   for (const rid of job.layout.routeOrder) {
     const r = job.layout.routes[rid]
-    if (r.fluid !== undefined && rid !== id) for (const k of r.tiles) if (trunk[k] === undefined) fluids[k] = true
+    if (r.fluid === undefined || rid === id) continue
+    for (const k of r.tiles) if (trunk[k] === undefined) fluids[k] = true
+    // B295: and the tiles its underground ends and pumps open onto. A plain pipe there joins that line just as one on
+    // its tiles does (found while tracing `acc10b` seed 44444 g109, whose water line filled with crude).
+    if (r.fluid.name === f.name) continue
+    for (const st of r.steps) {
+      const opens: Vec[] = []
+      if (st.kind === "pipe-ug-in") opens.push({ x: st.x - DX[st.dir], y: st.y - DY[st.dir] })
+      else if (st.kind === "pipe-ug-out") opens.push({ x: st.x + DX[st.dir], y: st.y + DY[st.dir] })
+      else if (st.kind === "pump") {
+        opens.push({ x: st.x - DX[st.dir], y: st.y - DY[st.dir] })
+        opens.push({ x: st.x + 2 * DX[st.dir], y: st.y + 2 * DY[st.dir] })
+      }
+      for (const o of opens) {
+        const k = tkey(o.x, o.y)
+        if (trunk[k] === undefined) fluids[k] = true
+      }
+    }
   }
   for (const m of job.layout.modules) {
     for (const p of m.def.ports) {
@@ -959,56 +977,9 @@ export function moduleFluidRun(m: PlacedModule, p: Port): number {
 
 /** The pipes of module `m` in port `p`'s segment (module-local tile keys) and their run (see `moduleFluidRun`). */
 function portSegment(m: PlacedModule, p: Port): { run: number; tiles: Record<number, boolean> } {
-  const pipes: Record<number, boolean> = {}
-  // Pipe-to-ground ends by tile: their open side (the entity's direction, as the generators place them).
-  const ug: Record<number, number> = {}
-  for (const e of m.def.entities) {
-    const k = tkey(math.floor(e.x), math.floor(e.y))
-    if (e.name === "pipe") pipes[k] = true
-    else if (string.find(e.name, "pipe-to-ground", 1, true)[0] !== undefined) ug[k] = math.floor((e.dir ?? 0) / 4) % 4
-  }
-  // An end's partner: the nearest end behind it facing the other way (span: tiles between, both ends included).
-  const partner = (x: number, y: number, d: number): { x: number; y: number; span: number } | undefined => {
-    for (let k = 1; k <= UG_PARTNER_REACH; k++) {
-      const bx = x - DX[d] * k
-      const by = y - DY[d] * k
-      if (ug[tkey(bx, by)] === opposite4(d)) return { x: bx, y: by, span: k + 1 }
-    }
-    return undefined
-  }
-  let n = 0
-  const seen: Record<number, boolean> = {}
-  // Entries: a tile and the tile it is entered from (undefined for the port's own tile).
-  const queue: { x: number; y: number; from?: number }[] = [{ x: math.floor(p.pos.x), y: math.floor(p.pos.y) }]
-  while (queue.length > 0) {
-    const t = queue.pop()!
-    const k = tkey(t.x, t.y)
-    if (seen[k]) continue
-    const d = ug[k]
-    if (d !== undefined) {
-      const open = tkey(t.x + DX[d], t.y + DY[d])
-      const b = partner(t.x, t.y, d)
-      // An end joins above ground on its open side only (or through its partner).
-      if (t.from !== undefined && t.from !== open && (b === undefined || t.from !== tkey(b.x, b.y))) continue
-      seen[k] = true
-      queue.push({ x: t.x + DX[d], y: t.y + DY[d], from: k })
-      if (b !== undefined) {
-        // Each end counts half the pair's span, as the engine counts the whole span.
-        n += b.span / 2
-        queue.push({ x: b.x, y: b.y, from: k })
-      } else n += 1
-      continue
-    }
-    if (!pipes[k]) continue
-    seen[k] = true
-    n++
-    for (let i = 0; i < 4; i++) queue.push({ x: t.x + DX[i], y: t.y + DY[i], from: k })
-  }
-  return { run: math.ceil(n), tiles: seen }
+  return defPortSegment(m.def, p)
 }
 
-/** How far behind a pipe-to-ground end its partner may be (vanilla pipe-to-ground reach is 10 tiles between). */
-const UG_PARTNER_REACH = 11
 
 function opposite4(d: number): number {
   return (d + 2) % 4

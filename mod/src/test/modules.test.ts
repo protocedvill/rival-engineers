@@ -302,7 +302,17 @@ function oilComplexLab(refineries: number, lubePlants: number): void {
       }
       const machines: string[] = []
       for (const e of placed) if (e !== undefined && e.valid && (e.type === "assembling-machine" || e.type === "furnace")) machines.push(`${e.get_recipe()[0]?.name ?? "?"}@${e.position.x - ox},${e.position.y - oy}:${e.status}:${e.products_finished}`)
-      log(`[m7d] oil complex ${def.id}: ${parts.join(", ")}`)
+      // B295: each input port's own pipe holds only its declared fluid (a manifold that joins two inputs mixes them;
+      // the crew's placement check then refuses the pieces a route adds next to it).
+      const mixed: string[] = []
+      for (const port of def.ports) {
+        if (port.kind !== "pipe-in") continue
+        for (const e of surface.find_entities_filtered({ position: worldPos(origin, port.pos), type: ["pipe", "pipe-to-ground"] })) {
+          for (const [name] of pairs(e.get_fluid_contents())) if (name !== port.item) mixed.push(`${port.id} holds ${name}`)
+        }
+      }
+      log(`[m7d] oil complex ${def.id}: ${parts.join(", ")}${mixed.length > 0 ? `; ${mixed.join(", ")}` : ""}`)
+      assert(mixed.length === 0, `mixed inputs: ${mixed.join(", ")}`)
       if (short.length > 0) log(`[m7d] oil complex machines: ${machines.join(" ")}`)
       assert(short.length === 0, `short of ${short.join(", ")}: ${parts.join(", ")}; ${machines.join(" ")}`)
       done()
@@ -314,4 +324,5 @@ function oilComplexLab(refineries: number, lubePlants: number): void {
 describe("oil complex validation", () => {
   oilComplexLab(2, 1)
   oilComplexLab(4, 0)
+  oilComplexLab(1, 0)
 })

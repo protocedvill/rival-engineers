@@ -18,7 +18,7 @@ import { ModuleDef, ModuleEntity, Port } from "../modules/types"
 import { laneClaimConflict, moduleGrowthClaimConflict, placementClaimConflict } from "./claims"
 import { laneTag } from "./claim-tags"
 import { EgressGround, EgressJob, newEgress, stepEgress } from "./egress"
-import { fluidConflicts, fluidRouteMap } from "./fluids"
+import { defPipeFluids, fluidConflicts, fluidRouteMap } from "./fluids"
 import { CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, manhattan, OWN, Rect, rectContains, ROCK, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
 import { commitModule, findModule, isPoleTag, Route, growthEnd, growthStrip, LayoutState, layoutMargins, lineKey, markModule, PlacedModule, portApproach, portOutside, portTag, portTile, spanConflicts, unmarkModule } from "./layout"
 import { CandidateFeatures, LayoutPolicy, packingScorer, placementTerms } from "./policy"
@@ -65,6 +65,8 @@ interface TDef {
   def: ModuleDef
   /** Belt and pipe ports: local outside tile, outward normal, port id, whether it is a pipe port (and its fluid). */
   ports: { id: string; ox: number; oy: number; nx: number; ny: number; pipe: boolean; item?: string }[]
+  /** B295: local tiles just outside the footprint that a plain pipe on the module's edge joins. */
+  pipeRim?: { ox: number; oy: number; fluid?: string }[]
 }
 
 export interface PlacementSearch {
@@ -116,6 +118,8 @@ export interface PlacementSearch {
   egressOk?: string
   /** M7d.5 g198: the fluid carried by each base/planned fluid route tile (a pipe port may not stand beside another). */
   fluidRoutes?: Record<number, string>
+  /** B295: the fluid of each base/planned route's plain pipe, by tile. */
+  fluidPipes?: Record<number, string>
   /** B157 phase 3: per fluid item, the tiles a pipe of it may not take (other routes and other pipe ports' moats). */
   fluidConflicts?: Record<string, Record<number, boolean>>
   /** Candidates scored (work counters, SPEC §9). */
@@ -181,7 +185,29 @@ function tdefOf(def: ModuleDef, t: Transform): TDef {
     const sign = p.kind === "belt-in" || p.kind === "pipe-in" ? -1 : 1
     ports.push({ id: p.id, ox: math.floor(p.pos.x) + sign * dx, oy: math.floor(p.pos.y) + sign * dy, nx: sign * dx, ny: sign * dy, pipe: p.kind === "pipe-in" || p.kind === "pipe-out", item: p.item })
   }
-  return { t, def: d, ports }
+  // B295 (`acc10b` seed 44444 g109): a plain pipe on the edge joins every neighbour, outside ones too. Oil complex #2 was
+  // placed with its water riser beside a built crude line's pipe; the crude filled its water network and a pump of the
+  // water line could never be placed. Port outside tiles are left out: routes join there on purpose.
+  const pipeRim: TDef["pipeRim"] = []
+  const portOut: Record<number, boolean> = {}
+  for (const p of ports) portOut[tkey(p.ox, p.oy)] = true
+  const W = d.footprint.w
+  const H = d.footprint.h
+  let carries: Record<number, string> | undefined
+  for (const e of d.entities) {
+    if (e.name !== "pipe") continue
+    const lx = math.floor(e.x)
+    const ly = math.floor(e.y)
+    if (lx > 0 && ly > 0 && lx < W - 1 && ly < H - 1) continue
+    carries ??= defPipeFluids(d)
+    for (let k = 0; k < 4; k++) {
+      const ox = lx + DX[k]
+      const oy = ly + DY[k]
+      if (ox >= 0 && oy >= 0 && ox < W && oy < H) continue
+      if (!portOut[tkey(ox, oy)]) pipeRim.push({ ox, oy, fluid: carries[tkey(lx, ly)] })
+    }
+  }
+  return { t, def: d, ports, pipeRim }
 }
 
 export function newPlacement(req: PlacementRequest): PlacementSearch {
@@ -883,6 +909,16 @@ function startWindow(s: PlacementSearch, state: LayoutState, policy: LayoutPolic
     }
     s.fluidRoutes = fluidRoutes
   }
+  // B295: plain pipes only (they join every neighbour; underground ends and pumps join along their axis).
+  if (s.fluidPipes === undefined) {
+    const pipes: Record<number, string> = {}
+    for (const rid of state.routeOrder) {
+      const r = state.routes[rid]
+      if (r.fluid === undefined) continue
+      for (const st of r.steps) if (st.kind === "pipe") pipes[tkey(st.x, st.y)] = r.fluid.name
+    }
+    s.fluidPipes = pipes
+  }
   const R = radii(s, policy)[s.radiusIdx]
   // B26: an expandable module's own scored growth band (and its corridor ring) must fit in the window.
   const M = windowMargin(s, policy)
@@ -1208,6 +1244,13 @@ function evaluate(s: PlacementSearch, policy: LayoutPolicy, td: TDef, ox: number
     // block, and its undergrounds cannot pass under modules (seed 11: a plastic chain 100 tiles inside the base).
     portDist += (math.abs(t.x - x) + math.abs(t.y - y)) * (p.pipe ? policy.placement.pipePort ?? 1 : 1)
     if (p.nx * (t.x - x) + p.ny * (t.y - y) < 0) facingAway++
+  }
+  // B295: no other fluid route beside a plain pipe on the module's edge (it would join that line).
+  if (s.fluidPipes !== undefined) {
+    for (const q of td.pipeRim ?? []) {
+      const fluid = s.fluidPipes[tkey(ox + q.ox, oy + q.oy)]
+      if (fluid !== undefined && fluid !== q.fluid) return reject(s, "rim-fluid", ox, oy)
+    }
   }
   // B45: nor wall in another module's unconnected port lane (its margin ring reads as own ground to later plans).
   const escape = policy.placement.portEscape ?? 0
