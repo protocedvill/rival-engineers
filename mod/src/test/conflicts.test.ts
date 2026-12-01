@@ -689,6 +689,14 @@ describe("faction conflicts", () => {
     check = checkBuild(s, a.force, layout, { modules: [], routes: [r.id], poles: [] })
     assert(check.missing.length === 0, `the pair stands (${check.missing.length} missing)`)
     assert(check.intruders.length === 1 && check.intruders[0] === intruder, `the underground inside the span (${check.intruders.length})`)
+    // B306 (b305 seed 44444, 10 h): a replaced route's underground *ghost* inside the span takes the pairing too.
+    intruder.destroy()
+    const ghost = s.create_entity({ name: "entity-ghost", inner_name: "underground-belt", position: { x: x0 + 3.5, y: y0 + 0.5 }, direction: 4 as never, type: "output", force: a.force })!
+    const belt = s.create_entity({ name: "entity-ghost", inner_name: "transport-belt", position: { x: x0 + 2.5, y: y0 + 0.5 }, direction: 4 as never, force: a.force })!
+    check = checkBuild(s, a.force, layout, { modules: [], routes: [r.id], poles: [] })
+    assert(check.intruders.length === 1 && check.intruders[0] === ghost, `the underground ghost inside the span (${check.intruders.length})`)
+    ghost.destroy()
+    belt.destroy()
   })
 
   test("M7c.8: a branch's check takes in a merge splitter onto it, unbuilt over the branch's own old belt", () => {

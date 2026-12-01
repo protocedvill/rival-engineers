@@ -486,7 +486,11 @@ export function checkBuild(surface: LuaSurface, force: string, layout: LayoutSta
       for (let t = 1; t < n; t++) {
         const x = a.x + dx * t
         const y = a.y + dy * t
-        for (const u of findEntities(surface, { area: { left_top: { x: x + 0.05, y: y + 0.05 }, right_bottom: { x: x + 0.95, y: y + 0.95 } }, type: "underground-belt", force })) {
+        // B306 (b305 seed 44444, 10 h): a ghost too. A replaced route's underground ghost inside the engine route's span
+        // took the entrance's pairing; no engine reached either blue row for hours, and B95 saw nothing (it searched
+        // built undergrounds only).
+        for (const u of findEntities(surface, { area: { left_top: { x: x + 0.05, y: y + 0.05 }, right_bottom: { x: x + 0.95, y: y + 0.95 } }, type: ["underground-belt", "entity-ghost"], force })) {
+          if (u.type === "entity-ghost" && u.ghost_type !== "underground-belt") continue
           if (u.unit_number === undefined || seenIntruder[u.unit_number] || u.direction !== a.dir * 4) continue
           seenIntruder[u.unit_number] = true
           intruders.push(u)

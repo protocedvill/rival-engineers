@@ -3440,7 +3440,9 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
     const clearJobs: IDS.JobId[] = []
     for (const w of check.misdirected) clearJobs.push(JF.addClearJob(ctx.faction, w.entity, ctx.config.factoryBuildPriority))
     for (const s of check.stale) for (const e of s.entities) if (JF.clearJobFor(ctx.faction, e) === undefined) clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
-    for (const e of check.intruders) if (JF.clearJobFor(ctx.faction, e) === undefined) clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
+    // B306: a ghost intruder has nothing to mine: it is removed at once.
+    for (const e of check.intruders) if (e.type === "entity-ghost") e.destroy()
+    else if (JF.clearJobFor(ctx.faction, e) === undefined) clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
     for (const c of clogged) if (JF.clearJobFor(ctx.faction, c.entity) === undefined) clearJobs.push(JF.addClearJob(ctx.faction, c.entity, ctx.config.factoryBuildPriority))
     const g: FactoryGoal = {
       id: IDS.goalId(`g${f.nextGoal++}`),
