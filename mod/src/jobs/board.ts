@@ -585,6 +585,7 @@ export function prefetchJobs<P>(
   slots: number,
   slotsFor: (this: void, need: ItemCount[]) => number,
   accept?: JobFilter<P>,
+  maxJobs?: number,
 ): Job<P>[] {
   const taken: Record<number, boolean> = {}
   for (const j of batch) taken[j.id] = true
@@ -604,6 +605,7 @@ export function prefetchJobs<P>(
   const out: Job<P>[] = []
   const load = [...batch]
   for (const j of cands) {
+    if (maxJobs !== undefined && out.length >= maxJobs) break
     load.push(j)
     if (slotsFor(missingMaterials(load, held)) > slots) {
       load.pop()

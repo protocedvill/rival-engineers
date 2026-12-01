@@ -885,7 +885,7 @@ data.extend([
     type: "int-setting",
     name: Settings.crewBackgroundCrafts,
     setting_type: "runtime-global",
-    default_value: 1,
+    default_value: 8,
     minimum_value: 0,
     maximum_value: 8,
     order: "m-e",

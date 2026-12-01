@@ -21,6 +21,9 @@ type LayoutName = "dense" | "sparse" | "long"
 const RUN_LIMIT = 60 * 60 * 60
 /** `trickle`: the bill reaches the chest in this many equal parts, one per game-minute. */
 const TRICKLE_PARTS = 10
+/** As the brain (bootstrap.ts `CRAFT_CHUNK_RAW`, `PRIORITY.craft`). */
+const CRAFT_CHUNK_RAW = 60
+const CRAFT_PRIORITY = 50
 /** Arenas sit far from the labs (y = 2000) and from each other. */
 const ARENA_Y = -3000
 let nextArenaX = 0
@@ -127,6 +130,8 @@ function runArena(layout: LayoutName, mode: Mode): void {
   const arena = makeArena(layout)
   const name = `arena-${layout}-${mode}`
   const faction = createFaction(name, { surface: arena.surface.name, position: arena.hub, crew: 2 })
+  // As a factory faction's crew works (they have a brain): background crafts (D38) and deposits between jobs.
+  faction.depositBetweenJobs = true
   const force = game.forces[faction.force]
   for (const [, recipe] of pairs(force.recipes)) recipe.enabled = true
   const bill = billOf(arena.specs)
@@ -148,15 +153,25 @@ function runArena(layout: LayoutName, mode: Mode): void {
     const raw: Record<string, number> = {}
     for (const [item, n] of pairs(bill)) rawOf(item as string, n, raw)
     stock(arena.surface, faction, chests, arena.hub, raw)
-    // As the brain posts them (bootstrap.ts): one craft job per item, materials as raw plates, delivered to the chest.
+    // As the brain posts them (bootstrap.ts): craft jobs of at most CRAFT_CHUNK_RAW raw items each, materials as raw
+    // plates, delivered to the chest, at the brain's craft priority.
     for (const [item, n] of pairs(bill)) {
       const made = prototypes.recipe[item as string].products[0].amount ?? 1
-      const crafts = math.ceil(n / made)
-      const mats: Record<string, number> = {}
-      rawOf(item as string, crafts * made, mats)
-      const materials: { item: string; count: number }[] = []
-      for (const [m, c] of pairs(mats)) materials.push({ item: m as string, count: c })
-      addJob(faction.board, { kind: "craft", pos: chests[0].position, materials, priority: 90, payload: { kind: "craft", recipe: item as string, count: crafts, item: item as string, deliverTo: chests[0] } }, game.tick)
+      let crafts = math.ceil(n / made)
+      const per: Record<string, number> = {}
+      rawOf(item as string, made, per)
+      let rawPer = 0
+      for (const [, c] of pairs(per)) rawPer += c
+      const chunk = math.max(1, math.floor(CRAFT_CHUNK_RAW / math.max(1, rawPer)))
+      while (crafts > 0) {
+        const k = math.min(chunk, crafts)
+        crafts -= k
+        const mats: Record<string, number> = {}
+        rawOf(item as string, k * made, mats)
+        const materials: { item: string; count: number }[] = []
+        for (const [m, c] of pairs(mats)) materials.push({ item: m as string, count: c })
+        addJob(faction.board, { kind: "craft", pos: chests[0].position, materials, priority: CRAFT_PRIORITY, payload: { kind: "craft", recipe: item as string, count: k, item: item as string, deliverTo: chests[0] } }, game.tick)
+      }
     }
   }
   const startTick = game.tick
@@ -164,6 +179,8 @@ function runArena(layout: LayoutName, mode: Mode): void {
   assert(d.failed.length === 0, `ghosts refused: ${d.failed.join("; ")}`)
   const area = { left_top: { x: arena.hub.x - 30, y: arena.hub.y - 220 }, right_bottom: { x: arena.hub.x + 420, y: arena.hub.y + 220 } }
   const walked: Record<number, number> = {}
+  /** Every member's position every 120 ticks, relative to the hub (where the time went, for hill-climbing). */
+  const trace: Record<string, number[][]> = {}
   const last: Record<number, MapPosition> = {}
   let trickled = 0
   async(RUN_LIMIT + 600)
@@ -185,6 +202,7 @@ function runArena(layout: LayoutName, mode: Mode): void {
       const q = last[id]
       if (q !== undefined) walked[id] = (walked[id] ?? 0) + math.sqrt((p.x - q.x) ** 2 + (p.y - q.y) ** 2)
       last[id] = { x: p.x, y: p.y }
+      if (t % 120 === 0) (trace[tostring(id)] ??= []).push([t, math.floor(p.x - arena.hub.x), math.floor(p.y - arena.hub.y)])
     }
     if (t % 3600 === 0) print(`[build-arena] ${layout}/${mode}: ${t / 3600} game-min`)
     const ghosts = arena.surface.count_entities_filtered({ area, type: "entity-ghost", force: faction.force })
@@ -205,7 +223,7 @@ function runArena(layout: LayoutName, mode: Mode): void {
     const parts: string[] = []
     for (const [k, v] of pairs(byAction)) parts.push(`${k} ${string.format("%.0f", (100 * v) / math.max(1, busy))}%`)
     parts.sort()
-    const result = { layout, mode, entities: arena.specs.length, ticks: t, built: ghosts === 0, ghostsLeft: ghosts, walkedTiles: math.floor(dist), busyTicks: busy, idleTicks: idle, byAction, byKind }
+    const result = { layout, mode, entities: arena.specs.length, ticks: t, built: ghosts === 0, ghostsLeft: ghosts, walkedTiles: math.floor(dist), busyTicks: busy, idleTicks: idle, byAction, byKind, trace, crewPlans: faction.diagnosticEvents?.buckets["crew-plan"] }
     helpers.write_file(`build-arena/${layout}-${mode}.json`, helpers.table_to_json(result))
     log(`[build-arena] ${layout}/${mode}: ${arena.specs.length} entities in ${t} ticks (${string.format("%.1f", t / 3600)} game-min), ${ghosts} ghosts left, walked ${math.floor(dist)} tiles, busy ${busy} idle ${idle}; ${parts.join(", ")}`)
     print(`[build-arena] ${layout}/${mode}: ${string.format("%.1f", t / 3600)} game-min, ${ghosts} ghosts left, walked ${math.floor(dist)} tiles`)

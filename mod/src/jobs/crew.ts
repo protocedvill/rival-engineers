@@ -1013,6 +1013,20 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
       crafts.push(anchor)
       anchor = work
       avail = rest
+    } else {
+      // B304 (build arena, sparse/craft): with no other work ready (its items are still to be crafted), each batch was one
+      // craft chunk: a trip to the depot per chunk, then out to place it. A craft anchor takes up to `background` more
+      // open crafts along, one haul for all, crafted back to back.
+      // `avail` keeps the anchor's own materials: the batch's material fit still counts the anchor against it.
+      let left = rest
+      while (crafts.length < background) {
+        const pool = left
+        const c = selectJob(board, pos, tick, (job) => job.kind === "craft" && job !== anchor && crafts.indexOf(job) < 0 && hasMaterials(job, pool) && accept(job))
+        if (c === undefined) break
+        crafts.push(c)
+        left = withoutMaterials(left, c.materials)
+        avail = withoutMaterials(avail, c.materials)
+      }
     }
   }
 
@@ -1080,6 +1094,12 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
       rest = withoutMaterials(rest, c.materials)
     }
   }
+  // B304: a craft anchor with crafts bundled runs as one of them (started first, awaited with the rest): a foreground
+  // craft queued behind them waited on their crafting and tripped the craft stall check.
+  if (anchor.kind === "craft" && crafts.length > 0 && jobs.length === 1 && jobs[0] === anchor) {
+    crafts.unshift(anchor)
+    jobs = []
+  }
   const ids: number[] = []
   for (const job of jobs) ids.push(job.id)
   for (const job of crafts) ids.push(job.id)
@@ -1100,6 +1120,12 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
       const slots = character.get_main_inventory()!.count_empty_stacks() * config.tripInventoryFill
       const extra = prefetchJobs(board, jobs, to, distance(source.position, to), tick, held, slots, stacksFor, accept)
       if (extra.length > 0) missing = missingMaterials([...jobs, ...extra, ...crafts], held)
+    } else if (source !== undefined) {
+      // B302 (build arena, long/stocked: 1,555 tiles walked against 776 with the items carried): from a near source the
+      // member took only this batch, and nothing for the far end of a line: there one member stood idle a minute while
+      // the other walked 230 tiles back. A member at a source anyway also takes its share (1 / living members) of what
+      // every ready place job still needs, per item (items are interchangeable), scaled down to fit its inventory.
+      missing = withShare(faction, board, member, [...jobs, ...crafts], held, tick, accept, character.get_main_inventory()!.count_empty_stacks() * config.tripInventoryFill)
     }
   }
   recordCrewPlan(faction, member, tick, "batch", rejected, { forced: forced?.id, anchor: anchor.id, jobs: ids, missing })
@@ -1149,12 +1175,28 @@ function startCraft(member: CrewMember, job: CrewJob): void {
   member.stats.backgroundCrafts = (member.stats.backgroundCrafts ?? 0) + 1
 }
 
+/**
+ * B303 (build arena, sparse/craft 12.4 game-min, 8,932 tiles walked): a craft delivered to the depot what an unfinished
+ * place job needed, so a member walked back to deposit it and a place batch walked back to take it. Like a player, the
+ * crafter keeps it (crew pockets count as stock, `countStock`). Only for a stockpile target: other targets (a temp
+ * cell's input, a lab) need the items there.
+ */
+function keepCrafted(faction: FactionState | undefined, to: LuaEntity, item: string): boolean {
+  if (faction === undefined || faction.stockpiles.indexOf(to) < 0) return false
+  for (const id of faction.board.active) {
+    const j = faction.board.jobs[id]
+    if (j.kind !== "place" || (j.status !== "open" && j.status !== "claimed")) continue
+    for (const m of j.materials) if (m.item === item) return true
+  }
+  return false
+}
+
 /** D38: after the batch, wait for the background crafts (usually done by then) and deliver them. */
 function finishCraft(member: CrewMember, job: CrewJob): void {
   const p = job.payload
   if (p.kind !== "craft") return
   member.actions.push({ action: enqueue(member.controller, { kind: "craft", recipe: p.recipe, count: p.count, mode: "await" }), job: job.id })
-  if (p.deliverTo && p.item) {
+  if (p.deliverTo && p.item && !keepCrafted(storage.factions[member.faction], p.deliverTo, p.item)) {
     member.actions.push({ action: enqueue(member.controller, { kind: "insert", entity: p.deliverTo, item: p.item, count: p.count * craftYield(p.recipe, p.item), allowPartial: true }), job: job.id })
   }
 }
@@ -1353,6 +1395,51 @@ function deposit(faction: FactionState, member: CrewMember, held: Record<string,
  * to `toward` among those (or among all, if none covers a whole need); ties by unit number. Each take is reserved at
  * its source until it finishes, so other members don't count the same stack.
  */
+/**
+ * B302: the batch's missing materials plus this member's share of what all unfinished place jobs need (open or claimed;
+ * per item: ceil(total / living members), less what it holds), scaled down until the load fits `slots` stacks.
+ */
+function withShare(faction: FactionState, board: FactionState["board"], member: CrewMember, batch: CrewJob[], held: Record<string, number>, tick: number, accept: (this: void, job: CrewJob) => boolean, slots: number): ItemCount[] {
+  const base = missingMaterials(batch, held)
+  const total: Record<string, number> = {}
+  const names: string[] = []
+  for (const id of board.active) {
+    const j = board.jobs[id]
+    // Claimed jobs count too: shares over open jobs alone left the second member's short by the first one's batch.
+    if (j.kind !== "place") continue
+    if (j.status === "open" ? !isReady(board, j, tick) || !accept(j) : j.status !== "claimed") continue
+    for (const m of j.materials) {
+      if (total[m.item] === undefined) names.push(m.item)
+      total[m.item] = (total[m.item] ?? 0) + m.count
+    }
+  }
+  let alive = 0
+  for (const id of faction.crew) if (!storage.crew[id].dead) alive++
+  names.sort()
+  const want: Record<string, number> = {}
+  for (const m of base) want[m.item] = m.count
+  const extra: Record<string, number> = {}
+  for (const item of names) {
+    const share = math.ceil(total[item] / math.max(1, alive)) - (held[item] ?? 0) - (want[item] ?? 0)
+    if (share > 0) extra[item] = share
+  }
+  const build = (f: number): ItemCount[] => {
+    const out: ItemCount[] = []
+    const all: Record<string, number> = { ...want }
+    for (const item of names) if (extra[item] !== undefined) all[item] = (all[item] ?? 0) + math.floor(extra[item] * f)
+    const keys: string[] = []
+    for (const k in all) keys.push(k)
+    keys.sort()
+    for (const k of keys) if (all[k] > 0) out.push({ item: k, count: all[k] })
+    return out
+  }
+  for (const f of [1, 0.5, 0.25, 0.125]) {
+    const load = build(f)
+    if (stacksFor(load) <= slots) return load
+  }
+  return base
+}
+
 function haul(faction: FactionState, member: CrewMember, missing: ItemCount[], toward: Pos, config: Config, tick: number): void {
   const board = faction.board
   const left: Record<string, number> = {}
@@ -1445,7 +1532,7 @@ function enqueueWork(faction: FactionState, member: CrewMember, job: CrewJob): v
       break
     case "craft":
       push(enqueue(ctrl, { kind: "craft", recipe: payload.recipe, count: payload.count }))
-      if (payload.deliverTo && payload.item) {
+      if (payload.deliverTo && payload.item && !keepCrafted(faction, payload.deliverTo, payload.item)) {
         push(enqueue(ctrl, { kind: "insert", entity: payload.deliverTo, item: payload.item, count: payload.count * craftYield(payload.recipe, payload.item), allowPartial: true }))
       }
       break
