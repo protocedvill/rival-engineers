@@ -12,6 +12,7 @@ import { at, createLab, Lab } from "./lab"
 import { evictSites } from "../strategy/evict"
 import { claimView } from "../planner/runtime"
 import { FREE, tkey, TREE } from "../planner/grid"
+import { reserveWorldTile } from "../world/claim-index"
 import { getPlannerEntry, removePlan, startBuild, startPlan } from "../planner/runtime"
 import { allParts, partTiles } from "../planner/build-list"
 import { generatedModule } from "../modules/library"
@@ -201,6 +202,35 @@ describe("burner bootstrap", () => {
       assert(next.depotBlock === 1, "the next chests are in the same block")
       const last = first.parts[first.parts.length - 1].position
       assert(next.parts[0].position.x === last.x + 1 && next.parts[0].position.y === last.y, "the next chest is the next cell of the row")
+      return true
+    })
+  })
+
+  // B296 (`acc10` seed 222): a block's free cells on ground the factory reserved are not refilled (the chests stood on a
+  // route's tiles and blocked seven growths and repairs over 10 game-hours).
+  test("B296: the depot skips block cells on ground another owner reserved", () => {
+    const lab = createLab(40)
+    setConfigOverride("bootstrapSites", "")
+    setConfigOverride("firstElectricityItems", "")
+    const faction = labFaction(lab, "depot-taken", { "iron-plate": 400, coal: 10 })
+    let first: Site | undefined
+    let skipped: MapPosition | undefined
+    until(14400, () => {
+      const depots: Site[] = []
+      for (const s of faction.brain!.sites) if (s.kind === "depot" && s.status !== "failed") depots.push(s)
+      if (first === undefined) {
+        if (depots.length === 0 || depots[0].status !== "built") return false
+        first = depots[0]
+        // The next cell of the row is a factory route's now.
+        const last = first.parts[first.parts.length - 1].position
+        skipped = { x: last.x + 1, y: last.y }
+        reserveWorldTile(faction.brain!, tkey(math.floor(skipped.x), math.floor(skipped.y)), "route:b296")
+        for (const p of first.parts) p.built!.insert({ name: "stone", count: 1000 })
+        return false
+      }
+      const next = depots[1]
+      if (next === undefined) return false
+      for (const p of next.parts) assert(p.position.x !== skipped!.x || p.position.y !== skipped!.y, `a chest on the reserved cell ${skipped!.x},${skipped!.y}`)
       return true
     })
   })

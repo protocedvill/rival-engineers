@@ -3246,6 +3246,10 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       }
       // Old pieces first (picked up, items kept), then the new ones: a ghost can't go where a belt stands.
       const d = applyDiff(ctx.surface, ctx.faction, plan.remove, [], { priority: ctx.config.factoryBuildPriority }, f.layout)
+      // B296: bootstrap sites (a depot's chests) standing where the new pieces go make way, as for a growth.
+      const under: Record<number, boolean> = {}
+      for (const sp of plan.add) under[tkey(math.floor(sp.x), math.floor(sp.y))] = true
+      for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${tree[0]} (B296)`)) d.clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
       const g: FactoryGoal = {
         id: IDS.goalId(`g${f.nextGoal++}`),
         kind: "repair",

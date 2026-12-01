@@ -10,7 +10,7 @@ import { crewFreeStacks, hasNetwork, orderRemoval, ROBOT_STORAGE_RESERVE, robotS
 import { bestPatch, exploreNow, Patch, positionDistance, scanPatches } from "../world/resources"
 import { HOME_SCANS } from "./arms"
 import { claimed, claimOreField, otherClaims } from "../world/claims"
-import { releaseWorldTile, reserveWorldTile, siteClaim } from "../world/claim-index"
+import { releaseWorldTile, reserveWorldTile, siteClaim, worldClaimTag } from "../world/claim-index"
 import { requiredResources } from "../world/spawn"
 import { buildCatalog, depotChests, expandRecipe, handRecipe, hasHandRecipe } from "./catalog"
 import { moduleAssemblers, moduleFurnaceLists, repairBuffers, stockRowWaits, supplyChests, tempCells } from "./factory-report"
@@ -962,12 +962,27 @@ function planDepotCells(ctx: Ctx, b: DepotBlock, deficit: number): Site | undefi
     if (s.depotBlock !== b.id || s.status === "failed") continue
     for (const c of s.depotCells ?? []) taken[c] = true
   }
+  // B296 (`acc10` seed 222, from 2 h): a block outlives the depot that reserved its ground; once a factory plan took that
+  // ground, its free cells were refilled while the plan's belts were still ghosts (`can_place_entity` ignores ghosts and
+  // reservations; the chest's ghost removed the belt's). Seven growths and repairs over 10 game-hours failed on the same
+  // chests and the iron and copper smelters' coal never arrived. A cell is used only on ground no one else reserved.
+  const ours: Record<string, boolean> = {}
+  for (const s of ctx.brain.sites) if (s.depotBlock === b.id) ours[siteClaim(s.id)] = true
   const probe = ctx.brain.catalog.chest
   const cells: number[] = []
   const positions: MapPosition[] = []
   for (let c = 0; c < b.rows * DEPOT_ROW_CHESTS; c++) {
     if (taken[c]) continue
     const pos = cellPosition(b, c)
+    let foreign = false
+    for (let x = math.floor(pos.x - b.cw / 2 + 0.01); x < pos.x + b.cw / 2 && !foreign; x++) {
+      for (let y = math.floor(pos.y - b.ch / 2 + 0.01); y < pos.y + b.ch / 2 && !foreign; y++) {
+        const k = tkey(x, y)
+        if (ctx.brain.reserved[k] && !ours[worldClaimTag(ctx.brain, k) ?? ""]) foreign = true
+      }
+    }
+    if (foreign) continue
+    if (countEntities(ctx.surface, { type: "entity-ghost", position: pos, force: ctx.faction.force }) > 0) continue
     // Something else stands there (a chest of a failed depot that was built, say): skip the cell.
     if (!ctx.surface.can_place_entity({ name: probe, position: pos, force: ctx.faction.force, build_check_type: defines.build_check_type.manual })) continue
     cells.push(c)
