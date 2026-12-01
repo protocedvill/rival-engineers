@@ -137,7 +137,26 @@ export const ROBOT_FIRST_MAX_FAILS = 2
  */
 export function buildsRobotsAll(f: FactoryState, specs: GoalSpec[], robotRole: string): boolean[] {
   const suffix = `>${robotRole}`
-  const forRobots = (role: string): boolean => role === robotRole || (role.length > suffix.length && string.sub(role, -suffix.length) === suffix)
+  // B298 (`acc11` seed 3333, 9.7 h; agent, proposed): every stock row, not just the robots'. The crew's personal
+  // roboport waited 4+ game-hours for batteries (a no-source stock row, `stock:battery`) queued behind 14 production
+  // goals, and the crew spent 3% of its time placing. Stock rows (robots, roboports, storage chests, the crew's
+  // no-source items) all serve construction.
+  const forRobots = (role: string): boolean =>
+    role === robotRole || (role.length > suffix.length && string.sub(role, -suffix.length) === suffix) || string.sub(role, 1, 6) === "stock:" || string.find(role, ">stock:", 1, true)[0] !== undefined
+  // B298: and every unbuilt node those rows need, through any depth (the battery row took acid from an unbuilt sulfur
+  // row and water from an unbuilt pump: neither was a stock role, so nothing in its chain went first).
+  const wanted: Record<string, boolean> = {}
+  for (const spec of specs) for (const n of spec.nodes) if (forRobots(n.role)) wanted[n.role] = true
+  for (let changed = true; changed; ) {
+    changed = false
+    for (const spec of specs) {
+      for (const e of spec.edges) {
+        if (!wanted[e.to] || wanted[e.from] || LG.nodeByRole(f.graph, e.from)?.lifecycle === "built") continue
+        wanted[e.from] = true
+        changed = true
+      }
+    }
+  }
   const out: boolean[] = []
   const ready: Record<string, boolean> = {}
   for (let i = 0; i < specs.length; i++) {
@@ -146,11 +165,13 @@ export function buildsRobotsAll(f: FactoryState, specs: GoalSpec[], robotRole: s
     const own: Record<string, boolean> = {}
     for (const n of spec.nodes) {
       own[n.role] = true
-      if (!forRobots(n.role)) ok = false
+      if (!wanted[n.role]) ok = false
     }
     for (const e of spec.edges) {
       if (!ok) break
-      if (!forRobots(e.to)) ok = false
+      // A spec with nodes may also feed other consumers (a sulfur row feeds acid and science); one with routes only
+      // must serve the wanted rows.
+      if (spec.nodes.length === 0 && !wanted[e.to]) ok = false
       else if (own[e.from] !== true && ready[e.from] !== true && LG.nodeByRole(f.graph, e.from)?.lifecycle !== "built") ok = false
     }
     if (ok) {
@@ -226,3 +247,10 @@ export function heldBy(spec: Pick<GoalSpec, "kind" | "edges">, held: Record<stri
   }
   return undefined
 }
+
+/**
+ * B300 (acc11 seed 3333): the battery rows feeding the robot row were planned at 11 h but built at 15 h, their place
+ * jobs queued behind ~1,900 others of the same priority. A goal that brings construction robots gets this much more
+ * (below power's). Agent proposal: listed in the M7 report's magic numbers.
+ */
+export const ROBOT_JOB_BONUS = 5

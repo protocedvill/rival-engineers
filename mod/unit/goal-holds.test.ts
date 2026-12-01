@@ -90,6 +90,29 @@ test("B271 (acc2): the goals building the robot hub row and its own feeders, onc
   eq(buildsRobotsAll(failed, specs, "stock:construction-robot")[2], false, "a row that failed twice keeps its place in the order")
 })
 
+test("B298 (acc11 seed 3333): every stock row and its own feeders go first, not just the robots'", () => {
+  const g = newGraph()
+  addNode(g, { id: "n1", role: "iron-plate*>stock:battery", kind: "module", lifecycle: "built" } as never)
+  addNode(g, { id: "n2", role: "copper-plate*>stock:battery", kind: "module", lifecycle: "built" } as never)
+  const f = { graph: g, goals: [] } as unknown as FactoryState
+  const sp = (nodes: string[], edges: [string, string][]): GoalSpec => ({ kind: "production", nodes: nodes.map((role) => ({ role })), edges: edges.map(([from, to]) => ({ from, to })), techs: [] }) as unknown as GoalSpec
+  const specs = [
+    sp(["advanced-circuit>chemical-science-pack*>labs"], [["copper-plate>labs", "advanced-circuit>chemical-science-pack*>labs"]]),
+    sp(["stock:battery"], [["iron-plate*>stock:battery", "stock:battery"], ["copper-plate*>stock:battery", "stock:battery"]]),
+    sp(["stock:storage-chest"], [["steel-plate>labs", "stock:storage-chest"]]),
+  ]
+  eq(buildsRobotsAll(f, specs, "stock:construction-robot").join(","), "false,true,false", "the science row no; the battery stock row yes; a stock row fed by an unbuilt science node waits")
+  // The chain under a stock row goes first too, from its first buildable layer: the battery row's acid comes from an
+  // unbuilt sulfur row, whose water comes from a built pump.
+  addNode(g, { id: "n3", role: "water>sulfur>chemical-science-pack*>labs", kind: "module", lifecycle: "built" } as never)
+  const chain = [
+    sp(["advanced-circuit>chemical-science-pack*>labs"], [["copper-plate>labs", "advanced-circuit>chemical-science-pack*>labs"]]),
+    sp(["battery>stock:construction-robot"], [["sulfur>chemical-science-pack*>labs", "battery>stock:construction-robot"], ["iron-plate*>stock:battery", "battery>stock:construction-robot"]]),
+    sp(["sulfur>chemical-science-pack*>labs"], [["water>sulfur>chemical-science-pack*>labs", "sulfur>chemical-science-pack*>labs"], ["sulfur>chemical-science-pack*>labs", "chemical-science-pack*>labs"]]),
+  ]
+  eq(buildsRobotsAll(f, chain, "stock:construction-robot").join(","), "false,false,true", "the unbuilt sulfur row under the battery row goes first (it may feed science too); the battery row waits for it")
+})
+
 test("B285: an upgrade with open swap jobs and no progress for stallTicks is stuck", () => {
   const g = { createdTick: 100, plannedTick: 100, progressTick: undefined }
   eq(upgradeStalled(g, true, 100 + 999, 1000), false, "not yet")

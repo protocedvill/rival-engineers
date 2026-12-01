@@ -13,6 +13,11 @@ export type PlanFailureKind =
   | "no-site"
   /** A route into a port another belt already feeds found no side-load or splitter spot on that belt. */
   | "no-merge-target"
+  /**
+   * B299: a pipe route whose search proved its start side walled in (the source port's line and every tap spot of it
+   * closed). Retrying the same provider cannot help.
+   */
+  | "start-sealed"
   /** Anything else (blocked routes, pole paths, port mismatches): retried by the ordinary attempt ladder. */
   | "other"
 

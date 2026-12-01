@@ -105,7 +105,10 @@ export function learnFromFailure(f: FailedPlanFacts): Learned[] {
     // blue module the same provider, whose port was taken, with taps off after the first "no start". Every replan
     // failed "no start" again (8 in a row, fail fast). Without taps such a provider can serve no one new.
     for (const e of f.edges) {
-      if (e.role !== key || failure.reason !== "no start" || f.provider(e.from) !== "built" || f.untappable?.(e.from) !== true) continue
+      // B299 (`v298b` seed 3333 g91): a pipe route says it as `start-sealed` (the oil
+      // complex's petroleum port held by a built line, its tap spots walled in; 4 attempts failed the same way).
+      const noStart = failure.reason === "no start" || failure.kind === "start-sealed"
+      if (e.role !== key || !noStart || f.provider(e.from) !== "built" || f.untappable?.(e.from) !== true) continue
       out.push({ kind: "providerShort", key: e.from, replan: "parallel providers", say: `${e.from} cannot be tapped and its port is taken (${v}); planning a parallel provider` })
     }
   }

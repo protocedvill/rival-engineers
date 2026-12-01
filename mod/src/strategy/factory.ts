@@ -104,6 +104,8 @@ export interface GoalNode {
 export interface FactoryGoal {
   /** B249: times this goal's finished plan was discarded because the layout changed while it planned. */
   staleDiscards?: number
+  /** B300: the goal builds the robot network's hub row or its feeders (`buildsRobots`): its jobs go first. */
+  robots?: boolean
   id: IDS.GoalId
   kind: GoalKind
   status: GoalStatus
@@ -1037,7 +1039,11 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
       if (startGrow(ctx, spec) === true) return
       continue
     }
-    if (startGoal(ctx, spec)) return
+    if (startGoal(ctx, spec)) {
+      // B300: remember a goal that brings construction robots (its build jobs go first).
+      if (snapshot.specs[decision.index].buildsRobots === true) f.goals[f.goals.length - 1].robots = true
+      return
+    }
   }
 }
 
@@ -2284,7 +2290,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   AR.advance(intent, "build")
   const fuel = ctx.faction.brain!.catalog.fuel
   // A resumed adoption reuses the build job this plan already started instead of duplicating its clear targets.
-  const b = entry.build ?? RT.startBuild(entry, { fuel: { item: fuel, count: 5 }, priority: g.kind === "power" ? POWER_JOB_PRIORITY : ctx.config.factoryBuildPriority, parts, clear: evicted, breakAfter })
+  const b = entry.build ?? RT.startBuild(entry, { fuel: { item: fuel, count: 5 }, priority: g.kind === "power" ? POWER_JOB_PRIORITY : ctx.config.factoryBuildPriority + (g.robots === true ? GH.ROBOT_JOB_BONUS : 0), parts, clear: evicted, breakAfter })
   // B23: a request that completed a built whole-patch mine (wholePatchCandidate): the mine is a base module, so its
   // new entities are not in `parts`. Build them the growth way: evict and clear what stands on the new ground, then
   // ghost and place (`stepBuild` stamps `extraAdd` once the clear is done). The out port of a completed mine is the

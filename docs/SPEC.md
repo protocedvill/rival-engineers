@@ -1084,6 +1084,11 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   started get a turn: new production and mall goals wait until one starts, at most `stall-ticks` per `2 × stall-ticks`.
   `b286` seed 44444: an always-active production goal held every growth (B52) and the advanced-circuit row capping blue
   science at 5/min never grew. Not approved.
+- **P65, the robot chain's own feeders and jobs go first (proposed 2026-12-01, B298/B300):** (a) the robot-first goal
+  ordering (B271) also covers every stock row (`stock:` role) and the unbuilt rows feeding it (a dependency closure:
+  the sulfur row under the battery row), not only the robot row's direct inputs; (b) the build jobs of such a goal get
+  `factory-build-priority` + 5 so the crew place them before the rest of the backlog. `acc11` seed 3333: the battery
+  rows were planned at 11 h and built at 15 h behind ~1,900 jobs of equal priority; robots never worked. Not approved.
 
 ## 12. References
 
