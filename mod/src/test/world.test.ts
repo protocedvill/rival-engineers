@@ -9,6 +9,9 @@ import { generatedModule } from "../modules/library"
 import { ModuleDef } from "../modules/types"
 import type { Rect } from "../planner/grid"
 import { at, createLab } from "./lab"
+import { exploreStep } from "../strategy/explore"
+import type { ExploreCtx, ExploreHooks } from "../strategy/explore"
+import type { FactoryState } from "../strategy/factory"
 
 // M5a.2: every faction spawned with a starting area (D32) has water near its spawn, like a player's starting lake.
 
@@ -178,5 +181,46 @@ describe("oil fields", () => {
     const taken = { [`${math.floor(lab.origin.x)},${math.floor(lab.origin.y)}`]: true }
     const second = find(taken, [firstRect])
     assert(second === undefined, "the leftover well is inside the first field's box: no second field there")
+  })
+
+  // B297 (`acc11` seed 11): an outpost radar's powered square with none of the searched resource sends the search to the
+  // next outpost at once; one with it lets the blocked goal kind plan again.
+  test("B297: an outpost square without the resource goes to the next outpost, one with it retries the plan", () => {
+    const lab = createLab(16)
+    const force = game.create_force(`b297-${lab.origin.x}`)
+    const eei = lab.surface.create_entity({ name: "electric-energy-interface", position: at(lab, -4, 0), force })!
+    eei.electric_buffer_size = 1e9
+    eei.power_production = 1e7
+    lab.surface.create_entity({ name: "medium-electric-pole", position: at(lab, -2, 0), force })
+    const radar = lab.surface.create_entity({ name: "radar", position: at(lab, 0, 0), force })!
+    const reach = prototypes.entity["radar"].get_max_distance_of_nearby_sector_revealed() ?? 3
+    lab.surface.request_to_generate_chunks(radar.position, reach)
+    lab.surface.force_generate_chunk_requests()
+    const cx = math.floor(radar.position.x / 32)
+    const cy = math.floor(radar.position.y / 32)
+    const area: [[number, number], [number, number]] = [[(cx - reach) * 32, (cy - reach) * 32], [(cx + reach + 1) * 32, (cy + reach + 1) * 32]]
+    for (const e of lab.surface.find_entities_filtered({ area, name: "crude-oil" })) e.destroy()
+    const pos = { x: math.floor(radar.position.x), y: math.floor(radar.position.y) }
+    const f = { explore: { resource: "crude-oil", kind: "production", since: 0, phase: "scan", radar: pos, scanUntil: game.tick + 600, outposts: 1 } } as unknown as FactoryState
+    const ctx = (): ExploreCtx => ({ faction: { name: "b297" }, f, config: getConfig(), force, surface: lab.surface, tick: game.tick, entities: { radar: "radar" }, waiting: [] })
+    const hooks: ExploreHooks = { busy: () => "test", startRadar: () => "g0" }
+    let crude = false
+    async(1200)
+    on_tick(() => {
+      if (f.explore!.phase === "scan") {
+        exploreStep(ctx(), hooks)
+        return
+      }
+      if (!crude) {
+        assert(f.explore!.phase === "outpost", `no crude: next outpost, not ${f.explore!.phase}`)
+        crude = true
+        lab.surface.create_entity({ name: "crude-oil", position: at(lab, 8, 8), amount: 300000 })
+        f.explore = { resource: "crude-oil", kind: "production", since: 0, phase: "scan", radar: pos, scanUntil: game.tick + 600, outposts: 2 }
+        return
+      }
+      assert(f.explore!.phase === "retry", `crude in the square: retry, not ${f.explore!.phase}`)
+      done()
+      return false
+    })
   })
 })

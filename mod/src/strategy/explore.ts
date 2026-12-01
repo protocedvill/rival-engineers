@@ -225,7 +225,34 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
     }
     if (powered) {
       f.radarChunks ??= {}
-      for (const c of Arms.chunksAround(radar!.position, radarReach(ctx).nearby)) f.radarChunks[tkey(c.x, c.y)] = true
+      const square = Arms.chunksAround(radar!.position, radarReach(ctx).nearby)
+      for (const c of square) f.radarChunks[tkey(c.x, c.y)] = true
+      // B297 (`acc11` seed 11, 3.2-5.2 h): the blocked goal kind plans again only when no other goal is active, which
+      // took up to 30 game-min after an outpost (a growth, then a power plant came first): 10 outposts took 114 game-min
+      // and the run hit the 120-min fail-fast. The square is generated here (a plan would generate it anyway) and,
+      // when it holds none of the resource, the next outpost is built at once.
+      let ungenerated = false
+      for (const c of square) if (!ctx.surface.is_chunk_generated(c)) ungenerated = true
+      if (ungenerated && ctx.tick < ex.scanUntil! + Arms.ARM_SCAN_WAIT) {
+        if (ex.generating !== true) {
+          ex.generating = true
+          ctx.surface.request_to_generate_chunks(radar!.position, radarReach(ctx).nearby)
+        }
+        ctx.waiting.push(`exploring for ${ex.resource} (D62): generating the outpost radar's square at ${pos.x},${pos.y}`)
+        return
+      }
+      ex.generating = undefined
+      if (!ungenerated) {
+        const c0 = square[0]
+        const c1 = square[square.length - 1]
+        const found = ctx.surface.count_entities_filtered({ area: [[c0.x * 32, c0.y * 32], [(c1.x + 1) * 32, (c1.y + 1) * 32]], name: ex.resource, limit: 1 })
+        if (found === 0) {
+          log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62): outpost radar at ${pos.x},${pos.y} powered: no ${ex.resource} in its nearby square after ${ex.outposts} outposts (${math.floor((ctx.tick - ex.since) / 3600)} game-min); next outpost (B297)`)
+          ex.phase = "outpost"
+          ex.goal = undefined
+          return
+        }
+      }
     }
     log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62): outpost radar at ${pos.x},${pos.y} ${powered ? "powered: its nearby square is explored" : radar === undefined ? "not found (gave up waiting)" : "still unpowered (gave up waiting)"}; ${ex.kind} goals plan again`)
     ex.phase = "retry"
