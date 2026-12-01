@@ -3354,7 +3354,13 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
           const own: IDS.RouteId[] = []
           for (const rid of e.physical) {
             const r = f.layout.routes[rid]
-            if (r !== undefined && r.conn === e.role) own.push(IDS.routeId(rid))
+            if (r === undefined || r.conn !== e.role) continue
+            own.push(IDS.routeId(rid))
+            // B313: the edge's own route aimed at another module's port (an old B289 re-root) is rerouted to the edge's.
+            if (r.to.module !== to || r.to.port !== e.toPort) {
+              log(`[rival-engineers] faction ${ctx.faction.name}: B313 ${rid} went to ${r.to.module}.${r.to.port}; rerouted to ${to}.${e.toPort}`)
+              r.to = { module: to, port: e.toPort }
+            }
           }
           // B88 (soak vps-b85-r1264816): the routes are routed again in place, with the taps hanging off them, to the
           // ports as they are now (the edges stay: the design need not plan anything again; dropping them left the power

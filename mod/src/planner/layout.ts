@@ -822,6 +822,10 @@ export function rerootMerge(state: LayoutState, trunkId: RouteId, mergeId: Route
   const trunk = state.routes[trunkId]
   const m = state.routes[mergeId]
   if (trunk === undefined || m === undefined || trunkId === mergeId) return undefined
+  // B313 (b312r seed 11): a merge that joins a trunk to reach one of its taps goes elsewhere. Re-rooted, it took the
+  // trunk's consumer as its own (the circuit block's iron route ended at an engine cell), and every repair rerouted it
+  // there again: blue science stopped for 2+ game-hours. Only a merge for the trunk's own port takes over its tail.
+  if (m.to.module !== trunk.to.module || m.to.port !== trunk.to.port) return undefined
   const at = mergeJoinIndex(trunk, m)
   if (at < 0) return undefined
   // A merge splitter replaces the join tile's belt; a side-load ends beside it and the trunk's belt there stays.

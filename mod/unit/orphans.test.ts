@@ -106,4 +106,22 @@ test("B289: a replacement merging into a tap of the relocated mine's belt keeps 
   eq(checkLayoutIndexes(layout).problems.join("; "), "", "the layout's indexes agree")
 })
 
+test("B313: a merge that joins the trunk to reach one of its taps does not take over the trunk", () => {
+  const layout = newLayout()
+  const trunk: RouteStep[] = []
+  for (let x = 0; x < 10; x++) trunk.push({ kind: "belt", x, y: 0, dir: 1 })
+  commitRoute(layout, laid("route:old", "old", "c", trunk))
+  commitRoute(layout, laid("route:t7", "old", "e", [{ kind: "splitter", x: 7, y: 0, x2: 7, y2: -1, dir: 1 }, { kind: "belt", x: 8, y: -1, dir: 1 }], { tapOf: "route:old" as RouteId }))
+  // The merge feeds consumer e: it joins the trunk at x = 5, above e's tap.
+  const ms = { x: 5, y: 0, dir: 1, x2: 5, y2: 1 }
+  const merge: RouteStep[] = []
+  for (let x = 0; x < 5; x++) merge.push({ kind: "belt", x, y: 1, dir: 1 })
+  merge.push({ kind: "splitter", ...ms })
+  commitRoute(layout, laid("route:new", "new", "e", merge, { mergeSplitter: ms }))
+  const renamed = rerootOutputs(layout, "old")
+  eq(renamed["route:old"] ?? "-", "-", "not re-rooted")
+  eq(layout.routes["route:new" as RouteId].to.module, "e", "the merge still goes to its own consumer")
+  eq(layout.routes["route:old" as RouteId] !== undefined, true, "the trunk is left to the relocation")
+})
+
 run("orphans")
