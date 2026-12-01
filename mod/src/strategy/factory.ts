@@ -3440,7 +3440,9 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
     const clearJobs: IDS.JobId[] = []
     for (const w of check.misdirected) clearJobs.push(JF.addClearJob(ctx.faction, w.entity, ctx.config.factoryBuildPriority))
     for (const s of check.stale) for (const e of s.entities) if (JF.clearJobFor(ctx.faction, e) === undefined) clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
-    // B306: a ghost intruder has nothing to mine: it is removed at once.
+    // B306: a ghost intruder has nothing to mine: it is removed at once. B310: the log below reads the first one's
+    // position, so it is taken before (reading a destroyed ghost killed the game: b309r seed 44444, 7.7 h).
+    const firstIntruder = check.intruders.length > 0 ? `${check.intruders[0].position.x},${check.intruders[0].position.y}` : ""
     for (const e of check.intruders) if (e.type === "entity-ghost") e.destroy()
     else if (JF.clearJobFor(ctx.faction, e) === undefined) clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
     for (const c of clogged) if (JF.clearJobFor(ctx.faction, c.entity) === undefined) clearJobs.push(JF.addClearJob(ctx.faction, c.entity, ctx.config.factoryBuildPriority))
@@ -3464,7 +3466,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
     f.goals.push(g)
     let turned = check.misdirected.length > 0 ? `, turns ${check.misdirected.length} facing the wrong way (first ${check.misdirected[0].spec.name} at ${check.misdirected[0].spec.x},${check.misdirected[0].spec.y})` : ""
     if (check.stale.length > 0) turned += `, picks up stale belts under ${check.stale.length} (first ${check.stale[0].spec.name} at ${check.stale[0].spec.x},${check.stale[0].spec.y} over ${check.stale[0].entities[0].name})`
-    if (check.intruders.length > 0) turned += `, picks up ${check.intruders.length} underground(s) inside its underground spans (first at ${check.intruders[0].position.x},${check.intruders[0].position.y}) (B95)`
+    if (check.intruders.length > 0) turned += `, picks up ${check.intruders.length} underground(s) inside its underground spans (first at ${firstIntruder}) (B95)`
     if (clogged.length > 0) turned += `, empties ${clogged.length} belt(s) of ${clogged[0].spec.owner} holding a foreign item or another input on both lanes (first at ${clogged[0].spec.x},${clogged[0].spec.y}) (B107, B124)`
     if (check.orphans.length > 0) turned += `, ${check.orphans.length} of them ghosts no job builds (first ${check.orphans[0].name} at ${check.orphans[0].x},${check.orphans[0].y})`
     say(`goal ${g.id} re-places ${check.missing.length} entities${turned}`)
