@@ -1277,6 +1277,11 @@ export interface RouteResult {
   victims: string[]
   /** A tile used twice (the search does not remember its own path): retry avoiding it. */
   selfCross?: number
+  /**
+   * B290: the trunk tile of the route's own tap splitter, when the tile used twice is one of the splitter's: retry with no
+   * splitter there (the tile itself may be the only way out, e.g. for an underground under the trunk).
+   */
+  selfTap?: number
   /** Tunnel crossings the route makes (crossed tile, crossing heading): commit converts each crossed run first. */
   tunnels?: { x: number; y: number; dir: number }[]
 }
@@ -1365,7 +1370,11 @@ export function searchResult(s: Search, state: LayoutState, policy: LayoutPolicy
     blocker = { kind: "belt", x: b.x, y: b.y, dir: req.goal.dir }
     use(b.x, b.y)
   }
-  if (selfCross !== undefined) return { victims: [], selfCross }
+  if (selfCross !== undefined) {
+    const s0 = steps[0]
+    const selfTap = s0 !== undefined && s0.kind === "splitter" && (selfCross === tkey(s0.x, s0.y) || selfCross === tkey(s0.x2!, s0.y2!)) ? tkey(s0.x, s0.y) : undefined
+    return { victims: [], selfCross, selfTap }
+  }
   const out: RouteId[] = []
   for (const [v] of pairs(victims)) if ((v as string) !== req.id) out.push(routeId(v as string))
   out.sort()

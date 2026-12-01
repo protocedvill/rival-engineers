@@ -1,7 +1,7 @@
 // B202 (`m7-b199` seed 44444, min 283-316): what a relocation's dropped graph nodes leave behind. Pure (T1).
 
 import type { RouteId } from "../shared/ids"
-import { LayoutState, rerootTap, routeDangles, tapJoinIndex, tapTree } from "./layout"
+import { LayoutState, mergeJoinIndex, rerootMerge, rerootTap, routeDangles, tapJoinIndex, tapTree } from "./layout"
 import { tkey } from "./grid"
 import * as LG from "./logical"
 
@@ -81,4 +81,46 @@ export function rerootInputs(layout: LayoutState, mid: string): { renamed: Recor
   const dangling: RouteId[] = []
   for (const id of joined) if (layout.routes[id] !== undefined && routeDangles(layout, id) && dangling.indexOf(id) < 0) dangling.push(id)
   return { renamed, dangling }
+}
+
+/**
+ * B289 (`b288` seed 44444, min 885): before module `mid` is relocated, each belt out of it that a provider-group merge
+ * joins (D76: a retiring mine's replacement merges into the belt the mine still feeds) is handed to the merge that joins
+ * furthest upstream (`rerootMerge`): the replacement keeps feeding the consumer through the built tail, and only the
+ * part before the join goes. Before this the merge went with the mine's belt (`abandonParts` takes the joins), the
+ * consumers (red science's iron and the mall's) starved, and the mall had no plates to build their new feed for an hour.
+ * Returns the re-rooted belts (old route → the merge now carrying it).
+ */
+export function rerootOutputs(layout: LayoutState, mid: string): Record<string, RouteId> {
+  const renamed: Record<string, RouteId> = {}
+  // Taps first (deepest first): a merge may join a tap that splits off before the trunk's own join, and ripping the
+  // trunk rips its taps.
+  const depth: Record<string, number> = {}
+  const outs: RouteId[] = []
+  for (const rid of layout.routeOrder) {
+    const r = layout.routes[rid]
+    if (r === undefined || r.fluid !== undefined || r.from?.module !== mid || r.to.module === mid) continue
+    let d = 0
+    for (let t = r.tapOf; t !== undefined && d < 16; t = layout.routes[t]?.tapOf) d++
+    depth[rid] = d
+    outs.push(rid)
+  }
+  outs.sort((a, b) => (depth[b] !== depth[a] ? depth[b] - depth[a] : a < b ? -1 : a > b ? 1 : 0))
+  for (const rid of outs) {
+    const r = layout.routes[rid]
+    if (r === undefined) continue
+    let best: RouteId | undefined
+    let bestAt = math.huge
+    for (const id of layout.routeOrder) {
+      const m = layout.routes[id]
+      if (m === undefined || id === rid || m.from === undefined || m.from.module === mid) continue
+      const i = mergeJoinIndex(r, m)
+      if (i >= 0 && i < bestAt) {
+        best = id
+        bestAt = i
+      }
+    }
+    if (best !== undefined && rerootMerge(layout, rid, best) !== undefined) renamed[rid] = best
+  }
+  return renamed
 }

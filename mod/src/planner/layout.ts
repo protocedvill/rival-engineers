@@ -804,6 +804,74 @@ export function rerootTap(state: LayoutState, id: RouteId, tapId: RouteId, built
   return removed
 }
 
+/** B289: the step of belt `trunk` that the provider-group join of `r` (side-load or merge splitter) lands on, or -1. */
+export function mergeJoinIndex(trunk: Route, r: Route): number {
+  const j = r.mergeSplitter ?? r.merge
+  if (j === undefined || trunk.fluid !== undefined || r.fluid !== undefined) return -1
+  for (let i = 0; i < trunk.steps.length; i++) if (trunk.steps[i].kind === "belt" && trunk.steps[i].x === j.x && trunk.steps[i].y === j.y) return i
+  return -1
+}
+
+/**
+ * B289 (`b288` seed 44444, min 885): `mergeId` joins belt route `trunkId` (a provider-group merge, D76's replacement
+ * feed) and takes over the trunk's tail from its join tile on: every built piece of it stays, now carrying only the
+ * merging provider's items. The trunk's first part goes (with the taps on it); taps on the kept tail and other joins
+ * onto it move to the merge route. Returns the removed routes, or undefined when `mergeId` does not join `trunkId`.
+ */
+export function rerootMerge(state: LayoutState, trunkId: RouteId, mergeId: RouteId): RouteId[] | undefined {
+  const trunk = state.routes[trunkId]
+  const m = state.routes[mergeId]
+  if (trunk === undefined || m === undefined || trunkId === mergeId) return undefined
+  const at = mergeJoinIndex(trunk, m)
+  if (at < 0) return undefined
+  // A merge splitter replaces the join tile's belt; a side-load ends beside it and the trunk's belt there stays.
+  const tail = trunk.steps.slice(m.mergeSplitter !== undefined ? at + 1 : at)
+  const head: Record<number, boolean> = {}
+  for (let i = 0; i < at; i++) {
+    const st = trunk.steps[i]
+    head[tkey(st.x, st.y)] = true
+    // A tap's own splitter (its first step) holds its second tile too.
+    if (st.kind === "splitter") head[tkey(st.x2!, st.y2!)] = true
+  }
+  const tiles = trunk.tiles.filter((k) => head[k] !== true)
+  const kept: Record<number, boolean> = {}
+  for (const k of tiles) kept[k] = true
+  for (const rid of state.routeOrder) {
+    const r = state.routes[rid]
+    const s0 = r.steps[0]
+    if (rid !== mergeId && r.tapOf === trunkId && s0?.kind === "splitter" && kept[tkey(s0.x, s0.y)]) r.tapOf = mergeId
+  }
+  const tunnels = (trunk.tunnels ?? []).filter((t) => (kept[tkey(t.x - 1, t.y)] && kept[tkey(t.x + 1, t.y)]) || (kept[tkey(t.x, t.y - 1)] && kept[tkey(t.x, t.y + 1)]))
+  const removed = ripRoute(state, trunkId)
+  for (const k of tiles) claimRouteTile(state, k, mergeId)
+  const spans: Route["spans"] = []
+  let ugs = 0
+  for (let i = 0; i < tail.length; i++) {
+    const st = tail[i]
+    const out = tail[i + 1]
+    if (st.kind !== "ug-in" || out === undefined) continue
+    ugs++
+    const line = lineKey(st.x, st.y, st.dir)
+    const a = st.dir % 2 === 1 ? math.min(st.x, out.x) : math.min(st.y, out.y)
+    const b = st.dir % 2 === 1 ? math.max(st.x, out.x) : math.max(st.y, out.y)
+    spans.push({ line, span: { a, b, route: mergeId } })
+  }
+  for (const s of spans) (state.spans[s.line] ??= []).push(s.span)
+  m.steps = [...m.steps, ...tail]
+  m.tiles = [...m.tiles, ...tiles]
+  m.spans = [...m.spans, ...spans]
+  if (tunnels.length > 0) m.tunnels = [...(m.tunnels ?? []), ...tunnels]
+  m.to = trunk.to
+  m.blocker = trunk.blocker
+  m.merge = trunk.merge
+  m.mergeSplitter = trunk.mergeSplitter
+  m.length += tail.length
+  m.undergrounds += ugs
+  m.cost += trunk.cost * (tail.length / math.max(1, trunk.length))
+  bumpLayout(state)
+  return removed
+}
+
 /** The line key of pipe-to-ground spans (apart from belt undergrounds: the two never connect). */
 export function pipeLine(x: number, y: number, axis: number): string {
   return `p${axis === 1 ? `h${y}` : `v${x}`}`

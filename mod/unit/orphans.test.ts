@@ -1,6 +1,8 @@
-import { newLayout, Route } from "../src/planner/layout"
+import { checkLayoutIndexes, commitRoute, newLayout, Route, RouteStep } from "../src/planner/layout"
+import { routeEntities } from "../src/planner/build-list"
+import { tkey } from "../src/planner/grid"
 import { addEdge, addNode, LogicalGraph, LogicalNode, newGraph } from "../src/planner/logical"
-import { dropOrphans } from "../src/planner/orphans"
+import { dropOrphans, rerootOutputs } from "../src/planner/orphans"
 import { ConnectionId, moduleId, RouteId } from "../src/shared/ids"
 import { eq, run, test } from "./harness"
 
@@ -37,6 +39,71 @@ test("B202: a dropped alias takes all its edges, their surviving routes and what
   const consumers = [...out.consumers]
   consumers.sort()
   eq(consumers.join(","), "n27,n40", "the consumers that lost an edge")
+})
+
+function laid(id: string, from: string, to: string, steps: RouteStep[], extra: Partial<Route> = {}): Route {
+  const tiles: number[] = []
+  for (const st of steps) tiles.push(st.kind === "splitter" ? tkey(st.x2!, st.y2!) : tkey(st.x, st.y))
+  return {
+    id: id as RouteId, conn: id as ConnectionId, item: "iron-ore", from: { module: moduleId(from), port: "out" }, to: { module: moduleId(to), port: "in" },
+    steps, tiles, spans: [], belt: "transport-belt", underground: "underground-belt", splitter: "splitter", length: steps.length, undergrounds: 0, cost: steps.length, ripped: 0, ...extra,
+  } as unknown as Route
+}
+
+test("B289: a replacement merging into a relocated mine's belt keeps the belt's tail past its join", () => {
+  const layout = newLayout()
+  // The old mine's trunk runs east along y = 0 to the consumer; a tap splits off at x = 2 (before the join) and one at x = 7.
+  const trunk: RouteStep[] = []
+  for (let x = 0; x < 10; x++) trunk.push({ kind: "belt", x, y: 0, dir: 1 })
+  commitRoute(layout, laid("route:old", "old", "c", trunk))
+  commitRoute(layout, laid("route:t2", "old", "d", [{ kind: "splitter", x: 2, y: 0, x2: 2, y2: -1, dir: 1 }, { kind: "belt", x: 3, y: -1, dir: 1 }], { tapOf: "route:old" as RouteId }))
+  commitRoute(layout, laid("route:t7", "old", "e", [{ kind: "splitter", x: 7, y: 0, x2: 7, y2: -1, dir: 1 }, { kind: "belt", x: 8, y: -1, dir: 1 }], { tapOf: "route:old" as RouteId }))
+  // The replacement runs along y = 1 and joins the trunk through a merge splitter at x = 5.
+  const ms = { x: 5, y: 0, dir: 1, x2: 5, y2: 1 }
+  const merge: RouteStep[] = []
+  for (let x = 0; x < 5; x++) merge.push({ kind: "belt", x, y: 1, dir: 1 })
+  merge.push({ kind: "splitter", ...ms })
+  commitRoute(layout, laid("route:new", "new", "c", merge, { mergeSplitter: ms }))
+  const before = routeEntities(layout).length
+  const renamed = rerootOutputs(layout, "old")
+  eq(renamed["route:old"] ?? "-", "route:new", "the merge takes over the trunk")
+  const r = layout.routes["route:new" as RouteId]
+  eq(r.to.module, "c", "it ends at the old consumer port")
+  eq(r.mergeSplitter === undefined, true, "it joins nothing any more")
+  eq(r.steps.length, 6 + 4, "its own steps, then the trunk's tail past the splitter")
+  eq(layout.routeOcc[tkey(5, 0)] ?? "-", "route:new", "the splitter's trunk tile is its own now")
+  eq(layout.routeOcc[tkey(9, 0)] ?? "-", "route:new", "so is the tail")
+  eq(layout.routeOcc[tkey(1, 0)] ?? "-", "-", "the trunk's first part goes")
+  eq(layout.routes["route:t2" as RouteId] === undefined, true, "the tap on the first part goes with it")
+  eq(layout.routes["route:t7" as RouteId]?.tapOf ?? "-", "route:new", "the tap on the tail stays, on the merge route")
+  // Pieces lost: trunk belts 0, 1, 3 and 4 and the t2 tap (splitter + belt); belts 2 and 5 stood under splitters.
+  eq(before - routeEntities(layout).length, 4 + 2, "only the first part's pieces leave the world")
+  eq(checkLayoutIndexes(layout).problems.join("; "), "", "the layout's indexes agree")
+})
+
+test("B289: a replacement merging into a tap of the relocated mine's belt keeps the tap's tail", () => {
+  const layout = newLayout()
+  const trunk: RouteStep[] = []
+  for (let x = 0; x < 10; x++) trunk.push({ kind: "belt", x, y: 0, dir: 1 })
+  commitRoute(layout, laid("route:old", "old", "c", trunk))
+  // A tap splits off at x = 2 (north side) and runs north along x = 3 to consumer d; the replacement side-loads into it
+  // at (3,-4) from the east.
+  const tap: RouteStep[] = [{ kind: "splitter", x: 2, y: 0, x2: 2, y2: -1, dir: 1 }]
+  for (let y = -1; y >= -8; y--) tap.push({ kind: "belt", x: 3, y, dir: 0 })
+  commitRoute(layout, laid("route:tap", "old", "d", tap, { tapOf: "route:old" as RouteId }))
+  const merge: RouteStep[] = []
+  for (let x = 8; x >= 4; x--) merge.push({ kind: "belt", x, y: -4, dir: 3 })
+  commitRoute(layout, laid("route:new", "new", "d", merge, { merge: { x: 3, y: -4, dir: 0, side: "right" } }))
+  const renamed = rerootOutputs(layout, "old")
+  eq(renamed["route:tap"] ?? "-", "route:new", "the merge takes over the tap")
+  eq(layout.routes["route:old" as RouteId] !== undefined, true, "the trunk, which nothing joins, is left to the relocation")
+  const r = layout.routes["route:new" as RouteId]
+  eq(r.to.module, "d", "it ends at the tap's consumer")
+  eq(r.steps.length, 5 + 5, "its own steps, then the tap's belt from the side-loaded tile on")
+  eq(layout.routeOcc[tkey(3, -4)] ?? "-", "route:new", "the side-loaded belt stays, now its own")
+  eq(layout.routeOcc[tkey(3, -3)] ?? "-", "-", "the tap's part before the join goes")
+  eq(layout.routeOcc[tkey(2, -1)] ?? "-", "-", "so does its splitter's second tile")
+  eq(checkLayoutIndexes(layout).problems.join("; "), "", "the layout's indexes agree")
 })
 
 run("orphans")

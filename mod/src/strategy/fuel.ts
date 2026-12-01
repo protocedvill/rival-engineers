@@ -4,7 +4,7 @@ import { FactionState } from "../jobs/types"
 import { abandonParts, applyDiff } from "../planner/conflicts"
 import { entityDiff, routeEntities } from "../planner/build-list"
 import { findModule } from "../planner/layout"
-import { dropOrphans, rerootInputs } from "../planner/orphans"
+import { dropOrphans, rerootInputs, rerootOutputs } from "../planner/orphans"
 import type { LayoutState } from "../planner/layout"
 import type { Rect } from "../planner/grid"
 import * as LG from "../planner/logical"
@@ -335,6 +335,8 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
   // B231: belts into it that feed other consumers through taps stay up to their last tap; only the tail past it goes.
   const beforeReroot = routeEntities(f.layout)
   const rr = rerootInputs(f.layout, n.id)
+  // B289: a replacement merging into its belts keeps their tail past its join.
+  for (const [from, to] of pairs(rerootOutputs(f.layout, n.id))) rr.renamed[from as string] = to
   const tail = entityDiff(beforeReroot, routeEntities(f.layout)).remove
   const tailJobs = tail.length > 0 ? applyDiff(ctx.surface, ctx.faction, tail, [], { priority: ctx.config.factoryBuildPriority }, f.layout).clearJobs : []
   for (const eid of f.graph.edgeOrder) {

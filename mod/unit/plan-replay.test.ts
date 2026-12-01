@@ -1055,6 +1055,9 @@ replay("m7d5-g126-copper-port", { regenerate: ["n146"], expect: "done" })
 // between two modules; the nearest free tiles were 3 away, inside its medium pole's supply area but outside the 2 tiles
 // every pole was searched within.
 replay("m7-b208-g238-pump-pole", { expect: "done" })
+// B290 (acc9 seed 222 g86): a tap's route that loops back over its own splitter's tile to tunnel under the trunk is
+// retried with no splitter there, not with that tile avoided (which sealed the port's pocket: 4 failed attempts).
+replay("acc9-seed222-g86-selftap", { expect: "done" })
 // REPLAY_ADHOC=<file>[,<file>...]: replay soak captures by absolute path, reporting only (with REPLAY_SEARCHES=1, a
 // line per route search: where the work goes). Its test names hold the file name, so `-t` can pick one.
 for (const [f] of string.gmatch(os.getenv("REPLAY_ADHOC") ?? "", "([^,]+)")) replay(f, { expect: "any" })

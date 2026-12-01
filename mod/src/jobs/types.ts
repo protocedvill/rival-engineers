@@ -109,6 +109,8 @@ export interface CrewStats {
   plans: number
   /** Busy ticks by the payload kind of the job being worked (telemetry). */
   byKind?: Record<string, number>
+  /** Busy ticks hand-crafting, by recipe (telemetry: what the mall leaves to the crew). */
+  craftTicks?: Record<string, number>
   deposits?: number
   /** D38: craft jobs queued in the background of another batch. */
   backgroundCrafts?: number

@@ -426,6 +426,7 @@ function placementEvidence(job: PlanJob, id: string, search: PlacementSearch): v
 function routeEvidence(job: PlanJob, conn: string, search: Search, rip: boolean, windowScale?: number, reason?: string): void {
   const sealed = search.sealed
   const failure: RouteFailure = { kind: sealed !== undefined && !sealed.edge ? "sealed" : "no-path", reason: reason ?? search.reason ?? "route failed", work: search.expansions, sealed }
+  if (reason !== undefined && planTrace.searches !== undefined) planTrace.searches(`belt ${conn} rejected: ${reason}`)
   pushRouteEvidence(job, conn, failure, "belt", rip, windowScale)
 }
 
@@ -2027,10 +2028,14 @@ function searchFound(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, poli
   const c = connection(job, cur.conn)
   const res = searchResult(cur.search, job.layout, policy)
   if (res.selfCross !== undefined) {
-    routeEvidence(job, cur.conn, cur.search, cur.rip, cur.winScale, `route crosses itself at ${res.selfCross}`)
+    routeEvidence(job, cur.conn, cur.search, cur.rip, cur.winScale, `route crosses itself at ${keyX(res.selfCross)},${keyY(res.selfCross)}${res.selfTap !== undefined ? " (its tap splitter's tile)" : ""}`)
     if (cur.retries < 3) {
       cur.retries++
-      cur.avoid[res.selfCross] = true
+      // B290 (acc9 seed 222 g86): the tile is its own tap splitter's, and the route's way out of the port's pocket (an
+      // underground under the trunk) starts on it. Avoiding the tile sealed the pocket: every retry and window failed
+      // "no path" at 1.7-3.2M work, 33 game-min an attempt. Only that splitter spot is ruled out.
+      if (res.selfTap !== undefined) (cur.noSplit ??= {})[res.selfTap] = true
+      else cur.avoid[res.selfCross] = true
       restartRoute(job, terrain, policy, cur, cur.rip)
     } else {
       fail(job, cur.conn, "route crosses itself")
