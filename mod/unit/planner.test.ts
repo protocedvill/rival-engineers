@@ -643,6 +643,29 @@ test("router: rip-up and reroute when an earlier route takes the only way throug
   noProblems(state, terrain, "rip-up")
 })
 
+test("B307 (seed 3333 g193): a search walled in by terrain alone skips the rip pass", () => {
+  // The source sits in a closed box of walls; no route blocks it, so a rip-mode search could reach no more ground.
+  const rows = field(21, 20)
+  setCol(rows, 3, 3, 9, "?")
+  setCol(rows, 9, 3, 9, "?")
+  rows[3] = rows[3].substring(0, 3) + "???????" + rows[3].substring(10)
+  rows[9] = rows[9].substring(0, 3) + "???????" + rows[9].substring(10)
+  const terrain = asciiTerrain(rows)
+  const state = newLayout()
+  const cs = source("cs", EAST)
+  const ck = sink("ck", EAST)
+  place(state, cs, 5, 6)
+  place(state, ck, 15, 14)
+  const req = request([cs, ck], [conn("C", "cs", "ck")], 21, 20)
+  const searches: string[] = []
+  planTrace.searches = (line) => searches.push(line)
+  const job = runJob(newRoutingJob(req, YELLOW, state, ["C"]), terrain, F, policy())
+  planTrace.searches = undefined
+  eq(job.phase, "failed", "walled in")
+  for (const line of searches) ok(string.find(line, "rip=true", 1, true)[0] === undefined, `no rip pass: ${line}`)
+  ok(searches.length >= 1, "searched")
+})
+
 function serpentLine(t: Record<string, string>): string {
   const parts: string[] = []
   for (const [k, v] of pairs(t)) parts.push(`${k}=${v}`)

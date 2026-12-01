@@ -1771,7 +1771,7 @@ function routeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy
   if (planTrace.searches !== undefined) {
     cur.work = (cur.work ?? 0) + used
     if (st !== "running") {
-      planTrace.searches(`belt ${cur.conn} ${st} rip=${cur.rip} win=${cur.winScale ?? 1} work=${math.floor(cur.work)} ${cur.search.reason ?? ""} seal=${cur.search.sealSteps ?? "-"}${cur.search.sealFull === true ? "F" : ""}${cur.search.sealed !== undefined ? `:${cur.search.sealed.side}${cur.search.sealed.edge ? "/edge" : ""}` : ""}${cur.search.widened === true ? " widened" : ""}${cur.search.coarse !== undefined || cur.search.corridor !== undefined ? " corridor" : ""} box=${cur.search.w}x${cur.search.h} merge=${cur.mergeTry ?? 0}/${cur.mergeGoals?.length ?? 0}`)
+      planTrace.searches(`belt ${cur.conn} ${st} rip=${cur.rip} win=${cur.winScale ?? 1} work=${math.floor(cur.work)} ${cur.search.reason ?? ""} seal=${cur.search.sealSteps ?? "-"}${cur.search.sealFull === true ? "F" : ""}${cur.search.sealed !== undefined ? `:${cur.search.sealed.side}${cur.search.sealed.edge ? "/edge" : ""}` : ""}${cur.search.widened === true ? " widened" : ""}${cur.search.ripHit === true ? " ripHit" : ""} exp=${cur.search.expansions}${cur.search.coarse !== undefined || cur.search.corridor !== undefined ? " corridor" : ""} box=${cur.search.w}x${cur.search.h} merge=${cur.mergeTry ?? 0}/${cur.mergeGoals?.length ?? 0}`)
       cur.work = 0
     }
   }
@@ -1964,17 +1964,7 @@ function searchFailed(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, pol
   // only after the rip pass fails too does the window widen (×3, then ×9): region retries widen placement, never
   // these route windows. Comparison branches probe cheap: their work is capped against the real plan's.
   // Seal check: an end boxed in well inside the window stays boxed in a wider one (only rip mode can open it).
-  const sealedInside = cur.search.sealed !== undefined && !cur.search.sealed.edge
-  if (cur.search.reason === "no path" && !job.compareProbe && cur.rip && (cur.winScale ?? 1) < 9 && !sealedInside) {
-    cur.winScale = (cur.winScale ?? 1) * 3
-    cur.rip = false
-    const req = routeRequest(job, c, policy, {}, cur.winScale)
-    if (!isPlanFailure(req)) {
-      cur.search = newSearch(job.layout, terrain, policy, req, false, true)
-      job.stats.searches++
-      return
-    }
-  }
+  if (cur.rip && widenSearch(job, terrain, policy, cur, c)) return
   // M7 (B): every merge goal failed, and a sibling from the same source is still queued: it may join a trunk above this
   // port, which then covers this one. Try that first (once), before rip mode.
   if (!cur.rip && c.merge === true && (job.deferred?.[cur.conn] ?? 0) === 0 && siblingQueued(job, c)) {
@@ -1983,15 +1973,44 @@ function searchFailed(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, pol
     job.current = undefined
     return
   }
-  if (!cur.rip) restartRoute(job, terrain, policy, cur, true, cur.search.reason === "no path")
-  else {
-    const reason = cur.search.reason ?? "no path"
-    // Traced before tryReplace changes the layout; a re-placement only retries the connection.
-    const t = traceRouteFailure(job.layout, terrain, policy, cur.conn, reason, job.compareProbe ? "compare" : "plan", cur.search)
-    if (!tryReplace(job, c, facts, policy, cur.search.sealed)) fail(job, cur.conn, reason)
-    else if (t !== undefined) t.reason = `${reason} (a module is placed again, then the connection retried)`
-    job.current = undefined
-  }
+  if (!cur.rip) {
+    // B307 (b306r seed 3333, 10.6 h): a rip-mode search reaches more ground only through routes it may rip. When the
+    // plain search failed without one blocking it, the rip pass explores the same ground and fails the same way (the
+    // in-game trace: 1,190,486 / 1,190,556 and 5,928,763 / 5,929,256 units at windows ×3 and ×9; failed widened
+    // searches were 92% of all route work while g193 planned for 11 game-min). Skip it. `ripHit` also covers a tap
+    // search's starts: a tap's side tile only another rippable route blocks.
+    if (cur.search.reason === "no path" && cur.search.ripHit !== true) {
+      cur.rip = true
+      if (widenSearch(job, terrain, policy, cur, c)) return
+      replaceOrFail(job, terrain, facts, policy, cur, c)
+      return
+    }
+    restartRoute(job, terrain, policy, cur, true, cur.search.reason === "no path")
+  } else replaceOrFail(job, terrain, facts, policy, cur, c)
+}
+
+/** B28: after the rip pass, a wider window (×3, then ×9). Returns whether a new search started. */
+function widenSearch(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy, cur: CurrentRoute, c: ConnectionRequest): boolean {
+  // Seal check: an end boxed in well inside the window stays boxed in a wider one (only rip mode can open it).
+  const sealedInside = cur.search.sealed !== undefined && !cur.search.sealed.edge
+  if (cur.search.reason !== "no path" || job.compareProbe || (cur.winScale ?? 1) >= 9 || sealedInside) return false
+  cur.winScale = (cur.winScale ?? 1) * 3
+  cur.rip = false
+  const req = routeRequest(job, c, policy, {}, cur.winScale)
+  if (isPlanFailure(req)) return false
+  cur.search = newSearch(job.layout, terrain, policy, req, false, true)
+  job.stats.searches++
+  return true
+}
+
+/** Every window failed: place a module again and retry the connection, or record the failure. */
+function replaceOrFail(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, cur: CurrentRoute, c: ConnectionRequest): void {
+  const reason = cur.search.reason ?? "no path"
+  // Traced before tryReplace changes the layout; a re-placement only retries the connection.
+  const t = traceRouteFailure(job.layout, terrain, policy, cur.conn, reason, job.compareProbe ? "compare" : "plan", cur.search)
+  if (!tryReplace(job, c, facts, policy, cur.search.sealed)) fail(job, cur.conn, reason)
+  else if (t !== undefined) t.reason = `${reason} (a module is placed again, then the connection retried)`
+  job.current = undefined
 }
 
 /** The current connection's search found a route: checked (self-crossing, B58, rip-up limit), then committed. */

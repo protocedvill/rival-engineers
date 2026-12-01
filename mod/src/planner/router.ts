@@ -137,6 +137,11 @@ export interface Search {
   sb?: { x1: number; y1: number; x2: number; y2: number }
   /** The seal check ran (or runs) without a cap: a retry's, or the one before a corridor search falls back. */
   sealFull?: boolean
+  /**
+   * B307: a plain (non-rip) search met a tile or span only a rippable route blocked. Without it, a rip-mode search
+   * would explore the same ground (`searchFailed` skips that pass).
+   */
+  ripHit?: boolean
 }
 
 /**
@@ -396,7 +401,7 @@ export function blockerTile(goal: RouteRequest["goal"]): { x: number; y: number 
 }
 
 /** Splitter tap candidates on a route: a straight belt with a free tile beside it (on either side). */
-function tapCandidates(state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, req: RouteRequest, rip: boolean, routeId: string): { tap: TapStart; cost: number }[] {
+function tapCandidates(state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, req: RouteRequest, rip: boolean, routeId: string, seen: { ripHit?: boolean }): { tap: TapStart; cost: number }[] {
   const out: { tap: TapStart; cost: number }[] = []
   const route = state.routes[routeId]
   if (route === undefined) return out
@@ -418,7 +423,12 @@ function tapCandidates(state: LayoutState, terrain: TerrainView, policy: LayoutP
       const nx = st.x + DX[side]
       const ny = st.y + DY[side]
       const c = tileCost(state, terrain, policy, req, rip, nx, ny)
-      if (c < 0) continue
+      if (c < 0) {
+        // B307: a rip-mode search could start here (another route's tile, not fixed, not a trunk this search taps).
+        const r = rip ? undefined : state.routeOcc[tkey(nx, ny)]
+        if (r !== undefined && state.routes[r]?.fixed !== true && (req.taps ?? []).indexOf(r) < 0) seen.ripHit = true
+        continue
+      }
       out.push({ tap: { route: routeId, x: st.x, y: st.y, x2: nx, y2: ny, dir: st.dir }, cost: policy.router.splitter + c })
     }
   }
@@ -475,7 +485,7 @@ export function newSearch(state: LayoutState, terrain: TerrainView, policy: Layo
     sb,
   }
   s.goalS = encode(s, req.goal.x, req.goal.y, sideHeading(req.goal.dir, req.goal.side))
-  for (const id of req.taps ?? []) for (const c of tapCandidates(state, terrain, policy, req, rip, id)) s.tapStarts.push(c)
+  for (const id of req.taps ?? []) for (const c of tapCandidates(state, terrain, policy, req, rip, id, s)) s.tapStarts.push(c)
   // A retry after "no path" runs the seal check to the end (`sealRetry`, 0: no cap): proving the pocket closed there
   // skips the wider windows, while a first search only pays the small cap.
   const sealCap = (w.sealCheck ?? 0) <= 0 ? 0 : retry ? (w.sealRetry ?? 0) > 0 ? w.sealRetry! : math.huge : w.sealCheck!
@@ -512,6 +522,7 @@ function sealSpanOk(s: Search, state: LayoutState, x: number, y: number, ex: num
   const b = d % 2 === 1 ? math.max(x, ex) : math.max(y, ey)
   for (const sp of list) {
     if (sp.a <= b && a <= sp.b) {
+      if (!s.rip && state.routes[sp.route]?.fixed !== true) s.ripHit = true
       if (!s.rip || state.routes[sp.route]?.fixed) return false
     }
   }
@@ -649,6 +660,7 @@ function spanListOk(s: Search, state: LayoutState, list: { a: number; b: number;
   if (list === undefined) return true
   for (const sp of list) {
     if (sp.a <= b && a <= sp.b) {
+      if (!s.rip && state.routes[sp.route]?.fixed !== true) s.ripHit = true
       if (!s.rip || state.routes[sp.route]?.fixed) return false
     }
   }
@@ -889,13 +901,22 @@ export function proveBeltSeal(s: Search, state: LayoutState, terrain: TerrainVie
   })
 }
 
+/** B307: records a blocked tile a rip-mode search could take (another route's, not fixed). Returns `cost`. */
+function noteRip(s: Search, state: LayoutState, x: number, y: number, cost: number): number {
+  if (cost < 0 && !s.rip && s.ripHit !== true) {
+    const r = state.routeOcc[tkey(x, y)]
+    if (r !== undefined && state.routes[r]?.fixed !== true) s.ripHit = true
+  }
+  return cost
+}
+
 /** `tileCost` of a window tile, cached for the search. */
 function cachedCost(s: Search, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, x: number, y: number): number {
   const t = sealTile(s, x, y)
-  if (t < 0) return tileCost(state, terrain, policy, s.req, s.rip, x, y)
+  if (t < 0) return noteRip(s, state, x, y, tileCost(state, terrain, policy, s.req, s.rip, x, y))
   const c = s.tc[t]
   if (c !== undefined) return c
-  const v = tileCost(state, terrain, policy, s.req, s.rip, x, y)
+  const v = noteRip(s, state, x, y, tileCost(state, terrain, policy, s.req, s.rip, x, y))
   s.tc[t] = v
   return v
 }
@@ -944,7 +965,7 @@ function cellCost(s: Search, co: Coarse, state: LayoutState, terrain: TerrainVie
   for (let y = cy; y < math.min(cy + s.cell, s.y0 + s.h); y++) {
     for (let x = cx; x < math.min(cx + s.cell, s.x0 + s.w); x++) {
       all++
-      const t = tileCost(state, terrain, policy, s.req, s.rip, x, y)
+      const t = noteRip(s, state, x, y, tileCost(state, terrain, policy, s.req, s.rip, x, y))
       if (t < 0) continue
       n++
       sum += t
@@ -1259,6 +1280,7 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
           if (req.taps !== undefined && req.taps.indexOf(sp.route) >= 0) fixed = true
         }
         if (hit) {
+          if (!s.rip && !fixed) s.ripHit = true
           if (!s.rip || fixed) continue
           extra = w.rip
         }
