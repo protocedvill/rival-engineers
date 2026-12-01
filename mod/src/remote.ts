@@ -1,3 +1,4 @@
+import { rawHoldings, reservedAt } from "./jobs/supply"
 import { LuaEntity, MapPosition } from "factorio:runtime"
 import { moduleId } from "./shared/ids"
 import { spawnFaction, SpawnFactionOptions } from "./autospawn"
@@ -54,6 +55,23 @@ export function registerRemoteInterface(): void {
     /** Debug: logs every finished route search of every plan (`[plan-search]` lines; B279 diagnosis). Not saved. */
     plan_trace: (on: boolean) => {
       planTrace.searches = on ? (line: string) => log(`[plan-search] tick=${game.tick} ${line}`) : undefined
+    },
+    /** Debug (B311): what the crew sees of one item: takeable sources, reservations (global and per source), held. */
+    items_debug: (name: string, item: string) => {
+      const faction = storage.factions?.[name]
+      if (faction === undefined) return undefined
+      const sources: unknown[] = []
+      for (const h of rawHoldings(faction)) {
+        if (h.item !== item || !h.entity.valid) continue
+        sources.push({ at: `${h.entity.name}@${h.entity.position.x},${h.entity.position.y}`, kind: h.kind, depot: h.depot, amount: h.amount, reservedAt: reservedAt(faction, h.entity, h.item) })
+      }
+      const held: unknown[] = []
+      for (const id of faction.crew) {
+        const m = storage.crew[id]
+        const ch = m !== undefined ? storage.controllers[m.controller]?.character : undefined
+        if (ch !== undefined && ch.valid) held.push({ id, count: ch.get_item_count(item) })
+      }
+      return { reserved: faction.reserved[item], sources, held }
     },
     /** Debug probes: each crew member's position, claims (job kind and position) and running action. */
     crew_debug: () => {

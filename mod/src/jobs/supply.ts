@@ -93,12 +93,24 @@ export function reservedAt(faction: FactionState, entity: LuaEntity, item: strin
  */
 export function takeable(faction: FactionState, minTake: number): Holding[] {
   const out: Holding[] = []
+  const small: Holding[] = []
+  const has: Record<string, boolean> = {}
   for (const h of cachedHoldings(faction)) {
     if (!h.entity.valid) continue
     const amount = h.amount - reservedAt(faction, h.entity, h.item)
-    if (amount <= 0 || (!h.depot && h.kind !== "module-out" && h.kind !== "stock-out" && amount < minTake)) continue
-    out.push({ entity: h.entity, item: h.item, amount, depot: h.depot, kind: h.kind })
+    if (amount <= 0) continue
+    const entry = { entity: h.entity, item: h.item, amount, depot: h.depot, kind: h.kind }
+    if (!h.depot && h.kind !== "module-out" && h.kind !== "stock-out" && amount < minTake) {
+      small.push(entry)
+      continue
+    }
+    has[h.item] = true
+    out.push(entry)
   }
+  // B311 (b308r seed 11, 13.8 h): the minimum skips walks that are not worth it when another source has the item. The
+  // only splitters were 4 in a chest-out: hidden below the minimum of 5, a splitter's place job on the iron trunk was
+  // never claimable for hours (blue science stopped). An item no other source holds counts its small holdings.
+  for (const h of small) if (has[h.item] !== true) out.push(h)
   return out
 }
 
