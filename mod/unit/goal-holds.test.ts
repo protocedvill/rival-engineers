@@ -1,4 +1,4 @@
-import { buildsRobotsAll, growsStarved, nextGrowWait, upgradeStalled, feedsBuildingAll, goalStalled, placingOwners, stockWaits } from "../src/strategy/goal-holds"
+import { buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, goalStalled, placingOwners, stockWaits } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -106,6 +106,18 @@ test("B288: growths starve after stallTicks; the hold starts over after stallTic
   eq(growsStarved(100, 1100, 1000), true, "starved after stallTicks")
   eq(nextGrowWait(100, true, 2100, 1000), 2100, "after a hold of stallTicks it starts over (production never waits for good)")
   eq(nextGrowWait(100, false, 500, 1000), undefined, "a growth started or none pending: reset")
+})
+
+test("B291: a sealed provider's hold lasts while its goal builds, at most twice stall-ticks", () => {
+  const f = { goals: [goal("building", { id: "g141" } as Partial<FactoryGoal>)], sealHolds: { "plastic-bar>x": { goal: "g141", tick: 1000 } } } as unknown as FactoryState
+  eq(sealHeld(f, 1000 + 500, 600)["plastic-bar>x"] ?? "-", "g141", "held while g141 builds")
+  const spec = { kind: "production", edges: [{ from: "plastic-bar>x", to: "advanced-circuit>x" }] } as unknown as GoalSpec
+  eq(heldBy(spec, sealHeld(f, 1500, 600)) ?? "-", "plastic-bar>x's sealed output moves after goal g141 (B291)", "its consumer's goal waits")
+  eq(heldBy({ kind: "grow", edges: spec.edges } as unknown as GoalSpec, { "plastic-bar>x": "g141" }) ?? "-", "-", "a growth does not")
+  eq(sealHeld(f, 1000 + 1200, 600)["plastic-bar>x"] ?? "-", "-", "dropped after twice stall-ticks")
+  eq(f.sealHolds?.["plastic-bar>x"] === undefined, true, "and forgotten")
+  const done = { goals: [goal("done", { id: "g141" } as Partial<FactoryGoal>)], sealHolds: { "plastic-bar>x": { goal: "g141", tick: 1000 } } } as unknown as FactoryState
+  eq(sealHeld(done, 1100, 600)["plastic-bar>x"] ?? "-", "-", "dropped once g141 is built")
 })
 
 run("goal-holds")

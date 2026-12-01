@@ -286,6 +286,8 @@ export function factoryReport(name: string) {
     supply: supplyReport(f),
     idle: f.idle,
     growFails: CS.values(f.constraints, "growFails"),
+    // The hub network's construction robots when last topped up (`strategy/robots.ts`; P49 asks for about 50).
+    robots: f.networkRobots,
   }
 }
 

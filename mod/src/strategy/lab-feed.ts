@@ -13,7 +13,7 @@ import type { LogicalNode } from "../planner/logical"
 import { findEntities } from "../work"
 import type { Design } from "./design"
 import type { Ctx, FactoryState } from "./factory"
-import { startResearch } from "./research-queue"
+import { pickResearch, startResearch } from "./research-queue"
 import { mark } from "./milestone"
 // B275: re-exported so factory.ts reaches it without another main-chunk local.
 export { latePoleFlowing } from "./late-pole"
@@ -60,14 +60,63 @@ function robotTechs(ctx: Ctx): string[] {
   return out
 }
 
+/** Packs that some built lab holds now. */
+function packsInLabs(ctx: Ctx): Record<string, boolean> {
+  const out: Record<string, boolean> = {}
+  for (const node of labsBuilt(ctx.f))
+    for (const lab of labEntities(ctx, node)) {
+      const inv = lab.get_inventory(defines.inventory.lab_input)
+      if (inv === undefined) continue
+      for (const it of inv.get_contents()) if (it.count > 0) out[it.name] = true
+    }
+  return out
+}
+
+/**
+ * B292: research nothing waits on (the research goal, the throughput sink) that made no progress for `stall-ticks`
+ * while the labs hold none of one of its packs gives way to a technology the labs can research with what they hold.
+ * acc10 seed 3333 picked the blue throughput sink once a blue module was built, but it had no crude oil: the labs
+ * used no red or green for over 2 game-hours. Factorio keeps a cancelled technology's progress.
+ */
+function switchStarved(ctx: Ctx, d: Design | undefined): void {
+  const f = ctx.f
+  const cur = ctx.force.current_research
+  if (cur === undefined) return
+  const progress = ctx.force.research_progress
+  const s = f.research.stuck
+  if (s === undefined || s.tech !== cur.name || s.progress !== progress) {
+    f.research.stuck = { tech: cur.name, progress, tick: ctx.tick }
+    return
+  }
+  if (ctx.tick - s.tick < ctx.config.stallTicks || (f.research.reason ?? "").startsWith("unblocks")) return
+  const held = packsInLabs(ctx)
+  let missing: string | undefined
+  for (const ing of cur.research_unit_ingredients) if (held[ing.name] !== true) missing = ing.name
+  if (missing === undefined) return
+  const pick = pickResearch(ctx.force, d?.techs ?? [], held, held, ctx.config.debugInfiniteResearch, robotTechs(ctx))
+  if (pick === undefined || pick.tech === cur.name) return
+  ctx.force.cancel_current_research()
+  if (!ctx.force.add_research(pick.tech)) return
+  f.research.stuck = undefined
+  f.research.current = pick.tech
+  f.research.reason = `${pick.reason} (labs hold no ${missing} for ${cur.name})`
+  f.research.started[pick.tech] ??= `${ctx.tick}: ${f.research.reason}`
+  log(`[rival-engineers] faction ${ctx.faction.name}: research ${pick.tech} (${f.research.reason})`)
+}
+
 export function research(ctx: Ctx, d: Design | undefined): void {
   const f = ctx.f
+  switchStarved(ctx, d)
   const cur = ctx.force.current_research
   f.research.current = cur?.name
   if (cur !== undefined) return
   if (labsBuilt(f).length === 0) return
   const wanted = d?.techs ?? []
-  const pick = startResearch(ctx.force, wanted, packsAvailable(ctx), packsAutomated(f), ctx.config.debugInfiniteResearch, robotTechs(ctx))
+  const automated = packsAutomated(f)
+  const held = packsInLabs(ctx)
+  const sink: Record<string, boolean> = {}
+  for (const [p] of pairs(automated)) if (held[p as string] === true) sink[p as string] = true
+  const pick = startResearch(ctx.force, wanted, packsAvailable(ctx), automated, ctx.config.debugInfiniteResearch, robotTechs(ctx), sink)
   if (pick !== undefined) {
     f.research.current = pick.tech
     f.research.reason = pick.reason

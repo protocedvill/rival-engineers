@@ -120,6 +120,7 @@ export function robotsUpkeep(ctx: RobotsCtx, priority: number): void {
   const robot = robotName(ctx)
   const have = hub.roboport.logistic_network?.all_construction_robots ?? 0
   const want = ctx.config.factoryNetworkRobots - have
+  ctx.f.networkRobots = have
   const key = `robots:${hub.roboport.unit_number}`
   let inStock = 0
   for (const h of takeable(ctx.faction, ctx.config.supplyMinTake)) if (h.item === robot) inStock += h.amount

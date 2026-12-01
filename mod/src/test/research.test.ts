@@ -1,6 +1,6 @@
 import { clearConfigOverrides } from "../config"
 import { computeResearchGoal } from "../strategy/research"
-import { pickResearch } from "../strategy/research-queue"
+import { INFINITE_RESEARCH, INFINITE_RESEARCH_BLUE, pickResearch, researchGoal } from "../strategy/research-queue"
 
 // SPEC §3.2 (D30): the v1 research goal is computed from prototypes, never hardcoded.
 
@@ -85,6 +85,26 @@ describe("research goal", () => {
       force.technologies[pick!.tech].researched = true
     }
     assert(force.technologies["construction-robotics"].researched, "construction robotics within 20 picks")
+    force.reset()
+  })
+
+  // B292: the throughput sink uses only packs the labs hold (`sinkPacks`), not every automated one. acc10 seed 3333
+  // picked the blue sink once a blue module was built without crude oil, and its labs used nothing for 2 game-hours.
+  test("B292: the throughput sink follows the packs in the labs", () => {
+    const force = game.forces["b292"] ?? game.create_force("b292")
+    const done = (name: string): void => {
+      const t = force.technologies[name]
+      if (t.researched) return
+      for (const [pre] of pairs(prototypes.technology[name].prerequisites ?? {})) done(pre as string)
+      t.researched = true
+    }
+    for (const name of researchGoal()) done(name)
+    const all = { "automation-science-pack": true, "logistic-science-pack": true, "chemical-science-pack": true }
+    const rg = { "automation-science-pack": true, "logistic-science-pack": true }
+    const red = pickResearch(force, [], all, all, true, [], rg)
+    assert(red?.tech === INFINITE_RESEARCH, `red + green in the labs: ${red?.tech}`)
+    const blue = pickResearch(force, [], all, all, true, [], all)
+    assert(blue?.tech === INFINITE_RESEARCH_BLUE, `blue too: ${blue?.tech}`)
     force.reset()
   })
 

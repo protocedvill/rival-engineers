@@ -93,7 +93,7 @@ export interface ResearchPick {
  * The next technology to research: unblocking `wanted` first (with `packs`, hand-fed ones included), then the research
  * goal (with `goalPacks`: automated packs only, so the crew don't hand-craft packs for research nothing waits on).
  */
-export function pickResearch(force: LuaForce, wanted: string[], packs: Record<string, boolean>, goalPacks: Record<string, boolean> = packs, infinite = false, first: string[] = []): ResearchPick | undefined {
+export function pickResearch(force: LuaForce, wanted: string[], packs: Record<string, boolean>, goalPacks: Record<string, boolean> = packs, infinite = false, first: string[] = [], sinkPacks: Record<string, boolean> = goalPacks): ResearchPick | undefined {
   const sorted = [...wanted].sort()
   for (const w of sorted) {
     const need: string[] = []
@@ -122,12 +122,13 @@ export function pickResearch(force: LuaForce, wanted: string[], packs: Record<st
   // Debug/soak only: after every normal goal technology, keep the labs consuming red + green packs. This technology is
   // hidden, has no effects and is excluded from the v1 research count.
   if (infinite) {
-    // M7: the sink that uses every pack the labs get (blue too once it comes), so all of them are consumed.
+    // M7: the sink that uses every pack the labs get (blue too once it comes), so all of them are consumed. B292:
+    // `sinkPacks` are the ones automated *and* in the labs: a built blue module without crude oil delivers nothing.
     for (const name of [INFINITE_RESEARCH_BLUE, INFINITE_RESEARCH]) {
       const t = force.technologies[name]
       if (t === undefined) continue
       let all = true
-      for (const i of t.research_unit_ingredients) if (!packs[i.name]) all = false
+      for (const i of t.research_unit_ingredients) if (sinkPacks[i.name] !== true) all = false
       if (all) return { tech: name, reason: "debug infinite research (throughput test)" }
     }
   }
@@ -135,9 +136,9 @@ export function pickResearch(force: LuaForce, wanted: string[], packs: Record<st
 }
 
 /** Starts the picked research if the force has none running. Returns what was started. */
-export function startResearch(force: LuaForce, wanted: string[], packs: Record<string, boolean>, goalPacks: Record<string, boolean> = packs, infinite = false, first: string[] = []): ResearchPick | undefined {
+export function startResearch(force: LuaForce, wanted: string[], packs: Record<string, boolean>, goalPacks: Record<string, boolean> = packs, infinite = false, first: string[] = [], sinkPacks: Record<string, boolean> = goalPacks): ResearchPick | undefined {
   if (force.current_research !== undefined) return undefined
-  const pick = pickResearch(force, wanted, packs, goalPacks, infinite, first)
+  const pick = pickResearch(force, wanted, packs, goalPacks, infinite, first, sinkPacks)
   if (pick === undefined) return undefined
   return force.add_research(pick.tech) ? pick : undefined
 }

@@ -16,6 +16,8 @@ export interface GoalSelectionSpec {
    * waited ~6 game-hours on steel whose iron mine was gone, and the replacement mine waited for the blue line).
    */
   feedsBuilding?: boolean
+  /** B291: a provider it needs has a sealed output that moves only after another goal finishes. */
+  heldBy?: string
   /** B185: stock rows (roles) that must be built before this goal starts (a solar field's machine-made buildings). */
   waitsFor?: string[]
   /**
@@ -116,6 +118,10 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
   for (const { spec, index } of pending) {
     if (state.active[spec.kind] && !(spec.kind === "production" && (spec.feedsBuilding === true || spec.buildsRobots === true))) {
       decisions.push({ index, action: "skip" })
+      continue
+    }
+    if (spec.heldBy !== undefined) {
+      decisions.push({ index, action: "skip", waiting: `${spec.kind} waits: ${spec.heldBy}` })
       continue
     }
     if (spec.waitsFor !== undefined && spec.waitsFor.length > 0) {

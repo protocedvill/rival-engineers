@@ -160,4 +160,11 @@ test("B185: a power goal waiting for its stock rows is skipped; production may s
   eq(out.decisions[1].action, "start", "the production goal building the rows starts")
 })
 
+test("B291: a production goal held by a sealed provider waits; others start", () => {
+  const out = selectGoals([spec("production", { heldBy: "p's sealed output moves after goal g141 (B291)" }), spec("mall")], state({ powerNodeExists: true }))
+  eq(out.decisions[0].action, "skip", "held production waits")
+  eq(out.decisions[0].waiting ?? "", "production waits: p's sealed output moves after goal g141 (B291)")
+  eq(out.decisions[1].action, "start", "the mall goal starts")
+})
+
 run("goal-selection")

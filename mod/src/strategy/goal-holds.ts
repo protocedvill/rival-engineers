@@ -192,3 +192,37 @@ export function nextGrowWait(since: number | undefined, growPending: boolean, ti
   if (since === undefined || tick - since >= 2 * stallTicks) return tick
   return since
 }
+
+/**
+ * B291 (`b289` seed 44444, 15.2-15.5 h): the plastic row n141's output lane was sealed, and its relocation waited for
+ * goal g141, still building it after an hour short of plates. Meanwhile g169-g172, each a new goal for the row's
+ * consumer, failed all four plans on the same sealed start: eight failures in a row stopped the soak. The held
+ * providers (role → the goal they wait for): a hold ends when that goal is no longer planning or building, or after
+ * twice `stall-ticks`.
+ */
+export function sealHeld(f: FactoryState, tick: number, stallTicks: number): Record<string, string> {
+  const out: Record<string, string> = {}
+  const holds = f.sealHolds
+  if (holds === undefined) return out
+  const active: Record<string, boolean> = {}
+  for (const g of f.goals) if (g.status === "planning" || g.status === "building") active[g.id] = true
+  const roles: string[] = []
+  for (const [r] of pairs(holds)) roles.push(r as string)
+  roles.sort()
+  for (const r of roles) {
+    const h = holds[r]
+    if (active[h.goal] !== true || tick - h.tick >= 2 * stallTicks) delete holds[r]
+    else out[r] = h.goal
+  }
+  return out
+}
+
+/** B291: why a production or mall spec waits for a held provider (`sealHeld`), if one feeds it. */
+export function heldBy(spec: Pick<GoalSpec, "kind" | "edges">, held: Record<string, string>): string | undefined {
+  if (spec.kind !== "production" && spec.kind !== "mall") return undefined
+  for (const e of spec.edges) {
+    const goal = held[e.from]
+    if (goal !== undefined) return `${e.from}'s sealed output moves after goal ${goal} (B291)`
+  }
+  return undefined
+}

@@ -182,7 +182,7 @@ export interface FactoryState extends LatePoleState {
   jobKeys: Record<string, number>
   /** B82: keys whose job failed, with the tick (jobs/keys.ts). */
   failedKeys?: Record<string, number>
-  research: { current?: string; reason?: string; started: Record<string, string> }
+  research: { current?: string; reason?: string; started: Record<string, string>; stuck?: { tech: string; progress: number; tick: number } }
   /** Automated science check: research units done since hand-feeding stopped, and what was left in the labs then. */
   verify?: { tick: number; leftover: number; units: number; tech?: string; progress: number; made: number }
   progressSteps: number
@@ -248,6 +248,13 @@ export interface FactoryState extends LatePoleState {
   reconciler?: ReconcileState
   /** B253: reconciler reroutes deferred because a plan or build was in progress (remedy key -> tick); new plans wait. */
   rerouteWaits?: Record<string, number>
+  /**
+   * B291: built providers whose output lane is sealed while the goal that must finish before they move still builds
+   * (role → that goal and the tick the hold began). Production fed by one waits instead of failing plan after plan.
+   */
+  sealHolds?: Record<string, { goal: string; tick: number }>
+  /** Telemetry: construction robots in the hub's network when the crew last checked it (`strategy/robots.ts`). */
+  networkRobots?: number
   /** B256: relocations per role by the sealed-port safety net (`fuel.ts` `relocateNoFeed`). */
   noFeedMoves?: Record<string, number>
   /**
@@ -790,6 +797,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
   const activeGrowth = activeGoal(f, "grow")
   const feeds = GH.feedsBuildingAll(f, specs, f.goals.some((g) => g.kind === "production" && GH.goalStalled(game.tick, getConfig().stallTicks, g)))
   const robots = GH.buildsRobotsAll(f, specs, robotRole)
+  const sealHeld = GH.sealHeld(f, game.tick, getConfig().stallTicks)
   return {
     version: 1,
     faction,
@@ -800,6 +808,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       techs: spec.techs,
       feedsBuilding: spec.kind === "production" ? feeds[i] : undefined,
       buildsRobots: robots[i] ? true : undefined,
+      heldBy: GH.heldBy(spec, sealHeld),
       waitsFor: spec.kind === "power" ? GH.stockWaits(f, specs, spec, (e) => prototypeFacts.itemToPlace(e) ?? e, (item) => (prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item) ?? "") !== "" && researched[prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item)!] !== true) : undefined,
       growth: spec.growth === undefined ? undefined : {
         role: spec.growth.role,
@@ -1268,13 +1277,17 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   const plan = GROW.planGrowth(f.layout, RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t), false), prototypeFacts, policy, tier, gr.node, gr.units, ctx.entities.pole ?? "small-electric-pole", `poles:g${f.nextGoal}:`, gr.reclaim === true, true, ctx.config.factoryGrowMaxPickup)
   if (!plan.ok) {
     f.growthDiagnostics ??= {}
+    // B293: the same failure as its last try (the same blocking tile) means nothing around it changed: the growth is
+    // blocked now, not after GROW_MAX_FAILS tries. acc10 seed 222: the advanced-circuit row failed "blocked at 23,479"
+    // twice, hours apart, then the stage change reset its count; no parallel row came and blue stayed at 5/min.
+    const repeated = f.growthDiagnostics[gr.node]?.reason === (plan.reason ?? "unknown")
     f.growthDiagnostics[gr.node] = { tick: ctx.tick, reason: plan.reason ?? "unknown", units: gr.units }
     recordDiagnostic(ctx.faction, { tick: ctx.tick, kind: "planner", decision: "growth-rejected", reason: plan.reason, data: { node: gr.node, role: gr.role, units: gr.units } })
     ctx.waiting.push(`${gr.role} short: expansion failed (${plan.reason})`)
     // D55: a re-claim that finds no better part of the patch is no growth failure (the mine is relocated instead).
     if (gr.reclaim === true) return false
     const c = (f.constraints ??= {})
-    const fails = (CS.value(c, "growFails", gr.role) ?? 0) + 1
+    const fails = repeated ? ST.GROW_MAX_FAILS : (CS.value(c, "growFails", gr.role) ?? 0) + 1
     CS.setValue(c, "growFails", gr.role, fails)
     // B60: after its growth attempts are spent, this provider is a fixed-capacity member of its group. The design
     // keeps it and adds a parallel provider for the residual; it is never deconstructed.
@@ -1290,6 +1303,8 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role} cannot grow by ${gr.units} units (failure ${fails}): ${plan.reason}`)
     return false
   }
+  // B293: a planned growth starts the repeat check afresh.
+  if (f.growthDiagnostics !== undefined) delete f.growthDiagnostics[gr.node]
   // B52 (seed 3333): a growth that reroutes a connection still being built (its producer or consumer under
   // construction) leaves that goal placing its old copy of the route. Wait for it; no growth failure.
   for (const id of f.graph.edgeOrder) {
@@ -3026,6 +3041,8 @@ function relocateSealed(ctx: Ctx, g: FactoryGoal, evidence: PlanEvidence[]): str
     }
     if (busy !== undefined) {
       log(`[rival-engineers] faction ${ctx.faction.name}: ${n.role} (${n.id}) has its ${sealed.port.port} output lane sealed; relocation waits for goal ${busy}`)
+      // B291: its consumers' goals wait for that goal instead of failing again.
+      ;(f.sealHolds ??= {})[n.role] ??= { goal: busy, tick: ctx.tick }
       continue
     }
     // B233: its replacement is planned with this consumer, so the route out is part of choosing its place.
