@@ -4,7 +4,7 @@ import { connectionId, moduleId, routeId, poleId, poleLineId, layoutClaimTag } f
 import { EAST, ModuleDef, NORTH, Port, SOUTH } from "../src/modules/types"
 import { availableTiers, beltTiers, checkEdge, decideOverflow, tierByBelt } from "../src/planner/capacity"
 import { checkClaimOwners, claimPoleTile } from "../src/planner/claims"
-import { routeEntities } from "../src/planner/build-list"
+import { routeEntities, splitterTiles } from "../src/planner/build-list"
 import { buildGraph } from "../src/planner/graph"
 import { asciiTerrain, boxTiles, FREE, keyX, keyY, TerrainView, tkey, WATER } from "../src/planner/grid"
 import { rerootInputs } from "../src/planner/orphans"
@@ -1010,6 +1010,24 @@ test("build list: a splitter tap replaces the tapped belt; undergrounds carry th
   eq(splitters, 1, "one splitter")
   eq(beltOnTap, 0, "no belt under the splitter")
   ok(ugIn >= 1 && ugIn === ugOut, "underground pairs over the river")
+})
+
+test("B308 (b306r seed 44444): splitterTiles names the tiles another route taps, not the trunk's own", () => {
+  const rows = field(40, 30)
+  const terrain = asciiTerrain(rows)
+  const state = newLayout()
+  const a = source("a", EAST)
+  const b = sink("b", EAST)
+  const c = sink("c", SOUTH)
+  place(state, a, 2, 10)
+  place(state, b, 30, 10)
+  place(state, c, 20, 22)
+  runJob(newRoutingJob(request([a, b, c], [conn("ab", "a", "b"), conn("ac", "a", "c")], 40, 30), YELLOW, state, ["ab", "ac"]), terrain, F, policy({ topology: "splitter-tap" }))
+  const tap = state.routes["route:ac"].steps[0]
+  eq(tap.kind, "splitter", "ac taps ab")
+  // A plan that built only the trunk sees the tap's tile as taken by a newer route (its belt there is left alone).
+  eq(splitterTiles(state, [routeId("route:ab")])[tkey(tap.x, tap.y)], true, "the tap's tile")
+  eq(splitterTiles(state, [routeId("route:ab"), routeId("route:ac")])[tkey(tap.x, tap.y)], undefined, "the tap's own plan builds it")
 })
 
 function newLayoutWith(src: LayoutState): LayoutState {

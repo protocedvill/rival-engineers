@@ -19,7 +19,7 @@ import type { FactionState } from "../jobs/types"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { ownGhostAt, stampModule } from "../modules/stamp"
 import { registerBuffer } from "../modules/buffers"
-import { allParts, BuildParts, EntitySpec, layoutTiles, partEntities, partTiles, routeEntities } from "./build-list"
+import { allParts, BuildParts, EntitySpec, layoutTiles, partEntities, partTiles, routeEntities, splitterTiles } from "./build-list"
 import { beltTiers, BeltTier, tierByBelt } from "./capacity"
 import { buildGraph, FactoryGraph } from "./graph"
 import { claimed, otherClaims, otherOreFields } from "../world/claims"
@@ -654,7 +654,7 @@ export interface StampResult {
 }
 
 /** Creates some parts of a layout (modules, routes, poles) as real entities or as ghosts. */
-export function stampParts(surface: LuaSurface, force: string, layout: LayoutState, parts: BuildParts, ghost: boolean): StampResult {
+export function stampParts(surface: LuaSurface, force: string, layout: LayoutState, parts: BuildParts, ghost: boolean, skipBelts?: Record<number, boolean>): StampResult {
   const entities: LuaEntity[] = []
   const failed: string[] = []
   const failedSpecs: EntitySpec[] = []
@@ -675,6 +675,7 @@ export function stampParts(surface: LuaSurface, force: string, layout: LayoutSta
   }
   const routes: BuildParts = { modules: [], routes: parts.routes, poles: [] }
   for (const spec of partEntities(layout, routes)) {
+    if (skipBelts?.[tkey(math.floor(spec.x), math.floor(spec.y))] === true && prototypes.entity[spec.name]?.type === "transport-belt") continue
     if (ghost && liveTwin(surface, force, spec)) continue
     const e = createSpec(surface, force, spec, ghost)
     if (e === undefined) {
@@ -708,7 +709,7 @@ export function stampParts(surface: LuaSurface, force: string, layout: LayoutSta
 }
 
 /** Creates a layout's modules and routes as real entities or as ghosts. */
-export function stampLayout(surface: LuaSurface, force: string, layout: LayoutState, ghost: boolean): StampResult {
+export function stampLayout(surface: LuaSurface, force: string, layout: LayoutState, ghost: boolean, skipBelts?: Record<number, boolean>): StampResult {
   const entities: LuaEntity[] = []
   const failed: string[] = []
   const failedSpecs: EntitySpec[] = []
@@ -725,6 +726,7 @@ export function stampLayout(surface: LuaSurface, force: string, layout: LayoutSt
     }
   }
   for (const spec of routeEntities(layout)) {
+    if (skipBelts?.[tkey(math.floor(spec.x), math.floor(spec.y))] === true && prototypes.entity[spec.name]?.type === "transport-belt") continue
     if (ghost && liveTwin(surface, force, spec)) continue
     const e = createSpec(surface, force, spec, ghost)
     if (e === undefined) {
@@ -733,6 +735,21 @@ export function stampLayout(surface: LuaSurface, force: string, layout: LayoutSt
     } else entities.push(e)
   }
   return { entities, failed, failedSpecs }
+}
+
+/**
+ * B308: tiles where the faction's current layout taps this plan's routes with a splitter the plan's own copy lacks
+ * (`splitterTiles` of the routes outside the plan's parts). Empty when the plan builds on no base.
+ */
+function newerSplitterTiles(entry: PlannerEntry, layout: LayoutState, built: BuildParts): Record<number, boolean> {
+  const base = entry.baseFaction !== undefined ? storage.factories?.[entry.baseFaction]?.layout : undefined
+  if (base === undefined || base === layout) return {}
+  const mine: Record<number, boolean> = {}
+  for (const id of built.routes) for (const k of layout.routes[id]?.tiles ?? []) mine[k] = true
+  const known = splitterTiles(layout, built.routes)
+  const out: Record<number, boolean> = {}
+  for (const [k] of pairs(splitterTiles(base, built.routes))) if (mine[k as number] === true && known[k as number] !== true) out[k as number] = true
+  return out
 }
 
 /** Built belts where new splitter taps of `parts` go onto routes outside `parts` (the base layout's). */
@@ -971,8 +988,13 @@ export function stepBuild(entry: PlannerEntry): void {
     }
     // B144: an own belt/splitter the plan does not want on a tile is picked up first (a different-type own ghost was
     // swept above); the retry then stamps the planned piece instead of failing ten rounds and relocating.
+    // B308 (b306r seed 44444, 11.2 h): the faction's layout may have tapped this plan's routes since it was planned. The
+    // tap's live splitter read as a stale piece under the plan's belt and was picked up: coal stopped reaching the steel
+    // row and the robot line, and every repair failed after. The plan's belts on those tiles are left to the tap.
+    const tapped = newerSplitterTiles(entry, layout, built)
+    const own = partEntities(layout, built).filter((e) => tapped[tkey(math.floor(e.x), math.floor(e.y))] !== true || prototypes.entity[e.name]?.type !== "transport-belt")
     let staleQueued = false
-    for (const e of staleUnderSpecs(surface, entry.force, partEntities(layout, built))) {
+    for (const e of staleUnderSpecs(surface, entry.force, own)) {
       const open = clearJobFor(faction, e) as JobId | undefined
       if (open !== undefined) {
         if (b.clearJobs.indexOf(open) < 0) b.clearJobs.push(open)
@@ -983,7 +1005,7 @@ export function stepBuild(entry: PlannerEntry): void {
       log(`[rival-engineers] plan ${entry.id}: picking up its own stale belt pieces before stamping`)
       return
     }
-    const r = b.parts !== undefined ? stampParts(surface, entry.force, layout, b.parts, true) : stampLayout(surface, entry.force, layout, true)
+    const r = b.parts !== undefined ? stampParts(surface, entry.force, layout, b.parts, true, tapped) : stampLayout(surface, entry.force, layout, true, tapped)
     for (const f of r.failed) b.failed.push(`ghost ${f}`)
     b.failedSpecs = r.failedSpecs
     if (r.failed.length > 0) {

@@ -105,6 +105,25 @@ function routeEntityParts(layout: LayoutState, only: Record<string, boolean> | u
 }
 
 /**
+ * B308: tiles where a route outside `own` puts a splitter (a tap or a merge on another route's belt). A plan's build
+ * holds the layout copy it planned with; the faction's layout may have tapped the plan's routes since, and the plan's
+ * plain belt on such a tile is replaced there.
+ */
+export function splitterTiles(layout: LayoutState, own: RouteId[]): Record<number, boolean> {
+  const skip: Record<string, boolean> = {}
+  for (const id of own) skip[id] = true
+  const out: Record<number, boolean> = {}
+  for (const id of layout.routeOrder) {
+    if (skip[id]) continue
+    const r = layout.routes[id]
+    if (r === undefined) continue
+    for (const st of r.steps) if (st.kind === "splitter") out[tkey(st.x, st.y)] = true
+    if (r.blocker !== undefined && r.blocker.kind === "splitter") out[tkey(r.blocker.x, r.blocker.y)] = true
+  }
+  return out
+}
+
+/**
  * Perf: `partEntities(layout, { modules: [], routes: [id], poles: [] })` for each of `ids`, by route id, from one pass
  * over the layout (a growth's rip took one pass over every route per route of the group).
  */
