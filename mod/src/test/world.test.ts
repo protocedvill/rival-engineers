@@ -223,4 +223,22 @@ describe("oil fields", () => {
       return false
     })
   })
+  test("B309: an outpost goal that could not start advances no arm", () => {
+    const force = game.create_force("b309")
+    force.recipes["radar"].enabled = true
+    const f = { center: { x: 0, y: 0 }, goals: [], explore: { resource: "crude-oil", kind: "production", since: 0, phase: "outpost", outposts: 0 } } as unknown as FactoryState
+    const ctx = (): ExploreCtx => ({ faction: { name: "b309" }, f, config: getConfig(), force, surface: game.surfaces[1], tick: game.tick, entities: { radar: "radar" }, waiting: [] })
+    let next: string | undefined = undefined
+    const roles: string[] = []
+    const hooks: ExploreHooks = { busy: () => undefined, startRadar: (role) => { roles.push(role); return next } }
+    exploreStep(ctx(), hooks)
+    exploreStep(ctx(), hooks)
+    assert(f.explore!.outposts === 0 && f.explore!.goal === undefined, `declined: no outpost counted (${f.explore!.outposts})`)
+    assert(roles[0] === roles[1], `declined: the same outpost is tried again (${roles.join(",")})`)
+    next = "g7"
+    exploreStep(ctx(), hooks)
+    assert(f.explore!.outposts === 1 && f.explore!.goal === "g7", `started: one outpost, its own goal (${f.explore!.outposts}, ${f.explore!.goal})`)
+    assert(f.arms!.steps[0] === 1, `started: arm N advanced once (${f.arms!.steps.join(",")})`)
+    game.merge_forces("b309", "neutral")
+  })
 })

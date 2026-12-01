@@ -43,7 +43,8 @@ export interface ExploreHooks {
   /** What keeps a new radar goal from starting now (another plan, no power), if anything. */
   busy: (this: void) => string | undefined
   /** Starts a radar goal (graph role, outpost site or none for the base radar); returns its goal id. */
-  startRadar: (this: void, role: string, site?: FactoryGoal["site"]) => string
+  /** Undefined when the goal could not start now (B309: nothing changes; the next pass tries again). */
+  startRadar: (this: void, role: string, site?: FactoryGoal["site"]) => string | undefined
 }
 
 /** D62: the home zone's radius (tiles): bootstrap exploration (H7) and plan regions stop there. */
@@ -312,15 +313,23 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
   }
   // D89: saves from before the diagonals have four steps.
   const step = arms.steps[arm] ?? 0
-  arms.next = (arm + 1) % Arms.ARM_COUNT
-  arms.steps[arm] = step + 1
   const target = Arms.armTarget(f.center, arm, step)
   const strips = Arms.armStrips(f.center, arm, homeRadius(ctx), target)
   const strip = Arms.rectsBounds(strips)
+  const role = `${RADAR_ROLE}:${Arms.ARM_NAMES[arm]}${step + 1}`
+  // B309 (b308 seed 44444, 5.7 h): a declined start returned the previous outpost's finished goal; every "new" outpost
+  // read that radar's square (no crude) at once and the arms advanced 430 outposts in 11 game-min, to 13,000 tiles
+  // out, where planning hung the game. The arm advances only once the outpost's goal exists.
+  const goal = hooks.startRadar(role, { x: target.x, y: target.y, arm, step, strip, strips: strips.length > 1 ? strips : undefined })
+  if (goal === undefined) {
+    ctx.waiting.push(`exploring for ${ex.resource} (D62): outpost ${role} could not start yet`)
+    return
+  }
+  arms.next = (arm + 1) % Arms.ARM_COUNT
+  arms.steps[arm] = step + 1
   // The crew explores the strip as it builds there (the user: "The player should just explore the terrain while building it").
   for (const r of strips) arms.strips.push(r)
-  const role = `${RADAR_ROLE}:${Arms.ARM_NAMES[arm]}${step + 1}`
   ex.outposts++
   log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62): radar outpost ${role} at ${target.x},${target.y} (arm ${Arms.ARM_NAMES[arm]}, outpost ${step + 1}) for ${ex.resource}`)
-  ex.goal = hooks.startRadar(role, { x: target.x, y: target.y, arm, step, strip, strips: strips.length > 1 ? strips : undefined })
+  ex.goal = goal
 }

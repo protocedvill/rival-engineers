@@ -3604,12 +3604,13 @@ function tempFactories(ctx: Ctx): void {
 }
 
 /** D56 / D62: starts a radar goal (the base radar, or an outpost at `site`); returns its id. */
-function startRadar(ctx: Ctx, role: string, site?: FactoryGoal["site"]): string {
+function startRadar(ctx: Ctx, role: string, site?: FactoryGoal["site"]): string | undefined {
   const radar = ctx.entities.radar ?? "radar"
   const params = { radar, pole: ctx.entities["researched-pole"] }
   const def = makeModule("radar", params)
   const node: DesignNode = { role, kind: "sink", generator: "radar", params, def, item: radar, need: 0, capacity: 0, inputs: [], powerW: LG.rateIn(def.rates.inputs, "electricity"), cluster: 1 }
-  startGoal(ctx, { kind: "radar", nodes: [node], edges: [], techs: [] }, site)
+  // B309: startGoal may decline (B253's reroute wait, a pending relocation); the previous goal's id is not this one's.
+  if (!startGoal(ctx, { kind: "radar", nodes: [node], edges: [], techs: [] }, site)) return undefined
   return `g${ctx.f.nextGoal - 1}`
 }
 
