@@ -137,7 +137,7 @@ export const ROBOT_FIRST_MAX_FAILS = 2
  */
 export function buildsRobotsAll(f: FactoryState, specs: GoalSpec[], robotRole: string): boolean[] {
   const suffix = `>${robotRole}`
-  // B298 (`acc11` seed 3333, 9.7 h; agent, proposed): every stock row, not just the robots'. The crew's personal
+  // B298 (`acc11` seed 3333, 9.7 h; D88, user-approved 2026-12-01): every stock row, not just the robots'. The crew's personal
   // roboport waited 4+ game-hours for batteries (a no-source stock row, `stock:battery`) queued behind 14 production
   // goals, and the crew spent 3% of its time placing. Stock rows (robots, roboports, storage chests, the crew's
   // no-source items) all serve construction.
@@ -251,6 +251,6 @@ export function heldBy(spec: Pick<GoalSpec, "kind" | "edges">, held: Record<stri
 /**
  * B300 (acc11 seed 3333): the battery rows feeding the robot row were planned at 11 h but built at 15 h, their place
  * jobs queued behind ~1,900 others of the same priority. A goal that brings construction robots gets this much more
- * (below power's). Agent proposal: listed in the M7 report's magic numbers.
+ * (below power's). D88 (user-approved 2026-12-01); the value is an agent guess in the M7 report's magic numbers.
  */
 export const ROBOT_JOB_BONUS = 5

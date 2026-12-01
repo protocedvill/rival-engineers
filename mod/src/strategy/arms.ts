@@ -1,7 +1,8 @@
 // D62 (user, 2026-10-21): radar exploration arms. Within the home zone (HOME_SCANS × scan-radius of the hub) plans
 // generate and scan chunks themselves; beyond it the planner knows only chunks the faction has charted (radars) and the
 // strips its crew explored while laying an arm's pole line. When a mine finds no free patch of its ore, the faction
-// builds one radar outpost at a time on the N, E, S, W arms in turn. Pure helpers: no Factorio globals (T1-tested).
+// builds one radar outpost at a time on the N, E, S, W arms in turn. D89 (user, 2026-12-01, P66): then on the NE, SE,
+// SW, NW diagonals too, so the next ring reaches ground between the axes. Pure helpers: no Factorio globals (T1-tested).
 
 import { Rect, tkey, Vec } from "../planner/grid"
 
@@ -16,14 +17,52 @@ export const ARM_STRIP_HALF = 32
 /** After an outpost is built, give up waiting for its nearby scan after this many ticks (5 game-min). Agent guess. */
 export const ARM_SCAN_WAIT = 5 * 3600
 
-export const ARM_NAMES = ["N", "E", "S", "W"]
-const ARM_DX = [0, 1, 0, -1]
-const ARM_DY = [-1, 0, 1, 0]
+/**
+ * D89 (user, 2026-12-01: "p66 is fine"): the four axes, then the four diagonals. `acc12` seed 555555 explored 372
+ * game-min on the axes for a second crude field that lay ~640 tiles north-west of the hub, between two arms.
+ */
+export const ARM_NAMES = ["N", "E", "S", "W", "NE", "SE", "SW", "NW"]
+const ARM_DX = [0, 1, 0, -1, 1, 1, -1, -1]
+const ARM_DY = [-1, 0, 1, 0, -1, 1, 1, -1]
+export const ARM_COUNT = ARM_NAMES.length
 
-/** Where outpost `step` (0 = first) of `arm` goes. */
+function diagonal(arm: number): boolean {
+  return ARM_DX[arm] !== 0 && ARM_DY[arm] !== 0
+}
+
+/**
+ * Where outpost `step` (0 = first) of `arm` goes. A diagonal outpost is as far along *each* axis as an axis outpost is
+ * along its own (just past the home square's corner): at the same straight-line distance it would sit inside the home
+ * square, whose ground the planner already knows.
+ */
 export function armTarget(hub: Vec, arm: number, step: number): Vec {
-  const d = ARM_FIRST + ARM_SPACING * step
-  return { x: math.floor(hub.x) + ARM_DX[arm] * d, y: math.floor(hub.y) + ARM_DY[arm] * d }
+  const o = ARM_FIRST + ARM_SPACING * step
+  return { x: math.floor(hub.x) + ARM_DX[arm] * o, y: math.floor(hub.y) + ARM_DY[arm] * o }
+}
+
+/**
+ * The ground the crew explores along `arm` out to `target`: one strip on an axis (`armStrip`); on a diagonal, squares
+ * `ARM_STRIP_HALF` either side of the diagonal every `ARM_STRIP_HALF` tiles, from the home square's corner to just past
+ * the target (one bounding box would mark a whole quadrant explored).
+ */
+export function armStrips(hub: Vec, arm: number, homeRadius: number, target: Vec): Rect[] {
+  if (!diagonal(arm)) return [armStrip(hub, arm, homeRadius, target)]
+  const hx = math.floor(hub.x)
+  const hy = math.floor(hub.y)
+  const half = ARM_STRIP_HALF
+  const far = math.abs(target.x - hx) + half
+  const out: Rect[] = []
+  for (let k = homeRadius - half; k <= far; k += half) {
+    out.push({ x: hx + ARM_DX[arm] * k - half, y: hy + ARM_DY[arm] * k - half, w: 2 * half + 1, h: 2 * half + 1 })
+  }
+  return out
+}
+
+/** The bounding box of some rectangles (a goal's plan region around an arm's strips). */
+export function rectsBounds(rs: Rect[]): Rect {
+  let b = rs[0]
+  for (const r of rs) b = rectUnion(b, r)
+  return b
 }
 
 /** The strip the crew explores along `arm` out to `target`: from the home zone's edge to just past the target. */
@@ -92,8 +131,8 @@ export function chunksAround(pos: Vec, r: number): Vec[] {
  * across the strip; every later outpost on that arm needs a line through the same water). Undefined when all are cut.
  */
 export function nextArm(next: number, cut: boolean[] | undefined): number | undefined {
-  for (let i = 0; i < 4; i++) {
-    const arm = (next + i) % 4
+  for (let i = 0; i < ARM_COUNT; i++) {
+    const arm = (next + i) % ARM_COUNT
     if (cut?.[arm] !== true) return arm
   }
   return undefined

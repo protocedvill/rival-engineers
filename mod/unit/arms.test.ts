@@ -1,4 +1,4 @@
-import { ARM_FIRST, ARM_SPACING, ARM_STRIP_HALF, armStrip, armTarget, chunkKnown, chunksAround, homeRect, nextArm, rectUnion } from "../src/strategy/arms"
+import { ARM_COUNT, ARM_FIRST, ARM_SPACING, ARM_STRIP_HALF, armStrip, armStrips, armTarget, chunkKnown, chunksAround, homeRect, nextArm, rectUnion } from "../src/strategy/arms"
 import { tkey } from "../src/planner/grid"
 import { eq, ok, run, test } from "./harness"
 
@@ -60,7 +60,27 @@ test("M7c.8: arms cut off by water are skipped in the round robin", () => {
   eq(nextArm(1, [false, true, true, false]), 3, "E and S cut: W")
   eq(nextArm(3, [false, true, true, false]), 3, "W itself")
   eq(nextArm(0, [true, true, true, false]), 3, "wraps past the cut arms")
-  eq(nextArm(2, [true, true, true, true]), undefined, "every arm cut")
+  eq(nextArm(2, [true, true, true, true]), 4, "D89: the axes cut, a diagonal is next")
+  eq(nextArm(2, [true, true, true, true, true, true, true, true]), undefined, "every arm cut")
+  eq(nextArm(7, undefined), 7, "the last diagonal")
+})
+
+test("D89 (P66, seed 555555): diagonal arms just past the home square's corner, explored as squares along the diagonal", () => {
+  eq(ARM_COUNT, 8)
+  const nw = armTarget(HUB, 7, 0)
+  same(nw, { x: -17 - ARM_FIRST, y: 452 - ARM_FIRST }, "NW first outpost")
+  same(armTarget(HUB, 5, 1), { x: -17 + ARM_FIRST + ARM_SPACING, y: 452 + ARM_FIRST + ARM_SPACING }, "SE second outpost")
+  // Seed 555555: crude at -480,-5 from a hub at -41,455 (offset -439,-460) is in the NW radar's nearby square (+-112).
+  ok(math.abs(-439 + ARM_FIRST) <= 112 && math.abs(-460 + ARM_FIRST) <= 112, "the missed crude field is in range")
+  const home = 384
+  const rs = armStrips(HUB, 7, home, nw)
+  ok(rs.length > 1, "several squares")
+  const inAny = (x: number, y: number): boolean => rs.some((r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+  ok(inAny(nw.x, nw.y), "covers the target")
+  ok(inAny(-17 - 370, 452 - 370), "covers the diagonal from the home corner")
+  ok(!inAny(-17 - 500, 452), "not the whole quadrant (the W axis)")
+  ok(!inAny(-17, 452 - 500), "not the whole quadrant (the N axis)")
+  same(armStrips(HUB, 0, home, armTarget(HUB, 0, 0))[0], armStrip(HUB, 0, home, armTarget(HUB, 0, 0)), "an axis keeps its one strip")
 })
 
 run("arms")

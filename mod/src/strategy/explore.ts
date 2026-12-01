@@ -86,7 +86,7 @@ export function planRegion(ctx: ExploreCtx, g: FactoryGoal, r: number): Rect {
 /** D62: what goal `g`'s plan may scan: the home zone, every explored strip (its own too), and charted chunks. */
 export function knownGround(ctx: ExploreCtx, g: FactoryGoal): Arms.KnownGround {
   const explored = [...(ctx.f.arms?.strips ?? [])]
-  if (g.site !== undefined) explored.push(g.site.strip)
+  if (g.site !== undefined) for (const r of g.site.strips ?? [g.site.strip]) explored.push(r)
   return { home: Arms.homeRect(ctx.f.center, homeRadius(ctx)), explored, scanned: ctx.f.radarChunks }
 }
 
@@ -310,15 +310,17 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
     f.explore = undefined
     return
   }
-  const step = arms.steps[arm]
-  arms.next = (arm + 1) % 4
+  // D89: saves from before the diagonals have four steps.
+  const step = arms.steps[arm] ?? 0
+  arms.next = (arm + 1) % Arms.ARM_COUNT
   arms.steps[arm] = step + 1
   const target = Arms.armTarget(f.center, arm, step)
-  const strip = Arms.armStrip(f.center, arm, homeRadius(ctx), target)
+  const strips = Arms.armStrips(f.center, arm, homeRadius(ctx), target)
+  const strip = Arms.rectsBounds(strips)
   // The crew explores the strip as it builds there (the user: "The player should just explore the terrain while building it").
-  arms.strips.push(strip)
+  for (const r of strips) arms.strips.push(r)
   const role = `${RADAR_ROLE}:${Arms.ARM_NAMES[arm]}${step + 1}`
   ex.outposts++
   log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62): radar outpost ${role} at ${target.x},${target.y} (arm ${Arms.ARM_NAMES[arm]}, outpost ${step + 1}) for ${ex.resource}`)
-  ex.goal = hooks.startRadar(role, { x: target.x, y: target.y, arm, step, strip })
+  ex.goal = hooks.startRadar(role, { x: target.x, y: target.y, arm, step, strip, strips: strips.length > 1 ? strips : undefined })
 }

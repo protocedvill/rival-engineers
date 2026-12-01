@@ -147,7 +147,7 @@ export interface FactoryGoal {
   stuck?: number
   lastLeft?: number
   /** D62: a radar outpost goal: where its radar goes, on which arm, and the strip the crew explores to get there. */
-  site?: { x: number; y: number; arm: number; step: number; strip: Rect }
+  site?: { x: number; y: number; arm: number; step: number; strip: Rect; /** D89: a diagonal arm's squares (`strip` bounds them). */ strips?: Rect[] }
   /** M7d.5: a roboport goal plans near this point, within `window` tiles of it. */
   anchor?: { x: number; y: number; window: number }
 }
@@ -265,7 +265,7 @@ export interface FactoryState extends LatePoleState {
    */
   explore?: { resource: string; kind: GoalKind; since: number; phase: "outpost" | "scan" | "retry"; goal?: string; radar?: Vec; scanUntil?: number; outposts: number; need?: "required" | "extra capacity"; generating?: boolean }
   /**
-   * D62: the next arm (N, E, S, W round robin), the outposts built per arm, and their explored strips. M7c.8: `cut`
+   * D62: the next arm (N, E, S, W round robin; D89: then NE, SE, SW, NW), the outposts built per arm, and their explored strips. M7c.8: `cut`
    * marks arms whose outpost found no pole path from the base (skipped from then on).
    */
   arms?: { next: number; steps: number[]; strips: Rect[]; outposts: Vec[]; cut?: boolean[] }

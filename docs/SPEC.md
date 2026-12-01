@@ -111,6 +111,8 @@ Two layers, by analogy:
 | D85 | Power is one pool (2026-11-08, user decision in-session) | The user: "obviously it should be one large pool." Electricity from every steam block feeds one grid and is planned as one pool: a cluster's steam block is not asked to grow while the **total installed power capacity** covers the design's total need. A per-cluster block can stay below its own cluster's design estimate (e.g. 9 MW built against 15.1 MW allocated) as long as the other blocks' spare capacity covers it. A real pool shortfall still grows a power block as before. |
 | D86 | Growth-area weights (2026-10-19 values, applied 2026-11-16, user decision in-session) | The values from branch `b37-pole-eviction` (commit `ce4f9fc`, 2026-10-19, "growth weight defaults set by the user"), which never reached `main` (its D53 number went to another decision). The user chose in-session on 2026-11-16 to apply them: `planner-placement-soft-claim` **2** (was 0.5, D50), `planner-placement-growth-band` **8** (was 4), `planner-placement-growth-band-units` **4** (was 2), `planner-placement-growth-blocked` **20** per blocked unit (was 3), `planner-router-soft-claim` **8**. The router value supersedes D59's 10 (D59's decay per growth unit stays). P38's mechanism is unchanged; its values are these. |
 | D87 | Buffers on slow products (2026-11-26, user decision in-session) | D51 is kept, with option (c) of the M7 report: the reconciler reads a belt whose producer's own buffer chest is taking items in as "filling", not broken, and repairs nothing (`strategy/reconcile.ts`; `measure.ts` counts what a module's buffer chests take in). The user also asked for smaller buffers on very slow products: a production module's buffer chest gets only the whole stacks that hold `module-buffer-minutes` (agent value 5) of its planned output, at least one slot and at most `module-buffer-slots`; stock rows keep their full slots. |
+| D88 | Robot chain first (2026-12-01, user decision in-session on P65) | Approved by the user in-session ("the other two are fine"): (a) the robot-first goal ordering (B271) also covers stock rows and every unbuilt row feeding one (B298); (b) the build jobs of such a goal get `factory-build-priority` + `ROBOT_JOB_BONUS` (5), below power (B300). |
+| D89 | Diagonal exploration arms (2026-12-01, user decision in-session on P66; extends D62 (2)) | Approved by the user in-session ("p66 is fine"): radar outposts go round robin on 8 arms, N, E, S, W, then NE, SE, SW, NW. A diagonal outpost sits as far along each axis as an axis outpost does along its own (just past the home square's corner); the crew explores squares along the diagonal, not its bounding box. `acc12` seed 555555 missed a crude field between the N and W arms for 372 game-min. |
 
 ## 3. v1 Definition of Done
 
@@ -1084,11 +1086,18 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   started get a turn: new production and mall goals wait until one starts, at most `stall-ticks` per `2 × stall-ticks`.
   `b286` seed 44444: an always-active production goal held every growth (B52) and the advanced-circuit row capping blue
   science at 5/min never grew. Not approved.
-- **P65, the robot chain's own feeders and jobs go first (proposed 2026-12-01, B298/B300):** (a) the robot-first goal
+- **P65, the robot chain's own feeders and jobs go first (proposed 2026-12-01, B298/B300; approved in-session 2026-12-01 → D88):** (a) the robot-first goal
   ordering (B271) also covers every stock row (`stock:` role) and the unbuilt rows feeding it (a dependency closure:
   the sulfur row under the battery row), not only the robot row's direct inputs; (b) the build jobs of such a goal get
   `factory-build-priority` + 5 so the crew place them before the rest of the backlog. `acc11` seed 3333: the battery
-  rows were planned at 11 h and built at 15 h behind ~1,900 jobs of equal priority; robots never worked. Not approved.
+  rows were planned at 11 h and built at 15 h behind ~1,900 jobs of equal priority; robots never worked.
+- **P66, diagonal exploration arms (proposed 2026-12-01; approved in-session 2026-12-01 → D89):** `acc12` seed 555555 explored for a second crude
+  oil field (its first gave 37/s of the 62/s needed) for 372 game-min (14 radar outposts on the N/E/S/W arms, out to
+  1,455 tiles) and found none. A probe of the
+  11 h save found 36 crude-oil entities in generated chunks, the nearest at -480,-5, about 640 tiles north-west of the
+  hub (-41,455), between the N and W arms and beyond each outpost's nearby square. Proposal: the round robin covers
+  NE/SE/SW/NW arms too (8 arms), so the second ring of outposts reaches the diagonals before the third ring of the
+  axes.
 
 ## 12. References
 
