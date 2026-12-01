@@ -1100,6 +1100,14 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   hub (-41,455), between the N and W arms and beyond each outpost's nearby square. Proposal: the round robin covers
   NE/SE/SW/NW arms too (8 arms), so the second ring of outposts reaches the diagonals before the third ring of the
   axes.
+- **P67, later clusters on open ground (proposed 2026-12-01, b310r seed 44444; not implemented):** at 16 h the base
+  was one packed block ~240 tiles across with open land on every side, and science held at ~10/min (a third of 30).
+  From game-minute ~650 most new modules failed "no feasible position" or their routes "no path" (28 production and
+  9 robot goals deferred or failed of 230); clusters 3-5 of the design (30 nodes) were never built. Every plan is
+  centred on the faction centre, so placement fills gaps inside the core where belts cannot get through. Proposal:
+  (a) a placement congestion term (a candidate pays for the share of route-occupied tiles in a ring around it), and/or
+  (b) a new production cluster plans around the nearest free square outside the base's bounding box, its own feeds
+  run to it. Either changes every base's layout: judge on the replay sweep and several soak seeds before adopting.
 
 ## 12. References
 
