@@ -6,7 +6,7 @@ import { beltTiers } from "../src/planner/capacity"
 import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, newGraph, spareCapacity } from "../src/planner/logical"
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
-import { BUILD_STOCK_MIN, buildMaterials, crewSourced, buildStock, Design, checkEdges, design, DesignContext, DesignEdge, DesignNode, diffDesign, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor } from "../src/strategy/design"
+import { shortSplit, BUILD_STOCK_MIN, buildMaterials, crewSourced, buildStock, Design, checkEdges, design, DesignContext, DesignEdge, DesignNode, diffDesign, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor } from "../src/strategy/design"
 import { parseStages, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
 import { rolePower as isPowerRole } from "../src/strategy/node-facts"
 import { eq, near, ok, run, test } from "./harness"
@@ -1875,6 +1875,22 @@ test("B274 (acc4 seed 44444): a parallel provider's name is never another node's
     ok(d.edges.some((e) => e.from === n.role && e.to === rest), `${n.role} feeds ${rest}: ${d.edges.filter((e) => e.from === n.role).map((e) => e.to).join(",")}`)
   }
   ok(checked >= 3, `checked ${checked} provider names`)
+})
+
+test("B301: a short provider with capacity to spare keeps only the consumers it feeds; new ones go to a parallel provider", () => {
+  // v299 seed 3333: a walled-in oil complex (B299 marked it short) had petroleum to spare, so the battery chain was drawn
+  // from its sealed port three more times, and the output-seal remedy relocated the whole complex.
+  const plastic = { item: "petroleum-gas", rate: 4, to: "stock:plastic-bar", toPort: "in-petroleum-gas" }
+  const sulfur = { item: "petroleum-gas", rate: 3, to: "sulfur>battery", toPort: "in-petroleum-gas" }
+  const fed = { "stock:plastic-bar.in-petroleum-gas": true }
+  const s1 = shortSplit([plastic, sulfur], 100, fed)
+  ok(s1 !== undefined, "split although capacity is plenty")
+  eq(s1!.keep.map((c) => c.to).join(","), "stock:plastic-bar", "keeps the consumer it feeds")
+  eq(s1!.rest.map((c) => c.to).join(","), "sulfur>battery", "the new consumer goes to the parallel provider")
+  eq(shortSplit([plastic, sulfur], 100, { ...fed, "sulfur>battery.in-petroleum-gas": true }), undefined, "no split when it feeds them all and has room")
+  eq(shortSplit([plastic, sulfur], 100, undefined), undefined, "no feeds known: the capacity rule alone (B60)")
+  const s2 = shortSplit([plastic, sulfur], 2, fed)!
+  eq(`${s2.keep[0].rate}/${s2.rest.map((c) => `${c.to}:${c.rate}`).join(",")}`, "2/stock:plastic-bar:2,sulfur>battery:3", "over capacity: the fed consumer's excess moves too")
 })
 
 run("design")

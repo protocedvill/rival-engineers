@@ -862,7 +862,7 @@ function outPort(def: ModuleDef, item: string): string {
 // ---------------------------------------------------------------------------------------------------------
 // The walk
 
-interface Demand {
+export interface Demand {
   item: string
   rate: number
   to: string
@@ -917,6 +917,23 @@ function builtLeft(w: Walk, role: string): number | undefined {
  * provider. A consumer that straddles the capacity is split into two demands on the same port; the residual edge is
  * marked `merge`, so the router side-loads it into the existing route instead of competing for the input port.
  */
+/**
+ * B60/B301: how a short provider's demand divides, or undefined when it needs no parallel provider. It keeps the
+ * consumers it already feeds (`feeds`), up to its capacity; every other consumer, and what is over its capacity, goes to
+ * the parallel provider. A provider feeding none of them keeps the old capacity-only split (its own consumers are not in
+ * this list; B97 keeps a built provider in the design).
+ */
+export function shortSplit(consumers: Demand[], capacity: number, feeds: Record<string, boolean> | undefined): { keep: Demand[]; rest: Demand[] } | undefined {
+  let rate = 0
+  for (const c of consumers) rate += c.rate
+  const unfed = feeds !== undefined ? consumers.filter((c) => feeds[`${c.to}.${c.toPort}`] !== true) : []
+  const moved = unfed.length > 0 && unfed.length < consumers.length
+  if (rate <= capacity + EPS && !moved) return undefined
+  const split = splitDemand(moved ? consumers.filter((c) => unfed.indexOf(c) < 0) : consumers, capacity)
+  if (moved) for (const c of unfed) split.rest.push(c)
+  return split
+}
+
 function splitDemand(consumers: Demand[], capacity: number): { keep: Demand[]; rest: Demand[] } {
   const keep: Demand[] = []
   const rest: Demand[] = []
@@ -1073,11 +1090,16 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   // B199: another cluster's walk may have used all of it; then everything goes to the parallel role, merging into the
   // belts the provider feeds.
   const builtCap = ctx.providerCaps?.[role] ?? 0
-  if (fixedCapacity === undefined && capacity !== undefined && builtCap > EPS && ctx.providerShort?.[role] === true && rate > capacity + EPS) {
-    const split = splitDemand(consumers, capacity)
+  // B301 (`v299` seed 3333, 7.4-11 h): B299 marked the walled-in oil complex `providerShort` ("cannot be tapped and its
+  // port is taken"), but it had petroleum to spare, so `rate > capacity` never held: three more plans drew the battery
+  // chain from the same port and failed, and the output-seal remedy finally relocated the whole complex (397 entities).
+  // A short provider serves only the consumers it already feeds; every new one goes to the parallel provider.
+  const feeds = ctx.providerFeeds?.[role]
+  const short = fixedCapacity === undefined && capacity !== undefined && builtCap > EPS && ctx.providerShort?.[role] === true
+  const split = short ? shortSplit(consumers, capacity!, feeds) : undefined
+  if (split !== undefined) {
     const mergePorts: Record<string, boolean> = {}
     for (const c of split.keep) mergePorts[`${c.to}.${c.toPort}`] = true
-    const feeds = ctx.providerFeeds?.[role]
     if (feeds !== undefined) for (const c of split.rest) if (feeds[`${c.to}.${c.toPort}`] === true) mergePorts[`${c.to}.${c.toPort}`] = true
     // B71: the residual of a straddled port that takes no merge is dropped; that consumer gets what this provider makes.
     // B80: a consumer moved whole whose port takes no merge stays whole on this provider too (its belt still feeds it,
@@ -1092,8 +1114,10 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
       }
       split.rest = rest
     }
-    if (split.keep.length > 0) addProducer(w, item, capacity, split.keep, shared, role, capacity)
-    if (split.rest.length > 0) addProducer(w, item, rate - capacity, split.rest, shared, parallelRole(w, role, false, true), undefined, mergePorts)
+    let restRate = 0
+    for (const c of split.rest) restRate += c.rate
+    if (split.keep.length > 0) addProducer(w, item, capacity!, split.keep, shared, role, capacity!)
+    if (split.rest.length > 0) addProducer(w, item, restRate, split.rest, shared, parallelRole(w, role, false, true), undefined, mergePorts)
     return
   }
   const s = sizeModule(ctx, gen, item, rate)

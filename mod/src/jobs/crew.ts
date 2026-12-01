@@ -291,6 +291,9 @@ function stepFaction(faction: FactionState, config: Config, tick: number): void 
       const kind = job ? job.payload.kind : "walk"
       stats.byKind ??= {}
       stats.byKind[kind] = (stats.byKind[kind] ?? 0) + 1
+      const act = current !== undefined ? getAction(current.action)?.spec.kind ?? "done" : "none"
+      stats.byAction ??= {}
+      stats.byAction[act] = (stats.byAction[act] ?? 0) + 1
       if (job !== undefined && job.payload.kind === "craft") {
         stats.craftTicks ??= {}
         stats.craftTicks[job.payload.recipe] = (stats.craftTicks[job.payload.recipe] ?? 0) + 1
