@@ -807,7 +807,9 @@ M5b proposals (2026-10-15, **proposed**; evidence in `docs/reports/M5-report.md`
   fuel gets an upkeep pass at once. Belts at their capacity, modules whose own inserters limit intake, depleted ore (D28)
   and low demand are classified and reported but not remedied (D24 remedies stay design-time). Each root cause gets at
   most `reconcile-max-remedies` (3) remedies, `reconcile-cooldown-ticks` (5 game-min) apart, and only after a warm-up of
-  `reconcile-warmup-ticks` (5 game-min) since the node and its feeders were built. Re-placing missing route pieces
+  `reconcile-warmup-ticks` (5 game-min) since the node and its feeders were built. B312 (proposed, agent value pending
+  the user): a root cause whose remedies are used up gets them back `reconcile-forget-ticks` (1 game-hour) after its last
+  remedy while its node has not recovered. Re-placing missing route pieces
   touches D28 (no rebuilding destroyed modules in v1): it is limited to belts and poles, never machines.
 - **P22, edge flow probes (proposed, extends D26):** a belt edge's measured rate is the flow arriving at the consumer's
   port, counted from belt items' unique ids on that tile (one edge probed at a time per faction, 10 s each), not derived

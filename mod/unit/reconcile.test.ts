@@ -482,6 +482,33 @@ test("remedy limits: at most maxRemedies per root cause, cooldown between them",
   ok(s.log.length === 2, "logged")
 })
 
+test("B312: a used-up root cause gets its remedies back forgetTicks after the last one, not before", () => {
+  const g = chain(st({ working: 0.97 }), 1, st({ working: 0.5, starved: 0.5 }), 1, st({ working: 0.95 }), 1)
+  belt(g, "ore", "mine", "smelt", "iron-ore", 2, { rate: 1, from: 0, to: 0 })
+  const s = newReconcileState()
+  const forget = 10 * P.cooldownTicks
+  const params = { ...P, forgetTicks: forget }
+  const at = (tick: number) => {
+    for (const e of [g.edges.ore]) e.measuredTick = tick
+    return reconcile(g, s, { tick, params, isFuel }).remedies
+  }
+  let tick = TICK
+  for (let i = 0; i < P.maxRemedies; i++) {
+    const r = at(tick)
+    eq(r.length, 1, `try ${i + 1}`)
+    recordRemedy(s, r[0], tick, "started")
+    tick += P.cooldownTicks
+  }
+  const last = tick - P.cooldownTicks
+  eq(at(last + forget - 1).length, 0, "used up until forgetTicks have passed")
+  eq(at(last + forget).length, 1, "back after forgetTicks")
+  // Without forgetTicks a used-up history stays used up.
+  const kept = newReconcileState()
+  const first = reconcile(g, kept, { tick: TICK, params: P, isFuel }).remedies[0]
+  for (let i = 0; i < P.maxRemedies; i++) recordRemedy(kept, first, TICK, "started")
+  eq(reconcile(g, kept, { tick: TICK + 1000 * forget, params: P, isFuel }).remedies.length, 0, "forgetTicks unset: never")
+})
+
 test("B253: a deferred remedy starts its cooldown but does not use up its tries", () => {
   const g = chain(st({ working: 0.97 }), 1, st({ working: 0.5, starved: 0.5 }), 1, st({ working: 0.95 }), 1)
   belt(g, "ore", "mine", "smelt", "iron-ore", 2, { rate: 1, from: 0, to: 0 })

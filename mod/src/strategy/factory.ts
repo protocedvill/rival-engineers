@@ -2900,6 +2900,7 @@ export function reconcileParams(config: Config): ReconcileParams {
     probeMaxAge: config.measureIntervalTicks * config.measureWindowSamples,
     maxRemedies: config.reconcileMaxRemedies,
     cooldownTicks: config.reconcileCooldownTicks,
+    forgetTicks: config.reconcileForgetTicks,
   }
 }
 

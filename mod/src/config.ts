@@ -165,6 +165,8 @@ export interface Config {
   /** M5b reconciler: ticks between two remedies for the same root cause, and remedies per root cause. */
   reconcileCooldownTicks: number
   reconcileMaxRemedies: number
+  /** B312: ticks after its last remedy that a root cause with its remedies used up gets them back (0 = never). */
+  reconcileForgetTicks: number
   /**
    * D36: research the technology that unlocks undergrounds before a production/mall plan when routing that plan with
    * undergrounds is at least this many tiles shorter (0 = off; a plan that fails without them always researches it).

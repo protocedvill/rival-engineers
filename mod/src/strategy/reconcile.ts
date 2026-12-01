@@ -42,6 +42,8 @@ export interface ReconcileParams {
   /** Remedies per root cause, and ticks between two of them. */
   maxRemedies: number
   cooldownTicks: number
+  /** B312: a root cause whose remedies are used up gets them back this long after the last one (0 = never). */
+  forgetTicks?: number
 }
 
 /** D69: one handler per kind (`factory.ts` `REMEDIES`); `deplete` is a worked-out outpost (expand over its patch, else relocate). */
@@ -579,6 +581,14 @@ export function reconcile(g: LogicalGraph, st: ReconcileState, input: ReconcileI
   // remedies can act when it fails later (cluster 2's ore belt used its repairs up before it ever worked, and later lost
   // a belt that nothing repaired).
   for (const [key, rec] of pairs(st.remedies)) if (rec.for !== undefined && g.nodes[rec.for]?.status === "ok") delete st.remedies[key as string]
+  // B312 (b311s seed 11, 14-16 h): a node that never recovers kept its spent history for good. Blue science's circuit
+  // block lost its iron route after its three repairs; for 2+ game-hours nothing tried again while 15 smelters stood
+  // backed up. A spent history expires `forgetTicks` after its last remedy, so a lasting fault is tried again (the
+  // layout around it has changed since).
+  const forget = p.forgetTicks ?? 0
+  if (forget > 0) {
+    for (const [key, rec] of pairs(st.remedies)) if (rec.count >= p.maxRemedies && input.tick - rec.last >= forget) delete st.remedies[key as string]
+  }
   const t: TraceCtx = { g, input, remedies: [], probe: [], seen: {} }
   for (const id of g.nodeOrder) {
     const n = g.nodes[id]

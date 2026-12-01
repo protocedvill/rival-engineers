@@ -677,6 +677,15 @@ data.extend([
   },
   {
     type: "int-setting",
+    name: Settings.reconcileForgetTicks,
+    setting_type: "runtime-global",
+    default_value: 216000,
+    minimum_value: 0,
+    maximum_value: 10000000,
+    order: "k-ia",
+  },
+  {
+    type: "int-setting",
     name: Settings.logisticsUndergroundMinSaving,
     setting_type: "runtime-global",
     default_value: 50,
