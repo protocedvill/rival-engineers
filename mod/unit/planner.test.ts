@@ -696,6 +696,27 @@ test("router: splitter tap feeds a second consumer from an existing route (split
   eq(g.logical.edges[1].physical.length, 2, "the tapped flow maps to trunk + branch")
 })
 
+test("B314: a route another goal is still building is never tapped", () => {
+  // resume3333 g110 (9 h): a later plan tapped a route whose ghosts were out; the tap's splitter clashed with that
+  // goal's belt spec, its build was rejected before stamping and it gave up its location.
+  const terrain = asciiTerrain(field(40, 30))
+  const state = newLayout()
+  const a = source("a", EAST)
+  const b = sink("b", EAST)
+  const c = sink("c", SOUTH)
+  place(state, a, 2, 10)
+  place(state, b, 30, 10)
+  place(state, c, 20, 22)
+  const tp = policy({ topology: "splitter-tap" })
+  eq(runJob(newRoutingJob(request([a, b, c], [conn("ab", "a", "b")], 40, 30), YELLOW, state), terrain, F, tp).phase, "done", "ab routed")
+  const busy = { ...request([a, b, c], [conn("ac", "a", "c")], 40, 30), busyRoutes: ["route:ab"] }
+  const blocked = runJob(newRoutingJob(busy, YELLOW, cloneLayout(state)), terrain, F, tp)
+  eq(blocked.phase, "failed", "no tap of a busy route")
+  ok(string.find(serpentLine(blocked.failures), "still building", 1, true)[0] !== undefined, serpentLine(blocked.failures))
+  const free = runJob(newRoutingJob(request([a, b, c], [conn("ac", "a", "c")], 40, 30), YELLOW, cloneLayout(state)), terrain, F, tp)
+  eq(free.phase, "done", "the same tap once ab is built")
+})
+
 test("B284: with splitters researched, a point-to-point plan taps a source port that already feeds a route", () => {
   // acc8 seed 44444: a new mine folded into a built one (plan alias) resolved to a port that already fed a route; the
   // factory's topology check read the unaliased source, and 8 plans in a row failed "already feeds a route".

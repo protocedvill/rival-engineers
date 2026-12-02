@@ -96,8 +96,8 @@ export interface PlanRequest {
   /** B63: multiply every route window's margin (1 = policy default; 3 for a plan feeding a boxed-in consumer). */
   windowScale?: number
   /**
-   * Tunnel crossings: base routes another goal is still building (its ghosts already stand for their current tiles).
-   * They may not be crossed by a tunnel, which would rebuild them.
+   * Base routes another goal is still building (its ghosts already stand for their current tiles). No tunnel crosses
+   * them (it would rebuild them), and (B314) no splitter tap or merge splitter replaces one of their belts.
    */
   busyRoutes?: string[]
 }
@@ -1193,14 +1193,19 @@ function pipeRoute(id: string, c: ConnectionRequest, f: NonNullable<ConnectionRe
   }
 }
 
+/** Base routes other goals are still building (`PlanRequest.busyRoutes`): no tunnel, tap or merge splitter changes them. */
+function busyRoutes(job: PlanJob): Record<string, boolean> {
+  const busy: Record<string, boolean> = {}
+  for (const id of job.request.busyRoutes ?? []) busy[id] = true
+  return busy
+}
+
 /** Tunnel crossings for this job's searches (`tunnel.ts`): the policy's cost, and the base routes others still build. */
 function tunnelOption(job: PlanJob, policy: LayoutPolicy, maxUnderground: number): RouteRequest["tunnel"] {
   const cost = policy.router.tunnel ?? 0
   // Span 2: the crossed run needs undergrounds of at least that reach (none before their technology).
   if (cost <= 0 || maxUnderground < 2) return undefined
-  const busy: Record<string, boolean> = {}
-  for (const id of job.request.busyRoutes ?? []) busy[id] = true
-  return { cost, busy }
+  return { cost, busy: busyRoutes(job) }
 }
 
 /** Records a failure of `key` (a connection, `module:<id>` or `power:<owner>`): its text and, D69, its kind. */
@@ -1239,7 +1244,13 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
     req.from = from
     own[portTag(fm.id, fp.id)] = true
     own[laneTag(portTag(fm.id, fp.id))] = true
-    const taps = sameSource(job, from, c.id)
+    const all = sameSource(job, from, c.id)
+    // B314 (resume3333, g110 at 9 h): a route another goal is still building may not be tapped. Its ghosts stand for
+    // its belts; a tap's splitter on one of them clashed with that goal's belt spec, its build was rejected before
+    // stamping and it gave up its location (74 built entities). Tunnels already respect `busyRoutes`.
+    const busy = busyRoutes(job)
+    const taps = all.filter((id) => busy[id] !== true)
+    if (taps.length === 0 && all.length > 0) return planFailure("other", `port ${from.module}.${from.port} feeds a route another goal is still building`)
     if (taps.length > 0) {
       // B284 (`acc8` seed 44444, 8 plans in a row): the factory's B84 check reads the connection's own source, but here
       // it resolves through the plan's aliases (a new mine folded into a built one) to a port that already feeds a route.
@@ -1257,7 +1268,11 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
   // feeds); it joins that route like a provider-group merge (B60).
   if (c.merge === true || portFedByOther(job.layout, to, c.id)) {
     const share = policy.router.sideLoadLaneShare
-    const goals = mergeGoals(job.layout, to, c.from, share !== undefined ? { capacity: req.tier.laneCapacity, share } : undefined, siblingScore(job, c))
+    // B314: a merge splitter replaces a trunk tile: never on a route another goal is still building.
+    const busy = busyRoutes(job)
+    const goals = mergeGoals(job.layout, to, c.from, share !== undefined ? { capacity: req.tier.laneCapacity, share } : undefined, siblingScore(job, c)).filter(
+      (g) => g.x2 === undefined || busy[job.layout.routeOcc[tkey(g.x, g.y)] ?? ""] !== true,
+    )
     if (goals.length > 0) {
       req.mergeGoals = goals
       applyMergeGoal(req, goals[0])
