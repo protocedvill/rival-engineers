@@ -20,6 +20,7 @@ enemy_bases = false
 
 [mod]
 factionCount = 1
+crewSize = 4
 telemetryIntervalTicks = 3600
 frameDumpIntervalTicks = 36000
 frameDumpRadius = 160
