@@ -1119,6 +1119,11 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
      route that stretch again around the new route, instead of ripping the whole route (and its taps). v1 is limited to
      stretches with no taps, merges or splitters on them and the same belt tier; anything else falls back to today's
      whole-route rip. Behind a setting; most bug-prone, so it comes last and only if steps 1-2 leave "no path" failures.
+     Inside a plan the base's built routes are `fixed` and never ripped; the only local edit today is a tunnel crossing
+     (`tunnel.ts`: three straight tiles become an underground pair, rebuilt through `plan-delta.ts`). Step 3 generalises
+     it: the same safety conditions (no tap, join or port on the stretch, not a route another goal is building) and the
+     same rebuild path, but the pinned stretch is routed again overground (curves and bundles of belts allowed) where no
+     tunnel fits.
 ## 12. References
 
 - Factorio Learning Environment (LLM agents via RCON/Python, NeurIPS 2025): https://arxiv.org/abs/2503.09617.
