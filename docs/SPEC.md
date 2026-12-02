@@ -113,6 +113,7 @@ Two layers, by analogy:
 | D87 | Buffers on slow products (2026-11-26, user decision in-session) | D51 is kept, with option (c) of the M7 report: the reconciler reads a belt whose producer's own buffer chest is taking items in as "filling", not broken, and repairs nothing (`strategy/reconcile.ts`; `measure.ts` counts what a module's buffer chests take in). The user also asked for smaller buffers on very slow products: a production module's buffer chest gets only the whole stacks that hold `module-buffer-minutes` (agent value 5) of its planned output, at least one slot and at most `module-buffer-slots`; stock rows keep their full slots. |
 | D88 | Robot chain first (2026-12-01, user decision in-session on P65) | Approved by the user in-session ("the other two are fine"): (a) the robot-first goal ordering (B271) also covers stock rows and every unbuilt row feeding one (B298); (b) the build jobs of such a goal get `factory-build-priority` + `ROBOT_JOB_BONUS` (5), below power (B300). |
 | D89 | Diagonal exploration arms (2026-12-01, user decision in-session on P66; extends D62 (2)) | Approved by the user in-session ("p66 is fine"): radar outposts go round robin on 8 arms, N, E, S, W, then NE, SE, SW, NW. A diagonal outpost sits as far along each axis as an axis outpost does along its own (just past the home square's corner); the crew explores squares along the diagonal, not its bounding box. `acc12` seed 555555 missed a crude field between the N and W arms for 372 game-min. |
+| D90 | Organic growth (2026-12-02, user decision in-session on P67) | The user: "growth should look and feel organic. this means placing stuff on the outside of the base, and increasing the amount of space inbetween modules as complexity increases." New modules go on the outside of the base, not into gaps in its core, and the space between modules grows as the base gets more complex. The user also suggested moving blocker belts locally (pin a stretch of the belt's start and end and route just that part around), noting it is more flexible but more complex and bug-prone; the plan for it is P67 (proposed). |
 
 ## 3. v1 Definition of Done
 
@@ -1100,15 +1101,24 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   hub (-41,455), between the N and W arms and beyond each outpost's nearby square. Proposal: the round robin covers
   NE/SE/SW/NW arms too (8 arms), so the second ring of outposts reaches the diagonals before the third ring of the
   axes.
-- **P67, later clusters on open ground (proposed 2026-12-01, b310r seed 44444; not implemented):** at 16 h the base
-  was one packed block ~240 tiles across with open land on every side, and science held at ~10/min (a third of 30).
-  From game-minute ~650 most new modules failed "no feasible position" or their routes "no path" (28 production and
-  9 robot goals deferred or failed of 230); clusters 3-5 of the design (30 nodes) were never built. Every plan is
-  centred on the faction centre, so placement fills gaps inside the core where belts cannot get through. Proposal:
-  (a) a placement congestion term (a candidate pays for the share of route-occupied tiles in a ring around it), and/or
-  (b) a new production cluster plans around the nearest free square outside the base's bounding box, its own feeds
-  run to it. Either changes every base's layout: judge on the replay sweep and several soak seeds before adopting.
-
+- **P67, organic growth: the plan (direction approved as D90 on 2026-12-02; the steps are proposed):** b310r seed
+  44444 ended as one packed block ~240 tiles across with open land on every side (science ~10/min, clusters 3-5 never
+  built: "no feasible position" / "no path" from game-minute ~650); b313 seed 3333 stopped at 8 h when a retired
+  smelter's six consumers could not be re-routed through the core. Cause: one layout policy (`early-compact`: corridors
+  1-2, a bonus for hugging other modules, a pull to the faction centre) runs the whole game. Steps, cheapest and safest
+  first, each judged on the failed-plan replays and soaks of all five seeds before the next:
+  1. **Outward placement.** Past a base size, a new module's centre pull stops at the base's edge: inside the built
+     envelope a candidate pays for its crowding (the share of module and route tiles in a ring around it), outside it
+     pays only its distance from the edge, and its ports still pull it towards its partners. Gaps in the core stay for
+     growths and routes.
+  2. **Space grows with complexity.** The preferred corridor (and the minimum gap) grows with the module count (e.g.
+     +1 tile per 20 modules, capped), and the "hug other modules" bonus fades as it grows, so later rings of the base
+     leave room for the belts between them. Settings for the step and the cap.
+  3. **Local detours for blocker belts.** When a new route's search is blocked only by another route, rip just the
+     stretch of that route inside the blocked window: pin its last step before and first step after the window and
+     route that stretch again around the new route, instead of ripping the whole route (and its taps). v1 is limited to
+     stretches with no taps, merges or splitters on them and the same belt tier; anything else falls back to today's
+     whole-route rip. Behind a setting; most bug-prone, so it comes last and only if steps 1-2 leave "no path" failures.
 ## 12. References
 
 - Factorio Learning Environment (LLM agents via RCON/Python, NeurIPS 2025): https://arxiv.org/abs/2503.09617.
