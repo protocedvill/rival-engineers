@@ -15,8 +15,8 @@ import { tunnelRoute, tunnelSite } from "./tunnel"
 import type { MergeGoal } from "./merge"
 import { commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, PlacedModule, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, RouteStep, tapTree, unmarkModule } from "./layout"
 import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch"
-import { commitPlacement, expansionCandidate, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
-import { LayoutPolicy } from "./policy"
+import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
+import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicPolicy } from "./policy"
 import { BuiltPole, newPoleJob, PoleJob, stepPoles } from "./power"
 import { minTileCost, newSearch, proveBeltSeal, retargetSearch, RouteRequest, Search, searchResult, stepSearch, tileCost, underPassable } from "./router"
 import { newPipeSearch, pipeFailureNotes, provePipeSeal, proveStartEnclosed, stepPipeSearch } from "./pipe-router"
@@ -1311,11 +1311,29 @@ function externalStub(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy, 
   }
 }
 
+/** D90 / P67: the policy a placement uses on this plan's base (organic once the base has grown; `organicPolicy`). */
+function organicFor(job: PlanJob, policy: LayoutPolicy): LayoutPolicy {
+  const built: OrganicModule[] = []
+  for (const m of job.layout.modules) if (m.fixed === true) built.push({ rect: m.rect, mining: isMining(m.canonical) })
+  return organicPolicy(policy, built, job.request.center)
+}
+
 /** Steps a module's placement search (none once it is done: its whole-patch plan may still be preparing). */
 function searchPlacement(job: PlanJob, s: PlacementSearch, terrain: TerrainView, policy: LayoutPolicy, budget: number): number {
   if (s.phase === "done") return 0
   const c0 = s.candidates ?? 0
-  const used = stepPlacement(s, job.layout, terrain, policy, budget)
+  const p = organicFor(job, policy)
+  // D90: an organic base's placements may reach past its edge (the router has no region; unknown terrain is hard).
+  if (p.organic !== undefined && s.organicRegion !== true) {
+    s.organicRegion = true
+    const half = math.ceil(p.organic.envelope) + (p.placement.crowdRing ?? 0) + ORGANIC_REGION_PAD
+    const c = job.request.center
+    const r = s.req.region
+    const x1 = math.min(r.x, c.x - half)
+    const y1 = math.min(r.y, c.y - half)
+    s.req.region = { x: x1, y: y1, w: math.max(r.x + r.w, c.x + half) - x1, h: math.max(r.y + r.h, c.y + half) - y1 }
+  }
+  const used = stepPlacement(s, job.layout, terrain, p, budget)
   keepDeadPatches(job, s)
   job.stats.placeWork += used
   job.stats.candidates = (job.stats.candidates ?? 0) + (s.candidates ?? 0) - c0

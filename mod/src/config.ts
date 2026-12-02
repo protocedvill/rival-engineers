@@ -190,6 +190,11 @@ export interface Config {
   plannerPlacementGrowthBlocked: number
   /** D57: extra distance (tiles) a new mine pays to open a field the faction does not mine yet (policy placement.newField). */
   plannerPlacementNewField: number
+  /** D90 / P67: organic growth (crowding weight, organic threshold, spacing step and cap). */
+  plannerPlacementCrowding: number
+  layoutOrganicMinModules: number
+  layoutSpacingPerModules: number
+  layoutSpacingMax: number
   /** B37: placement/routing cost per pole-line tile taken; the line is evicted and re-poled (policy obstacles.poleEvict). */
   plannerPoleEvictCost: number
   /**

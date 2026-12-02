@@ -71,6 +71,8 @@ interface TDef {
 
 export interface PlacementSearch {
   req: PlacementRequest
+  /** D90: the region was widened past the organic base's edge (once per search). */
+  organicRegion?: boolean
   phase: "site" | "sat" | "scan" | "done" | "failed"
   /** Site search: ring radius reached, and the target point found. */
   ring: number
@@ -140,7 +142,7 @@ export interface PlacementSearch {
   openPorts?: { x: number; y: number; out?: number; ok?: boolean; path?: Vec[]; box?: Rect; sealedBy?: Record<string, boolean> }[]
 }
 
-const LAYERS = ["hard", "ore", "clear", "water", "mods", "res", "soft", "band", "gblock"]
+const LAYERS = ["hard", "ore", "clear", "water", "mods", "res", "soft", "band", "gblock", "busy"]
 
 function transformsOf(def: ModuleDef): Transform[] {
   const out: Transform[] = []
@@ -418,10 +420,23 @@ function inDeadSite(s: PlacementSearch, policy: LayoutPolicy, p: Vec): boolean {
 function radii(s: PlacementSearch, policy: LayoutPolicy): number[] {
   // D57: a mine searches one window over the patch it is trying.
   if (s.patch !== undefined) return [s.patch.r]
-  if (s.req.def.site === undefined) return s.radii ??= wideRadii(policy.searchRadii, s.req.center, s.req.region)
+  if (s.req.def.site === undefined) return s.radii ??= organicRadii(wideRadii(policy.searchRadii, s.req.center, s.req.region), policy)
   if (s.req.def.site !== "resource-patch") return policy.searchRadii
   const last = policy.searchRadii[policy.searchRadii.length - 1] ?? 0
   return last >= OUTPOST_FAR_RADIUS ? policy.searchRadii : [...policy.searchRadii, OUTPOST_FAR_RADIUS]
+}
+
+/**
+ * D90 / P67 step 1: on an organic base the first window already reaches past the core's edge (`organic.envelope` plus
+ * the crowding ring), so the outside competes with the gaps inside from the first scan; smaller radii are skipped.
+ */
+export function organicRadii(list: number[], policy: LayoutPolicy): number[] {
+  const o = policy.organic
+  if (o === undefined) return list
+  const start = math.ceil(o.envelope) + (policy.placement.crowdRing ?? 0)
+  const out = [start]
+  for (const r of list) if (r > start) out.push(r)
+  return out
 }
 
 /**
@@ -942,6 +957,7 @@ function startWindow(s: PlacementSearch, state: LayoutState, policy: LayoutPolic
   if (def.site === "shore" || def.anchor?.wet !== undefined) layers.push("water")
   if (s.band !== undefined) layers.push("band")
   if (!mining && def.expand !== undefined && def.expand.maxUnits > 0 && (policy.placement.growthBlocked ?? 0) > 0) layers.push("gblock")
+  if (policy.organic !== undefined && (policy.placement.crowding ?? 0) > 0) layers.push("busy")
   s.satLayers = layers
   for (const l of layers) {
     const a: number[] = []
@@ -992,6 +1008,7 @@ function satRow(s: PlacementSearch, state: LayoutState, terrain: TerrainView, po
   const aSoft = s.sat.soft
   const aBand = s.sat.band
   const aGblock = s.sat.gblock
+  const aBusy = s.sat.busy
   const band = s.band ?? {}
   // B26: tiles where this module's own growth would be refused (`tryExpand`'s checks), for expandable non-mining modules.
   const ownGrowth = ownGrowthLength(s.req.def) > 0
@@ -1015,6 +1032,7 @@ function satRow(s: PlacementSearch, state: LayoutState, terrain: TerrainView, po
   let soft = 0
   let nearBand = 0
   let gblock = 0
+  let busy = 0
   const base = (s.row + 1) * W
   const prev = base - W
   aHard[base] = 0
@@ -1026,6 +1044,7 @@ function satRow(s: PlacementSearch, state: LayoutState, terrain: TerrainView, po
   if (aSoft !== undefined) aSoft[base] = 0
   if (aBand !== undefined) aBand[base] = 0
   if (aGblock !== undefined) aGblock[base] = 0
+  if (aBusy !== undefined) aBusy[base] = 0
   for (let i = 0; i < s.ww; i++) {
     const x = s.wx + i
     const k = tkey(x, y)
@@ -1046,6 +1065,8 @@ function satRow(s: PlacementSearch, state: LayoutState, terrain: TerrainView, po
     if (o !== undefined && string.sub(o, 1, 2) === "m:") mods++
     if (aSoft !== undefined && softTiles !== undefined && softTiles[k] !== undefined && !exempt[softTiles[k]]) soft++
     if (aBand !== undefined && band[k]) nearBand++
+    // D90: the base's own stuff around a candidate (modules and their claims, routes, reservations, built entities).
+    if (aBusy !== undefined && (b === OWN || occ[k] !== undefined || routeOcc[k] !== undefined || reserved[k] !== undefined)) busy++
     if (
       aGblock !== undefined &&
       ownGrowth &&
@@ -1069,6 +1090,7 @@ function satRow(s: PlacementSearch, state: LayoutState, terrain: TerrainView, po
     if (aSoft !== undefined) aSoft[j] = aSoft[p] + soft
     if (aBand !== undefined) aBand[j] = aBand[p] + nearBand
     if (aGblock !== undefined) aGblock[j] = aGblock[p] + gblock
+    if (aBusy !== undefined) aBusy[j] = aBusy[p] + busy
   }
   s.row++
 }
@@ -1259,8 +1281,26 @@ function evaluate(s: PlacementSearch, policy: LayoutPolicy, td: TDef, ox: number
   }
   const adjacent = sum(s, "mods", inflate(rect, policy.corridor.preferred + 1)) ?? 0
   const inner = sum(s, "mods", inflate(rect, policy.corridor.preferred)) ?? 0
+  // D90 / P67 step 1: on an organic base the centre pull stops at the core's edge, and a candidate pays for crowding.
+  let centerDist = manhattan({ x: ox + def.footprint.w / 2, y: oy + def.footprint.h / 2 }, s.req.center)
+  let crowding: number | undefined
+  const organic = policy.organic
+  if (organic !== undefined) {
+    centerDist = math.max(0, centerDist - organic.envelope)
+    const ring = policy.placement.crowdRing ?? 0
+    if (ring > 0 && (policy.placement.crowding ?? 0) > 0) {
+      // The ring clipped to the window (a candidate at its edge measures what the window holds).
+      const o = inflate(rect, ring)
+      const x1 = math.max(o.x, s.wx)
+      const y1 = math.max(o.y, s.wy)
+      const outer = { x: x1, y: y1, w: math.min(o.x + o.w, s.wx + s.ww) - x1, h: math.min(o.y + o.h, s.wy + s.wh) - y1 }
+      const area = outer.w * outer.h - rect.w * rect.h
+      const taken = (sum(s, "busy", outer) ?? 0) - (sum(s, "busy", rect) ?? 0)
+      crowding = area > 0 ? math.max(0, taken) / area : 0
+    }
+  }
   const f: CandidateFeatures = {
-    centerDist: manhattan({ x: ox + def.footprint.w / 2, y: oy + def.footprint.h / 2 }, s.req.center),
+    centerDist,
     portDist,
     facingAway,
     clearCost: clear,
@@ -1271,6 +1311,7 @@ function evaluate(s: PlacementSearch, policy: LayoutPolicy, td: TDef, ox: number
     softClaim: sum(s, "soft", rect) ?? 0,
     growthBand: sum(s, "band", rect) ?? 0,
     growthBlocked,
+    crowding,
   }
   lastF = f
   return { score: packingScorer(policy.packing)(f, policy), coverage, clear }

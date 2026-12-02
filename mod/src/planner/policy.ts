@@ -147,6 +147,17 @@ export interface PlacementWeights {
    * field) counts this many tiles farther.
    */
   newField?: number
+  /**
+   * D90 / P67 step 1: per unit of crowding (the share of module, route and built tiles in a `crowdRing`-tile ring
+   * around the footprint) once the base is organic (`organicMin` built modules). 0: off.
+   */
+  crowding?: number
+  crowdRing?: number
+  /** D90: built modules from which a base grows organically (outward placement, growing gaps). 0: never. */
+  organicMin?: number
+  /** D90 / P67 step 2: one more corridor tile per this many built modules, up to `spacingMax` extra. 0: off. */
+  spacingPer?: number
+  spacingMax?: number
 }
 
 export interface LayoutPolicy {
@@ -155,6 +166,11 @@ export interface LayoutPolicy {
   applies(this: void, ctx: LayoutContext): number
   /** Tiles between modules: `min` is enforced, `preferred` is what packing aims for (and reserves as corridor). */
   corridor: { min: number; preferred: number }
+  /**
+   * D90: set by `organicPolicy` for one plan once its base is organic: `envelope` is how far (Manhattan) the base's
+   * built core reaches from the plan centre, `extra` the corridor tiles added for its complexity.
+   */
+  organic?: { envelope: number; extra: number }
   moduleSelection: { preferGenerated: boolean; variants?: string[] }
   /** Packing strategy: a registered scorer (`registerPacking`). */
   packing: string
@@ -206,6 +222,8 @@ export interface CandidateFeatures {
   growthBand?: number
   /** B26: growth units this module's own band would refuse (0 = it can grow by every unit it may). */
   growthBlocked?: number
+  /** D90: share (0..1) of the ring around the footprint that modules, routes and built entities take. */
+  crowding?: number
 }
 
 export type PackingScorer = (this: void, f: CandidateFeatures, policy: LayoutPolicy) => number
@@ -251,7 +269,8 @@ registerPacking("compact-cluster", (f, p) => {
     (w.growthCoverage ?? 0) * (f.growthCoverage !== undefined && f.growthCoverage < 0.3 ? 1 : 0) +
     (w.softClaim ?? 0) * (f.softClaim ?? 0) +
     (w.growthBand ?? 0) * (f.growthBand ?? 0) +
-    (w.growthBlocked ?? 0) * (f.growthBlocked ?? 0)
+    (w.growthBlocked ?? 0) * (f.growthBlocked ?? 0) +
+    (w.crowding ?? 0) * (f.crowding ?? 0)
   )
 })
 
@@ -271,6 +290,7 @@ export function placementTerms(f: CandidateFeatures, p: LayoutPolicy): Record<st
     coverage: w.coverage * (1 - f.coverage),
     growthCoverage: (w.growthCoverage ?? 0) * (f.growthCoverage !== undefined && f.growthCoverage < 0.3 ? 1 : 0),
     softClaim: (w.softClaim ?? 0) * (f.softClaim ?? 0),
+    crowding: (w.crowding ?? 0) * (f.crowding ?? 0),
   }
 }
 
@@ -317,7 +337,7 @@ export const EARLY_COMPACT: LayoutPolicy = {
     corridorCells: 1,
     corridorWeight: 1.5,
   },
-  placement: { center: 1, port: 1.5, pipePort: 4, facing: 12, clear: 0.5, adjacent: 0.4, exactGap: 0.2, coverage: 80, growthCoverage: 40, softClaim: 2, growthBand: 8, growthBandUnits: 4, growthBlocked: 20, portEscape: 32, portEgress: 50, newField: 50 },
+  placement: { center: 1, port: 1.5, pipePort: 4, facing: 12, clear: 0.5, adjacent: 0.4, exactGap: 0.2, coverage: 80, growthCoverage: 40, softClaim: 2, growthBand: 8, growthBandUnits: 4, growthBlocked: 20, portEscape: 32, portEgress: 50, newField: 50, crowding: 60, crowdRing: 8, organicMin: 30, spacingPer: 20, spacingMax: 4 },
 }
 registerPolicy(EARLY_COMPACT)
 
@@ -341,6 +361,11 @@ export interface PolicyOverrides {
   poleEvict?: number
   /** D57: extra tiles a new mine pays for a fresh field (negative = keep). */
   placementNewField?: number
+  /** D90: crowding weight, organic threshold, spacing step and cap (negative = keep). */
+  placementCrowding?: number
+  organicMin?: number
+  spacingPer?: number
+  spacingMax?: number
 }
 
 /**
@@ -376,8 +401,59 @@ export function selectPolicy(id: string | undefined, ctx: LayoutContext, overrid
   if (overrides.placementGrowthBlocked !== undefined && overrides.placementGrowthBlocked >= 0) p.placement = { ...p.placement, growthBlocked: overrides.placementGrowthBlocked }
   if (overrides.placementNewField !== undefined && overrides.placementNewField >= 0) p.placement = { ...p.placement, newField: overrides.placementNewField }
   if (overrides.poleEvict !== undefined && overrides.poleEvict >= 0) p.obstacles = { ...p.obstacles, poleEvict: overrides.poleEvict }
+  if (overrides.placementCrowding !== undefined && overrides.placementCrowding >= 0) p.placement = { ...p.placement, crowding: overrides.placementCrowding }
+  if (overrides.organicMin !== undefined && overrides.organicMin >= 0) p.placement = { ...p.placement, organicMin: overrides.organicMin }
+  if (overrides.spacingPer !== undefined && overrides.spacingPer >= 0) p.placement = { ...p.placement, spacingPer: overrides.spacingPer }
+  if (overrides.spacingMax !== undefined && overrides.spacingMax >= 0) p.placement = { ...p.placement, spacingMax: overrides.spacingMax }
   if (overrides.routerSoftClaim !== undefined && overrides.routerSoftClaim >= 0) p.router = { ...p.router, softClaim: overrides.routerSoftClaim }
   if (overrides.routerSoftClaimDecay !== undefined && overrides.routerSoftClaimDecay >= 0) p.router = { ...p.router, softClaimDecay: overrides.routerSoftClaimDecay }
   if (overrides.routerBundleFactor !== undefined && overrides.routerBundleFactor > 0) p.router = { ...p.router, bundleFactor: overrides.routerBundleFactor }
   return p
+}
+
+/** A built module as `organicPolicy` sees it: its footprint and whether it mines (mines stand where the ore is). */
+export interface OrganicModule {
+  rect: { x: number; y: number; w: number; h: number }
+  mining: boolean
+}
+
+/**
+ * D90: on an organic base a placement's region reaches this many tiles past the core's edge and crowding ring (room for
+ * a module and its belts outside the base; the factory's first plan region, centre ±112, lay inside seed 44444's core).
+ */
+export const ORGANIC_REGION_PAD = 64
+
+/** D90: the share of built non-mining modules whose centre lies within the envelope (the rest are outliers). */
+export const ORGANIC_ENVELOPE_SHARE = 0.8
+
+/**
+ * D90 / P67 steps 1-2 (organic growth): the policy one plan's placement uses on a base of `built` modules around
+ * `center`. Below `organicMin` built modules it is `p` unchanged. From there the base grows outward: placement scans
+ * from the edge of its core (`organic.envelope`, the distance holding `ORGANIC_ENVELOPE_SHARE` of the non-mining
+ * modules' centres), the centre pull stops there, crowded candidates pay `crowding`, and the gaps between modules grow
+ * by one tile per `spacingPer` built modules (up to `spacingMax`; the minimum by half that) while the bonus for hugging
+ * other modules fades out.
+ */
+export function organicPolicy(p: LayoutPolicy, built: OrganicModule[], center: { x: number; y: number }): LayoutPolicy {
+  const w = p.placement
+  const min = w.organicMin ?? 0
+  if (min <= 0 || built.length < min) return p
+  const dists: number[] = []
+  for (const m of built) {
+    if (m.mining) continue
+    dists.push(math.abs(m.rect.x + m.rect.w / 2 - center.x) + math.abs(m.rect.y + m.rect.h / 2 - center.y))
+  }
+  if (dists.length === 0) return p
+  dists.sort((a, b) => a - b)
+  const envelope = dists[math.min(dists.length - 1, math.max(0, math.ceil(dists.length * ORGANIC_ENVELOPE_SHARE) - 1))]
+  const per = w.spacingPer ?? 0
+  const cap = w.spacingMax ?? 0
+  const extra = per > 0 && cap > 0 ? math.min(cap, math.floor(built.length / per)) : 0
+  const fade = cap > 0 ? math.max(0, 1 - extra / cap) : 1
+  return {
+    ...p,
+    corridor: { min: p.corridor.min + math.floor(extra / 2), preferred: p.corridor.preferred + extra },
+    organic: { envelope, extra },
+    placement: { ...w, adjacent: w.adjacent * fade, exactGap: w.exactGap * fade },
+  }
 }

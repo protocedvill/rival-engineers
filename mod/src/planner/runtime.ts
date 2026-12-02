@@ -134,6 +134,10 @@ function basePolicy(entry: PlannerEntry, c: Config): LayoutPolicy {
     placementGrowthBlocked: c.plannerPlacementGrowthBlocked,
     poleEvict: c.plannerPoleEvictCost,
     placementNewField: c.plannerPlacementNewField,
+    placementCrowding: c.plannerPlacementCrowding,
+    organicMin: c.layoutOrganicMinModules,
+    spacingPer: c.layoutSpacingPerModules,
+    spacingMax: c.layoutSpacingMax,
   })
 }
 
