@@ -177,7 +177,11 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
       // sealed input of its own. A short mark can also mean a full belt (`reconcile.ts`), whose route a tap would join
       // without more throughput; and a sealed input can cap it without a `sealedShort` mark (another rule marked it first).
       const short = CS.has(f.constraints, "providerShort", p.role)
-      if (short && ((used as number) > 0 || hasBeltOut(f, id as string) || sealedInput(f, p.role))) continue
+      // B318 (b317r222 seed 222, 10.7 h): not a pumpjack field. Its spare is its wells' potential over the planned draws,
+      // and a pipe tap adds throughput (no full belt to join): a field marked short (it cannot grow to the whole crude
+      // target) kept 26 of 50.7 crude/s unbooked while new sulfur and plastic rows waited for a field the search never
+      // found. It offers that spare, never growth.
+      if (short && p.generator !== "pumpjack-field" && ((used as number) > 0 || hasBeltOut(f, id as string) || sealedInput(f, p.role))) continue
       const grow = short ? 0 : growableInPlace(f, id as string, p.item)
       if (room + grow <= 0) continue
       spare[p.item] ??= {}

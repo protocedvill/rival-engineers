@@ -1573,6 +1573,29 @@ test("review fix (Layers14): a built provider with no belt edge is offered as sp
   eq(s.spare.electricity, undefined, "power is not a tap")
 })
 
+test("B318: a pumpjack field marked short still offers its spare crude; a short belt provider does not", () => {
+  const g = newGraph()
+  const crude = [{ item: "crude-oil", perSecond: 50.7 }]
+  const node = (id: string, role: string, item: string, out: { item: string; perSecond: number }[], generator?: string) =>
+    addNode(g, { id: moduleId(id), role, kind: "module", item, generator: generator as never, capacity: { inputs: [], outputs: out }, planned: { inputs: [], outputs: [{ item, perSecond: 7.6 }] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 })
+  node("field", "crude-oil*>plastic", "crude-oil", crude, "pumpjack-field")
+  node("plastic", "plastic>labs", "plastic-bar", [{ item: "plastic-bar", perSecond: 0.9 }])
+  node("smelter", "iron-plate>labs", "iron-plate", [{ item: "iron-plate", perSecond: 4 }], "assembler-row")
+  node("gears", "gear>labs", "iron-gear-wheel", [{ item: "iron-gear-wheel", perSecond: 1 }])
+  addEdge(g, { id: "e1", role: "crude-oil*>plastic=>plastic>labs.in", kind: "belt", item: "crude-oil", from: moduleId("field"), to: moduleId("plastic"), toPort: "in", plannedRate: 24.6 } as never)
+  addEdge(g, { id: "e2", role: "iron-plate>labs=>gear>labs.in", kind: "belt", item: "iron-plate", from: moduleId("smelter"), to: moduleId("gears"), toPort: "in", plannedRate: 2 } as never)
+  const constraints = { providerShort: { "crude-oil*>plastic": true, "iron-plate>labs": true } }
+  // The field's live potential needs a faction (`storage`); without one its rated capacity stands in.
+  const G = globalThis as Record<string, unknown>
+  const saved = G.storage
+  G.storage = { factions: {} }
+  const f = { faction: "x", graph: g, layout: newLayout(), constraints } as never
+  const s = sharing({ config: { factorySharedProviders: 1 } as never, force: {} as never }, f, 0, true)!
+  near(s.spare["crude-oil"]?.["crude-oil*>plastic"] ?? 0, 50.7 - 24.6, 1e-9, "the short field's unbooked crude is spare")
+  eq(s.spare["iron-plate"]?.["iron-plate>labs"], undefined, "a short belt provider with a consumer stays out (B265)")
+  G.storage = saved
+})
+
 test("B205 (user, 2026-11-12): once medium poles are researched every new module but the solar field uses them", () => {
   const d = design(ctx({ pole: "medium-electric-pole" }), { item: RED, perSecond: 1 })
   ok(d.nodes.length > 0, "a design")
