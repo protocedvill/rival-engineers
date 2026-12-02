@@ -481,7 +481,8 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
     const latePole = ctx.entities["late-pole"] ?? "medium-electric-pole"
     if (ctx.entities.pole !== latePole && planning(f) === undefined) {
       for (const g of f.goals) {
-        const entry = g.status === "building" && g.plan !== undefined && GH.goalStalled(ctx.tick, getConfig().stallTicks, g) ? RT.getPlannerEntry(g.plan) : undefined
+        // B325 (Codex review): not the base radar (its failures count against a limit); an outpost is rebuilt on its arm.
+        const entry = g.status === "building" && g.plan !== undefined && !(g.kind === "radar" && g.site === undefined) && GH.goalStalled(ctx.tick, getConfig().stallTicks, g) ? RT.getPlannerEntry(g.plan) : undefined
         if (entry?.build === undefined) continue
         const waits = [...(entry.build.placeJobs ?? []), ...(entry.build.poleJobs ?? [])].some((id) => {
           const j = getJob(ctx.faction.board, id)
@@ -2473,14 +2474,13 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
   if (b.hard !== undefined) {
     // B324: a tile on one of the plan's routes is bad for that route's edge (Codex review: not for every edge, which also
     // filled the 32-entry cap); a tile no route of this goal covers is bad for all of them.
+    // B325 (Codex review): per tile, so one route's tile is not recorded for another route's edge.
     const lay = entry.job?.layout
-    const edgeRoles: string[] = []
     for (const t of b.badTiles ?? []) {
       const rid = lay?.routeOcc[tkey(math.floor(t.x), math.floor(t.y))]
       const e = rid !== undefined ? g.edges.find((x) => `route:${x.role}` === rid) : undefined
-      for (const r of e !== undefined ? [e.role] : g.edges.map((x) => x.role)) if (edgeRoles.indexOf(r) < 0) edgeRoles.push(r)
+      EX.recordBadBuild(ctx.faction, [...g.nodes.map((n) => n.role), ...(e !== undefined ? [e.role] : g.edges.map((x) => x.role))], [t], ctx.tick, b.hard)
     }
-    EX.recordBadBuild(ctx.faction, [...g.nodes.map((n) => n.role), ...edgeRoles], b.badTiles ?? [], ctx.tick, b.hard)
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} build blocked: ${b.hard}`)
     relocateGoal(ctx, g, entry, `build blocked: ${b.hard}`)
     return

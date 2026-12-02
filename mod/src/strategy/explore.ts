@@ -287,6 +287,13 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
         f.arms.cut[arm] = true
         log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62): arm ${Arms.ARM_NAMES[arm]} is cut off (no pole path from the base); skipped from now on`)
       }
+      // B325 (Codex review): an outpost given up for a pole change is rebuilt at the same arm target, not skipped.
+      if (arm !== undefined && f.arms !== undefined && g?.site?.step !== undefined && string.find(g?.reason ?? "", "B325:", 1, true)[0] !== undefined) {
+        f.arms.steps[arm] = g.site.step
+        f.arms.next = arm
+        ex.outposts--
+        log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62): arm ${Arms.ARM_NAMES[arm]} outpost ${g.site.step + 1} is planned again (B325)`)
+      }
       ex.goal = undefined
       return
     }

@@ -608,6 +608,19 @@ function pipeCallbacks(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, po
   const routeTerrain = pipeTerrain(terrain, f)
   const reach = pumpPoleReach(facts, f.pole)
   const avoided = routeAvoidFor(job, pj.conn, {})
+  // B325 (Codex review): never a pipe's own port tiles (both ends, the port and its outside tile).
+  const pc = connection(job, pj.conn)
+  for (const ref of [pc.from, pc.to]) {
+    if (ref === undefined) continue
+    const r = resolve(job, ref)
+    const m = findModule(job.layout, r.module)
+    const p = m !== undefined ? findPort(m, r.port) : undefined
+    if (m === undefined || p === undefined) continue
+    const t = portTile(m, p)
+    const o = portOutside(m, p)
+    delete avoided[tkey(t.x, t.y)]
+    delete avoided[tkey(o.x, o.y)]
+  }
   return {
     // B324 (Codex review): pipes avoid their connection's bad-build tiles too.
     cost: (x, y) => (avoided[tkey(x, y)] === true ? -1 : tileCost(job.layout, routeTerrain, policy, pj.costReq, false, x, y)),
