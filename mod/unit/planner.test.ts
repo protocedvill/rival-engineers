@@ -712,6 +712,8 @@ test("B314: a route another goal is still building is never tapped", () => {
   const busy = { ...request([a, b, c], [conn("ac", "a", "c")], 40, 30), busyRoutes: ["route:ab"] }
   const blocked = runJob(newRoutingJob(busy, YELLOW, cloneLayout(state)), terrain, F, tp)
   eq(blocked.phase, "failed", "no tap of a busy route")
+  // B316: it fails as `busy` (temporary), so the factory learns no "no tap" from it.
+  eq(blocked.failed?.["ac"]?.kind, "busy", "busy kind")
   ok(string.find(serpentLine(blocked.failures), "still building", 1, true)[0] !== undefined, serpentLine(blocked.failures))
   const free = runJob(newRoutingJob(request([a, b, c], [conn("ac", "a", "c")], 40, 30), YELLOW, cloneLayout(state)), terrain, F, tp)
   eq(free.phase, "done", "the same tap once ab is built")

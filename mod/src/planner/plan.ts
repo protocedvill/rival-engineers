@@ -1250,7 +1250,7 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
     // stamping and it gave up its location (74 built entities). Tunnels already respect `busyRoutes`.
     const busy = busyRoutes(job)
     const taps = all.filter((id) => busy[id] !== true)
-    if (taps.length === 0 && all.length > 0) return planFailure("other", `port ${from.module}.${from.port} feeds a route another goal is still building`)
+    if (taps.length === 0 && all.length > 0) return planFailure("busy", `port ${from.module}.${from.port} feeds a route another goal is still building`)
     if (taps.length > 0) {
       // B284 (`acc8` seed 44444, 8 plans in a row): the factory's B84 check reads the connection's own source, but here
       // it resolves through the plan's aliases (a new mine folded into a built one) to a port that already feeds a route.
@@ -1270,9 +1270,10 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
     const share = policy.router.sideLoadLaneShare
     // B314: a merge splitter replaces a trunk tile: never on a route another goal is still building.
     const busy = busyRoutes(job)
-    const goals = mergeGoals(job.layout, to, c.from, share !== undefined ? { capacity: req.tier.laneCapacity, share } : undefined, siblingScore(job, c)).filter(
-      (g) => g.x2 === undefined || busy[job.layout.routeOcc[tkey(g.x, g.y)] ?? ""] !== true,
-    )
+    const every = mergeGoals(job.layout, to, c.from, share !== undefined ? { capacity: req.tier.laneCapacity, share } : undefined, siblingScore(job, c))
+    const goals = every.filter((g) => g.x2 === undefined || busy[job.layout.routeOcc[tkey(g.x, g.y)] ?? ""] !== true)
+    // B316: every merge target lies on a route another goal is still building: wait for it, not "no merge target".
+    if (goals.length === 0 && every.length > 0) return planFailure("busy", `every merge target for ${to.module}.${to.port} is on a route another goal is still building`)
     if (goals.length > 0) {
       req.mergeGoals = goals
       applyMergeGoal(req, goals[0])

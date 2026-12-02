@@ -1863,6 +1863,27 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
         return false
       },
     }
+    // B316 (b315 seed 222: g18/g28 learned "no tap"/"no merge" from B314's refusal, for good): a route that may only
+    // start or merge on another goal's unbuilt route holds its provider (B291's seal hold) until that goal has built; when
+    // nothing else failed, the goal waits instead of failing.
+    let busyOnly = failures.length > 0
+    for (const x of failures) {
+      if (x.failure.kind !== "busy") {
+        busyOnly = false
+        continue
+      }
+      const e = g.edges.find((y) => y.role === x.key)
+      const by = e === undefined ? undefined : (f.goals.find((o) => o !== g && o.status === "building" && o.edges.some((y) => y.from === e.from || y.to === e.to)) ?? f.goals.find((o) => o !== g && o.status === "building"))
+      if (e !== undefined && by !== undefined) (f.sealHolds ??= {})[e.from] ??= { goal: by.id, tick: ctx.tick }
+    }
+    if (busyOnly) {
+      RT.removePlan(entry.id)
+      transitionGoal(g, "failed")
+      g.deferred = true
+      g.reason = `waits for a route another goal is still building: ${why.join("; ")}`
+      log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} ${g.reason} (B316)`)
+      return
+    }
     const learned = FR.learnFromFailure(failureFacts)
     const added: FR.Replan[] = []
     for (const l of learned) {

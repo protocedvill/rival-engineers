@@ -18,6 +18,11 @@ export type PlanFailureKind =
    * closed). Retrying the same provider cannot help.
    */
   | "start-sealed"
+  /**
+   * B316: a route could only start or merge on a route another goal is still building (B314). Temporary: it teaches no
+   * constraint, and the factory holds the plan until that goal has built.
+   */
+  | "busy"
   /** Anything else (blocked routes, pole paths, port mismatches): retried by the ordinary attempt ladder. */
   | "other"
 

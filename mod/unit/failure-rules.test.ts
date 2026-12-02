@@ -176,6 +176,16 @@ test("B283: a lab array with no expansion unit is an unexpandable provider (a pa
   eq(unexpandableProvider("power", { units: 0 }), false, "power blocks grow their own way")
 })
 
+test("B316: a route waiting on another goal's unbuilt route teaches nothing", () => {
+  const busy = { key: A.role, failure: planFailure("busy", "port n20.out feeds a route another goal is still building") }
+  const merge = { key: A.role, failure: planFailure("busy", "every merge target for n5.in is on a route another goal is still building") }
+  const f = facts({ failures: [busy], edges: [A, B], nodes: [{ id: "n1", role: "coal*>a" }], provider: () => "built", portFed: () => true })
+  eq(kinds(f), "", "no noTap, providerNoTap or noMerge from a busy tap")
+  eq(kinds({ ...f, failures: [merge] }), "", "no noMerge from a busy merge")
+  // The same edge failing for another reason still teaches the B19/B61 rules.
+  eq(kinds({ ...f, portFed: () => false, failures: [{ key: A.role, failure: planFailure("other", "no path") }] }), "providerNoTap:coal*>a=>a.in noTap:coal*>a")
+})
+
 test("B315: a pinned crude field whose own pipe found no path is marked; other failures are not", () => {
   const pipe = { reason: "no pipe path (search exhausted, 36526 expansions; start 831,763 ...)" }
   const failures = [
