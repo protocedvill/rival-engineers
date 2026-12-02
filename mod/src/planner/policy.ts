@@ -418,19 +418,46 @@ export interface OrganicModule {
 }
 
 /**
- * D90: on an organic base a placement's region reaches this many tiles past the core's edge and crowding ring (room for
- * a module and its belts outside the base; the factory's first plan region, centre ±112, lay inside seed 44444's core).
+ * D90: an organic placement's region holds this many tiles around its growth front (the factory's first plan region,
+ * centre ±112, lay inside seed 44444's core; the normal radius ladder is 24, 48, 96).
  */
-export const ORGANIC_REGION_PAD = 64
+export const ORGANIC_REGION_PAD = 96
 
-/** D90: the share of built non-mining modules whose centre lies within the envelope (the rest are outliers). */
-export const ORGANIC_ENVELOPE_SHARE = 0.8
+/**
+ * D90 / P67 step 1: where an organic base grows a module: `dist` tiles (Manhattan, like the core's edge) from `center`,
+ * in the direction of the module's connection targets (the sum of their unit directions, so it grows next to what it
+ * trades with). Without a direction (no targets, or they cancel out) it grows east. The placement searches its normal
+ * radius ladder around this point instead of the base's centre (a window over the whole core scored every gap in it:
+ * 22 s of planner a game-minute in the organic1 soak).
+ */
+export function organicFront(center: { x: number; y: number }, dist: number, targets: { x: number; y: number }[]): { x: number; y: number } {
+  let dx = 0
+  let dy = 0
+  for (const t of targets) {
+    const ax = t.x - center.x
+    const ay = t.y - center.y
+    const n = math.abs(ax) + math.abs(ay)
+    if (n < 1) continue
+    dx += ax / n
+    dy += ay / n
+  }
+  const n = math.abs(dx) + math.abs(dy)
+  if (n < 1e-6) return { x: math.floor(center.x + dist), y: math.floor(center.y) }
+  return { x: math.floor(center.x + (dx / n) * dist), y: math.floor(center.y + (dy / n) * dist) }
+}
+
+/**
+ * D90: the core is the non-mining modules reachable from the plan centre outward with no empty band wider than this
+ * (in centre distance) between one and the next; the rest are outposts. A percentile of all modules (the first rule)
+ * put seed 11's core edge at 433 tiles, past pumps, steam blocks and outpost smelters, so nothing inside it was tried.
+ */
+export const ORGANIC_CORE_GAP = 48
 
 /**
  * D90 / P67 steps 1-2 (organic growth): the policy one plan's placement uses on a base of `built` modules around
  * `center`. Below `organicMin` built modules it is `p` unchanged. From there the base grows outward: placement scans
- * from the edge of its core (`organic.envelope`, the distance holding `ORGANIC_ENVELOPE_SHARE` of the non-mining
- * modules' centres), the centre pull stops there, crowded candidates pay `crowding`, and the gaps between modules grow
+ * from the edge of its core (`organic.envelope`: the farthest non-mining module reached from the centre without a gap
+ * of `ORGANIC_CORE_GAP`), the centre pull stops there, crowded candidates pay `crowding`, and the gaps between modules grow
  * by one tile per `spacingPer` built modules (up to `spacingMax`; the minimum by half that) while the bonus for hugging
  * other modules fades out.
  */
@@ -438,6 +465,18 @@ export function organicPolicy(p: LayoutPolicy, built: OrganicModule[], center: {
   const w = p.placement
   const min = w.organicMin ?? 0
   if (min <= 0 || built.length < min) return p
+  // Only a plan centred in the base grows it (an outpost's plan, centred hundreds of tiles out, made the "core's edge" the
+  // whole map: organic1 seed 44444's radar plan searched for minutes).
+  let x1 = math.huge
+  let y1 = math.huge
+  let x2 = -math.huge
+  let y2 = -math.huge
+  for (const m of built) {
+    if (m.mining) continue
+    x1 = math.min(x1, m.rect.x); y1 = math.min(y1, m.rect.y)
+    x2 = math.max(x2, m.rect.x + m.rect.w); y2 = math.max(y2, m.rect.y + m.rect.h)
+  }
+  if (center.x < x1 || center.x > x2 || center.y < y1 || center.y > y2) return p
   const dists: number[] = []
   for (const m of built) {
     if (m.mining) continue
@@ -445,7 +484,11 @@ export function organicPolicy(p: LayoutPolicy, built: OrganicModule[], center: {
   }
   if (dists.length === 0) return p
   dists.sort((a, b) => a - b)
-  const envelope = dists[math.min(dists.length - 1, math.max(0, math.ceil(dists.length * ORGANIC_ENVELOPE_SHARE) - 1))]
+  let envelope = dists[0]
+  for (const d of dists) {
+    if (d - envelope > ORGANIC_CORE_GAP) break
+    envelope = d
+  }
   const per = w.spacingPer ?? 0
   const cap = w.spacingMax ?? 0
   const extra = per > 0 && cap > 0 ? math.min(cap, math.floor(built.length / per)) : 0

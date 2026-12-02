@@ -71,8 +71,8 @@ interface TDef {
 
 export interface PlacementSearch {
   req: PlacementRequest
-  /** D90: the region was widened past the organic base's edge (once per search). */
-  organicRegion?: boolean
+  /** D90: the search was moved to the organic base's growth front (once per search; `organicFront`). */
+  organicFront?: boolean
   phase: "site" | "sat" | "scan" | "done" | "failed"
   /** Site search: ring radius reached, and the target point found. */
   ring: number
@@ -420,23 +420,10 @@ function inDeadSite(s: PlacementSearch, policy: LayoutPolicy, p: Vec): boolean {
 function radii(s: PlacementSearch, policy: LayoutPolicy): number[] {
   // D57: a mine searches one window over the patch it is trying.
   if (s.patch !== undefined) return [s.patch.r]
-  if (s.req.def.site === undefined) return s.radii ??= organicRadii(wideRadii(policy.searchRadii, s.req.center, s.req.region), policy)
+  if (s.req.def.site === undefined) return s.radii ??= wideRadii(policy.searchRadii, s.req.center, s.req.region)
   if (s.req.def.site !== "resource-patch") return policy.searchRadii
   const last = policy.searchRadii[policy.searchRadii.length - 1] ?? 0
   return last >= OUTPOST_FAR_RADIUS ? policy.searchRadii : [...policy.searchRadii, OUTPOST_FAR_RADIUS]
-}
-
-/**
- * D90 / P67 step 1: on an organic base the first window already reaches past the core's edge (`organic.envelope` plus
- * the crowding ring), so the outside competes with the gaps inside from the first scan; smaller radii are skipped.
- */
-export function organicRadii(list: number[], policy: LayoutPolicy): number[] {
-  const o = policy.organic
-  if (o === undefined) return list
-  const start = math.ceil(o.envelope) + (policy.placement.crowdRing ?? 0)
-  const out = [start]
-  for (const r of list) if (r > start) out.push(r)
-  return out
 }
 
 /**
@@ -1281,12 +1268,12 @@ function evaluate(s: PlacementSearch, policy: LayoutPolicy, td: TDef, ox: number
   }
   const adjacent = sum(s, "mods", inflate(rect, policy.corridor.preferred + 1)) ?? 0
   const inner = sum(s, "mods", inflate(rect, policy.corridor.preferred)) ?? 0
-  // D90 / P67 step 1: on an organic base the centre pull stops at the core's edge, and a candidate pays for crowding.
-  let centerDist = manhattan({ x: ox + def.footprint.w / 2, y: oy + def.footprint.h / 2 }, s.req.center)
+  // D90 / P67 step 1: on an organic base the search centre is its growth front (`organicFront`), and a candidate pays
+  // for crowding.
+  const centerDist = manhattan({ x: ox + def.footprint.w / 2, y: oy + def.footprint.h / 2 }, s.req.center)
   let crowding: number | undefined
   const organic = policy.organic
   if (organic !== undefined) {
-    centerDist = math.max(0, centerDist - organic.envelope)
     const ring = policy.placement.crowdRing ?? 0
     if (ring > 0 && (policy.placement.crowding ?? 0) > 0) {
       // The ring clipped to the window (a candidate at its edge measures what the window holds).

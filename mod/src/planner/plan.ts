@@ -16,7 +16,7 @@ import type { MergeGoal } from "./merge"
 import { commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, PlacedModule, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, RouteStep, tapTree, unmarkModule } from "./layout"
 import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch"
 import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
-import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicPolicy } from "./policy"
+import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicFront, organicPolicy } from "./policy"
 import { BuiltPole, newPoleJob, PoleJob, stepPoles } from "./power"
 import { minTileCost, newSearch, proveBeltSeal, retargetSearch, RouteRequest, Search, searchResult, stepSearch, tileCost, underPassable } from "./router"
 import { newPipeSearch, pipeFailureNotes, provePipeSeal, proveStartEnclosed, stepPipeSearch } from "./pipe-router"
@@ -1323,15 +1323,21 @@ function searchPlacement(job: PlanJob, s: PlacementSearch, terrain: TerrainView,
   if (s.phase === "done") return 0
   const c0 = s.candidates ?? 0
   const p = organicFor(job, policy)
-  // D90: an organic base's placements may reach past its edge (the router has no region; unknown terrain is hard).
-  if (p.organic !== undefined && s.organicRegion !== true) {
-    s.organicRegion = true
-    const half = math.ceil(p.organic.envelope) + (p.placement.crowdRing ?? 0) + ORGANIC_REGION_PAD
-    const c = job.request.center
+  // D90: on an organic base a module without a site searches around the growth front, on the side of its connections;
+  // the region grows to hold that search (the router has no region; unknown terrain is hard).
+  if (p.organic !== undefined && s.organicFront !== true && s.req.def.site === undefined) {
+    s.organicFront = true
+    const fp = s.req.def.footprint
+    const ts: Vec[] = []
+    for (const [, t] of pairs(s.req.targets)) ts.push(t as Vec)
+    const f = organicFront(s.req.center, p.organic.envelope + (p.placement.crowdRing ?? 0) + math.ceil(math.max(fp.w, fp.h) / 2), ts)
+    s.req.center = f
+    s.target = f
+    const half = ORGANIC_REGION_PAD
     const r = s.req.region
-    const x1 = math.min(r.x, c.x - half)
-    const y1 = math.min(r.y, c.y - half)
-    s.req.region = { x: x1, y: y1, w: math.max(r.x + r.w, c.x + half) - x1, h: math.max(r.y + r.h, c.y + half) - y1 }
+    const x1 = math.min(r.x, f.x - half)
+    const y1 = math.min(r.y, f.y - half)
+    s.req.region = { x: x1, y: y1, w: math.max(r.x + r.w, f.x + half) - x1, h: math.max(r.y + r.h, f.y + half) - y1 }
   }
   const used = stepPlacement(s, job.layout, terrain, p, budget)
   keepDeadPatches(job, s)
