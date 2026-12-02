@@ -1029,7 +1029,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
       f.siteRetry![spec.kind] = undefined
       log(`[rival-engineers] faction ${ctx.faction.name}: SITE RETRY PAUSE (B53) over: planning ${spec.kind} goals again`)
     }
-    const held = EX.exploreHolds(ctx, spec.kind)
+    const held = EX.exploreHolds(ctx, spec.kind, spec.nodes)
     if (held !== undefined) {
       ctx.waiting.push(held)
       continue

@@ -21,7 +21,7 @@ export { badBuildRects, recordBadBuild } from "../planner/bad-build"
 export { hardGhostFailure, lazyPlanned } from "../planner/conflicts"
 // M7d.5/B67: planned pole ghosts whose place jobs were lost, through the same namespace for the factory local budget.
 export { adoptPlannedPoles, dropEvictedPoleGhosts } from "./ghost-adopt"
-import { exploreNeed, ExploreNeed, Producer } from "../shared/explore-need"
+import { exploreNeed, ExploreNeed, needsNewSource, Producer, SourceNode } from "../shared/explore-need"
 
 /** D56: radar goals that may fail before the faction stops trying. */
 const RADAR_MAX_FAILED = 2
@@ -195,14 +195,18 @@ function searchNeed(ctx: ExploreCtx, what: string): ExploreNeed {
 export function exploreDone(ctx: ExploreCtx, g: FactoryGoal): void {
   const ex = ctx.f.explore
   if (ex === undefined || g.kind !== ex.kind || g.site !== undefined) return
+  // B317: an extra-capacity search is over only when a goal that needed the new source plans (others no longer wait).
+  if (ex.need === "extra capacity" && !needsNewSource(g.nodes, ex.resource, (role) => LG.nodeByRole(ctx.f.graph, role)?.lifecycle === "built")) return
   log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORE (D62) over: goal ${g.id} (${g.kind}) planned after ${ex.outposts} radar outposts, ${math.floor((ctx.tick - ex.since) / 3600)} game-min exploring for ${ex.resource}`)
   ctx.f.explore = undefined
 }
 
 /** D62: goals of this kind wait while the search builds or scans an outpost (a reason for the waiting list). */
-export function exploreHolds(ctx: ExploreCtx, kind: string): string | undefined {
+export function exploreHolds(ctx: ExploreCtx, kind: string, nodes?: readonly SourceNode[]): string | undefined {
   const ex = ctx.f.explore
   if (ex === undefined || kind !== ex.kind || ex.phase === "retry") return undefined
+  // B317: a search for extra capacity holds only the goals that need a new source of what it looks for.
+  if (ex.need === "extra capacity" && nodes !== undefined && !needsNewSource(nodes, ex.resource, (role) => LG.nodeByRole(ctx.f.graph, role)?.lifecycle === "built")) return undefined
   return `${kind}: exploring for ${ex.resource} (D62, ${ex.phase})`
 }
 
