@@ -1881,13 +1881,6 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
       }
       const e = g.edges.find((y) => y.role === x.key)
       const by = e === undefined ? undefined : (f.goals.find((o) => o !== g && o.status === "building" && o.edges.some((y) => y.from === e.from || y.to === e.to)) ?? f.goals.find((o) => o !== g && o.status === "building"))
-      // B323 (Codex review): a stalled builder may wait for what this goal makes (a power goal's coal route, the parts
-      // its build needs): its route is no reason to wait. The failure is ordinary then (a rule may pick another provider).
-      if (by !== undefined && GH.goalStalled(ctx.tick, getConfig().stallTicks, by)) {
-        x.failure.kind = "other"
-        busyOnly = false
-        continue
-      }
       if (e !== undefined && by !== undefined) (f.sealHolds ??= {})[e.from] ??= { goal: by.id, tick: ctx.tick }
     }
     if (busyOnly) {
