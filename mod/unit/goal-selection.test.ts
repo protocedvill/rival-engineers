@@ -174,7 +174,9 @@ test("B321 (b320 seed 3333): production restoring an unfed input does not wait f
   eq(selectGoals([restore, grow], stuck).decisions.find((d) => d.index === 0)?.action, "start", "labs stalled, growths pending")
   eq(selectGoals([spec("production"), grow], stuck).decisions.find((d) => d.index === 0)?.action, "skip", "plain production still waits")
   eq(selectGoals([restore], state({ active: { labs: true } })).decisions[0].waiting, "production waits for labs", "labs still building")
-  eq(selectGoals([restore], state({ growingPower: true, stalled: { labs: true } })).decisions[0].waiting, "production waits for the steam block's growth", "an active steam growth")
+  eq(selectGoals([restore], state({ growingPower: true, active: { grow: true }, stalled: { labs: true } })).decisions[0].waiting, "production waits for the steam block's growth", "an active steam growth")
+  eq(selectGoals([restore], state({ growingPower: true, active: { grow: true }, stalled: { grow: true } })).decisions[0].action, "start", "a stalled steam growth")
+  eq(selectGoals([spec("production")], state({ growingPower: true, active: { grow: true }, stalled: { grow: true } })).decisions[0].action, "skip", "plain production waits for it")
 })
 
 run("goal-selection")

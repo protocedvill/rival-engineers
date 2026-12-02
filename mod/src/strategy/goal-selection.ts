@@ -172,8 +172,9 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
         if (restores && state.stalled?.[kind] === true) continue
         if (state.active[kind]) blocked.push(kind)
       }
-      // B321: a pending steam growth or a growth turn does not hold such production either (an active one still does).
-      if (spec.kind !== "grow" && ((powerGrow && !restores) || state.growingPower)) blocked.push("the steam block's growth")
+      // B321: a pending steam growth or a growth turn does not hold such production either, nor a stalled active one
+      // (b321r3333: the steam growth's medium poles waited for the same steel); one still placing does.
+      if (spec.kind !== "grow" && ((powerGrow && !restores) || (state.growingPower && !(restores && state.stalled?.grow === true)))) blocked.push("the steam block's growth")
       // B288 (`b286` seed 44444, 12-16 h): 13 deferred production goals were retried one after another, so production
       // was always active and every growth waited for it (B52); the advanced-circuit row that capped blue science at
       // 5/min never grew. After `stall-ticks` of waiting growths get a turn.
