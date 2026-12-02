@@ -1263,12 +1263,13 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
     const busy = busyRoutes(job)
     const taps = all.filter((id) => busy[id] !== true)
     if (taps.length === 0 && all.length > 0) return planFailure("busy", `port ${from.module}.${from.port} feeds a route another goal is still building`)
-    if (taps.length < all.length) (job.busyFiltered ??= {})[c.id] = true
     if (taps.length > 0) {
       // B284 (`acc8` seed 44444, 8 plans in a row): the factory's B84 check reads the connection's own source, but here
       // it resolves through the plan's aliases (a new mine folded into a built one) to a port that already feeds a route.
       // With splitters researched, tap it like a splitter-tap plan would.
       if (policy.topology !== "splitter-tap" && job.request.splitters !== true) return planFailure("other", `port ${from.module}.${from.port} already feeds a route (point-to-point topology; use splitter-tap)`)
+      // B323: only now does leaving the busy taps out shape the route (Codex: a point-to-point failure is not busy).
+      if (taps.length < all.length) (job.busyFiltered ??= {})[c.id] = true
       req.taps = taps
       req.noSplit = noSplit
     } else {
