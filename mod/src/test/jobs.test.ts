@@ -191,7 +191,7 @@ describe("job board", () => {
     assert(faction.board.jobs[low].priority === 90, `never below the build's own priority: ${faction.board.jobs[low].priority}`)
   })
 
-  test("B275: medium poles start only once the crew can take enough steel, and then stay", () => {
+  test("B275/B325: medium poles start only once the crew can take enough steel, and stop when it dries up", () => {
     // acc4/acc5 seed 3333: a built steel stock row switched new builds to medium poles while it held 1-4 plates; every
     // pole job and its craft waited on steel and the crew idled until fail fast.
     const lab = createLab(24)
@@ -209,6 +209,13 @@ describe("job board", () => {
       assert(latePoleFlowing(state, faction, force, steel, 5, 1600), "enough steel: medium poles")
       chest.clear_items_inside()
       assert(latePoleFlowing(state, faction, force, steel, 5, 99999), "and they stay when the stock dips")
+      // B325: with a dry time, they turn off once the crew could take less than one pole's worth for that long.
+      after_ticks(1, () => {
+        assert(latePoleFlowing(state, faction, force, steel, 5, 100000, 3600), "dry for 0 ticks: still medium")
+        assert(latePoleFlowing(state, faction, force, steel, 5, 102000, 3600), "dry for 2000 ticks: still medium")
+        assert(!latePoleFlowing(state, faction, force, steel, 5, 103700, 3600), "dry for 3700 ticks: small poles again")
+        assert(!latePoleFlowing(state, faction, force, steel, 5, 104400, 3600), "and not back on without enough steel")
+      })
     })
   })
 

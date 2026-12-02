@@ -345,7 +345,7 @@ function parsePairs(value: string, force?: LuaForce, f?: FactoryState, faction?:
       const r = rn !== undefined ? prototypeFacts.recipe(rn) : undefined
       if (r === undefined || hand[r.category] !== true || force.recipes[rn!]?.enabled !== true) machineOnly.push({ item: i.name, amount: i.amount })
     }
-    return LF.latePoleFlowing(f, faction, force, machineOnly, getConfig().supplyMinTake, game.tick)
+    return LF.latePoleFlowing(f, faction, force, machineOnly, getConfig().supplyMinTake, game.tick, getConfig().stallTicks)
   }
   if (force !== undefined && late !== "" && force.recipes[lateRecipe]?.enabled === true && (f === undefined || (latePoleMaterials(force, lateRecipe, f) && flowing(force, f)))) {
     out.pole = late
@@ -476,6 +476,20 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
   LF.handFeed(ctx)
   if (ctx.tick - f.lastUpkeep >= UPKEEP_INTERVAL) {
     f.lastUpkeep = ctx.tick
+    // B325: with the late pole off again (its materials dried up), a stalled goal still waiting on late-pole jobs gives
+    // up its location and is planned again with the pole the crew can make (it was waiting for the material it restores).
+    const latePole = ctx.entities["late-pole"] ?? "medium-electric-pole"
+    if (ctx.entities.pole !== latePole && planning(f) === undefined) {
+      for (const g of f.goals) {
+        const entry = g.status === "building" && g.plan !== undefined && GH.goalStalled(ctx.tick, getConfig().stallTicks, g) ? RT.getPlannerEntry(g.plan) : undefined
+        if (entry?.build === undefined) continue
+        const waits = [...(entry.build.placeJobs ?? []), ...(entry.build.poleJobs ?? [])].some((id) => {
+          const j = getJob(ctx.faction.board, id)
+          return j?.status === "open" && j.payload.kind === "place" && j.payload.ghost.valid && j.payload.ghost.ghost_name === latePole
+        })
+        if (waits) relocateGoal(ctx, g, entry, `B325: its ${latePole} jobs wait for materials the crew can no longer take`)
+      }
+    }
     upkeep(ctx)
     EX.robotsUpkeep(ctx, ctx.config.factoryBuildPriority)
     EX.upgradeOutputChests(ctx, ctx.config.factoryBuildPriority)
@@ -1737,7 +1751,11 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
   const bad = EX.badBuildRects(ctx.faction, g.nodes.map((n) => n.role), ctx.tick)
   if (bad.length > 0) request.avoid = [...(request.avoid ?? []), ...bad]
   // B324 (b322r3333, 96 give-ups): and its connections' routes avoid their own bad tiles (route-only goals have no nodes).
-  request.routeAvoid = EX.badBuildRects(ctx.faction, g.edges.map((e) => e.role), ctx.tick)
+  request.routeAvoid = {}
+  for (const e of g.edges) {
+    const rs = EX.badBuildRects(ctx.faction, [e.role], ctx.tick)
+    if (rs.length > 0) request.routeAvoid[IDS.connectionId(e.role)] = rs
+  }
   const id = `${ctx.faction.name}:${g.id}:${g.attempts}`
   if (RT.getPlannerEntry(id) !== undefined) RT.removePlan(id)
   const maxUnderground = maxUndergroundNow(ctx)
@@ -2453,7 +2471,16 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
   // stamped by retrying. Record where and give up the location at once, before any place job exists, instead of
   // building most of the plan and then relocating it.
   if (b.hard !== undefined) {
-    EX.recordBadBuild(ctx.faction, [...g.nodes.map((n) => n.role), ...g.edges.map((e) => e.role)], b.badTiles ?? [], ctx.tick, b.hard)
+    // B324: a tile on one of the plan's routes is bad for that route's edge (Codex review: not for every edge, which also
+    // filled the 32-entry cap); a tile no route of this goal covers is bad for all of them.
+    const lay = entry.job?.layout
+    const edgeRoles: string[] = []
+    for (const t of b.badTiles ?? []) {
+      const rid = lay?.routeOcc[tkey(math.floor(t.x), math.floor(t.y))]
+      const e = rid !== undefined ? g.edges.find((x) => `route:${x.role}` === rid) : undefined
+      for (const r of e !== undefined ? [e.role] : g.edges.map((x) => x.role)) if (edgeRoles.indexOf(r) < 0) edgeRoles.push(r)
+    }
+    EX.recordBadBuild(ctx.faction, [...g.nodes.map((n) => n.role), ...edgeRoles], b.badTiles ?? [], ctx.tick, b.hard)
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} build blocked: ${b.hard}`)
     relocateGoal(ctx, g, entry, `build blocked: ${b.hard}`)
     return

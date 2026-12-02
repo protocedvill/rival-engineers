@@ -346,7 +346,7 @@ test("B324: a plan's routeAvoid rectangles keep its routes off those tiles", () 
   place(state, a, 2, 5)
   place(state, b, 20, 5)
   const req = request([a, b], [conn("c", "a", "b")])
-  req.routeAvoid = [{ x: keyX(mid) - 1, y: keyY(mid) - 1, w: 3, h: 3 }]
+  req.routeAvoid = { c: [{ x: keyX(mid) - 1, y: keyY(mid) - 1, w: 3, h: 3 }], other: [{ x: 0, y: 0, w: 30, h: 14 }] }
   const job = runJob(newRoutingJob(req, YELLOW, state), terrain, F, policy())
   eq(job.phase, "done", "routed around the avoided square")
   const r = state.routes["route:c"]

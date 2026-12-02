@@ -107,10 +107,10 @@ export interface PlanRequest {
    */
   pinnedCenter?: boolean
   /**
-   * B324: tiles every route of this plan avoids (B144 bad-build tiles of its connections). `avoid` only steers module
+   * B324: per connection id, tiles its route avoids (B144 bad-build tiles of that connection). `avoid` only steers module
    * placement, so a route-only goal blocked by another goal's planned piece re-planned the same route every time.
    */
-  routeAvoid?: Rect[]
+  routeAvoid?: Record<string, Rect[]>
 }
 
 /** What the comparison routes (SPEC D36, backlog B2). */
@@ -607,8 +607,10 @@ function pipeCallbacks(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, po
   const f = connection(job, pj.conn).fluid!
   const routeTerrain = pipeTerrain(terrain, f)
   const reach = pumpPoleReach(facts, f.pole)
+  const avoided = routeAvoidFor(job, pj.conn, {})
   return {
-    cost: (x, y) => tileCost(job.layout, routeTerrain, policy, pj.costReq, false, x, y),
+    // B324 (Codex review): pipes avoid their connection's bad-build tiles too.
+    cost: (x, y) => (avoided[tkey(x, y)] === true ? -1 : tileCost(job.layout, routeTerrain, policy, pj.costReq, false, x, y)),
     under: (x, y, axis) => underPassable(job.layout, terrain, policy, x, y, "pipe") && pipeSpanAt(job.layout, x, y, axis) === undefined,
     fluidNear: (x, y) => pj.fluids[tkey(x, y)] === true,
     pole: (x, y, dir) => pumpPoleSpot(job.layout, terrain, policy, pj.costReq, { kind: "pump", x, y, dir }, pumpLineTiles(x, y, dir), reach) !== undefined,
@@ -1232,13 +1234,17 @@ function fail(job: PlanJob, key: string, failure: PlanFailure | string): void {
   ;(job.failed ??= {})[key] = f
 }
 
-/** B324: the connection's avoided tiles plus the plan's `routeAvoid` rectangles (a copy when there are any). */
-function routeAvoidFor(job: PlanJob, avoid: Record<number, boolean>): Record<number, boolean> {
-  const rects = job.request.routeAvoid
+/**
+ * B324: the connection's avoided tiles plus its `routeAvoid` rectangles (a copy when there are any). Codex review: never
+ * its port's own goal tile (`keep`), which no other route can replace.
+ */
+function routeAvoidFor(job: PlanJob, conn: string, avoid: Record<number, boolean>, keep?: Vec): Record<number, boolean> {
+  const rects = job.request.routeAvoid?.[conn]
   if (rects === undefined || rects.length === 0) return avoid
   const out: Record<number, boolean> = {}
   for (const [k, v] of pairs(avoid)) out[k as number] = v as boolean
   for (const r of rects) for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) out[tkey(x, y)] = true
+  if (keep !== undefined) delete out[tkey(keep.x, keep.y)]
   return out
 }
 
@@ -1258,7 +1264,7 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
     goal: { x: goalTile.x, y: goalTile.y, dir: dirIndex(tp.dir), side: tp.side },
     tier,
     own,
-    avoid: routeAvoidFor(job, avoid),
+    avoid: routeAvoidFor(job, c.id, avoid, goalTile),
     windowMargin: winScale,
     tunnel: tunnelOption(job, policy, tier.maxUnderground),
   }
