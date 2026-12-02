@@ -350,7 +350,8 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
   arms.next = (arm + 1) % Arms.ARM_COUNT
   arms.steps[arm] = step + 1
   // The crew explores the strip as it builds there (the user: "The player should just explore the terrain while building it").
-  for (const r of strips) arms.strips.push(r)
+  // B325 (Codex review): an outpost planned again after a relocation does not add its strips twice.
+  for (const r of strips) if (!arms.strips.some((s) => s.x === r.x && s.y === r.y && s.w === r.w && s.h === r.h)) arms.strips.push(r)
   ex.outposts++
   log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62): radar outpost ${role} at ${target.x},${target.y} (arm ${Arms.ARM_NAMES[arm]}, outpost ${step + 1}) for ${ex.resource}`)
   ex.goal = goal
