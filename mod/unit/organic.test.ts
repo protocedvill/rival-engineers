@@ -1,4 +1,5 @@
 import { EARLY_COMPACT, OrganicModule, organicFront, organicPolicy } from "../src/planner/policy"
+import { organicFor } from "../src/planner/plan"
 import { eq, ok, run, test } from "./harness"
 
 // T1: D90 / P67 steps 1-2, organic growth (planner/policy.ts `organicPolicy`, planner/placement.ts `organicRadii`).
@@ -61,6 +62,13 @@ test("D90: the growth front lies on the side of the module's connections", () =>
 test("D90: a plan centred outside the base (an outpost) is not organic", () => {
   eq(organicPolicy(EARLY_COMPACT, line(40), { x: 0, y: 500 }).organic === undefined, true, "outpost centre: compact")
   eq(organicPolicy(EARLY_COMPACT, line(40), { x: 200, y: 0 }).organic !== undefined, true, "centre inside: organic")
+})
+
+test("B320: a plan whose centre the factory pinned (an outpost target inside the base's box) is not organic", () => {
+  const modules = line(40).map((m) => ({ fixed: true, rect: m.rect, canonical: {} }))
+  const job = (pinned: boolean) => ({ layout: { modules }, request: { center: { x: 200, y: 0 }, pinnedCenter: pinned || undefined } }) as never
+  ok(organicFor(job(false), EARLY_COMPACT).organic !== undefined, "a centre inside the base: organic")
+  eq(organicFor(job(true), EARLY_COMPACT) === EARLY_COMPACT, true, "the same centre, pinned: the plain policy")
 })
 
 run("organic")

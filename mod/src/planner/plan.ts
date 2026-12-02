@@ -100,6 +100,12 @@ export interface PlanRequest {
    * them (it would rebuild them), and (B314) no splitter tap or merge splitter replaces one of their belts.
    */
   busyRoutes?: string[]
+  /**
+   * B320: the centre is a place the factory chose (an outpost's arm target, an anchored cell), not the base: no D90
+   * growth front moves it. Seed 11 (b319): with the base wide enough, the SW and NW arm targets fell inside its bounding
+   * box and their radars were placed at the front, 400 tiles back toward the base; the west was never scanned.
+   */
+  pinnedCenter?: boolean
 }
 
 /** What the comparison routes (SPEC D36, backlog B2). */
@@ -1328,7 +1334,8 @@ function externalStub(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy, 
 }
 
 /** D90 / P67: the policy a placement uses on this plan's base (organic once the base has grown; `organicPolicy`). */
-function organicFor(job: PlanJob, policy: LayoutPolicy): LayoutPolicy {
+export function organicFor(job: Pick<PlanJob, "layout" | "request">, policy: LayoutPolicy): LayoutPolicy {
+  if (job.request.pinnedCenter === true) return policy
   const built: OrganicModule[] = []
   for (const m of job.layout.modules) if (m.fixed === true) built.push({ rect: m.rect, mining: isMining(m.canonical) })
   return organicPolicy(policy, built, job.request.center)

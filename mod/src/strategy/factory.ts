@@ -1703,7 +1703,8 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
     fieldBoxes.push({ x: field.at.x, y: field.at.y, w: field.def.footprint.w, h: field.def.footprint.h })
     EX.knowRect(f, { x: field.at.x, y: field.at.y, w: field.def.footprint.w, h: field.def.footprint.h })
   }
-  const request: PlanRequest = { modules, connections, center, region, poles: ctx.entities.pole ?? "small-electric-pole" }
+  // B320: an outpost's arm target or an anchored cell is where the plan must be, not where the base grows.
+  const request: PlanRequest = { modules, connections, center, region, poles: ctx.entities.pole ?? "small-electric-pole", pinnedCenter: g.site !== undefined || g.anchor !== undefined || undefined }
   // B210: the pole step joins built poles as the game wired them (network, copper wires), not by reach.
   request.builtPoles = {}
   for (const p of findEntities(ctx.surface, { force: ctx.faction.force, type: "electric-pole" })) {
