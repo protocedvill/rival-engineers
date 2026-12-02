@@ -1124,6 +1124,12 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
      it: the same safety conditions (no tap, join or port on the stretch, not a route another goal is building) and the
      same rebuild path, but the pinned stretch is routed again overground (curves and bundles of belts allowed) where no
      tunnel fits.
+     **Prototype result (2026-12-02, `proto/local-detours`, proposed: not merged).** Built and unit-tested (a sink behind a
+     built belt is reached by moving that belt's stretch around it), but on five real "no path" captures (seed 3333 g123,
+     seed 44444 g130/g139/g211/g220) every detour failed "no path": the new belt crosses the built one mid-route, and a
+     surface detour can only go around the new belt's end, never across it (crossing needs an underground: the tunnel).
+     The sealed-consumer captures are better served by moving the consumer (B256), which the soak harness's fail-fast
+     cut off in seed 3333. Proposal: drop step 3 unless a capture shows a pocket goal a short detour opens.
 ## 12. References
 
 - Factorio Learning Environment (LLM agents via RCON/Python, NeurIPS 2025): https://arxiv.org/abs/2503.09617.
