@@ -153,6 +153,7 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
     }
     if (spec.kind === "production" || spec.kind === "grow" || spec.kind === "mall") {
       const blocked: string[] = []
+      const restores = spec.kind === "production" && spec.feedsBuilding === true
       // B52: a growth reroutes the routes around its module; a goal still building (the mall's included) would keep
       // placing its old copy of a rerouted route. A growth waits for every other active goal.
       // B276 (`acc5` seed 44444, 9.4-12.5 h): not robot cells. Their goals place a roboport and poles, no routes, so they
@@ -166,13 +167,17 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
         // B213 (m7-b208 seed 222): the robot cell's goal stalled for 7 game-hours waiting for a roboport item, and every
         // growth waited for it, so the second cluster's production waited for those growths: nothing was planned.
         if (spec.kind === "grow" && state.stalled?.[kind] === true) continue
+        // B321 (b320 seed 3333, 5-6 h): nor does production that restores an unfed input (`feedsBuilding`). The iron mine
+        // feeding the steel row ran dry; its replacement waited for the labs goal, whose medium poles waited for steel.
+        if (restores && state.stalled?.[kind] === true) continue
         if (state.active[kind]) blocked.push(kind)
       }
-      if (spec.kind !== "grow" && (powerGrow || state.growingPower)) blocked.push("the steam block's growth")
+      // B321: a pending steam growth or a growth turn does not hold such production either (an active one still does).
+      if (spec.kind !== "grow" && ((powerGrow && !restores) || state.growingPower)) blocked.push("the steam block's growth")
       // B288 (`b286` seed 44444, 12-16 h): 13 deferred production goals were retried one after another, so production
       // was always active and every growth waited for it (B52); the advanced-circuit row that capped blue science at
       // 5/min never grew. After `stall-ticks` of waiting growths get a turn.
-      if (spec.kind !== "grow" && anyGrow && state.growsStarved === true) blocked.push("the built modules' growth (its turn, B288)")
+      if (spec.kind !== "grow" && !restores && anyGrow && state.growsStarved === true) blocked.push("the built modules' growth (its turn, B288)")
       if (blocked.length > 0) {
         decisions.push({ index, action: "skip", waiting: `${spec.kind} waits for ${blocked.join(", ")}` })
         continue

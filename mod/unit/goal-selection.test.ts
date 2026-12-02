@@ -167,4 +167,14 @@ test("B291: a production goal held by a sealed provider waits; others start", ()
   eq(out.decisions[1].action, "start", "the mall goal starts")
 })
 
+test("B321 (b320 seed 3333): production restoring an unfed input does not wait for stalled kinds or pending growths", () => {
+  const restore = spec("production", { feedsBuilding: true })
+  const grow = spec("grow", { growth: { role: "power", have: 1, need: 2, units: 1, power: true, failed: 0 } })
+  const stuck = state({ active: { labs: true, radar: true }, stalled: { labs: true, radar: true }, growsStarved: true })
+  eq(selectGoals([restore, grow], stuck).decisions.find((d) => d.index === 0)?.action, "start", "labs stalled, growths pending")
+  eq(selectGoals([spec("production"), grow], stuck).decisions.find((d) => d.index === 0)?.action, "skip", "plain production still waits")
+  eq(selectGoals([restore], state({ active: { labs: true } })).decisions[0].waiting, "production waits for labs", "labs still building")
+  eq(selectGoals([restore], state({ growingPower: true, stalled: { labs: true } })).decisions[0].waiting, "production waits for the steam block's growth", "an active steam growth")
+})
+
 run("goal-selection")
