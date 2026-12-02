@@ -137,6 +137,7 @@ test("B291: a sealed provider's hold lasts while its goal builds, at most twice 
   const spec = { kind: "production", edges: [{ from: "plastic-bar>x", to: "advanced-circuit>x" }] } as unknown as GoalSpec
   eq(heldBy(spec, sealHeld(f, 1500, 600)) ?? "-", "plastic-bar>x's sealed output moves after goal g141 (B291)", "its consumer's goal waits")
   eq(heldBy({ kind: "grow", edges: spec.edges } as unknown as GoalSpec, { "plastic-bar>x": "g141" }) ?? "-", "-", "a growth does not")
+  eq(heldBy({ kind: "power", edges: spec.edges } as unknown as GoalSpec, { "plastic-bar>x": "g141" }) ?? "-", "plastic-bar>x's sealed output moves after goal g141 (B291)", "B323: a power goal waits too")
   eq(sealHeld(f, 1000 + 1200, 600)["plastic-bar>x"] ?? "-", "-", "dropped after twice stall-ticks")
   eq(f.sealHolds?.["plastic-bar>x"] === undefined, true, "and forgotten")
   const done = { goals: [goal("done", { id: "g141" } as Partial<FactoryGoal>)], sealHolds: { "plastic-bar>x": { goal: "g141", tick: 1000 } } } as unknown as FactoryState

@@ -172,7 +172,10 @@ export function exploreFor(ctx: ExploreCtx, g: FactoryGoal, ore: string): boolea
     return true
   }
   // An outpost is being built or scanned already: this failure waits for it like the others.
-  if (ex.phase !== "retry") return ex.kind === g.kind
+  // B323 (Codex review of B322): only if the search holds this goal (`exploreHolds`): a goal of the same kind that failed
+  // for another resource and needs no new source of the searched one is not held, so without B319's pause it replans
+  // into the same failure every pass.
+  if (ex.phase !== "retry") return ex.kind === g.kind && (ore === ex.resource || needsNewSource(g.nodes, ex.resource, (role) => LG.nodeByRole(f.graph, role)?.lifecycle === "built"))
   ex.resource = ore
   // B195 (`m7-b193` seed 3333): the goal kind too. A crude search that took over a power goal's coal search kept
   // `kind: "power"`: only a power plan could end it, and the production goals it was for were never held for an outpost.

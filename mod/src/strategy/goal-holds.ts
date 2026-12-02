@@ -238,9 +238,12 @@ export function sealHeld(f: FactoryState, tick: number, stallTicks: number): Rec
   return out
 }
 
-/** B291: why a production or mall spec waits for a held provider (`sealHeld`), if one feeds it. */
+/** B291: why a spec waits for a held provider (`sealHeld`), if one feeds it. */
 export function heldBy(spec: Pick<GoalSpec, "kind" | "edges">, held: Record<string, string>): string | undefined {
-  if (spec.kind !== "production" && spec.kind !== "mall") return undefined
+  // B323 (Codex review of B316): any kind with edges. A busy hold comes from any goal's route failure (a power goal's
+  // fuel route from a source whose route a production goal is still building), and only production and mall waited.
+  // Growths still don't wait (B291 test): they reroute built routes and are retried on their own schedule.
+  if (spec.kind === "grow") return undefined
   for (const e of spec.edges) {
     const goal = held[e.from]
     if (goal !== undefined) return `${e.from}'s sealed output moves after goal ${goal} (B291)`

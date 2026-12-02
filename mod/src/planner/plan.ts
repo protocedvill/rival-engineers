@@ -236,6 +236,11 @@ export interface PlanJob {
   failures: Record<string, string>
   /** D69: the same failures, typed (the factory decides from `kind`, never from the text). */
   failed?: Record<string, PlanFailure>
+  /**
+   * B323 (Codex review of B314/B316): connections whose tap sources or merge targets on a route another goal is still
+   * building were left out. Such a connection's failure is temporary (`busy`): it must not teach a tap or merge rule.
+   */
+  busyFiltered?: Record<string, boolean>
   /** Structured failed attempts. Unlike `failures`, this preserves evidence from retries that later recover. */
   evidence?: PlanEvidence[]
   /** Expansions done instead of placements: request id → module id and the ports that moved. */
@@ -1216,7 +1221,8 @@ function tunnelOption(job: PlanJob, policy: LayoutPolicy, maxUnderground: number
 
 /** Records a failure of `key` (a connection, `module:<id>` or `power:<owner>`): its text and, D69, its kind. */
 function fail(job: PlanJob, key: string, failure: PlanFailure | string): void {
-  const f = typeof failure === "string" ? planFailure("other", failure) : failure
+  let f = typeof failure === "string" ? planFailure("other", failure) : failure
+  if (job.busyFiltered?.[key] === true && f.kind !== "busy") f = planFailure("busy", `${f.reason} (with candidates on a route another goal is still building left out)`)
   job.failures[key] = f.reason
   ;(job.failed ??= {})[key] = f
 }
@@ -1257,6 +1263,7 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
     const busy = busyRoutes(job)
     const taps = all.filter((id) => busy[id] !== true)
     if (taps.length === 0 && all.length > 0) return planFailure("busy", `port ${from.module}.${from.port} feeds a route another goal is still building`)
+    if (taps.length < all.length) (job.busyFiltered ??= {})[c.id] = true
     if (taps.length > 0) {
       // B284 (`acc8` seed 44444, 8 plans in a row): the factory's B84 check reads the connection's own source, but here
       // it resolves through the plan's aliases (a new mine folded into a built one) to a port that already feeds a route.
@@ -1280,6 +1287,7 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
     const goals = every.filter((g) => g.x2 === undefined || busy[job.layout.routeOcc[tkey(g.x, g.y)] ?? ""] !== true)
     // B316: every merge target lies on a route another goal is still building: wait for it, not "no merge target".
     if (goals.length === 0 && every.length > 0) return planFailure("busy", `every merge target for ${to.module}.${to.port} is on a route another goal is still building`)
+    if (goals.length < every.length) (job.busyFiltered ??= {})[c.id] = true
     if (goals.length > 0) {
       req.mergeGoals = goals
       applyMergeGoal(req, goals[0])
@@ -1713,6 +1721,7 @@ function guardLanes(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy): b
   job.pipe = undefined
   job.failures = {}
   job.failed = undefined
+  job.busyFiltered = undefined
   job.expanded = {}
   job.wholeFail = undefined
   job.replaceQueue = []
