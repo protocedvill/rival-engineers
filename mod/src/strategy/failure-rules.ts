@@ -157,6 +157,23 @@ export function strongestReplan(added: Replan[]): Replan | undefined {
 }
 
 /**
+ * B315 (organic2 seed 3333, g100/g102: 8 plans in a row): the pinned fields (pumpjack-field roles, placed `at` a field
+ * the factory chose) whose own outgoing pipe failed with "no pipe path" in a goal that spent its attempts. The field does
+ * not move between attempts, so the next goal would choose it again; its wells are marked bad instead
+ * (`markUnreachableMinePatches`). A connection key reads `<source role>=><consumer role>.<port>`.
+ */
+export function unroutableFields(failures: { key: string; failure: { reason: string } }[], fieldRoles: string[]): string[] {
+  const out: string[] = []
+  for (const f of failures) {
+    if (string.find(f.failure.reason, "no pipe path", 1, true)[0] === undefined) continue
+    const [src] = string.match(f.key, "^(.-)=>")
+    if (src !== undefined && fieldRoles.indexOf(src) >= 0 && out.indexOf(src) < 0) out.push(src)
+  }
+  out.sort()
+  return out
+}
+
+/**
  * M7c.8: an outpost goal (one with a fixed site) whose only failures are pole lines (`power:<owner>`) fails the same way
  * on every attempt: the region radius ladder doesn't bound the pole search, the ground between site and base does.
  */

@@ -183,7 +183,7 @@ interface FuelCtx {
  * stamp (`sitePatches`, as `noteDeadPatch` does), so the next plan's patch search skips it until that ground changes;
  * a pumpjack field's wells are not offered again.
  */
-export function markUnreachableMinePatches(ctx: FuelCtx, goal: string, layout: LayoutState, own: string[], sites: Record<string, { key: string; area: Rect }> | undefined): void {
+export function markUnreachableMinePatches(ctx: FuelCtx, goal: string, layout: LayoutState, own: string[], sites: Record<string, { key: string; area: Rect }> | undefined, why = "has no pole path"): void {
   const mine: Record<string, boolean> = {}
   for (const id of own) mine[id] = true
   const t = storage.terrains?.[ctx.f.terrain]
@@ -202,7 +202,7 @@ export function markUnreachableMinePatches(ctx: FuelCtx, goal: string, layout: L
           added++
         }
       }
-      if (added > 0) log(`[rival-engineers] faction ${ctx.faction.name}: ${goal} pumpjack field has no pole path; marking ${added} well(s) bad for later plans`)
+      if (added > 0) log(`[rival-engineers] faction ${ctx.faction.name}: ${goal} pumpjack field ${why}; marking ${added} well(s) bad for later plans`)
       continue
     }
     const site = sites?.[m.id]

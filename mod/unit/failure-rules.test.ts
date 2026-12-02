@@ -1,5 +1,5 @@
 import { eq, run, test } from "./harness"
-import { escalateWidenedSeals, unexpandableProvider, FailedPlanFacts, idleProviderMoves, learnFromFailure, noFeedPorts, retryCannotHelp, SealEvidence, strongestReplan, unreachableFuel } from "../src/strategy/failure-rules"
+import { escalateWidenedSeals, unexpandableProvider, FailedPlanFacts, idleProviderMoves, learnFromFailure, noFeedPorts, retryCannotHelp, SealEvidence, strongestReplan, unreachableFuel, unroutableFields } from "../src/strategy/failure-rules"
 import { EAST, ModuleDef, Port, WEST } from "../src/modules/types"
 import { IDENTITY } from "../src/modules/geometry"
 import { asciiTerrain } from "../src/planner/grid"
@@ -174,6 +174,19 @@ test("B283: a lab array with no expansion unit is an unexpandable provider (a pa
   eq(unexpandableProvider("labs", { units: 2 }), false, "labs that can grow")
   eq(unexpandableProvider("labs", { units: 0, upgrade: true }), false, "an upgrade")
   eq(unexpandableProvider("power", { units: 0 }), false, "power blocks grow their own way")
+})
+
+test("B315: a pinned crude field whose own pipe found no path is marked; other failures are not", () => {
+  const pipe = { reason: "no pipe path (search exhausted, 36526 expansions; start 831,763 ...)" }
+  const failures = [
+    { key: "crude-oil>oil-complex#4=>oil-complex#4.in-crude-oil", failure: pipe },
+    { key: "crude-oil#2>oil-complex#2=>oil-complex#2.in-crude-oil", failure: { reason: "blocked by x (ripped 3 times already)" } },
+    { key: "oil-complex#4=>plastic-bar>labs.in-petroleum-gas", failure: pipe },
+    { key: "power:n113", failure: { reason: "no pole path" } },
+  ]
+  // Roles are named by the chain they feed: the field feeding oil complex #4 is `crude-oil>oil-complex#4`.
+  eq(unroutableFields(failures, ["crude-oil>oil-complex#4", "crude-oil#2>oil-complex#2"]).join(","), "crude-oil>oil-complex#4", "only the field whose own pipe has no path")
+  eq(unroutableFields(failures, []).length, 0, "no pinned fields: nothing")
 })
 
 run("failure-rules")

@@ -1998,6 +1998,11 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
     const cannotHelp = FR.retryCannotHelp(fixedSite, failures) || (g.kind === "robots" && failures.length > 0 && !failures.some((x) => x.failure.kind !== "no-position"))
     if (g.attempts >= MAX_PLAN_ATTEMPTS || cannotHelp) {
       if (cannotHelp) FU.markUnreachableMinePatches(ctx, g.id, entry.job!.layout, g.nodes.map((n) => n.id), entry.job!.sitePatches)
+      // B315: a pinned crude field whose own pipe found no path on every attempt is not chosen again.
+      else {
+        const roles = FR.unroutableFields(failures, g.nodes.filter((n) => n.generator === "pumpjack-field").map((n) => n.role))
+        if (roles.length > 0) FU.markUnreachableMinePatches(ctx, g.id, entry.job!.layout, g.nodes.filter((n) => roles.indexOf(n.role) >= 0).map((n) => n.id), entry.job!.sitePatches, "has no pipe path out")
+      }
       // An idle provider an earlier layer goal built for a route that never came is moved, so the design plans it again
       // with that route toward its (built) consumer instead of leaving it unconnected.
       for (const role of FR.idleProviderMoves(failureFacts)) {
