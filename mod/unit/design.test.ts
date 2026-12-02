@@ -1642,6 +1642,29 @@ test("B205 (user, 2026-11-12): with the mall, buildings the design places in num
   }
 })
 
+test("B326 (D91): before robots, a building the crew keeps hand-crafting gets a generated stock row at its hand rate", () => {
+  // b325 soaks: the mall sat 93% blocked on full chests while the crew hand-crafted the furnaces, poles and chemical
+  // plants it never makes; B205's rows waited for robots, which waited on the crew.
+  const mall = fakeMall(["transport-belt", "inserter", "assembling-machine-1", "electric-mining-drill", "pipe"])
+  const c = ctx({
+    enabled: { ...ELECTRIC, pipe: true, "stone-furnace": true, lab: true, "electronic-circuit": true, "copper-cable": true, inserter: true, "assembling-machine-1": true, boiler: true, "steam-engine": true },
+    rowInputs: 3,
+    make: (gen, params) => (gen === "curated" ? mall : (generate(F, gen as GeneratorName, params) as ModuleDef)),
+  })
+  const target = { item: RED, perSecond: 1, mall: { id: "fake-mall", utilization: 0.25 } }
+  c.handMade = { "stone-furnace": 0.05, "transport-belt": 0.2 }
+  const d = design(c, target)
+  const rows = d.nodes.filter((n) => string.sub(n.role, 1, 6) === "stock:").map((n) => n.role)
+  eq(rows.indexOf("stock:stone-furnace") >= 0, true, `the hand-crafted furnace gets a row: ${rows.join(",")}`)
+  eq(rows.indexOf("stock:transport-belt"), -1, "not a belt: the mall makes it")
+  eq(rows.indexOf("stock:lab"), -1, "not a lab: never hand-crafted, and no robots yet")
+  const first = design(c, { ...target, stock: [] })
+  const st = buildStock(c, first, target, {}).find((x) => x.item === "stone-furnace")
+  ok(st !== undefined && math.abs(st.perSecond - 0.05) < 1e-9, `planned at the hand rate: ${st?.perSecond ?? "none"}`)
+  c.handMade = undefined
+  eq(design(c, target).nodes.some((n) => string.sub(n.role, 1, 6) === "stock:"), false, "nothing hand-crafted: no generated stock before robots")
+})
+
 test("B211: each generated stock row plans as its own goal, with the rows only it needs, after every production layer", () => {
   // m7-b208 seed 44444: the generated stock was one production goal of 12 modules and 21 connections. It planned ~33
   // game-minutes per attempt, failed on one row's connection, and held up every production goal behind it.

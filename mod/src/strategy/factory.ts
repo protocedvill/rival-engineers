@@ -210,6 +210,11 @@ export interface FactoryState extends LatePoleState {
   taps?: Record<string, string[]>
   /** m7-b222: items the bootstrap found no source for, with the largest demand seen (each gets a stock row). */
   unsourced?: Record<string, number>
+  /**
+   * B326 (D91): recipes the crew hand-crafted at least `BUILD_STOCK_HAND_MIN` times, with their hand-craft rate (crafts
+   * a second over the game so far) when they crossed it. Never shrinks, so the generated stock it opens stays put.
+   */
+  handMade?: Record<string, number>
   /** D36 / B2 comparisons so far (telemetry): goal, attempt, decision and one line per alternative. */
   compares?: { goal: string; tick: number; research: boolean; why: string[] }[]
   /** D38: temporary factory cells built so far per product (never rebuilt once retired), and retired cells. */
@@ -653,13 +658,31 @@ function designNow(ctx: Ctx): Design | undefined {
   DS.noteUnsourced((f.unsourced ??= {}), ctx.faction.brain!.shortfalls)
   const madeBy = (item: string): boolean => ctx.force.recipes[prototypeFacts.recipeForItem(item) ?? item]?.enabled === true
   const stock = [...DS.robotStock((t) => ctx.force.technologies[t]?.researched === true, madeBy), ...DS.supplyStock(f.unsourced, madeBy)]
-  const stockKey = stock.map((st) => `${st.item}=${string.format("%.6g", st.perSecond)}`).join(",")
+  // B326 (D91, b325 soaks: the mall 93% blocked on full chests while the crew hand-crafted chemical plants, medium poles
+  // and labs it never makes): a building the crew keeps hand-crafting gets a generated stock row before robots come.
+  const handMade = (f.handMade ??= {})
+  const crafted: Record<string, number> = {}
+  for (const id of ctx.faction.crew) {
+    const by = storage.crew[id]?.stats.craftedBy
+    if (by !== undefined) for (const [r, n] of pairs(by)) crafted[r] = (crafted[r] ?? 0) + n
+  }
+  // Codex review: the rate is the game-long average and follows it up (only when it doubles, so the design key rarely
+  // changes); a recipe in the set stays in it.
+  for (const [r, n] of pairs(crafted)) {
+    const rate = n / math.max(60, game.tick / 60)
+    if (handMade[r] === undefined ? n >= DS.BUILD_STOCK_HAND_MIN : rate >= 2 * handMade[r]) handMade[r] = rate
+  }
+  const handKeys: string[] = []
+  for (const [r, v] of pairs(handMade)) handKeys.push(`${r}=${string.format("%.3g", v)}`)
+  handKeys.sort()
+  const stockKey = `${stock.map((st) => `${st.item}=${string.format("%.6g", st.perSecond)}`).join(",")}|${handKeys.join(",")}`
   const cached = designCache[ctx.faction.name]
   if (cached !== undefined && cached.key === `${key}|${stockKey}`) return cached.design
   // The mall joins the design once science is automated (the crew hand-craft buildings until then).
   const mallId = ctx.config.factoryMall
   const mall = mallId !== "" && ctx.faction.brain!.milestones["automated-science"] !== undefined ? { id: mallId, utilization: ctx.config.factoryMallUtilization } : undefined
   const dctx = designContext(ctx, stageIndex)
+  dctx.handMade = handMade
   // M7d.5 (D77): construction robots and roboports are stocked once their technology is researched.
   // B185: a design with a solar field adds the stock rows of its buildings itself (`DS.design`).
   const d = DS.design(dctx, { item: items[0].item, perSecond: items[0].perSecond, also: items.slice(1), mall, stock })

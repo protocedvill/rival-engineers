@@ -128,6 +128,8 @@ export interface DesignContext {
    * a fluid chain after the switch to the oil complex: only new providers and parallel ones use the new modules.
    */
   builtGenerators?: Record<string, string>
+  /** B326 (D91): recipes the crew keeps hand-crafting, with their hand-craft rate (`FactoryState.handMade`). */
+  handMade?: Record<string, number>
   /** Science packs the labs take (one belt port each). */
   packs: string[]
   /** Seconds per research unit the lab count is sized for. */
@@ -288,6 +290,12 @@ export const BUILD_STOCK = 10
 export const BUILD_STOCK_MIN = 1
 
 /**
+ * B326 (D91, agent, proposed): before robots come, a building gets a generated stock row once the crew has hand-crafted
+ * this many of it (afterwards every building does, B205).
+ */
+export const BUILD_STOCK_HAND_MIN = 10
+
+/**
  * B205 (user, in-session 2026-11-12: "try and get the rest higher up so we can have bots actually building"; D79's
  * generated mall): once the mall is in the design, every building the design's modules place at least
  * `BUILD_STOCK_MIN` times that neither the mall nor another stock row makes gets a stock row of its own (labs, stone
@@ -301,7 +309,9 @@ export function buildStock(ctx: DesignContext, d: Design, target: DesignTarget, 
   if (target.mall === undefined) return []
   let robots = false
   for (const [, gen] of pairs(ctx.builtGenerators ?? {})) if (gen === "robot-cell" || gen === "roboport") robots = true
-  if (!robots) return []
+  // B326 (D91): before robots, only the buildings the crew keeps hand-crafting (B205 waited for robots because the rows
+  // joined the robot chain's cluster; since B211 each row plans as its own goal, after the production layers).
+  if (!robots && ctx.handMade === undefined) return []
   const made: Record<string, boolean> = { ...have }
   const [ok, mall] = pcall(ctx.make, "curated", { id: target.mall.id })
   if (ok) for (const p of (mall as ModuleDef).ports) if (p.kind === "chest-out" && p.item !== undefined) made[p.item] = true
@@ -326,8 +336,15 @@ export function buildStock(ctx: DesignContext, d: Design, target: DesignTarget, 
     if (made[item] || count[item] < BUILD_STOCK_MIN) continue
     const recipe = ctx.facts.recipeForItem(item)
     if (recipe === undefined || ctx.enabled[recipe] !== true) continue
+    const crafts = ctx.handMade?.[recipe]
+    if (!robots && crafts === undefined) continue
+    // `handMade` counts crafts: the row's rate is in items.
+    let per = 0
+    for (const p of ctx.facts.recipe(recipe)?.products ?? []) if (p.name === item) per += p.amount
+    const hand = crafts !== undefined ? crafts * math.max(1, per) : undefined
     if (!chainProducible(ctx, item, 0, ctx.rowInputs ?? 2)) continue
-    out.push({ item, perSecond: BUILD_STOCK / STOCK_FILL_SECONDS, generated: true })
+    // B326: at least the rate the crew hand-crafted it at, so the row takes over that work.
+    out.push({ item, perSecond: math.max(BUILD_STOCK / STOCK_FILL_SECONDS, hand ?? 0), generated: true })
   }
   return out
 }

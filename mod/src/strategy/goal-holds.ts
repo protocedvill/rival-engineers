@@ -145,8 +145,25 @@ export function buildsRobotsAll(f: FactoryState, specs: GoalSpec[], robotRole: s
     role === robotRole || (role.length > suffix.length && string.sub(role, -suffix.length) === suffix) || string.sub(role, 1, 6) === "stock:" || string.find(role, ">stock:", 1, true)[0] !== undefined
   // B298: and every unbuilt node those rows need, through any depth (the battery row took acid from an unbuilt sulfur
   // row and water from an unbuilt pump: neither was a stock role, so nothing in its chain went first).
+  // B326 (Codex review): a generated stock row opened before robots are coming (the buildings the crew keeps
+  // hand-crafting) is a mall row, not construction supply: it keeps its place after the production layers.
+  let robotsComing = false
+  for (const id of f.graph.nodeOrder) {
+    const g = f.graph.nodes[id].generator
+    if (g === "robot-cell" || g === "roboport") robotsComing = true
+  }
+  // Its feeders too (Codex follow-up: a feeder-only goal under a built generated row still matched `>stock:`).
+  const mallRows: string[] = []
+  if (!robotsComing) {
+    for (const id of f.graph.nodeOrder) if (f.graph.nodes[id].generatedStock === true) mallRows.push(f.graph.nodes[id].role)
+    for (const spec of specs) for (const n of spec.nodes) if (n.generatedStock === true) mallRows.push(n.role)
+  }
+  const mallRow = (role: string): boolean => {
+    for (const r of mallRows) if (role === r || (role.length > r.length + 1 && string.sub(role, -(r.length + 1)) === `>${r}`)) return true
+    return false
+  }
   const wanted: Record<string, boolean> = {}
-  for (const spec of specs) for (const n of spec.nodes) if (forRobots(n.role)) wanted[n.role] = true
+  for (const spec of specs) for (const n of spec.nodes) if (forRobots(n.role) && !mallRow(n.role)) wanted[n.role] = true
   for (let changed = true; changed; ) {
     changed = false
     for (const spec of specs) {

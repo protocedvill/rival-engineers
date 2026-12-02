@@ -113,6 +113,22 @@ test("B298 (acc11 seed 3333): every stock row and its own feeders go first, not 
   eq(buildsRobotsAll(f, chain, "stock:construction-robot").join(","), "false,false,true", "the unbuilt sulfur row under the battery row goes first (it may feed science too); the battery row waits for it")
 })
 
+test("B326 (Codex review): a generated stock row opened before robots keeps its place; once robots come it goes first", () => {
+  const g = newGraph()
+  addNode(g, { id: "n1", role: "iron-plate*>mall", kind: "module", lifecycle: "built" } as never)
+  const f = { graph: g, goals: [] } as unknown as FactoryState
+  const specs = [
+    { kind: "production", nodes: [{ role: "stock:stone-furnace", generatedStock: true }], edges: [{ from: "iron-plate*>mall", to: "stock:stone-furnace" }], techs: [] },
+    { kind: "production", nodes: [{ role: "stock:battery" }], edges: [{ from: "iron-plate*>mall", to: "stock:battery" }], techs: [] },
+  ] as unknown as GoalSpec[]
+  eq(buildsRobotsAll(f, specs, "stock:construction-robot").join(","), "false,true", "no robots yet: the furnace mall row waits its turn; a supply stock row still goes first (B298)")
+  const feeder = [{ kind: "production", nodes: [{ role: "stone-brick>stock:stone-furnace" }], edges: [{ from: "stone-brick>stock:stone-furnace", to: "stock:stone-furnace" }], techs: [] }] as unknown as GoalSpec[]
+  addNode(g, { id: "n3", role: "stock:stone-furnace", kind: "sink", generatedStock: true, lifecycle: "built" } as never)
+  eq(buildsRobotsAll(f, feeder, "stock:construction-robot").join(","), "false", "nor does a feeder of a built generated row")
+  addNode(g, { id: "n2", role: "stock:construction-robot", kind: "sink", generator: "robot-cell", lifecycle: "planned" } as never)
+  eq(buildsRobotsAll(f, specs, "stock:construction-robot").join(","), "true,true", "robots coming: generated rows serve construction (B205, D88)")
+})
+
 test("B285: an upgrade with open swap jobs and no progress for stallTicks is stuck", () => {
   const g = { createdTick: 100, plannedTick: 100, progressTick: undefined }
   eq(upgradeStalled(g, true, 100 + 999, 1000), false, "not yet")
