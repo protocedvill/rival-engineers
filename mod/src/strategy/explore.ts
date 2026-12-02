@@ -201,7 +201,8 @@ export function exploreDone(ctx: ExploreCtx, g: FactoryGoal): void {
   const ex = ctx.f.explore
   if (ex === undefined || g.kind !== ex.kind || g.site !== undefined) return
   // B317: an extra-capacity search is over only when a goal that needed the new source plans (others no longer wait).
-  if (ex.need === "extra capacity" && !needsNewSource(g.nodes, ex.resource, (role) => LG.nodeByRole(ctx.f.graph, role)?.lifecycle === "built")) return
+  // B322 (b320 seed 11): a required search too; a route-only production goal planned and ended the crude search at 91 min.
+  if (!needsNewSource(g.nodes, ex.resource, (role) => LG.nodeByRole(ctx.f.graph, role)?.lifecycle === "built")) return
   log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORE (D62) over: goal ${g.id} (${g.kind}) planned after ${ex.outposts} radar outposts, ${math.floor((ctx.tick - ex.since) / 3600)} game-min exploring for ${ex.resource}`)
   ctx.f.explore = undefined
 }
@@ -211,7 +212,9 @@ export function exploreHolds(ctx: ExploreCtx, kind: string, nodes?: readonly Sou
   const ex = ctx.f.explore
   if (ex === undefined || kind !== ex.kind || ex.phase === "retry") return undefined
   // B317: a search for extra capacity holds only the goals that need a new source of what it looks for.
-  if (ex.need === "extra capacity" && nodes !== undefined && !needsNewSource(nodes, ex.resource, (role) => LG.nodeByRole(ctx.f.graph, role)?.lifecycle === "built")) return undefined
+  // B322 (b321br3333, seed 3333 8.6-10.3 h): a required one too. It held the iron mine replacing the steel row's dry
+  // supplier, while the outpost it was building waited for medium poles made of that steel.
+  if (nodes !== undefined && !needsNewSource(nodes, ex.resource, (role) => LG.nodeByRole(ctx.f.graph, role)?.lifecycle === "built")) return undefined
   return `${kind}: exploring for ${ex.resource} (D62, ${ex.phase})`
 }
 
