@@ -332,6 +332,27 @@ test("router: straight route from an out port to an in port", () => {
   noProblems(state, terrain, "straight")
 })
 
+test("B324: a plan's routeAvoid rectangles keep its routes off those tiles", () => {
+  const terrain = asciiTerrain(field(30, 14))
+  const plain = newLayout()
+  const a = source("a", EAST)
+  const b = sink("b", EAST)
+  place(plain, a, 2, 5)
+  place(plain, b, 20, 5)
+  eq(routeOne(plain, terrain, policy(), conn("c", "a", "b"), [a, b]).phase, "done", "plain route")
+  const straight = plain.routes["route:c"]
+  const mid = straight.tiles[math.floor(straight.tiles.length / 2)]
+  const state = newLayout()
+  place(state, a, 2, 5)
+  place(state, b, 20, 5)
+  const req = request([a, b], [conn("c", "a", "b")])
+  req.routeAvoid = [{ x: keyX(mid) - 1, y: keyY(mid) - 1, w: 3, h: 3 }]
+  const job = runJob(newRoutingJob(req, YELLOW, state), terrain, F, policy())
+  eq(job.phase, "done", "routed around the avoided square")
+  const r = state.routes["route:c"]
+  for (const k of r.tiles) ok(math.abs(keyX(k) - keyX(mid)) > 1 || math.abs(keyY(k) - keyY(mid)) > 1, `tile ${keyX(k)},${keyY(k)} outside the avoided square`)
+})
+
 /** A long field with staggered walls (gaps alternate top and bottom) between x 2 and x 200. */
 function longMaze(): string[] {
   const rows = field(220, 80)

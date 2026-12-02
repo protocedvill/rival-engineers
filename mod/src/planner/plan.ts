@@ -106,6 +106,11 @@ export interface PlanRequest {
    * box and their radars were placed at the front, 400 tiles back toward the base; the west was never scanned.
    */
   pinnedCenter?: boolean
+  /**
+   * B324: tiles every route of this plan avoids (B144 bad-build tiles of its connections). `avoid` only steers module
+   * placement, so a route-only goal blocked by another goal's planned piece re-planned the same route every time.
+   */
+  routeAvoid?: Rect[]
 }
 
 /** What the comparison routes (SPEC D36, backlog B2). */
@@ -1227,6 +1232,16 @@ function fail(job: PlanJob, key: string, failure: PlanFailure | string): void {
   ;(job.failed ??= {})[key] = f
 }
 
+/** B324: the connection's avoided tiles plus the plan's `routeAvoid` rectangles (a copy when there are any). */
+function routeAvoidFor(job: PlanJob, avoid: Record<number, boolean>): Record<number, boolean> {
+  const rects = job.request.routeAvoid
+  if (rects === undefined || rects.length === 0) return avoid
+  const out: Record<number, boolean> = {}
+  for (const [k, v] of pairs(avoid)) out[k as number] = v as boolean
+  for (const r of rects) for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) out[tkey(x, y)] = true
+  return out
+}
+
 function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, avoid: Record<number, boolean>, winScale?: number, noSplit?: Record<number, boolean>): RouteRequest | PlanFailure {
   const to = resolve(job, c.to)
   const tm = findModule(job.layout, to.module)
@@ -1243,7 +1258,7 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
     goal: { x: goalTile.x, y: goalTile.y, dir: dirIndex(tp.dir), side: tp.side },
     tier,
     own,
-    avoid,
+    avoid: routeAvoidFor(job, avoid),
     windowMargin: winScale,
     tunnel: tunnelOption(job, policy, tier.maxUnderground),
   }

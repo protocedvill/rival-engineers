@@ -1736,6 +1736,8 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
   // B144: a role whose plan failed on a blocker a retry cannot clear starts its next attempt away from that tile.
   const bad = EX.badBuildRects(ctx.faction, g.nodes.map((n) => n.role), ctx.tick)
   if (bad.length > 0) request.avoid = [...(request.avoid ?? []), ...bad]
+  // B324 (b322r3333, 96 give-ups): and its connections' routes avoid their own bad tiles (route-only goals have no nodes).
+  request.routeAvoid = EX.badBuildRects(ctx.faction, g.edges.map((e) => e.role), ctx.tick)
   const id = `${ctx.faction.name}:${g.id}:${g.attempts}`
   if (RT.getPlannerEntry(id) !== undefined) RT.removePlan(id)
   const maxUnderground = maxUndergroundNow(ctx)
@@ -2451,7 +2453,7 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
   // stamped by retrying. Record where and give up the location at once, before any place job exists, instead of
   // building most of the plan and then relocating it.
   if (b.hard !== undefined) {
-    EX.recordBadBuild(ctx.faction, g.nodes.map((n) => n.role), b.badTiles ?? [], ctx.tick, b.hard)
+    EX.recordBadBuild(ctx.faction, [...g.nodes.map((n) => n.role), ...g.edges.map((e) => e.role)], b.badTiles ?? [], ctx.tick, b.hard)
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} build blocked: ${b.hard}`)
     relocateGoal(ctx, g, entry, `build blocked: ${b.hard}`)
     return
