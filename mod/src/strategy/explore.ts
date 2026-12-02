@@ -158,17 +158,21 @@ export function baseRadar(ctx: ExploreCtx, hooks: ExploreHooks): void {
  * D62: goal `g` found no free `ore` patch on known ground: build the next radar outpost before its kind plans again
  * (unless a search is on whose outpost is still being built or scanned: then the failure just waits for it).
  */
-export function exploreFor(ctx: ExploreCtx, g: FactoryGoal, ore: string): void {
+/**
+ * Returns whether goals of `g`'s kind now wait for the search (`exploreHolds`). B319: false when a search of another kind
+ * is building or scanning an outpost: this goal's kind is not held by it, and the caller must hold it another way.
+ */
+export function exploreFor(ctx: ExploreCtx, g: FactoryGoal, ore: string): boolean {
   const f = ctx.f
   const ex = f.explore
   const need = searchNeed(ctx, ore)
   if (ex === undefined) {
     f.explore = { resource: ore, kind: g.kind, since: ctx.tick, phase: "outpost", outposts: 0, need }
     log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62) since tick ${ctx.tick} (${need}): goal ${g.id} (${g.kind}) found no free ${ore} patch within ${homeRadius(ctx)} tiles or on explored ground; radar outposts N, E, S, W in turn`)
-    return
+    return true
   }
   // An outpost is being built or scanned already: this failure waits for it like the others.
-  if (ex.phase !== "retry") return
+  if (ex.phase !== "retry") return ex.kind === g.kind
   ex.resource = ore
   // B195 (`m7-b193` seed 3333): the goal kind too. A crude search that took over a power goal's coal search kept
   // `kind: "power"`: only a power plan could end it, and the production goals it was for were never held for an outpost.
@@ -181,6 +185,7 @@ export function exploreFor(ctx: ExploreCtx, g: FactoryGoal, ore: string): void {
     log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62) since tick ${ctx.tick} (${need}): goal ${g.id} (${g.kind}) now searches for ${ore}`)
   }
   log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62): goal ${g.id} still found no free ${ore} patch after ${ex.outposts} outposts (${math.floor((ctx.tick - ex.since) / 3600)} game-min); next outpost`)
+  return true
 }
 
 /** D70: whether the faction already makes `what` (a built node or bootstrap site): if so the search is extra capacity. */

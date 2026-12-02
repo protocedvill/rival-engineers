@@ -1686,7 +1686,12 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
       transitionGoal(g, "failed")
       g.deferred = true
       g.reason = `exploring for ${resource}: no ${resource} field within the plan region`
-      EX.exploreFor(ctx, g, resource)
+      // B319: not held by a search of another kind: B53's pause.
+      if (!EX.exploreFor(ctx, g, resource) && ctx.config.factorySiteRetryMinutes > 0) {
+        f.siteRetry ??= {}
+        f.siteRetry[g.kind] = ctx.tick + ctx.config.factorySiteRetryMinutes * 3600
+        log(`[rival-engineers] faction ${ctx.faction.name}: SITE RETRY PAUSE (B319): ${g.kind} goal ${g.id} found no ${resource} field while the search for ${f.explore?.resource ?? "?"} runs; no ${g.kind} goal plans until tick ${f.siteRetry[g.kind]}`)
+      }
       return
     }
     m.def = field.def
@@ -2008,7 +2013,14 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
         if (!CS.has(f.constraints, "solarPower", gone.what)) log(`[rival-engineers] faction ${ctx.faction.name}: no ${gone.what} for ${n.role} (goal ${g.id}): new power comes from solar fields (B185)`)
         CS.setValue((f.constraints ??= {}), "solarPower", gone.what, ST.patchCount(ctx.faction.brain!.patches, gone.what))
       }
-      EX.exploreFor(ctx, g, gone.what)
+      // B319 (b318s11 seed 11, 4.7 h): a search of another kind (crude for production) does not hold this goal's kind;
+      // a power goal whose only coal patch was full failed 152 times back to back (solar needs batteries, so crude). It
+      // waits with B53's pause instead.
+      if (!EX.exploreFor(ctx, g, gone.what) && ctx.config.factorySiteRetryMinutes > 0) {
+        f.siteRetry ??= {}
+        f.siteRetry[g.kind] = ctx.tick + ctx.config.factorySiteRetryMinutes * 3600
+        log(`[rival-engineers] faction ${ctx.faction.name}: SITE RETRY PAUSE (B319): ${g.kind} goal ${g.id} found no ${gone.what} while the search for ${f.explore?.resource ?? "?"} runs; no ${g.kind} goal plans until tick ${f.siteRetry[g.kind]}`)
+      }
       return
     }
     // M7c.8: a radar outpost whose pole line can't reach the base (seed 11: lakes 90-300 tiles wide across the E and S
