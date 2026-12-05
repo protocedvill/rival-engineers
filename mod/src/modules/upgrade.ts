@@ -93,6 +93,16 @@ export function upgradedDef(def: ModuleDef, facts: ProtoFacts, canMake: (this: v
   // A grown module was generated at its first size and expanded since: regenerate that, then expand it the same way.
   const expandedBy = (params.expandedBy as number | undefined) ?? 0
   params.expandedBy = undefined
+  // B332 (b331r seed 44444): the design passes `pole` to every generator (the researched pole), but no generator records
+  // it in its params. Regenerated with the default small pole, a module planned with medium poles never stood in place,
+  // so no such module was ever upgraded (the advanced-circuit block capping blue science among them).
+  if (params.pole === undefined) {
+    for (const e of def.entities) {
+      if (facts.entity(e.name)?.type !== "electric-pole") continue
+      params.pole = e.name
+      break
+    }
+  }
   let best: ModuleDef | undefined
   let bestSwaps = 0
   for (const k of ENTITY_PARAMS) {

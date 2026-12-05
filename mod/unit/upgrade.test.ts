@@ -55,4 +55,17 @@ test("B331: an advanced-circuit block upgrades its assemblers in place (the long
   eq(out(up!.def) > out(blk) * 1.4, true, `faster: ${out(blk)} -> ${out(up!.def)}/s`)
 })
 
+test("B332: a module generated with medium poles upgrades too (its params do not record the pole)", () => {
+  // b331r seed 44444: the advanced-circuit block was planned with medium poles (the design passes `pole` to every
+  // generator), but no generator records `pole` in its params; regenerated with small poles, nothing stood in place.
+  for (const [gen, params] of [["circuit-block", { recipe: "advanced-circuit", units: 2, buffer: "iron-chest" }], ["assembler-row", { recipe: "iron-gear-wheel", count: 4 }], ["smelter-column", { recipe: "iron-plate", furnaces: 8 }]] as [string, Record<string, unknown>][]) {
+    const blk = generate(F, gen as never, { ...params, pole: "medium-electric-pole" })
+    eq(blk.entities.some((e) => e.name === "medium-electric-pole"), true, `${gen}: medium poles`)
+    eq(blk.params?.pole, undefined, `${gen}: the params do not record the pole`)
+    const up = upgradedDef(blk, F, all)
+    eq(up !== undefined, true, `${gen}: an upgrade exists`)
+    eq(up!.def.entities.filter((e) => e.name === "medium-electric-pole").length, blk.entities.filter((e) => e.name === "medium-electric-pole").length, `${gen}: its poles stay`)
+  }
+})
+
 run("upgrade")

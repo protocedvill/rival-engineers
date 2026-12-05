@@ -510,7 +510,15 @@ export function upgradeFor(layout: LayoutState, id: string, facts: ProtoFacts, c
   for (const [, to] of pairs(upgradePairs(m.canonical, facts, canMake))) makeable.push(to)
   if (makeable.length === 0) return undefined
   makeable.sort()
-  const k = `${m.canonical.id}|${makeable.join(",")}`
+  // B332 (Codex review): module ids leave out the pole type, and the upgrade regenerates with the module's own pole
+  // (`upgradedDef`): a block with medium poles must not reuse the result cached for the same block with small ones.
+  let pole = ""
+  for (const e of m.canonical.entities) {
+    if (facts.entity(e.name)?.type !== "electric-pole") continue
+    pole = e.name
+    break
+  }
+  const k = `${m.canonical.id}|${pole}|${makeable.join(",")}`
   let hit = upgradeCache[k]
   if (hit === undefined) {
     hit = upgradedDef(m.canonical, facts, canMake)?.def ?? false
