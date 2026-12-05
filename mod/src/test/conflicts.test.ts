@@ -20,7 +20,10 @@ import { startBootstrap } from "../strategy/bootstrap"
 import { claimOreField } from "../world/claims"
 import { at, createLab, Lab } from "./lab"
 import { followRoute } from "./route-lab"
-import { getPlannerEntry, removePlan, startBuild, startPlan, tappedBelts } from "../planner/runtime"
+import { getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBelts } from "../planner/runtime"
+import { FactoryGoal, reroute } from "../strategy/factory"
+import { getConfig } from "../config"
+import { goalId } from "../shared/ids"
 import { addPlaceJob, addStockpile } from "../jobs/faction"
 import { failJob, getJob } from "../jobs/board"
 
@@ -257,6 +260,46 @@ describe("faction conflicts", () => {
       if (s.find_entities_filtered({ ghost_name: e.name, position: { x: e.x, y: e.y }, force: a.force, limit: 1 })[0] !== undefined) stray++
     }
     assert(stray === 0, `${stray} old route pieces left`)
+  })
+
+  test("B328: a reroute before the plan's first stamp keeps the clear phase, and the runtime then stamps its modules", () => {
+    // b327r seed 44444 g106: the stamp failed on one route belt; the B142 reroute ghosted only the new route and moved
+    // to "place". The plan's two circuit blocks were never stamped yet read as built, and blue science stayed at 0.
+    const lab = createLab(64)
+    const a = faction(lab, "b328", 30, 0)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    for (let x = -20; x < 0; x++) for (let y = 30; y < 50; y++) s.create_entity({ name: "iron-ore", position: at(lab, x + 0.5, y + 0.5), amount: 100000 })
+    const t = scan(lab, `conf-b328-${++seq}`, a.force)
+    const base = newLayout()
+    place(base, "smelt", "smelter-column", { recipe: "iron-plate", furnaces: 4 }, { x: ox - 5, y: oy - 30 })
+    place(base, "mine", "mining-outpost", { resource: "iron-ore", rows: 4, sides: 2 }, { x: ox - 15, y: oy + 30 })
+    for (const m of base.modules) m.fixed = false
+    const region = { x: ox - 64, y: oy - 64, w: 128, h: 128 }
+    const job = runJob(newRoutingJob({ modules: [], connections: [{ id: connectionId("ore"), from: { module: moduleId("mine"), port: "out" }, to: { module: moduleId("smelt"), port: "in-ore" } }], center: { x: ox, y: oy }, region }, beltTiers(prototypeFacts)[0], base), terrainView(t), prototypeFacts, selectPolicy("early-compact", {}))
+    assert(job.phase === "done", "ore routed")
+    const tiles = job.layout.routes["route:ore"].tiles
+    const bad = tiles[math.floor(tiles.length / 2)]
+    const parts = { modules: [moduleId("smelt"), moduleId("mine")], routes: [routeId("route:ore")], poles: [] }
+    const b = { phase: "clear", faction: a.name, clearJobs: [] as JobId[], placeJobs: [] as JobId[], failed: ["ghost route:ore: transport-belt"], parts, priority: 50 } as { phase: string; ghosts?: LuaEntity[]; clearJobs: JobId[]; failed: string[] }
+    const entry = { id: `b328-${seq}`, surface: s.name, force: a.force, faction: a.name, request: { modules: [], connections: [], center: { x: ox, y: oy }, region }, job: { layout: job.layout }, build: b } as never
+    const f = { layout: job.layout, graph: { nodes: {}, nodeOrder: [], edges: {}, edgeOrder: [] }, center: { x: ox, y: oy }, terrain: t.id, goals: [] } as never
+    const g: FactoryGoal = { id: goalId("g-b328"), kind: "production", status: "building", nodes: [], edges: [], techs: [], attempts: 1, radius: 64, createdTick: game.tick, placed: 0, rounds: 0 }
+    const ctx = { faction: a, f, force: game.forces[a.force], config: getConfig(), surface: s, tick: game.tick, entities: {} } as never
+    assert(reroute(ctx, g, entry, [routeId("route:ore")], { [bad]: true }) === true, "the route is rerouted")
+    assert(g.rework === undefined, "no rework of the new route alone")
+    assert(b.phase === "clear" && b.ghosts === undefined, `the plan stays in its clear phase (${b.phase})`)
+    const nr = (entry as { job: { layout: LayoutState } }).job.layout.routes["route:ore"]
+    assert(nr.tiles.indexOf(bad) < 0, "the new route avoids the failing tile")
+    for (const id of b.clearJobs) failJob(a.board, id, "test", game.tick)
+    b.failed.length = 0
+    stepBuild(entry)
+    assert(b.failed.length === 0, `the stamp succeeds: ${b.failed.join("; ")}`)
+    const furnaces = s.count_entities_filtered({ ghost_type: "furnace", force: a.force })
+    const drills = s.count_entities_filtered({ ghost_type: "mining-drill", force: a.force })
+    assert(furnaces === 4 && drills > 0, `the modules are stamped (${furnaces} furnace and ${drills} drill ghosts)`)
+    assert(b.phase !== "clear", `the build moves on (${b.phase})`)
   })
 
   test("B56: own stale belt pieces on a route's tiles are found, picked up, and the planned pieces then placed; M7c.8: a jobless ghost is missing", () => {

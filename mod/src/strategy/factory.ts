@@ -2584,7 +2584,9 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
         if (routes.indexOf(rid) < 0) routes.push(rid)
         tiles[tkey(math.floor(s.x), math.floor(s.y))] = true
       }
-      if (onlyRoutes && routes.length > 0 && reroute(ctx, g, entry, routes, tiles)) {
+      // B328: a reroute before the first stamp counts a round, so a plan whose new routes keep failing still relocates.
+      const capped = b.ghosts === undefined && ctx.config.buildStuckRounds > 0 && g.rounds >= ctx.config.buildStuckRounds
+      if (onlyRoutes && routes.length > 0 && !capped && reroute(ctx, g, entry, routes, tiles)) {
         g.stuck = 0
         b.failed.length = 0
         b.failedSpecs = undefined
@@ -2694,7 +2696,7 @@ function resolveConflicts(ctx: Ctx, g: FactoryGoal, entry: Entry): boolean {
   return true
 }
 
-function reroute(ctx: Ctx, g: FactoryGoal, entry: Entry, routes: IDS.RouteId[], avoid?: Record<number, boolean>): boolean {
+export function reroute(ctx: Ctx, g: FactoryGoal, entry: Entry, routes: IDS.RouteId[], avoid?: Record<number, boolean>): boolean {
   const f = ctx.f
   const b = entry.build!
   const t = storage.terrains?.[f.terrain]
@@ -2746,6 +2748,22 @@ function reroute(ctx: Ctx, g: FactoryGoal, entry: Entry, routes: IDS.RouteId[], 
   }
   // Old pieces first (picked up by the crew, items kept), then the new ghosts: a ghost can't go where a belt stands.
   const d = applyDiff(ctx.surface, ctx.faction, plan.remove, [], { priority: b.priority }, f.layout)
+  // B328 (b327r seed 44444, g106): a plan whose stamp failed has no ghosts yet (`b.ghosts` unset). Its rework used to
+  // ghost only the new routes and move to "place": the plan's modules were never stamped, read as built (no ghost of
+  // theirs left), and the advanced-circuit blocks stood empty for good (blue 0). Stay in the clear phase instead: the
+  // runtime stamps the whole plan, rerouted routes included, once these pick-ups and the new tiles' obstacles are cleared.
+  if (b.ghosts === undefined) {
+    g.rounds++
+    // Codex review: `plan.add` may hold pieces outside the parts (a trunk belt put back where a tap moved, a fluid route's
+    // pump pole); the stamp adds them after the parts (deduplicated). The new route may cross more water than the last
+    // fill round left: the clear phase counts its fill rounds afresh.
+    b.extraAdd = [...(b.extraAdd ?? []), ...plan.add]
+    b.wetLeft = undefined
+    for (const id of d.clearJobs) b.clearJobs.push(id)
+    for (const o of obstaclesFor(ctx.surface, plan.add, RT.obstacleTypesOf(ctx.faction))) b.clearJobs.push((JF.clearJobFor(ctx.faction, o) as IDS.JobId | undefined) ?? JF.addClearJob(ctx.faction, o, b.priority))
+    log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} rerouted ${routes.join(", ")} before stamping: ${plan.remove.length} entities to pick up, the plan stamps again (B328)`)
+    return true
+  }
   g.rework = { clearJobs: d.clearJobs, add: plan.add }
   b.ghosts = (b.ghosts ?? []).filter((gh) => gh.valid)
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} rerouted ${routes.join(", ")}: ${plan.remove.length} entities to pick up, ${plan.add.length} to build`)
