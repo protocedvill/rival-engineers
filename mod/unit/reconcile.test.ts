@@ -107,6 +107,18 @@ test("classify: on plan is ok; below plan the dominant state decides; no power m
   eq(classify(u, P).status, "unknown", "not measured")
 })
 
+test("B329 (D91): a sink starved for an input it is fed by belt grows the provider that runs flat out; a full sink is ok", () => {
+  const g = newGraph()
+  node(g, "smelt", "module", "iron-plate", 1.54, st({ working: 1 }), 1.4)
+  node(g, "mall", "sink", "mall", 0, st({ working: 0.05, starved: 0.6, blocked: 0.35 }), 0, { measured: { tick: TICK, window: 3600, inputs: [], outputs: [], machines: 20, states: st({ working: 0.05, starved: 0.6, blocked: 0.35 }), missing: { "iron-plate": 0.45, pipe: 0.05 } } })
+  belt(g, "plates", "smelt", "mall", "iron-plate", 1.54, { rate: 1.4, from: 0, to: 0 })
+  eq(classify(g.nodes[moduleId("mall")], P).status, "starved", "a starved sink")
+  const { r } = settle(g, 4)
+  eq(r.remedies.filter((x) => x.kind === "grow" && x.node === "smelt").length, 1, "grow the iron smelter")
+  const full = node(g, "mall2", "sink", "mall", 0, st({ working: 0.05, starved: 0.2, blocked: 0.75 }), 0)
+  eq(classify(full, P).status, "ok", "a sink whose chests are full is ok")
+})
+
 test("edge verdict: stale, full (at its belt's capacity), intake-limited, broken, sparse", () => {
   const g = newGraph()
   node(g, "a", "module", "x", 1, st({ working: 1 }), 1)

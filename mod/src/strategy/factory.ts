@@ -3035,9 +3035,10 @@ function measureAndReconcile(ctx: Ctx): void {
     const tuned = RT.tuneMergeSplitters(ctx.surface, ctx.faction.force, f.layout)
     if (tuned > 0) log(`[rival-engineers] faction ${ctx.faction.name}: ${tuned} merge splitter(s) set to their item, trunk side first (B125)`)
     f.reconciler ??= newReconcileState()
-    // D49: labs are hand-fed by the crew until a built producer belts their pack in.
+    // D49: labs are hand-fed by the crew until a built producer belts their pack in. B329 (Codex review): so is a sink's
+    // item that no built belt brings (a temp chest cell's crew-filled chest, the mall's internal intermediates).
     const crewSupplied = (n: LogicalNode, item: string): boolean => {
-      if (n.kind !== "labs") return false
+      if (n.kind !== "labs" && n.kind !== "sink") return false
       for (const e of LG.edgesInto(f.graph, n.id)) if (e.kind === "belt" && e.item === item && e.from !== undefined && f.graph.nodes[e.from]?.lifecycle === "built") return false
       return true
     }

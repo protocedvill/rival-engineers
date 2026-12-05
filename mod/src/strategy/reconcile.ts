@@ -175,6 +175,10 @@ export function classify(n: LogicalNode, p: ReconcileParams, beltPlan = 0): { st
     if (ins.unfuelled >= p.badShare) return { status: "unfuelled", why: `inserters without fuel ${pct(ins.unfuelled)}` }
   }
   // Sinks (the mall) run at a fraction of their capacity by design and stop when their chests are full.
+  // B329 (D91; b326 seed 44444: the mall starved 55-66% of the time while its one iron smelter ran flat out at 1.4/s,
+  // and the crew hand-crafted 26k belts). A machine whose output is full reads as blocked before any missing ingredient,
+  // so a starved sink machine has room for more and lacks an input: that is demand. Trace it like any starved node.
+  if (n.kind === "sink" && s.starved >= p.badShare) return { status: "starved", why: `sink starved ${pct(s.starved)}` }
   if (n.kind === "sink" || n.item === undefined) return { status: "ok", why: "sink" }
   // B103 (1264816): a built node keeps the plan it was built with; the belts later planned from it say what it must make
   // now (a shared smelter planned at 0.37/s fed belts planned for 3.4/s, and at 0.63/s it looked fine).
