@@ -402,6 +402,9 @@ export function sampleNodes(meter: MeterState, graph: LogicalGraph, layout: Layo
       const found = findMachines(surface, force, layout, n)
       nm = { machines: found.machines, inserters: found.inserters, buffers: found.buffers, bufferLast: bufferItems(found.buffers), packs: found.packs, builtTick: built, planned: plannedMachines(layout, n), cum: newCounters(tick), ring: [] }
       meter.nodes[id] = nm
+      // B328 follow-up: a node that just became built with none of its planned machines standing is a leak (a plan's
+      // modules marked built but never stamped read only as "not measured", and blue stayed 0 for 270 game-hours).
+      if (found.machines.length === 0 && (nm.planned ?? 0) > 0) log(`[rival-engineers] EMPTY BUILT MODULE: ${n.id} (${n.role}) is built but none of its ${nm.planned} planned machines stand (a leak to fix upstream)`)
     } else if (nm.machines.length < (nm.planned = plannedMachines(layout, n))) {
       // B48: machines built into a built module later (a shared mine's completion keeps its builtTick) are measured
       // once they stand; the counters go on (seed 3333: 5 of n28's 17 drills were measured, it read as depleted).

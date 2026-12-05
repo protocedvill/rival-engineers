@@ -602,7 +602,7 @@ def summarize(seed, telemetry, log_file, stdout_file, wall, stopped_early, done_
     final_tick = telemetry.get("tick", 0)
     bench = BENCH.search(stdout_text)
     errors = [l for l in (text + "\n" + stdout_text).splitlines()
-              if "Error" in l and ("rival-engineers" in l or "Lua" in l)][:5]
+              if ("Error" in l and ("rival-engineers" in l or "Lua" in l)) or "EMPTY BUILT MODULE" in l][:5]
     factions = {}
     for name, f in telemetry.get("factions", {}).items():
         brain = f.get("brain") or {}
