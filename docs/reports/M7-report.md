@@ -1939,6 +1939,7 @@ Best 30-game-minute windows so far (red/green/blue per minute; the bar is 30/30/
 |---|---|---|---|---|
 | `b329r` (resumed at 8 h from `b326`) | B329 | 44444 | 26.6 / 26.8 / 27.0 | 15.3 h |
 | `c4` | B326 | 3333 | 34.9 / 34.4 / 24.1 | 11.7 h |
+| `b332r` (resumed at 10 h from `b329r`) | B332 | 44444 | 19.8 / 19.7 / 19.9 | 12.8 h |
 | `b320` | B320 | 11 | 21.7 / 21.7 / 21.9 | |
 
 No seed has met the bar and no pass rate is measured yet. The research half of the bar is blue-bound: the D74 goal
@@ -1963,6 +1964,13 @@ Fixes today (rows in `docs/BUGS.md`):
   upgrade "B331". Soak `b331r` (seed 44444 resumed at 10 h) running.
 - **Soak harness:** a free-disk guard (fails fast under `min_free_disk_gb`, default 1 GB) after a resume without
   `--hours` filled the disk; error filter for `EMPTY BUILT MODULE`.
+
+`b332r` came out below `b329r` on the same save: B331/B332 upgraded the advanced-circuit block at 10.8 h (0.33 → 0.5/s),
+which met the 10-blue stage's need, so nothing asked for more until stage 4 began at 12.7 h; its parallel block was
+decided at 14.0 h and not built by 16 h. In `b329r` the block's failed growths had triggered that parallel block at
+10.6 h. The common cause is the stage timing: the blue chain stays sized for 10/min until the stage timer runs out. D93
+(user, 2026-12-05) ends the small blue stage once the robot technologies are researched; fresh soaks `d93f` (44444)
+and `d93g` (3333) on B328-B333 + D93 are the check.
 
 For the user: **P69** (SPEC §11) — on seed 44444 the advanced-circuit block's parallel copy waited 2.4 game-hours behind
 about ten production goals that build one at a time. Options (bottleneck first; concurrent production goals; size
