@@ -867,6 +867,12 @@ export function placeReplacementPoles(surface: LuaSurface, faction: FactionState
   const blocked: { x1: number; y1: number; x2: number; y2: number }[] = []
   for (const id of clearJobs) {
     const j = getJob(faction.board, id)
+    // B327: a tile still to be filled blocks a replacement pole too (it was ghosted on water before its landfill).
+    if (j !== undefined && j.payload.kind === "fill") {
+      const p = j.payload.position
+      blocked.push({ x1: p.x, y1: p.y, x2: p.x + 1, y2: p.y + 1 })
+      continue
+    }
     const t = j !== undefined && j.payload.kind === "clear" ? j.payload.target : undefined
     if (t === undefined || !t.valid) continue
     const b = t.bounding_box

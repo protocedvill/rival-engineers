@@ -2895,6 +2895,12 @@ function replanGhosts(ctx: Ctx, g: FactoryGoal, b: NonNullable<ReturnType<typeof
     if (n !== undefined && n.lifecycle === "built" && ST.isTempRole(n.role)) retireTemp(ctx, n)
   }
   for (const e of evictSites(faction, ctx.surface, under, `goal ${g.id}'s leftover ghosts`)) JF.addClearJob(faction, e, b!.priority)
+  // B327 (b326 seed 44444, g104 at 6.2-8.7 h): water under a leftover ghost never got its landfill (make-before-break
+  // poles are ghosted before the fill round, which never ran again), and every round failed cannot-place on water while
+  // four production goals waited on the power goal's routes. Each round fills what water is still under its ghosts.
+  const wet: EntitySpec[] = []
+  for (const gh of left) if (gh.valid) wet.push({ name: gh.ghost_name, x: gh.position.x, y: gh.position.y, dir: gh.direction, owner: "" })
+  RT.queueFills(faction, ctx.surface, wet, b!.priority, {})
   for (const gh of left) {
     // A tree or rock under a leftover ghost (its clear job failed, or it overlaps the footprint only at the box edge)
     // blocks the placement for good: clear it again. B101: the ghost's whole box (any overlap blocks; seed 7718665's

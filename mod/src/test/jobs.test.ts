@@ -9,6 +9,7 @@ import { addClearJob, addFillJob, addPlaceJob, addStockpile, addUpgradeJob, crea
 import { FactionState, JobPayload } from "../jobs/types"
 import { setAiProfiler } from "../profiling"
 import { latePoleFlowing, LATE_POLE_START_POLES } from "../strategy/late-pole"
+import { queueFills } from "../planner/runtime"
 import { at, createLab, itemCount, Lab } from "./lab"
 
 // M2 acceptance (SPEC §8): crews build ghost layouts through the Job Board. Debug parity toggles stay off.
@@ -464,6 +465,52 @@ describe("job board", () => {
       s.set_tiles(restore)
       assert(ids.every((id) => faction.board.jobs[id].status === "done"), `fill jobs: ${status.join(", ")}`)
       assert(land[0] && land[1], `both tiles are land: ${land[0]}, ${land[1]}`)
+    })
+  })
+
+  // B327 (b326 seed 44444, goal g104): make-before-break pole ghosts stood on water with no fill job, and every ghost
+  // round failed cannot-place for 2.5 game-hours. A round now queues fills from its leftover ghosts' own specs: the fill
+  // must leave the ghost in place, and the pole then builds on the new land.
+  test("B327: water under a leftover pole ghost is filled from the ghost's spec, then the pole builds", () => {
+    const lab = createLab(32)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const tiles = []
+    const restore: { name: string; position: { x: number; y: number } }[] = []
+    for (let x = 0; x < 12; x++) {
+      for (let y = -6; y < 6; y++) {
+        const position = { x: ox + x, y: oy + y }
+        restore.push({ name: s.get_tile(position.x, position.y).name, position })
+        tiles.push({ name: "water", position })
+      }
+    }
+    s.set_tiles(tiles)
+    const faction = createFaction(newFactionName("ghost-fill"), { position: at(lab, -8, 0), crew: 1 })
+    stockpile(lab, faction, -10, 4, { landfill: 2, "small-electric-pole": 1 })
+    game.forces[faction.force].recipes["landfill"].enabled = true
+    const ghost = s.create_entity({ name: "entity-ghost", inner_name: "small-electric-pole", position: { x: ox + 2.5, y: oy + 0.5 }, force: faction.force })
+    assert(ghost !== undefined && ghost.valid, "a pole ghost can stand on water (as in the soak)")
+    const fills = queueFills(faction, s, [{ name: ghost!.ghost_name, x: ghost!.position.x, y: ghost!.position.y, dir: ghost!.direction, owner: "" }], undefined, {})
+    assert(fills.length === 1, `one fill job for the one wet tile (${fills.length})`)
+    let place: number | undefined
+    async(7200)
+    on_tick(() => {
+      if (faction.board.active.length > 0) return
+      if (place === undefined) {
+        const fill = faction.board.jobs[fills[0]]
+        const ok = fill.status === "done" && ghost!.valid
+        if (!ok) s.set_tiles(restore)
+        assert(fill.status === "done", `fill: ${fill.status} (${fill.reason})`)
+        assert(ghost!.valid, "the fill left the ghost in place")
+        place = addPlaceJob(faction, ghost!)
+        return
+      }
+      const pj = faction.board.jobs[place]
+      const pole = s.find_entities_filtered({ name: "small-electric-pole", position: { x: ox + 2.5, y: oy + 0.5 }, force: faction.force })[0]
+      s.set_tiles(restore)
+      assert(pj.status === "done" && pole !== undefined, `the pole stands on the filled tile: ${pj.status} (${pj.reason})`)
+      done()
     })
   })
 
