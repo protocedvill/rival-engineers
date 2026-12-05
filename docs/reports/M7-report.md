@@ -1931,6 +1931,37 @@ The four commits below are pure speedups: in every A/B arm the `[re-work]` count
 
 Left for the user: the biggest remaining cost in soak wall time is plan captures (`exportPlanInput`, soak-only). Each takes 10-22 s, and `acc2` seed 44444 wrote 124 of them (~30 min of its 3.4 h wall). Capturing less often changes no AI decision but changes what a soak saves, so it was not done. T1 all, T2 268/268 on the merged branch.
 
+### Toward the D75 bar on crew 4 (2026-12-05)
+
+Best 30-game-minute windows so far (red/green/blue per minute; the bar is 30/30/30 within 16 game-hours):
+
+| Run | Build | Seed | Best window | At |
+|---|---|---|---|---|
+| `b329r` (resumed at 8 h from `b326`) | B329 | 44444 | 26.6 / 26.8 / 27.0 | 15.3 h |
+| `c4` | B326 | 3333 | 34.9 / 34.4 / 24.1 | 11.7 h |
+| `b320` | B320 | 11 | 21.7 / 21.7 / 21.9 | |
+
+No seed has met the bar and no pass rate is measured yet. Fixes today (rows in `docs/BUGS.md`):
+
+- **B328** (fixed): a reroute before a plan's first stamp skipped the stamp; seed 44444's circuit blocks were never
+  built and blue stayed at 0. T2 conflicts "B328".
+- **B329** (proposed, agent): a sink (the mall) starved for a belt-fed input grows the provider that runs flat out.
+  T1 reconcile "B329".
+- **B330 under D92** (user decision in-session 2026-12-05, "Yes, restore supply first"): a goal that restores a lost
+  or running-out supply, and the goals upstream on its chain, are decided first, one at a time; growth's B288 turn
+  still holds them. Seed 3333's copper supply was dead 4.7 game-hours while its replacement waited behind other goals.
+  T1 goal-holds and goal-selection "B330". Soak `b330` (seed 3333, fresh) running.
+- **B331** (proposed, agent): the reconciler's growth of a module running flat out tries the D82 a in-place upgrade
+  first. On both seeds the advanced-circuit blocks stayed on assembling machine 1 with `automation-2` researched: the
+  design never offered the upgrade (not short against plan, or pinned by `providerShort`). T2 conflicts "B331", T1
+  upgrade "B331". Soak `b331r` (seed 44444 resumed at 10 h) running.
+- **Soak harness:** a free-disk guard (fails fast under `min_free_disk_gb`, default 1 GB) after a resume without
+  `--hours` filled the disk; error filter for `EMPTY BUILT MODULE`.
+
+For the user: **P69** (SPEC §11) — on seed 44444 the advanced-circuit block's parallel copy waited 2.4 game-hours behind
+about ten production goals that build one at a time. Options (bottleneck first; concurrent production goals; size
+first-cluster blocks for the final target) all change the planning order, so none is built.
+
 ### Magic numbers for the user (M7)
 
 | Name | Where | Value | Why | Setting? |
