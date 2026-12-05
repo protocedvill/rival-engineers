@@ -1139,7 +1139,11 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   wants parallel providers ("yeah thats what I actually want. parallel providers"), but questioned "a bunch of small
   providers when we should just create a large provider", found the alternative "also inefficient", and asked to
   prototype "starting the fade by ore left" (`proto/mine-fade`, not merged). Open: how a worked-out mine's heir is sized
-  and when it starts. B330 (proposed) starts the heir's goal earlier; the trigger by ore left is still unbuilt.
+  and when it starts. B330 (held, see BUGS.md) starts the heir's goal earlier; the trigger by ore left is still unbuilt.
+  Evidence for (a), 2026-12-05 (`c4` seed 3333, crew 4, graph at 8 h): of the 13 mines with drills measured, 12 were
+  blocked 40-100% of the time (belts backed up); the one exception (n109, 2 drills) ran flat out. Before a mine runs
+  dry, consumers, not mine size, cap throughput there; saturation matters after depletion (that run's copper mine ran dry
+  at 9.6 h and copper stopped).
 
 ## 12. References
 
