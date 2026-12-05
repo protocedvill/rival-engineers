@@ -332,6 +332,12 @@ export function serviceRetiring(ctx: FuelCtx): void {
 export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string, depth = 0): void {
   const f = ctx.f
   const m = findModule(f.layout, n.id)!
+  // B330 / D92: the consumer ports it fed lose their supply; a goal that feeds one again restores it (`restoringEdges`).
+  for (const eid of f.graph.edgeOrder) {
+    const e = f.graph.edges[eid]
+    const to = e !== undefined && e.from === n.id && e.toPort !== undefined ? f.graph.nodes[e.to] : undefined
+    if (to !== undefined) (f.lostFeeds ??= {})[`${to.role}.${e.toPort}`] = ctx.tick
+  }
   // B231: belts into it that feed other consumers through taps stay up to their last tap; only the tail past it goes.
   const beforeReroot = routeEntities(f.layout)
   const rr = rerootInputs(f.layout, n.id)

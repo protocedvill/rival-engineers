@@ -179,4 +179,19 @@ test("B321 (b320 seed 3333): production restoring an unfed input does not wait f
   eq(selectGoals([spec("production")], state({ growingPower: true, active: { grow: true }, stalled: { grow: true } })).decisions[0].action, "skip", "plain production waits for it")
 })
 
+test("B330 / D92: a goal restoring supply starts while power, labs or other production build; others still wait", () => {
+  const repl = spec("production", { restoresSupply: true })
+  eq(selectGoals([repl], state({ active: { power: true } })).decisions[0].action, "start", "power building, not stalled")
+  eq(selectGoals([repl], state({ active: { labs: true, production: true } })).decisions[0].action, "start", "labs and production building")
+  eq(selectGoals([repl], state({ growingPower: true, active: { grow: true } })).decisions[0].action, "start", "the steam block growing")
+  eq(selectGoals([spec("production", { feedsBuilding: true })], state({ active: { power: true } })).decisions[0].waiting, "production waits for power", "an unfed input of a module being built still waits for power (B321)")
+  eq(selectGoals([spec("production")], state({ active: { production: true } })).decisions[0].action, "skip", "plain production waits for production")
+  eq(selectGoals([repl], state({ active: { power: true }, planning: true })).decisions.length, 0, "a plan in progress still freezes starts")
+  eq(selectGoals([repl], state({ active: { production: true }, restoring: true })).decisions[0].action, "skip", "one restoration at a time")
+  const order = selectGoals([spec("power"), spec("labs"), repl], state({})).decisions.map((d) => `${d.index}:${d.action}`).join(",")
+  eq(order.split(",")[0], "2:start", "the restoration is decided first, ahead of earlier pending goals")
+  const grow = spec("grow", { growth: { role: "iron", have: 1, need: 2, units: 1, power: false, failed: 0 } })
+  eq(selectGoals([grow, repl], state({ growsStarved: true })).decisions.find((d) => d.index === 1)!.action, "skip", "growth's B288 turn still holds it")
+})
+
 run("goal-selection")

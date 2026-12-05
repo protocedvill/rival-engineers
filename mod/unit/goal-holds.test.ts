@@ -1,4 +1,4 @@
-import { buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, goalStalled, placingOwners, stockWaits } from "../src/strategy/goal-holds"
+import { restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, goalStalled, placingOwners, stockWaits } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -72,6 +72,44 @@ test("B198: with a production goal stalled, a chain restoring a built module's u
   eq(feedsBuildingAll(f, [mine, smelter, other], false).join(","), "false,false,false", "no stalled production: built modules wait their turn")
 })
 
+
+test("B330 / D92 (c4 seed 3333): a goal restoring a built input fed only by retiring providers, or by nothing, restores supply", () => {
+  const g = newGraph()
+  addNode(g, { id: "n17", role: "plates", kind: "module", lifecycle: "built" } as never)
+  addNode(g, { id: "n18", role: "ore", kind: "outpost", lifecycle: "built" } as never)
+  addNode(g, { id: "n20", role: "ore~2", kind: "outpost", lifecycle: "built" } as never)
+  addNode(g, { id: "n30", role: "wire", kind: "module", lifecycle: "built" } as never)
+  addEdge(g, { id: "e1", role: "ore=>plates.in-ore", kind: "belt", item: "ore", from: "n18", to: "n17", toPort: "in-ore" } as never)
+  const f = { graph: g, goals: [], retiring: { ore: { node: "n18" } } } as unknown as FactoryState
+  const mine = { kind: "production", nodes: [{ role: "ore~3" }], edges: [{ from: "ore~3", to: "plates", toPort: "in-ore" }], techs: [] } as unknown as GoalSpec
+  eq(restoresSupplyAll(f, [mine]).join(","), "true", "only the retiring mine feeds the port")
+  // B259: a port that takes no merge loses its retiring feed before the heir is planned: nothing feeds it now.
+  const wire = { kind: "production", nodes: [{ role: "cable" }], edges: [{ from: "cable", to: "wire", toPort: "in-cable" }], techs: [] } as unknown as GoalSpec
+  eq(restoresSupplyAll(f, [wire]).join(","), "false", "a built input that never had a feed (hand-fed labs, D49) is not a lost supply")
+  ;(f as unknown as { lostFeeds: Record<string, number> }).lostFeeds = { "wire.in-cable": 100 }
+  eq(restoresSupplyAll(f, [wire]).join(","), "true", "a built input whose feed was relocated (B259) is")
+  const coal = { kind: "power", nodes: [{ role: "ore~4" }], edges: [{ from: "ore~4", to: "plates", toPort: "in-ore" }], techs: [] } as unknown as GoalSpec
+  eq(restoresSupplyAll(f, [coal]).join(","), "true", "any goal kind (a steam block's coal mine is a power goal)")
+  addEdge(g, { id: "e2", role: "ore~2=>plates.in-ore", kind: "belt", item: "ore", from: "n20", to: "n17", toPort: "in-ore" } as never)
+  eq(restoresSupplyAll(f, [mine]).join(","), "false", "another live feed: it waits its turn")
+  const f2 = { graph: g, goals: [], retiring: { ore: { node: "n99" } } } as unknown as FactoryState
+  eq(restoresSupplyAll(f2, [mine]).join(","), "false", "a retiring record of another node of the role does not count")
+  const building = newGraph()
+  addNode(building, { id: "n1", role: "plates", kind: "module", lifecycle: "building" } as never)
+  eq(restoresSupplyAll({ graph: building, goals: [] } as unknown as FactoryState, [mine]).join(","), "false", "a module still being built is feedsBuilding's case, not this")
+})
+
+test("B330 (Codex review): urgency follows only the chain into the restoring edge, not every input of the goal", () => {
+  const g = newGraph()
+  addNode(g, { id: "n1", role: "circuits", kind: "module", lifecycle: "built" } as never)
+  const f = { graph: g, goals: [], lostFeeds: { "circuits.in-copper": 1 } } as unknown as FactoryState
+  // The restoring goal: a new copper smelter feeding the built circuit block, plus an unrelated gear row in the same goal.
+  const smelter = { kind: "production", nodes: [{ role: "copper" }, { role: "gears" }], edges: [{ from: "copper", to: "circuits", toPort: "in-copper" }, { from: "copper-ore", to: "copper", toPort: "in-ore" }, { from: "iron", to: "gears", toPort: "in-iron" }], techs: [] } as unknown as GoalSpec
+  const ore = { kind: "production", nodes: [{ role: "copper-ore" }], edges: [], techs: [] } as unknown as GoalSpec
+  const iron = { kind: "production", nodes: [{ role: "iron" }], edges: [], techs: [] } as unknown as GoalSpec
+  const other = { kind: "production", nodes: [{ role: "stone" }], edges: [], techs: [] } as unknown as GoalSpec
+  eq(restoresSupplyAll(f, [smelter, ore, iron, other]).join(","), "true,true,false,false", "the copper mine is on the chain; the gear row's iron and stone are not")
+})
 
 test("B271 (acc2): the goals building the robot hub row and its own feeders, once their other inputs are built", () => {
   const g = newGraph()

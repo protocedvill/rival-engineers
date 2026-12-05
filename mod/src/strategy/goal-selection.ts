@@ -16,6 +16,12 @@ export interface GoalSelectionSpec {
    * waited ~6 game-hours on steel whose iron mine was gone, and the replacement mine waited for the blue line).
    */
   feedsBuilding?: boolean
+  /**
+   * B330 / D92 (user, 2026-12-05: "restore supply first"): the goal restores a built module's input fed only by retiring
+   * providers or by nothing (`restoresSupplyAll`), or is upstream of one on its chain. It starts ahead of the queue: not
+   * held by another production goal building, nor by power, labs, the steam block's growth or growth turns.
+   */
+  restoresSupply?: boolean
   /** B291: a provider it needs has a sealed output that moves only after another goal finishes. */
   heldBy?: string
   /** B185: stock rows (roles) that must be built before this goal starts (a solar field's machine-made buildings). */
@@ -53,6 +59,8 @@ export interface GoalSelectionState {
    * a growth's turn (an active production goal holds every growth, B52).
    */
   growsStarved?: boolean
+  /** B330 / D92: an active goal was started to restore supply (`FactoryGoal.restores`); only one at a time is urgent. */
+  restoring?: boolean
 }
 
 export interface GoalDecision {
@@ -94,14 +102,13 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
     else pending.push({ spec, index })
   }
   if (pending.length === 0 || state.planning) return { waiting, decisions: [], pending: pending.length }
-  // B271: the robot hub's goals first (stable: the rest keep their order).
-  const first = pending.filter((p) => p.spec.buildsRobots === true)
-  if (first.length > 0) {
-    const rest = pending.filter((p) => p.spec.buildsRobots !== true)
-    pending.length = 0
-    for (const p of first) pending.push(p)
-    for (const p of rest) pending.push(p)
-  }
+  // B330 / D92: a goal restoring supply is urgent while no other restoring goal is active (one at a time, so a failing
+  // one cannot fill the queue with concurrent builds). Urgent goals go first, then (B271) the robot hub's; stable.
+  const urgent = (sp: GoalSelectionSpec): boolean => sp.restoresSupply === true && state.restoring !== true
+  const rank = (sp: GoalSelectionSpec): number => (urgent(sp) ? 0 : sp.buildsRobots === true ? 1 : 2)
+  const ordered = [...pending.filter((p) => rank(p.spec) === 0), ...pending.filter((p) => rank(p.spec) === 1), ...pending.filter((p) => rank(p.spec) === 2)]
+  pending.length = 0
+  for (const p of ordered) pending.push(p)
 
   let powerGrow = false
   let anyGrow = false
@@ -116,7 +123,7 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
 
   const decisions: GoalDecision[] = []
   for (const { spec, index } of pending) {
-    if (state.active[spec.kind] && !(spec.kind === "production" && (spec.feedsBuilding === true || spec.buildsRobots === true))) {
+    if (state.active[spec.kind] && !urgent(spec) && !(spec.kind === "production" && (spec.feedsBuilding === true || spec.buildsRobots === true))) {
       decisions.push({ index, action: "skip" })
       continue
     }
@@ -133,7 +140,7 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
       decisions.push({ index, action: "skip", waiting: "labs wait for power" })
       continue
     }
-    if (cluster > 1 && (spec.kind === "labs" || spec.kind === "production")) {
+    if (cluster > 1 && (spec.kind === "labs" || spec.kind === "production") && !urgent(spec)) {
       const blocked: string[] = []
       // B277 (`acc6` seed 44444): with upkeep pending forever, labs #2 and #3 never started; research ran at what labs #1
       // could take (5/5/5 per minute for 3 game-hours). After `holdsExpired` only active goals hold them.
@@ -153,7 +160,8 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
     }
     if (spec.kind === "production" || spec.kind === "grow" || spec.kind === "mall") {
       const blocked: string[] = []
-      const restores = spec.kind === "production" && spec.feedsBuilding === true
+      const fed = spec.kind === "production" && spec.feedsBuilding === true
+      const restores = fed || urgent(spec)
       // B52: a growth reroutes the routes around its module; a goal still building (the mall's included) would keep
       // placing its old copy of a rerouted route. A growth waits for every other active goal.
       // B276 (`acc5` seed 44444, 9.4-12.5 h): not robot cells. Their goals place a roboport and poles, no routes, so they
@@ -169,16 +177,18 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
         if (spec.kind === "grow" && state.stalled?.[kind] === true) continue
         // B321 (b320 seed 3333, 5-6 h): nor does production that restores an unfed input (`feedsBuilding`). The iron mine
         // feeding the steel row ran dry; its replacement waited for the labs goal, whose medium poles waited for steel.
-        if (restores && state.stalled?.[kind] === true) continue
+        if ((fed && state.stalled?.[kind] === true) || urgent(spec)) continue
         if (state.active[kind]) blocked.push(kind)
       }
       // B321: a pending steam growth or a growth turn does not hold such production either, nor a stalled active one
       // (b321r3333: the steam growth's medium poles waited for the same steel); one still placing does.
-      if (spec.kind !== "grow" && ((powerGrow && !restores) || (state.growingPower && !(restores && state.stalled?.grow === true)))) blocked.push("the steam block's growth")
+      if (spec.kind !== "grow" && ((powerGrow && !restores) || (state.growingPower && !((fed && state.stalled?.grow === true) || urgent(spec))))) blocked.push("the steam block's growth")
       // B288 (`b286` seed 44444, 12-16 h): 13 deferred production goals were retried one after another, so production
       // was always active and every growth waited for it (B52); the advanced-circuit row that capped blue science at
       // 5/min never grew. After `stall-ticks` of waiting growths get a turn.
-      if (spec.kind !== "grow" && !restores && anyGrow && state.growsStarved === true) blocked.push("the built modules' growth (its turn, B288)")
+      // B330 (Codex review): an urgent restoration takes this turn too, or a failing one retried on every pass would
+      // keep growth waiting for good.
+      if (spec.kind !== "grow" && !fed && anyGrow && state.growsStarved === true) blocked.push("the built modules' growth (its turn, B288)")
       if (blocked.length > 0) {
         decisions.push({ index, action: "skip", waiting: `${spec.kind} waits for ${blocked.join(", ")}` })
         continue

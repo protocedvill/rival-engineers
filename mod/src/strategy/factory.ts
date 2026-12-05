@@ -143,6 +143,8 @@ export interface FactoryGoal {
   /** D36 / B2: given up because undergrounds or splitters were worth researching first (planned again after it). */
   deferred?: boolean
   rework?: { clearJobs: IDS.JobId[]; add: EntitySpec[]; obstacles?: boolean }
+  /** B330 / D92: started to restore a lost or running-out supply (`GH.restoringEdges`); one at a time is urgent. */
+  restores?: boolean
   /** B20: leftover-ghost rounds in a row that placed nothing, and the leftover count of the last round. */
   stuck?: number
   lastLeft?: number
@@ -245,6 +247,11 @@ export interface FactoryState extends LatePoleState {
    * provider keeps producing until that replacement is built or its drills run dry.
    */
   retiring?: Record<string, RetireRecord>
+  /**
+   * B330 / D92: consumer ports (`role.port`) whose feeding provider was relocated or retired (`fuel.ts` `relocate`), with
+   * the tick. A port with no feed counts as a lost supply only if it is here (`GH.restoringEdges`).
+   */
+  lostFeeds?: Record<string, number>
   /**
    * B233 (bug 4): built providers relocated because their output lane was sealed, by role, with the consumer role whose
    * route was sealed: the design plans the replacement in that consumer's goal. Dropped once the replacement is built.
@@ -838,6 +845,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
   // B321: any stalled goal (labs, radar: their pole crafts waited for steel), not only production.
   const feeds = GH.feedsBuildingAll(f, specs, f.goals.some((g) => GH.goalStalled(game.tick, getConfig().stallTicks, g)))
   const robots = GH.buildsRobotsAll(f, specs, robotRole)
+  const restoring = GH.restoresSupplyAll(f, specs)
   const sealHeld = GH.sealHeld(f, game.tick, getConfig().stallTicks)
   return {
     version: 1,
@@ -848,6 +856,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       cluster: spec.cluster,
       techs: spec.techs,
       feedsBuilding: spec.kind === "production" ? feeds[i] : undefined,
+      restoresSupply: restoring[i] ? true : undefined,
       buildsRobots: robots[i] ? true : undefined,
       heldBy: GH.heldBy(spec, sealHeld),
       waitsFor: spec.kind === "power" ? GH.stockWaits(f, specs, spec, (e) => prototypeFacts.itemToPlace(e) ?? e, (item) => (prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item) ?? "") !== "" && researched[prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item)!] !== true) : undefined,
@@ -872,6 +881,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       growMaxFails: ST.GROW_MAX_FAILS,
       holdsExpired: getConfig().factoryStageMaxMinutes > 0 && game.tick - (f.stageStartTick ?? 0) >= getConfig().factoryStageMaxMinutes * 3600,
       growsStarved: GH.growsStarved(f.growWaitSince, game.tick, getConfig().stallTicks),
+      restoring: f.goals.some((g) => g.restores === true && (g.status === "planning" || g.status === "building")) || undefined,
     },
   }
 }
@@ -1121,6 +1131,7 @@ function startGoal(ctx: Ctx, spec: GoalSpec, site?: FactoryGoal["site"], anchor?
     rounds: 0,
     site,
     anchor,
+    restores: GH.restoringEdges(f, spec).length > 0 || undefined,
   }
   f.goals.push(g)
   planGoal(ctx, g)

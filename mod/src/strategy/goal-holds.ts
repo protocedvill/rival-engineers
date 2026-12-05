@@ -63,6 +63,70 @@ export function feedsBuildingAll(f: FactoryState, specs: GoalSpec[], stalled: bo
 }
 
 /**
+ * B330 / D92 (user, 2026-12-05: "restore supply first"): the spec edges that restore a built module's input: a port fed
+ * only by retiring providers (worked out, D55/D76: they keep producing until replaced), or fed by nothing after losing
+ * its feed (`lostFeeds`: e.g. a depleting mine retired early because the port takes no merge, B259). A port that never
+ * had a feed (hand-fed labs, D49) is not a lost supply (Codex review). Any goal kind: a steam block's coal mine is a
+ * power goal. c4 seed 3333: the copper supply was dead 4.7 game-hours while its replacement waited behind a power build
+ * and then other production.
+ */
+export function restoringEdges(f: FactoryState, spec: GoalSpec): GoalSpec["edges"] {
+  const out: GoalSpec["edges"] = []
+  for (const e of spec.edges) {
+    const to = LG.nodeByRole(f.graph, e.to)
+    if (to === undefined || to.lifecycle !== "built") continue
+    let live = false
+    let retiring = false
+    for (const id of f.graph.edgeOrder) {
+      const ge = f.graph.edges[id]
+      if (ge.to !== to.id || ge.toPort !== e.toPort) continue
+      const from = ge.from !== undefined ? f.graph.nodes[ge.from] : undefined
+      if (from !== undefined && f.retiring?.[from.role]?.node === from.id) retiring = true
+      else live = true
+    }
+    if (!live && (retiring || f.lostFeeds?.[`${e.to}.${e.toPort}`] !== undefined)) out.push(e)
+  }
+  return out
+}
+
+/**
+ * B330 / D92: which specs restore supply (`restoringEdges`), and the goals upstream of them that the restoring feed
+ * needs: only along the chain into the restoring edges' sources (Codex review: following every input of a flagged goal
+ * pulled unrelated upstream goals ahead of the queue too).
+ */
+export function restoresSupplyAll(f: FactoryState, specs: GoalSpec[]): boolean[] {
+  const out = specs.map(() => false)
+  const needed: Record<string, boolean> = {}
+  for (let i = 0; i < specs.length; i++) {
+    const r = restoringEdges(f, specs[i])
+    if (r.length === 0) continue
+    out[i] = true
+    for (const e of r) needed[e.from] = true
+  }
+  for (let changed = true; changed; ) {
+    changed = false
+    for (let i = 0; i < specs.length; i++) {
+      const s = specs[i]
+      // A flagged spec's own nodes are needed when the restoring edge starts at one of them; a new upstream goal is
+      // needed when it makes a role the chain needs. Either way, its nodes' inputs are needed next.
+      let hit = false
+      for (const n of s.nodes) if (needed[n.role] === true) hit = true
+      if (!hit) continue
+      if (!out[i]) {
+        out[i] = true
+        changed = true
+      }
+      for (const e of s.edges) {
+        if (needed[e.to] !== true || needed[e.from] === true) continue
+        needed[e.from] = true
+        changed = true
+      }
+    }
+  }
+  return out
+}
+
+/**
  * B180 (m7-fresh6 seed 11, g111/g112): the parts building goals are still placing (route, module or pole-line ids), each
  * with its goal. A remedy that changed one of them under such a goal left that goal placing pieces no layout owned any
  * more (reported as orphans) and then blocked it on the new pieces; the remedy waits for the goal instead. A stalled
