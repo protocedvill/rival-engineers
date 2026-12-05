@@ -21,7 +21,7 @@ import { claimOreField } from "../world/claims"
 import { at, createLab, Lab } from "./lab"
 import { followRoute } from "./route-lab"
 import { getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBelts } from "../planner/runtime"
-import { FactoryGoal, reroute } from "../strategy/factory"
+import { FactoryGoal, growNode, reroute } from "../strategy/factory"
 import { getConfig } from "../config"
 import { goalId } from "../shared/ids"
 import { addPlaceJob, addStockpile } from "../jobs/faction"
@@ -300,6 +300,42 @@ describe("faction conflicts", () => {
     const drills = s.count_entities_filtered({ ghost_type: "mining-drill", force: a.force })
     assert(furnaces === 4 && drills > 0, `the modules are stamped (${furnaces} furnace and ${drills} drill ghosts)`)
     assert(b.phase !== "clear", `the build moves on (${b.phase})`)
+  })
+
+  test("B331: the reconciler's growth of a module running flat out tries an in-place upgrade first", () => {
+    // b329r seed 44444, 10-13 h: the advanced-circuit block ran flat out at its planned rate with assembling machine 1s;
+    // the remedy only grew it by units (blocked by terrain) and never offered the upgrade the design tries first (D82 a).
+    const lab = createLab(64)
+    const a = faction(lab, "b331", 30, 0)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const t = scan(lab, `conf-b331-${++seq}`, a.force)
+    const layout = newLayout()
+    place(layout, "smelt", "smelter-column", { recipe: "iron-plate", furnaces: 4 }, { x: ox - 5, y: oy - 30 })
+    const r = stampParts(s, a.force, layout, allParts(layout), false)
+    assert(r.failed.length === 0, r.failed.join("; "))
+    const force = game.forces[a.force]
+    force.recipes["steel-furnace"].enabled = true
+    const def = findModule(layout, moduleId("smelt"))!.canonical
+    const node = { id: "smelt", role: "iron-plate>smelt", kind: "module", item: "iron-plate", lifecycle: "built", capacity: { inputs: def.rates.inputs, outputs: def.rates.outputs } } as never
+    const f = { layout, graph: { nodes: { smelt: node }, nodeOrder: ["smelt"], edges: {}, edgeOrder: [] }, center: { x: ox, y: oy }, terrain: t.id, goals: [] as FactoryGoal[], nextGoal: 1, reconciler: { remedies: {} } } as never
+    const ctx = { faction: a, f, force, config: getConfig(), surface: s, tick: game.tick, entities: {}, waiting: [] as string[] } as never
+    const said: string[] = []
+    const remedy = { key: "b331", kind: "grow", node: "smelt", why: "test" } as never
+    const goals = (f as { goals: FactoryGoal[] }).goals
+    // Codex review: a plan in progress would be discarded as stale by the layout change; the upgrade waits for it.
+    goals.push({ id: goalId("g-plan"), kind: "production", status: "planning", nodes: [], edges: [], techs: [], attempts: 1, radius: 64, createdTick: game.tick, placed: 0, rounds: 0 })
+    growNode(ctx, remedy, (x) => said.push(x), node, false)
+    assert(goals.length === 1 && said.length === 0, `no upgrade while a plan is in progress (${said.join("; ")})`)
+    goals.length = 0
+    // The real `say` records the try (count 1 here); a started upgrade gives it back.
+    ;(f as { reconciler: { remedies: Record<string, { count: number }> } }).reconciler.remedies.b331 = { count: 1 }
+    growNode(ctx, remedy, (x) => said.push(x), node, false)
+    assert((f as { reconciler: { remedies: Record<string, { count: number }> } }).reconciler.remedies.b331.count === 0, "the upgrade does not use up the growth's tries")
+    assert(goals.length === 1 && goals[0].growBuild?.upgrade !== undefined, `an upgrade goal is started: ${said.join("; ")} / ${(ctx as { waiting: string[] }).waiting.join("; ")}`)
+    assert(said[0].indexOf("upgrades it in place") >= 0, said[0])
+    assert(goals[0].growBuild!.clearJobs.length === 4, `4 furnace swaps (${goals[0].growBuild!.clearJobs.length})`)
   })
 
   test("B56: own stale belt pieces on a route's tiles are found, picked up, and the planned pieces then placed; M7c.8: a jobless ghost is missing", () => {

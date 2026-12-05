@@ -3609,7 +3609,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
 }
 
 /** Grows a node's module by what its ore (outposts) or one unit allows; `depleted`: it is a worked-out outpost (D55). */
-function growNode(ctx: Ctx, r: Remedy, say: RemedySay, n: LogicalNode, depleted: boolean): void {
+export function growNode(ctx: Ctx, r: Remedy, say: RemedySay, n: LogicalNode, depleted: boolean): void {
   const f = ctx.f
   const st = f.reconciler!
   const have = LG.rateIn(n.capacity.outputs, n.item ?? "")
@@ -3636,6 +3636,29 @@ function growNode(ctx: Ctx, r: Remedy, say: RemedySay, n: LogicalNode, depleted:
       }
       return
     }
+  }
+  // B331 (b329r seed 44444, 10-13 h): an in-place upgrade is the first growth tried (D82 a), here as in the design. The
+  // advanced-circuit block ran flat out at its planned rate (so the design never marked it short) with assembling
+  // machine 1s, assembling machine 2 researched; this remedy only grew it by units, which hit terrain, and blue science
+  // waited 2.4 game-hours for a parallel block. Needs no ground and moves no route, so a blocked growth does not stop it.
+  const up = ctx.config.factoryUpgrades && n.lifecycle === "built" && CS.value(f.constraints, "noUpgrade", n.id) === undefined ? GROW.upgradeFor(f.layout, n.id, prototypeFacts, canMakeEntity(ctx)) : undefined
+  if (up !== undefined && LG.rateIn(up.rates.outputs, n.item ?? "") > have + 1e-6) {
+    // Codex review: an upgrade replaces the layout, so a plan in progress would be discarded as stale. Not a try: the
+    // remedy is offered again on the next pass.
+    if (planning(f) !== undefined) return
+    const before = f.goals.length
+    const ok = startGrow(ctx, { kind: "grow", nodes: [], edges: [], techs: [], growth: { role: n.role, node: n.id, units: 0, need: LG.rateIn(up.rates.outputs, n.item ?? ""), have, upgrade: true } })
+    if (ok === true && f.goals.length > before) {
+      say(`goal ${f.goals[f.goals.length - 1].id} upgrades it in place (D82 a, B331)`)
+      // Codex review: an upgrade does not use up the growth's tries (`reconcile-max-remedies`): with them spent, a node
+      // still short after its upgrades never grew by units, nor reached the parallel-provider fallback below.
+      const rec = st.remedies[r.key]
+      if (rec !== undefined && rec.count > 0) rec.count--
+      return
+    }
+    // A failed upgrade is not offered again this stage; this remedy grows by units instead.
+    CS.setValue((f.constraints ??= {}), "noUpgrade", n.id, 1)
+    log(`[rival-engineers] faction ${ctx.faction.name}: ${n.role} not upgraded by the reconciler (${ctx.waiting[ctx.waiting.length - 1] ?? "?"}); growing by units (B331)`)
   }
   if (units < 1) { say("cannot grow: at its expansion limit"); return }
   // B242 (bench5 seed 44444): a growth refused as too disruptive was planned again by this remedy every few minutes

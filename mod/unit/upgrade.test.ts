@@ -45,4 +45,14 @@ test("D82 a: a module grown by expansion upgrades at its grown size", () => {
   eq(up!.def.footprint.h, grown.footprint.h, "same size")
 })
 
+test("B331: an advanced-circuit block upgrades its assemblers in place (the long-handed inserters stay)", () => {
+  const blk = generate(F, "circuit-block", { recipe: "advanced-circuit", units: 2, buffer: "iron-chest" })
+  const up = upgradedDef(blk, F, (e) => e === "assembling-machine-2")
+  eq(up !== undefined, true, "an upgrade exists")
+  eq(up!.swaps, 10, "its 10 assemblers are swapped")
+  eq(inPlaceSwaps(blk, up!.def, up!.pairs), up!.swaps, "it stands in place")
+  const out = (d: typeof blk): number => d.rates.outputs.filter((r) => r.item === "advanced-circuit").reduce((a, r) => a + r.perSecond, 0)
+  eq(out(up!.def) > out(blk) * 1.4, true, `faster: ${out(blk)} -> ${out(up!.def)}/s`)
+})
+
 run("upgrade")
