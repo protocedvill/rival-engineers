@@ -152,6 +152,37 @@ function labTest(entry: CatalogEntry): void {
   })
 }
 
+test("B334: a buffer sink takes the item off its belt into its buffer chest", () => {
+  const lab = createLab(20)
+  const def = generatedModule("buffer-sink", { item: "plastic-bar", buffer: "iron-chest" })
+  const origin = { x: lab.origin.x - 1, y: lab.origin.y - 1 }
+  // Stamped buffers are barred by default (D33 validation); the factory's are open (D42).
+  const placed = stampModule(lab.surface, labForce(), def, origin, { bufferSlots: 4 })
+  let belt: LuaEntity | undefined
+  let chest: LuaEntity | undefined
+  for (let i = 0; i < def.entities.length; i++) {
+    const e = placed[i]
+    assert(e !== undefined && e.valid, `${def.entities[i].name} placed`)
+    if (e!.type === "transport-belt") belt = e
+    if (def.entities[i].buffer === true) chest = e
+  }
+  assert(belt !== undefined && chest !== undefined, "a belt and a buffer chest")
+  const pp = def.ports.filter((p) => p.kind === "power")[0].pos
+  lab.surface.create_entity({ name: "small-electric-pole", position: { x: origin.x + pp.x + 2, y: origin.y + pp.y }, force: labForce() })
+  const eei = lab.surface.create_entity({ name: "electric-energy-interface", position: { x: origin.x + pp.x + 3.5, y: origin.y + pp.y + 0.5 }, force: labForce() })!
+  eei.power_production = 1e7
+  eei.electric_buffer_size = 1e7
+  for (const line of [1, 2]) for (const pos of [0.1, 0.4]) belt!.get_transport_line(line).insert_at(pos, { name: "plastic-bar", count: 1 })
+  after_ticks(600, () => {
+    const n = chest!.get_item_count("plastic-bar")
+    const ins = lab.surface.find_entities_filtered({ type: "inserter", area: [[origin.x, origin.y], [origin.x + 2, origin.y + 3]] })[0]
+    let st = "none"
+    if (ins !== undefined) for (const [k, v] of pairs(defines.entity_status)) if (v === ins.status) st = k as string
+    const onBelt = belt!.get_transport_line(1).get_item_count() + belt!.get_transport_line(2).get_item_count()
+    assert(n === 4, `the buffer chest holds the 4 plastic bars put on the belt: ${n} (inserter ${ins?.name} ${st} dir ${ins?.direction}, ${onBelt} on the belt)`)
+  })
+})
+
 test("B185: a solar field's panels and accumulators are all on its power port's network and carry a load at noon", () => {
   const lab = createLab(40)
   const def = generatedModule("solar-field", { units: 2 })

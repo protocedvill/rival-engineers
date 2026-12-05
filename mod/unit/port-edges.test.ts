@@ -1,5 +1,5 @@
 import { expandModule } from "../src/modules/build"
-import { assemblerRow, circuitBlock, fluidChain, labArray, miningOutpost, pumpjackField, redLine, robotCell, smelterColumn, solarField, steamBlock, waterPump } from "../src/modules/generators"
+import { assemblerRow, bufferSink, circuitBlock, fluidChain, labArray, miningOutpost, pumpjackField, redLine, robotCell, smelterColumn, solarField, steamBlock, waterPump } from "../src/modules/generators"
 import { portOutsideTile } from "../src/modules/geometry"
 import { ModuleDef } from "../src/modules/types"
 import { ok, run, test } from "./harness"
@@ -31,6 +31,7 @@ const samples: [string, ModuleDef][] = [
   ["field", pumpjackField(F, { wells: [{ x: 0, y: 0, perSecond: 10 }, { x: 6, y: 1, perSecond: 10 }] })],
   ["robot cell", robotCell(F, { count: 2, buffer: "iron-chest", roboport: "roboport" })],
   ["solar", solarField(F, { units: 1 })],
+  ["buffer sink", bufferSink(F, { item: "plastic-bar", buffer: "iron-chest" })],
   ["solar grown", expandModule(solarField(F, { units: 1 }), 2, F)],
 ]
 

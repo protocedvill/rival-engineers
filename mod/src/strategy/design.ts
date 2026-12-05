@@ -814,8 +814,28 @@ function addStock(ctx: DesignContext, w: Walk, st: StockItem, cluster: number): 
   // idle for 13 game-hours, and every goal waited on medium poles the crew had no steel for.
   const smelt = !cell && !chem && producerFor(ctx, st.item) === "smelter-column"
   const machine = machineFor(ctx, r.category)
-  if (!cell && !chem && !smelt && machine === undefined) {
-    w.errors.push(`stock ${st.item}: no machine for ${r.category}`)
+  // B334 (user, 2026-12-05: "stock from the oil chain"): an item no stock row can make (plastic from the basic-oil
+  // fluid chain before advanced oil processing) is stocked by a buffer sink fed from its producer like any consumer.
+  // Codex review: a built buffer sink stays one once a stock row could make the item (after advanced oil processing the
+  // design would ask its built module for a chemistry row's ports).
+  if (builtStock === "buffer-sink" || (!cell && !chem && !smelt && machine === undefined)) {
+    if (builtStock !== "buffer-sink" && producerFor(ctx, st.item) === undefined) {
+      w.errors.push(`stock ${st.item}: no machine for ${r.category}`)
+      return
+    }
+    const sinkParams: Record<string, unknown> = { item: st.item, buffer }
+    const [sok, sdef] = pcall(ctx.make, "buffer-sink", sinkParams)
+    if (!sok) {
+      w.errors.push(`stock ${st.item}: ${tostring(sdef)}`)
+      return
+    }
+    const sd = sdef as ModuleDef
+    const srole = stockRole(st.item)
+    const sinputs: DesignPort[] = [{ port: `in-${st.item}`, item: st.item, rate: st.perSecond }]
+    const snode: DesignNode = { role: srole, kind: "sink", generator: "buffer-sink", params: sinkParams, def: sd, item: st.item, need: 1, capacity: 1, inputs: sinputs, powerW: powerOf(sd.rates.inputs), cluster }
+    if (st.generated === true) snode.generatedStock = true
+    w.nodes.push(snode)
+    w.demands.push({ item: st.item, rate: st.perSecond, to: srole, toPort: `in-${st.item}` })
     return
   }
   const generator = cell ? "robot-cell" : chem ? "chem-row" : smelt ? "smelter-column" : "assembler-row"

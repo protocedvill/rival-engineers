@@ -1133,6 +1133,31 @@ test("M7 C: a top-up into a belt that still feeds its consumer below factory-min
   eq(none.errors.length, 0, none.errors.join("; "))
 })
 
+test("B334 (user, 2026-12-05): before advanced oil processing, plastic is stocked by a buffer sink fed from the oil chain", () => {
+  const c = ctx({
+    enabled: { ...ELECTRIC, "steel-plate": true, "plastic-bar": true, "basic-oil-processing": true },
+    resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"],
+  })
+  const d = design(c, { item: RED, perSecond: 0.1, stock: [{ item: "plastic-bar", perSecond: 0.05 }] })
+  eq(d.errors.filter((e) => string.find(e, "plastic", 1, true)[0] !== undefined).join("; "), "", "no stock error")
+  const sink = d.nodes.find((n) => n.role === "stock:plastic-bar")
+  eq(sink?.generator, "buffer-sink", "a buffer sink, not a chemistry row")
+  const feed = d.edges.find((e) => e.to === "stock:plastic-bar")
+  ok(feed !== undefined && feed.item === "plastic-bar", "fed plastic by belt")
+  const from = d.nodes.find((n) => n.role === feed?.from)
+  eq(from?.generator, "fluid-chain", "from the basic-oil fluid chain")
+  ok(sink!.def.entities.some((e) => e.buffer === true), "its chest is a buffer the crew takes from")
+  // Codex review: after advanced oil processing a stock row could make plastic; the built sink keeps its generator.
+  const adv = ctx({
+    enabled: { ...ELECTRIC, "steel-plate": true, "plastic-bar": true, "basic-oil-processing": true, "advanced-oil-processing": true },
+    resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"],
+  })
+  const fresh = design(adv, { item: RED, perSecond: 0.1, stock: [{ item: "plastic-bar", perSecond: 0.05 }] })
+  const before = fresh.nodes.find((n) => n.role === "stock:plastic-bar")?.generator
+  const kept = design({ ...adv, builtGenerators: { "stock:plastic-bar": "buffer-sink" } }, { item: RED, perSecond: 0.1, stock: [{ item: "plastic-bar", perSecond: 0.05 }] })
+  eq(kept.nodes.find((n) => n.role === "stock:plastic-bar")?.generator, "buffer-sink", `a built sink stays a sink (a fresh design picks ${before})`)
+})
+
 test("M7c: blue packs: fluid chains for plastic and sulfur, a pumpjack field, a water pump, assembler-2 rows", () => {
   const blue = ctx({
     enabled: { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true },

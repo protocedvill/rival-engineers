@@ -1287,6 +1287,48 @@ export function chestCell(facts: ProtoFacts, p: ChestCellParams): ModuleDef {
 }
 
 // ---------------------------------------------------------------------------------------------------------
+// Buffer sink (B334: a stock of an item no stock row can make)
+
+export interface BufferSinkParams extends CommonParams {
+  item: string
+  buffer?: string
+}
+
+/**
+ * B334 (user decision in-session 2026-12-05: "stock from the oil chain"): a stock row's head on its own. The item comes
+ * in on a belt from its producer (plastic from the basic-oil fluid chain before advanced oil processing: no stock row
+ * can make it), and an inserter puts it in the buffer chest the crew (and robots) take from. 2 × 3:
+ *   row 0   B .   the belt from the west port ends here (items stop at its end)
+ *   row 1   i P   i: picks off the belt (faces north) into the chest; P: pole (electric inserters only)
+ *   row 2   C .   C: the buffer chest
+ */
+export function bufferSink(facts: ProtoFacts, p: BufferSinkParams): ModuleDef {
+  const chest = p.buffer !== undefined && p.buffer !== "" ? p.buffer : "iron-chest"
+  const L = new Layout(p.belt ?? "transport-belt", p.inserter ?? "inserter", p.pole ?? "small-electric-pole")
+  L.beltAt(0.5, 0.5, EAST)
+  L.ins(0.5, 1.5, NORTH)
+  L.add(chest, 0.5, 2.5, undefined, { buffer: true })
+  const electric = facts.entity(L.inserter)?.electric === true
+  if (electric) L.poleAt(1.5, 1.5)
+  const ports: Port[] = [{ id: `in-${p.item}`, kind: "belt-in", pos: { x: 0.5, y: 0.5 }, dir: EAST, item: p.item }]
+  if (electric) ports.push({ id: "power", kind: "power", pos: { x: 1.5, y: 1.5 }, dir: NORTH })
+  const draft: ModuleDraft = {
+    id: `buffer-sink/${p.item}/${chest}/${L.inserter}`,
+    source: "generated",
+    generator: "buffer-sink",
+    provenance: "generator buffer-sink (Rival Engineers)",
+    description: `a ${chest} stocking ${p.item} from a belt (B334)`,
+    footprint: { w: 2, h: 3 },
+    entities: L.entities,
+    ports,
+    rotatable: true,
+    mirrorable: true,
+    params: { item: p.item, buffer: chest },
+  }
+  return finalizeModule(draft, facts)
+}
+
+// ---------------------------------------------------------------------------------------------------------
 // Radar (D56: placed for realism; plans never depend on what it charts)
 
 export interface RadarParams extends CommonParams {
@@ -2070,7 +2112,7 @@ export function decodeWells(s: string): { x: number; y: number; perSecond: numbe
 /** Tiles of room around a pumpjack field's pumpjacks for its pipes and poles (agent guess). */
 const PUMPJACK_FIELD_MARGIN = 2
 
-export type GeneratorName = "smelter-column" | "mining-outpost" | "steam-block" | "assembler-row" | "red-line" | "circuit-block" | "engine-cell" | "robot-cell" | "lab-array" | "chest-cell" | "radar" | "roboport" | "fluid-chain" | "water-pump" | "pumpjack-field" | "oil-complex" | "chem-row" | "solar-field"
+export type GeneratorName = "smelter-column" | "mining-outpost" | "steam-block" | "assembler-row" | "red-line" | "circuit-block" | "engine-cell" | "robot-cell" | "lab-array" | "chest-cell" | "radar" | "roboport" | "fluid-chain" | "water-pump" | "pumpjack-field" | "oil-complex" | "chem-row" | "solar-field" | "buffer-sink"
 
 /** Runs a generator by name with loosely typed params (remote interface, data-driven callers). */
 export function generate(facts: ProtoFacts, name: GeneratorName, params: Record<string, unknown>): ModuleDef {
@@ -2093,7 +2135,8 @@ export function generate(facts: ProtoFacts, name: GeneratorName, params: Record<
   if (name === "oil-complex") return oilComplex(facts, P)
   if (name === "chem-row") return chemRow(facts, P)
   if (name === "solar-field") return solarField(facts, P)
+  if (name === "buffer-sink") return bufferSink(facts, P)
   return error(`unknown generator ${name}`)
 }
 
-export const GENERATORS: GeneratorName[] = ["smelter-column", "mining-outpost", "steam-block", "assembler-row", "red-line", "circuit-block", "engine-cell", "robot-cell", "lab-array", "chest-cell", "radar", "roboport", "fluid-chain", "water-pump", "pumpjack-field", "oil-complex", "chem-row", "solar-field"]
+export const GENERATORS: GeneratorName[] = ["smelter-column", "mining-outpost", "steam-block", "assembler-row", "red-line", "circuit-block", "engine-cell", "robot-cell", "lab-array", "chest-cell", "radar", "roboport", "fluid-chain", "water-pump", "pumpjack-field", "oil-complex", "chem-row", "solar-field", "buffer-sink"]
