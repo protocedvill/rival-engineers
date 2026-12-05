@@ -1071,6 +1071,12 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   after `factory-stage-max-minutes` (default 120, a setting; 0 = the old rule only), pending goals or not. Alternatives:
   end the stage when its target rate is met (it was not met either: blue topped out near 8/min), or plan the last
   stage's rates from the start. Not approved.
+  Evidence 2026-12-05 (`b332r`, seed 44444, B330-B332): stage 4 began at 12.7 h, 120 game-min after stage 3's packs
+  were automated (31 goals pending). Until then the design sized the blue chain for stage 3's 10/min (the blue-pack
+  row's advanced-circuit feed planned at 0.275/s, about 11 blue/min), and the parallel advanced-circuit provider for
+  30/min was only decided at 14.0 h. The D74 research goal needs ~5,100 blue packs by 16 h (M7 report), so blue has
+  to run near 30/min for ~3 game-hours: a 10-blue stage that lasts until ~12.7 h leaves too little time. "Plan the last
+  stage's rates from the start" (or a shorter `factory-stage-max-minutes`) would size the blue chain for 30/min at once.
 - **P60, the robot hub's goals go first (proposed 2026-11-30, B271):** with construction robotics researched, the goals
   building the construction-robot stock row (the network's hub) and its own feeders go before every other production
   goal once their other inputs are built, and may start while another production goal builds. Before, neither
