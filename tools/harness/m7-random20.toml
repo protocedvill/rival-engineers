@@ -1,0 +1,32 @@
+# M7 random 20-seed acceptance sweep (SPEC D75: >= 18/20 random seeds within 16 game-hours). The frozen m6-random20
+# seeds (generated once with Python `secrets`, excluding the fixed set). Settings as m7.toml (crew 4 under D91).
+# Scorecard: python3 tools/harness/m6_scorecard.py out/soak/m7-random20 --target automation-science-pack=30,logistic-science-pack=30,chemical-science-pack=30 --hours 16
+
+[run]
+name = "m7-random20"
+seeds = [8646103, 5387208, 2229258, 7718665, 7587711, 3891760, 5581724, 4819313, 4361783, 7741326, 3088988, 1264816, 2034469, 1376111, 1459426, 8033112, 1677299, 7625436, 6752307, 5480563]
+game_hours = 16.0
+stop_when_done = true
+
+[run.fail_fast]
+stalls = 2
+consecutive_plan_failures = 8
+ghost_rounds = 20
+exploring_minutes = 300
+
+[mapgen]
+enemy_bases = false
+
+[mod]
+factionCount = 1
+crewSize = 4
+telemetryIntervalTicks = 3600
+frameDumpIntervalTicks = 36000
+frameDumpRadius = 160
+soakDoneMilestone = "v1-done"
+debugInfiniteResearch = true
+researchSciencePacks = "automation-science-pack,logistic-science-pack,chemical-science-pack"
+researchExcludedTriggers = "uranium-ore"
+researchSkipCombat = true
+factoryRowInputs = 4
+factoryTargets = "automation-science-pack=10;automation-science-pack=30,logistic-science-pack=30;automation-science-pack=30,logistic-science-pack=30,chemical-science-pack=10;automation-science-pack=30,logistic-science-pack=30,chemical-science-pack=30"

@@ -1,0 +1,32 @@
+# M7 fixed 10-seed acceptance sweep (SPEC D75: >= 9/10 fixed seeds within 16 game-hours). The same seeds as
+# m6-fixed10 (the five m7.toml seeds plus the five extra hard M6 seeds). Settings as m7.toml (crew 4 under D91).
+# Scorecard: python3 tools/harness/m6_scorecard.py out/soak/m7-fixed10 --target automation-science-pack=30,logistic-science-pack=30,chemical-science-pack=30 --hours 16
+
+[run]
+name = "m7-fixed10"
+seeds = [11, 222, 3333, 44444, 555555, 1212121, 8080808, 46464, 98765, 6666666]
+game_hours = 16.0
+stop_when_done = true
+
+[run.fail_fast]
+stalls = 2
+consecutive_plan_failures = 8
+ghost_rounds = 20
+exploring_minutes = 300
+
+[mapgen]
+enemy_bases = false
+
+[mod]
+factionCount = 1
+crewSize = 4
+telemetryIntervalTicks = 3600
+frameDumpIntervalTicks = 36000
+frameDumpRadius = 160
+soakDoneMilestone = "v1-done"
+debugInfiniteResearch = true
+researchSciencePacks = "automation-science-pack,logistic-science-pack,chemical-science-pack"
+researchExcludedTriggers = "uranium-ore"
+researchSkipCombat = true
+factoryRowInputs = 4
+factoryTargets = "automation-science-pack=10;automation-science-pack=30,logistic-science-pack=30;automation-science-pack=30,logistic-science-pack=30,chemical-science-pack=10;automation-science-pack=30,logistic-science-pack=30,chemical-science-pack=30"
