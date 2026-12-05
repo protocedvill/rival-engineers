@@ -1941,7 +1941,13 @@ Best 30-game-minute windows so far (red/green/blue per minute; the bar is 30/30/
 | `c4` | B326 | 3333 | 34.9 / 34.4 / 24.1 | 11.7 h |
 | `b320` | B320 | 11 | 21.7 / 21.7 / 21.9 | |
 
-No seed has met the bar and no pass rate is measured yet. Fixes today (rows in `docs/BUGS.md`):
+No seed has met the bar and no pass rate is measured yet. The research half of the bar is blue-bound: the D74 goal
+costs about 11,100 red, 10,600 green and **~5,100 blue** packs (98 technologies before the combat-only ones are
+dropped; parsed from vanilla 2.0 `technology.lua`), and `b329r` had used 23,557 red but only 3,080 blue by 16 h (blue
+started at 10 h; 82 technologies done). A seed passes only if blue starts early enough to make ~5,000 packs by
+16 h as well as holding 30/min. The M6 scorecard scores M7 runs as is: `python3 tools/harness/m6_scorecard.py
+out/soak/<run> --target automation-science-pack=30,logistic-science-pack=30,chemical-science-pack=30 --hours 16`.
+Fixes today (rows in `docs/BUGS.md`):
 
 - **B328** (fixed): a reroute before a plan's first stamp skipped the stamp; seed 44444's circuit blocks were never
   built and blue stayed at 0. T2 conflicts "B328".
