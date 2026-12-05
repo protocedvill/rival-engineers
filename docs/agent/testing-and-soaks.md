@@ -40,6 +40,9 @@ Run `npm run doctor` first. `npx factorio-test run` does **not** rebuild; use `n
   makes 8 or 10 items per window; a flat 3% tolerance never passed and both engine tests ran to the 60-minute cap.
 - Concurrent Factorio instances distort wall time and AI ms/tick. Quote performance only from `-j 1`; deterministic
   work counters are the concurrency-independent comparison.
+- **Check free memory before starting another game** (`free -m`). A soak game takes ~1.5-2.5 GB late in a run; an
+  out-of-memory kill on the dev laptop (11 GB) once took down background runs (user, 2026-11-28: "be mindful"). Another
+  instance is fine when the RAM is there (user, 2026-11-29), CPU slowdown aside.
 - A scorecard written while seeds remain is partial. Check `run.json` and do not treat absent seeds as passes.
 
 ## Fast soak debugging
@@ -86,6 +89,21 @@ diagnostics, and paths to the newest frame/graph/plan artifact.
   the built footprint, orange is non-mine growth room, and blue is the whole-patch mine claim; the label includes the
   latest failed growth reason. Looking only at entities hides the reservation that often caused the failure.
 - Preserve the failing artifact until its regression exists. A new full soak is confirmation, not the first debugger.
+
+## Performance work: the ground rules (user, 2026-11-28)
+
+- Any change is open "as long as [it doesn't] change the spirit of the experiment": crews still build like players
+  (physical characters, real reach, inventories and walking), and SPEC §5.6 determinism holds.
+- Both low-level speedups and higher-level planner changes are in scope.
+- "Ultimate metric is real world improvements in soak time speed in large bases." Judge on wall time of late-game soaks
+  (`-j 1`), not microbenchmarks alone. "If any of it is good, bring it in."
+
+## Crew build speed: the build arena (user, 2026-12-01)
+
+Benchmark crew building in several formats, not one: all materials already in hand; waiting on hand-crafting; waiting
+on assemblers (the mall); dense layouts; sparse layouts; long, distant layouts (a long outpost whose belt is laid and
+then walked again for its power poles). "Distance can be a real killer": walking is the largest share of crew time
+(b326 seed 44444: walk 34%, deposit 21%, haul 16%, craft 8%), so judge build changes on the distant formats too.
 
 ## Performance work: prove "no behaviour change" cheaply
 

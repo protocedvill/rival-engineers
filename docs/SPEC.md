@@ -1131,6 +1131,16 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
      surface detour can only go around the new belt's end, never across it (crossing needs an underground: the tunnel).
      The sealed-consumer captures are better served by moving the consumer (B256), which the soak harness's fail-fast
      cut off in seed 3333. Proposal: drop step 3 unless a capture shows a pocket goal a short detour opens.
+- **P68, mines: saturate, then one growing heir (user direction in-session; not yet a decision):** two user remarks
+  that no decision row records. (a) 2026-11-26, on far suppliers delivering little: "those outputs seem really small.
+  why aren't the mines expanded? it should be pretty easy to saturate. a trunk is a valid solution but it's brittle so i
+  would want a lot of thought and tests put into it". Expand a mine until it fills its belt before planning a distant
+  supplier; a trunk bus needs a design write-up and tests before any code. (b) 2026-11-18, on depleting mines: the user
+  wants parallel providers ("yeah thats what I actually want. parallel providers"), but questioned "a bunch of small
+  providers when we should just create a large provider", found the alternative "also inefficient", and asked to
+  prototype "starting the fade by ore left" (`proto/mine-fade`, not merged). Open: how a worked-out mine's heir is sized
+  and when it starts. B330 (proposed) starts the heir's goal earlier; the trigger by ore left is still unbuilt.
+
 ## 12. References
 
 - Factorio Learning Environment (LLM agents via RCON/Python, NeurIPS 2025): https://arxiv.org/abs/2503.09617.

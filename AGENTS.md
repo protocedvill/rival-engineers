@@ -49,6 +49,16 @@ appropriate guide and pinned by the cheapest useful regression test.
   remain explicitly proposed in §11.
 - Surface every new tuning number to the user in the milestone report’s “Magic numbers for the user” table. Values
   derived from game prototypes or mechanics are exempt.
+- **No band-aid fixes** (user, 2026-11-18: "REMEMBER no bandaid fixes. limiting goal would be exactly a bandaid
+  fix"). Fix the root cause. A throttle, cap, limit or reordering that only hides a symptom is not a fix. Provision
+  ahead instead of reacting once something is already full ("always have sufficient space not just when it's full
+  build more"). Keep implementations big picture and item-agnostic (user, 2026-11-25): a fix that makes one seed pass
+  and breaks another is not done.
+- **Ask the user before changing the order of factory planning** (goal selection, goal holds, which goal kind waits
+  for which). User, 2026-11-17: "don't change the order of the factory planning without checking in with me since it's
+  a bandaid". Find out why the chain is stuck instead; propose any reordering in SPEC §11 and the milestone report.
+- **A milestone counts only when every one of its sub-goals works** (user, 2026-11-25: "you also need to make sure the
+  subgoals of m7 are working"), not just its headline metric. Check each sub-goal's evidence in the report.
 - Prefer a T1 pure regression. Use T2 only for Factorio semantics. Use a targeted snapshot/replay before a full soak.
 - Generated `mod/build/` output is not source. Edit `mod/src/` and rebuild.
 - In a git worktree, `node_modules` and `.factorio-test/factorio` are symlinks to the main checkout. Stage only your
