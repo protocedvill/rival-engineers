@@ -1140,11 +1140,21 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   wants parallel providers ("yeah thats what I actually want. parallel providers"), but questioned "a bunch of small
   providers when we should just create a large provider", found the alternative "also inefficient", and asked to
   prototype "starting the fade by ore left" (`proto/mine-fade`, not merged). Open: how a worked-out mine's heir is sized
-  and when it starts. B330 (held, see BUGS.md) starts the heir's goal earlier; the trigger by ore left is still unbuilt.
+  and when it starts. B330 (D92, committed e80aed7) starts the heir's goal ahead of the queue; the trigger by ore left is still unbuilt.
   Evidence for (a), 2026-12-05 (`c4` seed 3333, crew 4, graph at 8 h): of the 13 mines with drills measured, 12 were
   blocked 40-100% of the time (belts backed up); the one exception (n109, 2 drills) ran flat out. Before a mine runs
   dry, consumers, not mine size, cap throughput there; saturation matters after depletion (that run's copper mine ran dry
   at 9.6 h and copper stopped).
+- **P69, the bottleneck's provider waits its turn in a serial production queue (agent proposal, not approved):**
+  `b329r` seed 44444 (crew 4, B329, resumed at 8 h): blue is capped at 4-13/min because the advanced-circuit block
+  (n118, planned 0.275/s, built at 0.333/s with assembling-machine-1) runs flat out while the blue-pack row lacks
+  advanced circuits 71% of the time. Its in-place growth hits terrain (failure 3 at 10.58 h), so the design plans a
+  parallel provider at once, but production goals build one at a time (10-25 game-min each) and about ten production
+  goals plus a string of radar goals went first: the parallel block's goal started near 13.0 h, 2.4 game-hours later.
+  Options for the user: (a) a goal whose provider is the measured bottleneck of the science chain (the reconciler's
+  `undersized` cause) is decided first, like D92's restorations; (b) let more than one production goal build at a time
+  when the crew is idle; (c) leave the order and size first-cluster blocks for the final target. Any of these changes the
+  planning order, so nothing is built until the user decides.
 
 ## 12. References
 
