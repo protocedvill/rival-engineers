@@ -111,6 +111,31 @@ test("B330 (Codex review): urgency follows only the chain into the restoring edg
   eq(restoresSupplyAll(f, [smelter, ore, iron, other]).join(","), "true,true,false,false", "the copper mine is on the chain; the gear row's iron and stone are not")
 })
 
+test("D94 (user, 2026-12-05, P69): a new provider for a science-chain consumer whose flat-out provider leaves it short goes first", () => {
+  const build = (working: number, missing: number, labs: boolean): FactoryState => {
+    const g = newGraph()
+    addNode(g, { id: "n118", role: "ac", kind: "module", lifecycle: "built", measured: { states: { working } } } as never)
+    addNode(g, { id: "n120", role: "blue", kind: "module", lifecycle: "built", measured: { missing: { "advanced-circuit": missing } } } as never)
+    addNode(g, { id: "n2", role: labs ? "labs" : "chest", kind: labs ? "labs" : "sink", lifecycle: "built" } as never)
+    addEdge(g, { id: "e1", role: "ac=>blue.in-ac", kind: "belt", item: "advanced-circuit", from: "n118", to: "n120", toPort: "in-ac" } as never)
+    addEdge(g, { id: "e2", role: "blue=>labs", kind: "belt", item: "chemical-science-pack", from: "n120", to: "n2", toPort: "in" } as never)
+    return { graph: g, goals: [] } as unknown as FactoryState
+  }
+  const parallel = { kind: "production", nodes: [{ role: "ac~2" }], edges: [{ from: "ac~2", to: "blue", toPort: "in-ac~2", item: "advanced-circuit" }, { from: "plastic~2", to: "ac~2", toPort: "in-plastic", item: "plastic-bar" }], techs: [] } as unknown as GoalSpec
+  const plastic = { kind: "production", nodes: [{ role: "plastic~2" }], edges: [], techs: [] } as unknown as GoalSpec
+  const other = { kind: "production", nodes: [{ role: "gears" }], edges: [], techs: [] } as unknown as GoalSpec
+  eq(restoresSupplyAll(build(0.97, 0.7, true), [parallel, plastic, other]).join(","), "true,true,false", "the parallel block and its plastic feeder go first")
+  eq(restoresSupplyAll(build(0.6, 0.7, true), [parallel]).join(","), "false", "the provider is not flat out: no bottleneck")
+  eq(restoresSupplyAll(build(0.97, 0.02, true), [parallel]).join(","), "false", "the consumer is not short")
+  eq(restoresSupplyAll(build(0.97, 0.7, false), [parallel]).join(","), "false", "not in the science chain")
+  const f = build(0.97, 0.7, true)
+  addNode(f.graph, { id: "n200", role: "ac~2", kind: "module", lifecycle: "built" } as never)
+  eq(restoresSupplyAll(f, [parallel]).join(","), "false", "a provider already built is not new supply")
+  const failing = build(0.97, 0.7, true)
+  ;(failing as unknown as { goals: unknown[] }).goals = [{ status: "failed", nodes: [{ role: "ac~2" }] }, { status: "failed", nodes: [{ role: "ac~2" }] }]
+  eq(restoresSupplyAll(failing, [parallel, plastic]).join(","), "false,false", "failed twice (Codex review): it keeps its place in the queue")
+})
+
 test("B271 (acc2): the goals building the robot hub row and its own feeders, once their other inputs are built", () => {
   const g = newGraph()
   addNode(g, { id: "n1", role: "electronic-circuit*>stock:construction-robot", kind: "module", lifecycle: "built" } as never)

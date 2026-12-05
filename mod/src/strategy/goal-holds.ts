@@ -6,6 +6,7 @@ import * as LG from "../planner/logical"
 import type { GoalId } from "../shared/ids"
 import type { GoalSpec } from "./design"
 import type { FactoryGoal, FactoryState } from "./factory"
+import { BUSY_SHARE, MIN_ACTIVE } from "./reconcile"
 
 /**
  * M7c (user-approved 2026-11-02): a building goal that has placed nothing for `stallTicks`. Growths stop waiting for it
@@ -70,7 +71,7 @@ export function feedsBuildingAll(f: FactoryState, specs: GoalSpec[], stalled: bo
  * power goal. c4 seed 3333: the copper supply was dead 4.7 game-hours while its replacement waited behind a power build
  * and then other production.
  */
-export function restoringEdges(f: FactoryState, spec: GoalSpec): GoalSpec["edges"] {
+export function restoringEdges(f: FactoryState, spec: GoalSpec, chain: { labs?: Record<string, boolean> } = {}): GoalSpec["edges"] {
   const out: GoalSpec["edges"] = []
   for (const e of spec.edges) {
     const to = LG.nodeByRole(f.graph, e.to)
@@ -85,8 +86,51 @@ export function restoringEdges(f: FactoryState, spec: GoalSpec): GoalSpec["edges
       else live = true
     }
     if (!live && (retiring || f.lostFeeds?.[`${e.to}.${e.toPort}`] !== undefined)) out.push(e)
+    else if (relievesBottleneck(f, spec, e, to, chain)) out.push(e)
   }
   return out
+}
+
+/** The nodes that feed a lab array, directly or through other nodes (the science chain): one walk back from the labs. */
+function labsChain(f: FactoryState): Record<string, boolean> {
+  const into: Record<string, string[]> = {}
+  for (const id of f.graph.edgeOrder) {
+    const ge = f.graph.edges[id]
+    if (ge.from !== undefined && ge.to !== undefined) (into[ge.to] ??= []).push(ge.from)
+  }
+  const out: Record<string, boolean> = {}
+  const queue: string[] = []
+  for (const id of f.graph.nodeOrder) if (f.graph.nodes[id].kind === "labs") {
+    out[id] = true
+    queue.push(id)
+  }
+  for (let i = 0; i < queue.length; i++) for (const from of into[queue[i]] ?? []) if (out[from] !== true) {
+    out[from] = true
+    queue.push(from)
+  }
+  return out
+}
+
+/**
+ * D94 (user decision in-session 2026-12-05, P69: "bottleneck goes first"): a new provider of `e.item` for a built
+ * consumer in the science chain that still lacks the item while a built provider of it already feeding the consumer
+ * runs flat out: the reconciler's "undersized" root cause, measured. It restores supply like D92 and shares its
+ * one-at-a-time urgent turn. b329r seed 44444: the parallel advanced-circuit block for the blue-pack row waited
+ * 2.4 game-hours behind ten production goals and radars while the first block ran flat out.
+ */
+function relievesBottleneck(f: FactoryState, spec: GoalSpec, e: GoalSpec["edges"][number], to: NonNullable<ReturnType<typeof LG.nodeByRole>>, chain: { labs?: Record<string, boolean> }): boolean {
+  if (!spec.nodes.some((n) => n.role === e.from) || LG.nodeByRole(f.graph, e.from)?.lifecycle === "built") return false
+  if ((to.measured?.missing?.[e.item] ?? 0) < MIN_ACTIVE) return false
+  let flatOut = false
+  for (const id of f.graph.edgeOrder) {
+    const ge = f.graph.edges[id]
+    if (ge.to !== to.id || ge.item !== e.item || ge.from === undefined) continue
+    const from = f.graph.nodes[ge.from]
+    if (from !== undefined && from.lifecycle === "built" && (from.measured?.states?.working ?? 0) >= BUSY_SHARE) flatOut = true
+  }
+  if (!flatOut) return false
+  chain.labs ??= labsChain(f)
+  return chain.labs[to.id] === true
 }
 
 /**
@@ -97,9 +141,15 @@ export function restoringEdges(f: FactoryState, spec: GoalSpec): GoalSpec["edges
 export function restoresSupplyAll(f: FactoryState, specs: GoalSpec[]): boolean[] {
   const out = specs.map(() => false)
   const needed: Record<string, boolean> = {}
+  const chain: { labs?: Record<string, boolean> } = {}
   for (let i = 0; i < specs.length; i++) {
-    const r = restoringEdges(f, specs[i])
+    const r = restoringEdges(f, specs[i], chain)
     if (r.length === 0) continue
+    // D94 (Codex review): a restoration whose goals failed (or were deferred) this often keeps its place in the queue,
+    // like the robot rows (B271), or a failing one would take the first turn on every pass.
+    let fails = 0
+    for (const g of f.goals) if ((g.status === "failed" || g.deferred === true) && g.nodes.some((n) => specs[i].nodes.some((m) => m.role === n.role))) fails++
+    if (fails >= ROBOT_FIRST_MAX_FAILS) continue
     out[i] = true
     for (const e of r) needed[e.from] = true
   }

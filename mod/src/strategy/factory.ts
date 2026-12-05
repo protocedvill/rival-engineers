@@ -26,7 +26,7 @@ import { sealedInputs } from "../planner/placement"
 import * as PW from "../planner/power"
 import { claimOreField, claimOwner, foreignEntitiesOn } from "../world/claims"
 import { researchGoal } from "./research-queue"
-import { newReconcileState, probeMaxAgeFor, reconcile, ReconcileParams, ReconcileState, recordRemedy, Remedy } from "./reconcile"
+import { BUSY_SHARE, MIN_ACTIVE, newReconcileState, probeMaxAgeFor, reconcile, ReconcileParams, ReconcileState, recordRemedy, Remedy } from "./reconcile"
 import type { RemedyKind } from "./reconcile"
 import { countWork, findEntities } from "../work"
 import { evictSites, isSitePart, resyncReserved } from "./evict"
@@ -1091,6 +1091,8 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     if (startGoal(ctx, spec)) {
       // B300: remember a goal that brings construction robots (its build jobs go first).
       if (snapshot.specs[decision.index].buildsRobots === true) f.goals[f.goals.length - 1].robots = true
+      // D92/D94 (Codex review): an urgent goal upstream of a restoration holds the one-at-a-time urgent turn too.
+      if (snapshot.specs[decision.index].restoresSupply === true) f.goals[f.goals.length - 1].restores = true
       return
     }
   }
@@ -3005,8 +3007,6 @@ function replanGhosts(ctx: Ctx, g: FactoryGoal, b: NonNullable<ReturnType<typeof
 
 /** Fixed reconciler thresholds (docs/reports/M5-report.md "Magic numbers"); the rest are settings. */
 const RECONCILE_BAD_SHARE = 0.5
-const RECONCILE_MIN_ACTIVE = 0.1
-const RECONCILE_BUSY_SHARE = 0.85
 const RECONCILE_EDGE_FULL = 0.9
 const RECONCILE_PORT_FULL = 0.5
 const RECONCILE_ARRIVED_SHARE = 0.75
@@ -3017,8 +3017,8 @@ export function reconcileParams(config: Config): ReconcileParams {
     confirm: config.reconcileConfirm,
     shortfall: config.reconcileShortfall,
     badShare: RECONCILE_BAD_SHARE,
-    minActive: RECONCILE_MIN_ACTIVE,
-    busyShare: RECONCILE_BUSY_SHARE,
+    minActive: MIN_ACTIVE,
+    busyShare: BUSY_SHARE,
     edgeFull: RECONCILE_EDGE_FULL,
     portFull: RECONCILE_PORT_FULL,
     arrivedShare: RECONCILE_ARRIVED_SHARE,

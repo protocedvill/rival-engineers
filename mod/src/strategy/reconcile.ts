@@ -112,6 +112,11 @@ export interface ReconcileResult {
   probe: string[]
 }
 
+/** A producer working at least this share of the time runs flat out (`busyShare`; D94 uses it too). */
+export const BUSY_SHARE = 0.85
+/** Below this active share a node has nothing to judge; also the least share of a state that explains a deficit (`minActive`). */
+export const MIN_ACTIVE = 0.1
+
 const MAX_DEPTH = 8
 const LOG_KEPT = 30
 
