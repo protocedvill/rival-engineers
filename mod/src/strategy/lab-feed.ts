@@ -50,7 +50,7 @@ function packsAvailable(ctx: Ctx): Record<string, boolean> {
 }
 
 /** B273: with robots on, the technologies that unlock the roboport and construction-robot recipes (from prototypes). */
-function robotTechs(ctx: Ctx): string[] {
+export function robotTechs(ctx: Ctx): string[] {
   if (!ctx.config.factoryRobots) return []
   const out: string[] = []
   for (const item of [ctx.entities.roboport ?? "roboport", ctx.entities["construction-robot"] ?? "construction-robot"]) {

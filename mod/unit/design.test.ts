@@ -1893,6 +1893,16 @@ test("B272 (acc2): a stage whose packs are all automated ends after factory-stag
   eq(stageOverdue(stages, 2, { a: true, b: true, c: true }, 0, 1e9, 0).overdue, false, "0 turns it off")
 })
 
+test("D93 (user, 2026-12-05): the small blue stage ends once the robot technologies are researched", () => {
+  const stages = parseStages("a=10;a=30,b=30;a=30,b=30,c=10;a=30,b=30,c=30")
+  const done = stageOverdue(stages, 2, { a: true, b: true, c: true }, 1000, 1001, 120, true)
+  eq(done.overdue && done.robots === true, true, "packs automated and robots researched: ends at once")
+  eq(stageOverdue(stages, 2, { a: true, b: true }, undefined, 0, 120, true).overdue, false, "not before its own packs are automated")
+  eq(stageOverdue(stages, 2, { a: true, b: true, c: true }, 1000, 1001, 0, true).overdue, true, "with the timer off too")
+  eq(stageOverdue(stages, 3, { a: true, b: true, c: true }, 0, 1e9, 120, true).overdue, false, "the last stage never ends")
+  eq(stageOverdue(stages, 2, { a: true, b: true, c: true }, 1000, 1001, 120, false).overdue, false, "robots not researched: the timer rule")
+})
+
 
 test("B274 (acc4 seed 44444): a parallel provider's name is never another node's own provider name", () => {
   // Parallel providers and parallel consumers both take `~N`. A built second ore mine of the first iron smelter

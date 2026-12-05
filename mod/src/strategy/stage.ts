@@ -521,9 +521,14 @@ export function researchDone(force: LuaForce): boolean {
  * 30 blue of stage 4. Once every pack of the stage is automated (`readyTick`, `packsAutomated`), the stage ends after
  * `maxMinutes` (setting `factory-stage-max-minutes`; 0 = never).
  */
-export function stageOverdue(stages: { item: string; perMinute: number }[][], stage: number, automated: Record<string, boolean>, readyTick: number | undefined, tick: number, maxMinutes: number): { ready: boolean; overdue: boolean } {
-  if (maxMinutes <= 0 || stage + 1 >= stages.length) return { ready: false, overdue: false }
+export function stageOverdue(stages: { item: string; perMinute: number }[][], stage: number, automated: Record<string, boolean>, readyTick: number | undefined, tick: number, maxMinutes: number, robotsDone = false): { ready: boolean; overdue: boolean; robots?: boolean } {
+  if (stage + 1 >= stages.length) return { ready: false, overdue: false }
   for (const t of stages[stage] ?? []) if (automated[t.item] !== true) return { ready: false, overdue: false }
+  // D93 (user decision in-session 2026-12-05): the small blue stage (P46) is there so the robot technologies get
+  // researched before the base grows; once they are, the stage ends and the last stage's rates are planned. Earlier
+  // stages never see it: the robot technologies need blue. The timer stays as the fallback (0 = off).
+  if (robotsDone) return { ready: true, overdue: true, robots: true }
+  if (maxMinutes <= 0) return { ready: false, overdue: false }
   return { ready: true, overdue: readyTick !== undefined && tick - readyTick >= maxMinutes * 3600 }
 }
 

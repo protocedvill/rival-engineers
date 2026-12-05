@@ -1035,7 +1035,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   f.growWaitSince = GH.nextGrowWait(f.growWaitSince, selection.growPending === true, ctx.tick, ctx.config.stallTicks)
   f.idle = false
   // B272: a stage whose packs are all automated ends after `factory-stage-max-minutes`, pending upkeep or not.
-  const due = ST.stageOverdue(ST.parseStages(ctx.config.factoryTargets), f.stage, LF.packsAutomated(f), f.stageReadyTick, ctx.tick, ctx.config.factoryStageMaxMinutes)
+  const due = ST.stageOverdue(ST.parseStages(ctx.config.factoryTargets), f.stage, LF.packsAutomated(f), f.stageReadyTick, ctx.tick, ctx.config.factoryStageMaxMinutes, ctx.config.factoryRobots && LF.robotTechs(ctx).length === 0)
   if (!due.ready) f.stageReadyTick = undefined
   else f.stageReadyTick ??= ctx.tick
   if (due.overdue && selection.pending > 0) {
@@ -1044,7 +1044,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     f.stageStartTick = ctx.tick
     for (const k of ["growFails", "providerShort", "providerSplit", "providerNoTap", "cluster1Caps", "noUpgrade", "sealedShort"]) CS.clear(f.constraints, k as CS.ConstraintKind)
     mark(ctx.faction, `stage-${f.stage + 1}`)
-    log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${ST.parseStages(ctx.config.factoryTargets).length} (B272: the last stage's packs were automated ${ctx.config.factoryStageMaxMinutes} game-min ago; ${selection.pending} goals still pending)`)
+    log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${ST.parseStages(ctx.config.factoryTargets).length} (${due.robots === true ? "D93: the robot technologies are researched" : `B272: the last stage's packs were automated ${ctx.config.factoryStageMaxMinutes} game-min ago`}; ${selection.pending} goals still pending)`)
     return
   }
   if (selection.pending === 0) {
