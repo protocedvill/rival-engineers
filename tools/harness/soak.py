@@ -77,6 +77,11 @@ EXPLORE_OVER = re.compile(r"EXPLORE \(D62\) over")
 FAILURE_LOG_TAIL_LINES = 200
 
 
+# Free space below which a running soak stops (fail-fast) before writes start failing; `min_free_disk_gb` overrides.
+MIN_FREE_DISK_GB = 1.0
+DISK_CHECK_SECONDS = 30
+
+
 def utc_now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -510,9 +515,18 @@ def run_seed(cfg, seed, out_dir, port=None, from_save=None, status=None):
         proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         if status:
             status("running", pid=proc.pid, startedAt=utc_now())
+        disk_checked = 0.0
         while proc.poll() is None:
             time.sleep(1)
             failed_fast = watch.poll()
+            # A full disk truncates telemetry and saves mid-write (b328r/b329, 2026-12-05: telemetry.json written
+            # empty, the save failed, the run's results lost). Stop while there is still room to finish cleanly.
+            if not failed_fast and time.time() - disk_checked >= DISK_CHECK_SECONDS:
+                disk_checked = time.time()
+                free = shutil.disk_usage(data).free
+                floor = float(run.get("min_free_disk_gb", MIN_FREE_DISK_GB)) * 1024 ** 3
+                if free < floor:
+                    failed_fast = f"disk nearly full: {free / 1024 ** 3:.2f} GiB free (min_free_disk_gb {floor / 1024 ** 3:g})"
             done = run["stop_when_done"] and (script_out / "done.json").exists()
             # --benchmark-ticks counts from the save; a snapshot server only stops here, so count from the start too
             # (a resumed save's absolute tick is already past a short run's length: it stopped after one minute).
