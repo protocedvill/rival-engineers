@@ -699,6 +699,38 @@ describe("M5b reconciler", () => {
     assert(meter.nodes["mine"].machines.length === 4, `all four measured once built (${meter.nodes["mine"].machines.length})`)
   })
 
+  test("B333: a machine standing in a module's footprint but not in its layout is not measured as the module's", () => {
+    // b330 seed 3333 (n151): leftover bootstrap burner drills inside a coal mine's footprint, "waiting for space", made
+    // the mine read 81% blocked while its own two electric drills ran.
+    const lab = createLab(32)
+    const { faction, f } = testFaction(lab, 20, 20)
+    const s = lab.surface
+    for (let x = -12; x < 12; x++) for (let y = -12; y < 12; y++) s.create_entity({ name: "iron-ore", position: at(lab, x + 0.5, y + 0.5), amount: 100000 })
+    const layout = newLayout()
+    const mine = placeDef(layout, "mine", generatedModule("mining-outpost", { resource: "iron-ore", rows: 2, sides: 2, drill: "electric-mining-drill" }), { x: math.floor(lab.origin.x) - 4, y: math.floor(lab.origin.y) - 6 })
+    const r = stampParts(s, faction.force, layout, { modules: [moduleId("mine")], routes: [], poles: [] }, false)
+    assert(r.failed.length === 0, r.failed.join("; "))
+    f.layout = layout
+    node(f.graph, mine, "outpost", "iron-ore", 1, game.tick)
+    // One planned drill gives way to a stray burner drill in its hole, off any planned position.
+    const area = { left_top: { x: mine.rect.x, y: mine.rect.y }, right_bottom: { x: mine.rect.x + mine.rect.w, y: mine.rect.y + mine.rect.h } }
+    const gone = s.find_entities_filtered({ area, type: "mining-drill" })[0]
+    const at0 = { x: gone.position.x - 0.5, y: gone.position.y - 0.5 }
+    gone.destroy()
+    const stray = s.create_entity({ name: "burner-mining-drill", position: at0, force: faction.force })
+    assert(stray !== undefined, "a stray drill fits in the footprint")
+    const meter = newMeter()
+    sampleNodes(meter, f.graph, layout, s, faction.force, game.tick, 5)
+    const names = meter.nodes["mine"].machines.map((mc) => mc.entity.name)
+    assert(names.length === 3 && names.indexOf("burner-mining-drill") < 0, `the mine's three remaining drills only (${names.join(",")})`)
+    // Codex review: a meter from a save made before B333 already holds the stray drill; it is found again.
+    meter.nodes["mine"].machines.push({ entity: stray!, kind: "drill", finished: 0 } as never)
+    meter.nodes["mine"].ownOnly = undefined
+    sampleNodes(meter, f.graph, layout, s, faction.force, game.tick + 60, 5)
+    const again = meter.nodes["mine"].machines.map((mc) => mc.entity.name)
+    assert(again.length === 3 && again.indexOf("burner-mining-drill") < 0, `an old meter drops it (${again.join(",")})`)
+  })
+
   // B244 (old bench seed 3333, min 480): an engine cell's gear and pipe assemblers at full output made a steel-starved
   // cell read as backed up; the reconciler rerouted its output belt for hours instead of tracing the steel.
   test("B244: a module whose product machines lack an input is starved, though its intermediate machines are full", () => {

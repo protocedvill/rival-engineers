@@ -73,6 +73,8 @@ export interface NodeMeter {
   builtTick: number
   /** B48: machines the module's layout plans; while fewer are found, they are searched again every sample. */
   planned?: number
+  /** B333: its machines were found with the planned-position filter (meters saved before it are found again once). */
+  ownOnly?: boolean
   /** Lab packs (the module's belt-in items). */
   packs: string[]
   cum: Counters
@@ -220,8 +222,16 @@ function findMachines(surface: LuaSurface, force: string, layout: LayoutState, n
   const m = findModule(layout, n.id)
   if (m === undefined) return { machines: [], packs: [], inserters: [], buffers: [] }
   const area = { left_top: { x: m.rect.x, y: m.rect.y }, right_bottom: { x: m.rect.x + m.rect.w, y: m.rect.y + m.rect.h } }
+  // B333 (b330 seed 3333, n151): only entities standing where the module's layout puts one are its own. Four leftover
+  // bootstrap burner drills inside a coal mine's footprint, "waiting for space", made the mine read 81% blocked while
+  // its two electric drills ran and its belt left half empty. Codex review: no fallback to the whole footprint (a
+  // stray machine would hide an empty built module from the B328 check), and `%.1f`, not `%g`, which merges 100000 and
+  // 100000.5 (positions are whole or half tiles).
+  const planned: Record<string, boolean> = {}
+  for (const e of m.def.entities) planned[string.format("%.1f,%.1f", m.origin.x + e.x, m.origin.y + e.y)] = true
+  const own = (es: LuaEntity[]): LuaEntity[] => es.filter((e) => planned[string.format("%.1f,%.1f", e.position.x, e.position.y)] === true)
   const machines: Machine[] = []
-  for (const e of findEntities(surface, { area, force, type: MACHINE_TYPES })) {
+  for (const e of own(findEntities(surface, { area, force, type: MACHINE_TYPES }))) {
     const kind = kindOf(e.type)
     if (kind === undefined) continue
     let recipe: string | undefined
@@ -230,7 +240,7 @@ function findMachines(surface: LuaSurface, force: string, layout: LayoutState, n
   }
   const packs: string[] = []
   for (const p of m.def.ports) if (p.kind === "belt-in" && p.item !== undefined) packs.push(p.item)
-  const inserters = findEntities(surface, { area, force, type: "inserter" })
+  const inserters = own(findEntities(surface, { area, force, type: "inserter" }))
   const buffers: LuaEntity[] = []
   for (const e of m.def.entities) {
     if (e.buffer !== true) continue
@@ -400,16 +410,19 @@ export function sampleNodes(meter: MeterState, graph: LogicalGraph, layout: Layo
     let nm = meter.nodes[id]
     if (nm === undefined || nm.builtTick !== built) {
       const found = findMachines(surface, force, layout, n)
-      nm = { machines: found.machines, inserters: found.inserters, buffers: found.buffers, bufferLast: bufferItems(found.buffers), packs: found.packs, builtTick: built, planned: plannedMachines(layout, n), cum: newCounters(tick), ring: [] }
+      nm = { machines: found.machines, inserters: found.inserters, buffers: found.buffers, bufferLast: bufferItems(found.buffers), packs: found.packs, builtTick: built, planned: plannedMachines(layout, n), ownOnly: true, cum: newCounters(tick), ring: [] }
       meter.nodes[id] = nm
       // B328 follow-up: a node that just became built with none of its planned machines standing is a leak (a plan's
       // modules marked built but never stamped read only as "not measured", and blue stayed 0 for 270 game-hours).
       if (found.machines.length === 0 && (nm.planned ?? 0) > 0) log(`[rival-engineers] EMPTY BUILT MODULE: ${n.id} (${n.role}) is built but none of its ${nm.planned} planned machines stand (a leak to fix upstream)`)
-    } else if (nm.machines.length < (nm.planned = plannedMachines(layout, n))) {
+    } else if (nm.machines.length < (nm.planned = plannedMachines(layout, n)) || nm.ownOnly !== true) {
       // B48: machines built into a built module later (a shared mine's completion keeps its builtTick) are measured
       // once they stand; the counters go on (seed 3333: 5 of n28's 17 drills were measured, it read as depleted).
+      // B333 (Codex review): a meter from before B333 may hold machines of other modules: found again once.
       const found = findMachines(surface, force, layout, n)
-      if (found.machines.length > nm.machines.length) {
+      const stale = nm.ownOnly !== true
+      nm.ownOnly = true
+      if (found.machines.length > nm.machines.length || stale) {
         nm.machines = found.machines
         nm.inserters = found.inserters
         nm.buffers = found.buffers
