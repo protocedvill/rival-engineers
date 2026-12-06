@@ -351,6 +351,38 @@ test("B98: a depleted outpost that is retiring (D67, D76) gets no deplete remedy
   eq(r.remedies.filter((x) => x.node === "mine").length, 0, "no remedy: its replacement is under way")
 })
 
+test("B346: a consumer fed by a depleted, retiring mine and by its flat-out replacement grows the replacement", () => {
+  // b345r seed 3333, 9-10.5 h: every trace stopped at the first feed (the retiring mine, "replacement under way"), so the
+  // replacement that ran flat out at 2/s of 4.7/s planned never grew and three iron smelters starved for hours.
+  const g = newGraph()
+  node(g, "old", "outpost", "iron-ore", 1, st({ working: 0.2, starved: 0.8 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-ore", perSecond: 0.5 }], machines: 4, states: st({ working: 0.2, starved: 0.8 }), missing: { depleted: 0.8 }, estimated: true },
+  })
+  node(g, "new", "outpost", "iron-ore", 1, st({ working: 1 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-ore", perSecond: 2 }], machines: 4, states: st({ working: 1 }), estimated: true },
+  })
+  node(g, "smelt", "module", "iron-plate", 5, st({ working: 0.5, starved: 0.5 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-plate", perSecond: 2.5 }], machines: 12, states: st({ working: 0.5, starved: 0.5 }), missing: { "iron-ore": 0.5 } },
+  })
+  belt(g, "ore-old", "old", "smelt", "iron-ore", 1, { rate: 0.5, from: 0, to: 0 })
+  belt(g, "ore-new", "new", "smelt", "iron-ore", 4.7, { rate: 2, from: 0, to: 0 })
+  const r = reconcile(g, newReconcileState(), { tick: TICK, params: P, isFuel, retiring: (n) => n.id === "old" })
+  eq(g.nodes.smelt.cause!.id, "new", g.nodes.smelt.cause!.why)
+  eq(r.remedies.filter((x) => x.kind === "grow" && x.node === "new").length, 1, "the replacement grows")
+  eq(r.remedies.filter((x) => x.node === "old").length, 0, "no remedy for the retiring mine")
+  // Alone, the retiring mine is still the cause (as B98).
+  const h = newGraph()
+  node(h, "old", "outpost", "iron-ore", 1, st({ working: 0.2, starved: 0.8 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-ore", perSecond: 0.5 }], machines: 4, states: st({ working: 0.2, starved: 0.8 }), missing: { depleted: 0.8 }, estimated: true },
+  })
+  node(h, "smelt", "module", "iron-plate", 5, st({ working: 0.1, starved: 0.9 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-plate", perSecond: 0.5 }], machines: 12, states: st({ working: 0.1, starved: 0.9 }), missing: { "iron-ore": 0.9 } },
+  })
+  belt(h, "ore-old", "old", "smelt", "iron-ore", 1, { rate: 0.5, from: 0, to: 0 })
+  reconcile(h, newReconcileState(), { tick: TICK, params: P, isFuel, retiring: (n) => n.id === "old" })
+  eq(h.nodes.smelt.cause!.what, "depleted", h.nodes.smelt.cause!.why)
+})
+
 test("B99: a consumer fed by a node folded into a shared mine is traced through that mine (backed up, nothing arrives → repair)", () => {
   // Soak vps-b97b-7625436: cluster 3's coal came from n41, an alias of the power plant's whole-patch coal mine n15. n41
   // has no machines of its own, so it was never measured ("unknown") and the unfuelled smelter never got a remedy;

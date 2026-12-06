@@ -428,6 +428,12 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       }
       if (v === "broken" || (v === "sparse" && prod.status === "backed-up")) return brokenFeed(t, n, item, e, prod, depth)
       // The belt is sparse at both ends: the producer doesn't make enough.
+      // B346: a producer starved because its ore ran out is the fallback cause (see below): another feed may say more.
+      if (prod.status === "starved" && (prod.measured?.missing?.depleted ?? 0) >= p.badShare) {
+        const dep = depleted(t, prod)
+        if (passive === undefined || passive.what !== "depleted") passive = dep
+        continue
+      }
       if (prod.status === "starved" || prod.status === "unfuelled" || prod.status === "unpowered") return trace(t, prod, depth + 1)
       // The producer makes more than arrives: the belt between is still filling (or losing items). Wait.
       const made = rateIn(prod.measured?.outputs ?? [], item)
@@ -464,7 +470,16 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       // starved of iron. A consumer starved of its item, on a sparse belt, from a producer whose own machines mostly lack
       // ore: the ore is the cause, whatever the producer's plan says. Checked after a broken or filling belt (Codex review:
       // a shared, partly dry mine is not the reason one route gets nothing).
-      if ((prod.measured?.missing?.depleted ?? 0) >= p.badShare) return depleted(t, prod)
+      // B346 (b345r seed 3333, 9-10.5 h): only when no other feed is the cause. Three iron consumers were fed by a
+      // depleted, retiring mine and by its built replacement; every trace stopped at the first ("replacement under way")
+      // and never reached the replacement, which ran flat out at 2/s of the 4.7/s its belts were planned for, so it never
+      // grew and the science lines starved for hours. The depleted feed is the fallback cause; a later feed that is
+      // undersized (or broken) wins, and the depleted one's own remedy is still queued.
+      if ((prod.measured?.missing?.depleted ?? 0) >= p.badShare) {
+        const dep = depleted(t, prod)
+        if (passive === undefined || passive.what !== "depleted") passive = dep
+        continue
+      }
       if (shares(prod).working >= p.busyShare) {
         // Unless one of this producer's belts is already full: then the group remedy below covers it, and growing the
         // producer would not widen a belt that is at capacity.
