@@ -137,7 +137,7 @@ export interface FactoryGoal {
   /** Growth goals: the node and units, and their own build (pick up moved entities, then build the new ones). */
   growth?: { node: string; units: number }
   /** A growth or repair build: `poles` (D71 b) places the new poles before the old ones in `breakAfter` are picked up. */
-  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; breakAfter?: LuaEntity[]; priority?: number; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[] } }
+  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; breakAfter?: LuaEntity[]; priority?: number; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
   /** Conflict repairs (M5a.2): reroutes and relocations so far, and a reroute waiting for its pick-ups. */
   repairs?: number
   /** D36 / B2: given up because undergrounds or splitters were worth researching first (planned again after it). */
@@ -1238,10 +1238,18 @@ function setNodeDef(node: LG.LogicalNode, def: ModuleDef): void {
 /**
  * D82 a: once its jobs are through, an upgrade checks the world. Swaps still undone get new jobs (a member that could
  * not reach one, a job failed by stall recovery); after `build-stuck-rounds` rounds without progress the module rolls
- * back to its old definition and is not upgraded again this stage (`noUpgrade`). Entities already swapped stay: they
- * only make the module faster than its declared rates. True while the upgrade is still working.
+ * back to its old definition and is not upgraded again this stage (`noUpgrade`). True while the goal is still working.
+ *
+ * B338 (b337f seed 3333, 8-10.7 h): a rollback used to leave the entities already swapped upgraded ("they only make the
+ * module faster"). They disagreed with the restored layout (5 fast belts, 2 assembling-machine-2 and 4 fast inserters in
+ * an advanced-circuit block): the next growth picked up 346 of the block's entities and could not place the old tier over
+ * them, every repair after it failed the same way ("blocked: stale; at: fast-transport-belt"), and the half-rebuilt block
+ * made nothing while blue science starved for 2.7 game-hours. A rollback now restores: the goal keeps working with the
+ * swaps reversed (the crew holds the old items from the swaps), re-checking the world each round like the upgrade did,
+ * so a swap that lands after the rollback goes back too. It fails once nothing upgraded is left, or when the restore
+ * itself gets stuck (it is not rolled back again).
  */
-function upgradeUnfinished(ctx: Ctx, g: FactoryGoal, stalled = false): boolean {
+export function upgradeUnfinished(ctx: Ctx, g: FactoryGoal, stalled = false): boolean {
   const b = g.growBuild!
   const up = b.upgrade
   if (up === undefined) return false
@@ -1253,6 +1261,10 @@ function upgradeUnfinished(ctx: Ctx, g: FactoryGoal, stalled = false): boolean {
     left.push(sw)
     olds.push(old)
   }
+  if (left.length === 0 && up.restoring === true) {
+    endRestore(ctx, g, "restored")
+    return true
+  }
   if (left.length === 0) {
     b.upgrade = undefined
     b.retryAt = undefined
@@ -1262,24 +1274,31 @@ function upgradeUnfinished(ctx: Ctx, g: FactoryGoal, stalled = false): boolean {
   if (!stalled) {
     g.rounds++
     g.lastRound = ctx.tick
-    g.reason = `${left.length} entities not upgraded yet: ${failureReasons(ctx, b.clearJobs)}`
+    g.reason = `${left.length} entities not ${up.restoring === true ? "swapped back" : "upgraded"} yet: ${failureReasons(ctx, b.clearJobs)}`
   }
   // B285: `stalled` (open jobs, no progress for `stall-ticks`) rolls back at once.
   if (stalled || stuckRound(ctx, g, left.length)) {
+    // B285: swap jobs still open (waiting for an item nobody makes) go with it.
+    for (const id of b.clearJobs) failJob(ctx.faction.board, id, up.restoring === true ? "restore gave up" : "upgrade rolled back", ctx.tick)
+    if (up.restoring === true) {
+      endRestore(ctx, g, `gave up with ${left.length} entities still upgraded`)
+      return true
+    }
     const node = ctx.f.graph.nodes[g.growth?.node ?? ""]
     GROW.setModuleDef(ctx.f.layout, g.growth?.node ?? "", up.prev, prototypeFacts, policyFor(ctx.config).corridor.preferred)
     if (node !== undefined) {
       setNodeDef(node, up.prev)
-      node.lifecycle = "built"
-      node.builtTick = ctx.tick
       CS.setValue((ctx.f.constraints ??= {}), "noUpgrade", node.id, 1)
     }
-    // B285: swap jobs still open (waiting for an item nobody makes) go with it.
-    for (const id of b.clearJobs) failJob(ctx.faction.board, id, "upgrade rolled back", ctx.tick)
-    b.upgrade = undefined
-    b.phase = "done"
-    transitionGoal(g, "failed")
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} upgrade rolled back: ${g.reason}`)
+    const back: GROW.UpgradeSwap[] = []
+    for (const sw of up.swaps) back.push({ x: sw.x, y: sw.y, dir: sw.dir, from: sw.to, to: sw.from })
+    b.upgrade = { prev: up.prev, swaps: back, restoring: true }
+    b.clearJobs = []
+    b.retryAt = undefined
+    g.stuck = undefined
+    g.lastLeft = undefined
+    g.progressTick = ctx.tick
     return true
   }
   b.clearJobs = []
@@ -1289,6 +1308,21 @@ function upgradeUnfinished(ctx: Ctx, g: FactoryGoal, stalled = false): boolean {
   }
   b.retryAt = ctx.tick + BUILD_ROUND_TICKS
   return true
+}
+
+/** B338: a rolled-back upgrade's restore is over: the module is built again (old definition) and the goal fails. */
+function endRestore(ctx: Ctx, g: FactoryGoal, how: string): void {
+  const b = g.growBuild!
+  const node = ctx.f.graph.nodes[g.growth?.node ?? ""]
+  if (node !== undefined) {
+    node.lifecycle = "built"
+    node.builtTick = ctx.tick
+  }
+  b.upgrade = undefined
+  b.retryAt = undefined
+  b.phase = "done"
+  transitionGoal(g, "failed")
+  log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} upgrade rollback ${how} (B338)`)
 }
 
 function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {

@@ -21,7 +21,7 @@ import { claimOreField } from "../world/claims"
 import { at, createLab, Lab } from "./lab"
 import { followRoute } from "./route-lab"
 import { getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBelts } from "../planner/runtime"
-import { FactoryGoal, growNode, reroute } from "../strategy/factory"
+import { FactoryGoal, growNode, reroute, upgradeUnfinished } from "../strategy/factory"
 import { getConfig } from "../config"
 import { goalId } from "../shared/ids"
 import { addPlaceJob, addStockpile } from "../jobs/faction"
@@ -336,6 +336,63 @@ describe("faction conflicts", () => {
     assert(goals.length === 1 && goals[0].growBuild?.upgrade !== undefined, `an upgrade goal is started: ${said.join("; ")} / ${(ctx as { waiting: string[] }).waiting.join("; ")}`)
     assert(said[0].indexOf("upgrades it in place") >= 0, said[0])
     assert(goals[0].growBuild!.clearJobs.length === 4, `4 furnace swaps (${goals[0].growBuild!.clearJobs.length})`)
+  })
+
+  test("B338: a rolled-back upgrade restores the entities it already upgraded, including a swap that lands after the rollback", () => {
+    // b337f seed 3333, 8-10.7 h: a stalled upgrade rolled the layout back but left its swapped entities upgraded; the next
+    // growth and every repair could not place the old tier over them and the advanced-circuit block made nothing.
+    const lab = createLab(64)
+    const a = faction(lab, "b338", 30, 0)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const t = scan(lab, `conf-b338-${++seq}`, a.force)
+    const layout = newLayout()
+    place(layout, "smelt", "smelter-column", { recipe: "iron-plate", furnaces: 4 }, { x: ox - 5, y: oy - 30 })
+    const r = stampParts(s, a.force, layout, allParts(layout), false)
+    assert(r.failed.length === 0, r.failed.join("; "))
+    const force = game.forces[a.force]
+    force.recipes["steel-furnace"].enabled = true
+    const def = findModule(layout, moduleId("smelt"))!.canonical
+    const node = { id: "smelt", role: "iron-plate>smelt", kind: "module", item: "iron-plate", lifecycle: "built", capacity: { inputs: def.rates.inputs, outputs: def.rates.outputs } } as never
+    const f = { layout, graph: { nodes: { smelt: node }, nodeOrder: ["smelt"], edges: {}, edgeOrder: [] }, center: { x: ox, y: oy }, terrain: t.id, goals: [] as FactoryGoal[], nextGoal: 1, reconciler: { remedies: {} } } as never
+    const ctx = { faction: a, f, force, config: getConfig(), surface: s, tick: game.tick, entities: {}, waiting: [] as string[] } as never
+    growNode(ctx, { key: "b338", kind: "grow", node: "smelt", why: "test" } as never, () => undefined, node, false)
+    const g = (f as { goals: FactoryGoal[] }).goals[0]
+    const up = g?.growBuild?.upgrade
+    assert(up !== undefined && up.swaps.length === 4, `an upgrade of 4 furnaces is started (${up?.swaps.length})`)
+    const swaps = up!.swaps
+    const swap = (k: number, from: string, to: string): void => {
+      const sw = swaps[k]
+      const old = s.find_entities_filtered({ name: from, position: { x: sw.x, y: sw.y }, force: a.force, limit: 1 })[0]
+      assert(old !== undefined, `${from} stands at ${sw.x},${sw.y}`)
+      const placed = s.create_entity({ name: to, position: { x: sw.x, y: sw.y }, force: a.force, fast_replace: true, spill: false, create_build_effect_smoke: false })
+      assert(placed !== undefined && placed.name === to, `swapped to ${to}`)
+    }
+    // The crew swaps two of them, as a fast-replace does.
+    swap(0, swaps[0].from, swaps[0].to)
+    swap(1, swaps[1].from, swaps[1].to)
+    assert(upgradeUnfinished(ctx, g, true), "the stalled upgrade rolls back")
+    assert(g.status === "building" && g.growBuild!.upgrade?.restoring === true, `the goal keeps working to restore (${g.status})`)
+    assert(findModule(layout, moduleId("smelt"))!.canonical.id === def.id, "the layout has the old definition again")
+    // Codex review: a swap the crew was already making lands after the rollback; the restore sees it too.
+    swap(2, swaps[2].from, swaps[2].to)
+    const back = (): string[] => {
+      const out: string[] = []
+      for (const id of g.growBuild!.clearJobs) {
+        const j = a.board.jobs[id]
+        if (j !== undefined && j.payload.kind === "upgrade" && j.status === "open") out.push(`${j.payload.target.name}>${j.payload.name}`)
+      }
+      return out
+    }
+    assert(upgradeUnfinished(ctx, g), "the restore works")
+    const jobs = back()
+    assert(jobs.length === 3 && jobs.every((x) => x === `${swaps[0].to}>${swaps[0].from}`), `the 3 swapped furnaces get jobs back (${jobs.join(", ")})`)
+    for (let k = 0; k < 3; k++) swap(k, swaps[k].to, swaps[k].from)
+    for (const id of g.growBuild!.clearJobs) failJob(a.board, id, "test", game.tick)
+    upgradeUnfinished(ctx, g)
+    assert(g.status === "failed" && g.growBuild!.upgrade === undefined, `the restore ends and the goal fails (${g.status})`)
+    assert((node as { lifecycle: string }).lifecycle === "built", "the module is built again")
   })
 
   test("B56: own stale belt pieces on a route's tiles are found, picked up, and the planned pieces then placed; M7c.8: a jobless ghost is missing", () => {
