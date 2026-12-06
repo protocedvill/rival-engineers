@@ -570,8 +570,15 @@ describe("job board", () => {
     const lab = createLab(32)
     const faction = createFaction(newFactionName("robots-orders"), { position: at(lab, -10, 8), crew: 1 })
     robotScene(lab, faction)
-    // Far outside the network's construction range: only the order itself is tested here.
-    const kept = lab.surface.create_entity({ name: "tree-01", position: at(lab, 90, -90) })!
+    // B347: far outside the network's construction range nothing is marked (a marked entity stops working, and no
+    // robot would come): the crew clears it.
+    const far = lab.surface.create_entity({ name: "tree-01", position: at(lab, 90, -90) })!
+    const farJob = faction.board.jobs[addClearJob(faction, far)]
+    assert(!far.to_be_deconstructed() && farJob.payload.kind === "clear" && farJob.payload.robotOrdered !== true, "out of range: not marked")
+    failJob(faction.board, farJob.id, "test", game.tick)
+    far.destroy()
+    // In range: the job is an order at once (the assertions run in this tick, before a robot arrives).
+    const kept = lab.surface.create_entity({ name: "tree-01", position: at(lab, 8, -8) })!
     const id = addClearJob(faction, kept)
     assert(kept.to_be_deconstructed(), "marked when the job was made")
     failJob(faction.board, id, "replan", game.tick)

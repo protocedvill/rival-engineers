@@ -486,6 +486,16 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
         if (!anyFull(t.g, prod, item, t.input.tick, p)) remedy(t, { key: `grow:${prod.id}`, kind: "grow", node: prod.id, why: `${label(prod)} runs flat out (${fmt(rateIn(prod.measured?.outputs ?? [], prod.item ?? ""))}/s) and ${label(n)} still lacks ${item}` })
         return { kind: "node", id: prod.id, what: "undersized", why: `${label(prod)} runs flat out and ${label(n)} still lacks ${item}` }
       }
+      // B348 (b346r seed 3333, 11-13 h): a producer neither flat out nor starved enough to be called starved, but whose
+      // machines spend part of the time short of an input, is held back by that input. The blue chain's circuit block
+      // (77% working, 23% short of iron plate) and its smelter (likewise) read "below plan" with no remedy for 2 game-h
+      // while the chemical-science row starved: their belts brought more than their stale plans, so nothing looked
+      // short. Trace the producer's own missing inputs; an answer with something to act on wins.
+      if (shares(prod).starved >= p.minActive && !t.seen[prod.id]) {
+        t.seen[prod.id] = true
+        const sub = traceInputs(t, prod, missingItems(t, prod), depth + 1)
+        if (sub.what !== "unknown" && sub.what !== "below plan") return sub
+      }
       passive ??= { kind: "node", id: prod.id, what: "below plan", why: `${label(prod)} delivers ${fmt(e.measuredRate)}/s of ${item} (${fmt(e.plannedRate)}/s planned) without being starved or blocked` }
     }
     if (passive !== undefined) return passive

@@ -12,12 +12,27 @@ export function hasNetwork(faction: FactionState, surface: string): boolean {
   return networks !== undefined && networks.some((n) => n.valid && n.cells.length > 0)
 }
 
+/** B347: whether a network of the faction with construction robots has `target` in its construction range. */
+export function robotsReach(faction: FactionState, target: LuaEntity): boolean {
+  for (const n of game.forces[faction.force]?.logistic_networks[target.surface.name] ?? []) {
+    if (!n.valid || n.all_construction_robots <= 0) continue
+    for (const c of n.cells) if (c.valid && c.is_in_construction_range(target.position)) return true
+  }
+  return false
+}
+
 /** Marks a clear job's target for deconstruction (once) and remembers the order. Returns whether it is marked. */
 export function orderRemoval(faction: FactionState, job: JobId, p: Extract<JobPayload, { kind: "clear" }>): boolean {
   if (p.robotOrdered === true) return true
   if (!p.target.valid) return false
   // M7d (D83): the crew blasts cliffs itself (robots need cliff explosives in a logistic network to do it).
   if (p.blast !== undefined) return false
+  // B347 (d97f44 seed 44444, 14.1 h): only a target some network's robots can reach. A marked entity stops working at
+  // once (a marked belt carries nothing), and with no robot in range only the crew's clear job removes it: a trunk
+  // belt outside every construction area, marked when a new lab tap was planned, froze the blue-pack trunk for all
+  // four lab clusters for 30+ game-min. Out of range, the crew clears it unmarked (`robotWork` marks it later if a
+  // network comes to reach it within the robots' window).
+  if (!p.target.to_be_deconstructed() && !robotsReach(faction, p.target)) return false
   p.robotOrdered = p.target.to_be_deconstructed() || p.target.order_deconstruction(faction.force)
   if (p.robotOrdered) {
     faction.deconOrders ??= []

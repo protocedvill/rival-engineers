@@ -383,6 +383,26 @@ test("B346: a consumer fed by a depleted, retiring mine and by its flat-out repl
   eq(h.nodes.smelt.cause!.what, "depleted", h.nodes.smelt.cause!.why)
 })
 
+test("B348: a producer partly short of an input is traced through that input (its flat-out supplier grows)", () => {
+  // b346r seed 3333: a circuit block 77% working, 23% short of plates, read "below plan" (its belt brought more than its
+  // stale plan) and the trace ended there with no remedy while the consumer starved.
+  const g = newGraph()
+  node(g, "mine", "outpost", "iron-ore", 1, st({ working: 1 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-ore", perSecond: 1 }], machines: 4, states: st({ working: 1 }), estimated: true },
+  })
+  node(g, "smelt", "module", "iron-plate", 0.5, st({ working: 0.75, starved: 0.25 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-plate", perSecond: 1 }], machines: 8, states: st({ working: 0.75, starved: 0.25 }), missing: { "iron-ore": 0.25 } },
+  })
+  node(g, "asm", "module", "iron-gear-wheel", 2, st({ working: 0.3, starved: 0.7 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-gear-wheel", perSecond: 0.5 }], machines: 4, states: st({ working: 0.3, starved: 0.7 }), missing: { "iron-plate": 0.7 } },
+  })
+  belt(g, "ore", "mine", "smelt", "iron-ore", 0.5, { rate: 1, from: 0, to: 0 })
+  belt(g, "plates", "smelt", "asm", "iron-plate", 0.5, { rate: 1, from: 0, to: 0 })
+  const { r } = settle(g)
+  eq(g.nodes.asm.cause!.id, "mine", g.nodes.asm.cause!.why)
+  eq(r.remedies.filter((x) => x.kind === "grow" && x.node === "mine").length, 1, "the flat-out mine grows")
+})
+
 test("B99: a consumer fed by a node folded into a shared mine is traced through that mine (backed up, nothing arrives → repair)", () => {
   // Soak vps-b97b-7625436: cluster 3's coal came from n41, an alias of the power plant's whole-patch coal mine n15. n41
   // has no machines of its own, so it was never measured ("unknown") and the unfuelled smelter never got a remedy;
