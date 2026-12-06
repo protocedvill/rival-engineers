@@ -1259,3 +1259,13 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   deferred to P2, graph export and in-game overlay); decisions D21–D29; lane-preserving routing between modules
   removed (`Port.lanes` → single-item ports with `Port.side`); M4/M5/M6 acceptance reference the graph work.
 - v0.11 (2026-10-14): D34 (M4b proposals P4–P8 approved), D35 (smelter placement as A/B policy option; M4 bar accepted).
+- **P70, crew draws from a module's buffer starve its graph consumers (agent proposal, not approved; asked
+  2026-12-06):** `b348r` seed 3333 (resumed at 8 h, 10.6 h): the advanced-circuit block n89 makes 0.52/s; its buffer
+  chest takes 0.47/s "while it fills" and 0/s reach the chemical-science row, because the crew keeps emptying the
+  chest for the roboport rollout (42+ roboports, 45 circuits each). The block cannot grow (blocked), so D96's sizing
+  for crew draws does not help, and blue science stays near 0 for game-hours (B337's recorded limit). Options:
+  **(a)** the buffer becomes an *overflow*: its inserter takes from the module's output only past the port (it fills
+  when the line backs up), so graph consumers always come first (changes D51's "buffer first until full");
+  **(b)** the crew may not take an item from a buffer while that module's graph consumers of the item are starved
+  (the rollout waits for surplus); **(c)** the roboport rollout pauses while a science line is starved of an item a
+  roboport needs. Agent recommendation: (a), with (b) as the cheaper first step.
