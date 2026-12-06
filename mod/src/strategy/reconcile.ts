@@ -458,6 +458,13 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
         passive ??= { kind: "edge", id: e.id, what: "filling", why: `${label(prod)} makes ${fmt(made)}/s of ${item}, ${fmt(forThis)}/s of it for this belt, but ${fmt(e.measuredRate)}/s arrive: the belt is filling` }
         continue
       }
+      // B339 (b337f seed 44444, 6-13 h): a mine's status is judged against its own plan, which a later consumer's demand
+      // does not raise: n56 kept the 0.24/s it was built for while the smelter it feeds was asked for 4.2/s, so it read
+      // "ok" at 1-2.5/s with 62-95% of its drills dry, every trace stopped at it ("below plan", no remedy) and blue science
+      // starved of iron. A consumer starved of its item, on a sparse belt, from a producer whose own machines mostly lack
+      // ore: the ore is the cause, whatever the producer's plan says. Checked after a broken or filling belt (Codex review:
+      // a shared, partly dry mine is not the reason one route gets nothing).
+      if ((prod.measured?.missing?.depleted ?? 0) >= p.badShare) return depleted(t, prod)
       if (shares(prod).working >= p.busyShare) {
         // Unless one of this producer's belts is already full: then the group remedy below covers it, and growing the
         // producer would not widen a belt that is at capacity.
@@ -487,6 +494,16 @@ function missingItems(t: TraceCtx, n: LogicalNode): string[] {
   return out
 }
 
+/**
+ * D52/B21: a worked-out outpost expands in place over the rest of its patch (its growth area is already claimed);
+ * D55: a whole-patch mine re-claims the next free part of its patch, and with none left it is relocated.
+ */
+function depleted(t: TraceCtx, n: LogicalNode): RootCause {
+  if (t.input.retiring?.(n) === true) return { kind: "node", id: n.id, what: "depleted", why: `${label(n)}: the ore under its drills is used up; its replacement is under way (retiring)` }
+  if (n.kind === "outpost") remedy(t, { key: `deplete:${n.id}`, kind: "deplete", node: n.id, why: `${label(n)}: the ore under its drills is used up; expand over the rest of the patch, else relocate` })
+  return { kind: "node", id: n.id, what: "depleted", why: `${label(n)}: the ore under its drills is used up (D52/D55: expand or move within the patch, else relocate)` }
+}
+
 /** The root cause of node `n`'s (confirmed) status. */
 function trace(t: TraceCtx, n: LogicalNode, depth: number): RootCause {
   if (depth > MAX_DEPTH || t.seen[n.id]) return { kind: "node", id: n.id, what: n.status, why: `${label(n)}: ${n.status} (cycle or depth limit)` }
@@ -494,13 +511,7 @@ function trace(t: TraceCtx, n: LogicalNode, depth: number): RootCause {
   const p = t.input.params
   if (n.status === "starved") {
     const items = missingItems(t, n)
-    if (items[0] === "depleted") {
-      // D52/B21: a worked-out outpost expands in place over the rest of its patch (its growth area is already claimed);
-      // D55: a whole-patch mine re-claims the next free part of its patch, and with none left it is relocated.
-      if (t.input.retiring?.(n) === true) return { kind: "node", id: n.id, what: "depleted", why: `${label(n)}: the ore under its drills is used up; its replacement is under way (retiring)` }
-      if (n.kind === "outpost") remedy(t, { key: `deplete:${n.id}`, kind: "deplete", node: n.id, why: `${label(n)}: the ore under its drills is used up; expand over the rest of the patch, else relocate` })
-      return { kind: "node", id: n.id, what: "depleted", why: `${label(n)}: the ore under its drills is used up (D52/D55: expand or move within the patch, else relocate)` }
-    }
+    if (items[0] === "depleted") return depleted(t, n)
     if (items[0] === "water") return { kind: "node", id: n.id, what: "no water", why: `${label(n)}: boilers without water` }
     return traceInputs(t, n, items, depth)
   }

@@ -297,6 +297,44 @@ test("depleted outpost: the drills ran out of ore → expand in place over the r
   ok(grow[0] !== undefined && grow[0].key === "deplete:mine", "keyed by the depletion")
 })
 
+test("B339: a mine that meets its own stale plan but whose drills are mostly dry is the cause of a starved consumer", () => {
+  // b337f seed 44444, 6-13 h: n56 kept the 0.24/s it was built for while its smelter was asked for 4.2/s; at 1/s with 90%
+  // of its drills dry it read "ok" and every trace stopped at it with no remedy.
+  const mk = (dry: number): ReturnType<typeof reconcile> => {
+    const g = newGraph()
+    node(g, "mine", "outpost", "iron-ore", 0.25, st({ working: 1 - dry, starved: dry }), 0, {
+      measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-ore", perSecond: 1 }], machines: 21, states: st({ working: 1 - dry, starved: dry }), missing: { depleted: dry }, estimated: true },
+    })
+    node(g, "smelt", "module", "iron-plate", 4, st({ working: 0.25, starved: 0.75 }), 0, {
+      measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-plate", perSecond: 1 }], machines: 8, states: st({ working: 0.25, starved: 0.75 }), missing: { "iron-ore": 0.75 } },
+    })
+    belt(g, "ore", "mine", "smelt", "iron-ore", 0.25, { rate: 1, from: 0, to: 0 })
+    const { r } = settle(g)
+    eq(g.nodes.mine.status, "ok", "the mine meets its own plan")
+    eq(g.nodes.smelt.status, "starved", "the smelter starves")
+    return r
+  }
+  const dry = mk(0.9).remedies.filter((x) => x.kind === "deplete" && x.node === "mine")
+  eq(dry.length, 1, "a deplete remedy for the mostly dry mine")
+  eq(mk(0.3).remedies.filter((x) => x.kind === "deplete").length, 0, "a few dry drills are not the cause")
+  // Codex review: a shared, mostly dry mine whose other belt carries its output is not why this route gets nothing.
+  const g = newGraph()
+  node(g, "mine", "outpost", "iron-ore", 0.5, st({ working: 0.1, starved: 0.9 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-ore", perSecond: 2 }], machines: 21, states: st({ working: 0.1, starved: 0.9 }), missing: { depleted: 0.9 }, estimated: true },
+  })
+  node(g, "a", "module", "iron-plate", 1, st({ working: 1 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-plate", perSecond: 1 }], machines: 4, states: st({ working: 1 }) },
+  })
+  node(g, "b", "module", "iron-plate", 1, st({ starved: 1 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-plate", perSecond: 0 }], machines: 4, states: st({ starved: 1 }), missing: { "iron-ore": 1 } },
+  })
+  belt(g, "ore-a", "mine", "a", "iron-ore", 0.25, { rate: 1, from: 0, to: 0 })
+  belt(g, "ore-b", "mine", "b", "iron-ore", 0.25, { rate: 0, from: 0, to: 0 })
+  const { r } = settle(g)
+  eq(r.remedies.filter((x) => x.kind === "deplete").length, 0, "no deplete remedy for a route that gets nothing")
+  eq(r.remedies.filter((x) => x.kind === "repair" && x.edge === "ore-b").length, 1, "the route is repaired")
+})
+
 test("B98: a depleted outpost that is retiring (D67, D76) gets no deplete remedy (its retirement owns it)", () => {
   // Seed 2034469: n32 ran out while its replacement (D67) was being built; the deplete remedy re-planned a 60-s
   // in-patch move every measurement and threw it away ("wait" for the replacement's goal), ~190 ms/tick for hours.
