@@ -3467,6 +3467,42 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         if (o === undefined || o.kind !== "belt" || o.to !== rep.to || o.toPort !== rep.toPort || o.item !== rep.item) continue
         for (const rid of o.physical) if (f.layout.routes[rid] !== undefined && routes.indexOf(IDS.routeId(rid)) < 0) routes.push(IDS.routeId(rid))
       }
+      // B340 (b338r seed 3333, 13.2-14.3 h): copper plates on both lanes of two science lines' iron feeds held their ports
+      // full while the assemblers starved; the shared-port remedy rerouted the same 10 routes in place five times (0 to
+      // pick up, 0 to build), as a reroute cannot empty a belt. Belts holding a foreign item are emptied first (B107/B124).
+      if (rep.toPort !== undefined) {
+        const to = LG.connectModule(f.graph, rep.to, (id: string) => LO.findModule(f.layout, id) !== undefined) ?? rep.to
+        const clog = cloggedBelts(ctx.surface, ctx.faction.force, f.layout, to, rep.toPort, routes)
+        if (clog.length > 0) {
+          const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
+          const busy = clog.find((c) => placing[c.spec.owner] !== undefined)
+          if (busy !== undefined) {
+            say(`waits for ${placing[busy.spec.owner]} to finish placing ${busy.spec.owner} (B180)`)
+            return
+          }
+          const clearJobs: IDS.JobId[] = []
+          for (const c of clog) if (JF.clearJobFor(ctx.faction, c.entity) === undefined) clearJobs.push(JF.addClearJob(ctx.faction, c.entity, ctx.config.factoryBuildPriority))
+          const g: FactoryGoal = {
+            id: IDS.goalId(`g${f.nextGoal++}`),
+            kind: "repair",
+            status: "building",
+            nodes: [],
+            edges: [],
+            techs: [],
+            attempts: 1,
+            radius: 0,
+            createdTick: ctx.tick,
+            plannedTick: ctx.tick,
+            placed: 0,
+            rounds: 0,
+            reason: r.why,
+            growBuild: { phase: "clear", clearJobs, add: clog.map((c) => c.spec), ghosts: [], placeJobs: [] },
+          }
+          f.goals.push(g)
+          say(`goal ${g.id} empties ${clog.length} belt(s) holding a foreign item or another input on both lanes (first ${clog[0].spec.owner} at ${clog[0].spec.x},${clog[0].spec.y}) (B340, B107, B124)`)
+          return
+        }
+      }
       if (rerouteInPlace(routes, r.why)) return
       say("could not reroute the shared port")
       return
