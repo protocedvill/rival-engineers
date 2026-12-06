@@ -585,7 +585,7 @@ def profile_parts(text):
             continue
         total[part] = total.get(part, 0.0) + ms
         ticks[part] = ticks.get(part, 0) + n
-        if ms / n > worst.get(part, (0.0, 0))[0]:
+        if part not in worst or ms / n > worst[part][0]:  # a part at 0 ms all run still gets an entry
             worst[part] = (ms / n, int(t))
     return {part: {"ms_per_tick_avg": round(total[part] / ticks[part], 4),
                    "worst_interval_ms_per_tick": round(worst[part][0], 4),
