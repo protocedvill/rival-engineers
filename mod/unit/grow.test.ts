@@ -5,7 +5,7 @@ import { beltTiers } from "../src/planner/capacity"
 import { checkClaimOwners } from "../src/planner/claims"
 import { entityDiff, EntitySpec, factoryReserveTiles, partEntities, routeEntities } from "../src/planner/build-list"
 import { FREE, keyX, keyY, TerrainView, tkey, UNKNOWN } from "../src/planner/grid"
-import { limitUnderground, planGrowth } from "../src/planner/grow"
+import { interruptingPickups, limitUnderground, planGrowth } from "../src/planner/grow"
 import { checkLayout, checkLayoutIndexes, commitModule, findModule, LayoutState, newLayout, PlacedModule, portFeedsRoute, ripRoute, routesLand, sealedGoalPorts, tapTree } from "../src/planner/layout"
 import { tryExpand } from "../src/planner/placement"
 import { planReroute } from "../src/planner/reroute"
@@ -103,6 +103,44 @@ test("growing a producer with a splitter tap rips and reroutes the tap too (seed
   eq(problems.length, 0, problems.join("; "))
   const claims = claimProblems(g.layout)
   eq(claims.length, 0, claims.join("; "))
+})
+
+test("B342: the growth cap counts what a pickup interrupts for others, not the module's own entities and routes", () => {
+  // One mine feeds smelters a and b through a trunk and a splitter tap.
+  const view = oreField(120, 120, 45)
+  const l = newLayout()
+  const tapPolicy = { ...selectPolicy("early-compact", {}), topology: "splitter-tap" as const }
+  place(l, "mine", miningOutpost(F, { resource: "iron-ore", rows: 2, sides: 1 }), 50, 70)
+  place(l, "a", smelterColumn(F, { recipe: "iron-plate", furnaces: 4 }), 30, 20)
+  place(l, "b", smelterColumn(F, { recipe: "iron-plate", furnaces: 4 }), 70, 20)
+  const conns: ConnectionRequest[] = [
+    { id: connectionId("ore-a"), from: { module: "mine", port: "out" }, to: { module: "a", port: "in-ore" } },
+    { id: connectionId("ore-b"), from: { module: "mine", port: "out" }, to: { module: "b", port: "in-ore" } },
+  ]
+  const job = runJob(newRoutingJob({ modules: [], connections: conns, center: { x: 60, y: 60 }, region: { x: 0, y: 0, w: 120, h: 120 } }, TIER, l), view, F, tapPolicy)
+  eq(job.phase, "done", "routed")
+  const L = job.layout
+  const trunk = L.routeOrder.find((rid) => L.routes[rid].tapOf === undefined)!
+  const tap = L.routeOrder.find((rid) => L.routes[rid].tapOf !== undefined)!
+  const consumer = L.routes[trunk].to.module
+  const other = L.routes[tap].to.module
+  const all = partEntities(L, { modules: ["mine", "a", "b"], routes: [...L.routeOrder], poles: [] })
+  const ofOwner = (o: string): number => all.filter((e) => e.owner === o).length
+  // The mine's own entities and both its output routes (the trunk and its tap start at the mine) stop only the mine.
+  eq(interruptingPickups(L, "mine", all.filter((e) => e.owner === "mine" || e.owner === trunk || e.owner === tap)).length, 0, "a producer's own outputs interrupt nobody else")
+  // For the trunk's consumer, its own module is free, but the trunk carries the other smelter's ore up to the tap.
+  const forConsumer = interruptingPickups(L, consumer, all.filter((e) => e.owner === consumer || e.owner === trunk))
+  eq(forConsumer.length, ofOwner(trunk), "the shared trunk interrupts the tapped smelter")
+  ok(ofOwner(trunk) > 0 && ofOwner(consumer) > 0, "both have entities")
+  // The tapped smelter owns its tap: only it is fed by it, except the tap's splitter, which stands on the trunk
+  // (Codex review): picking that up breaks the trunk's flow to the other smelter.
+  const splitters = all.filter((e) => e.owner === tap && e.name === "splitter")
+  ok(splitters.length > 0, "the tap has a splitter")
+  eq(interruptingPickups(L, other, all.filter((e) => e.owner === other || e.owner === tap)).length, splitters.length, "a tap that feeds only its module is its own, but for its splitter")
+  eq(interruptingPickups(L, other, splitters).length, splitters.length, "a tap's splitter on a shared trunk interrupts it")
+  eq(interruptingPickups(L, "mine", splitters).length, 0, "for the producer of both, the splitter is its own")
+  // Anything else (a pole line, another module) counts.
+  eq(interruptingPickups(L, "a", [{ name: "small-electric-pole", x: 1.5, y: 1.5, dir: 0, owner: "poles:g1:" }, ...all.filter((e) => e.owner === "b")]).length, 1 + ofOwner("b"), "poles and other modules count")
 })
 
 test("bench11 seed 44444: a mine whose growth moves no routed port grows without touching its routes or taps", () => {

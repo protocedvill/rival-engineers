@@ -91,7 +91,8 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
       // Bench14 seed 44444 (min 150): the growth fitted but rerouting the routes in its way failed; ripping every route
       // then failed the same way and the minute took 1347 s of AI time (unbudgeted routing jobs). Codex review: a kept
       // route may hold the only lane, so the full rip is still tried, unless it would pick up more than `maxPickup`
-      // (the B242 cap, which refuses such a growth after planning anyway).
+      // (the B242 cap, which refuses such a growth after planning anyway). B342: counted as the cap counts, entities
+      // whose pickup interrupts a flow other than this module's own.
       if (part.reason !== undefined && string.sub(part.reason, 1, 15) === "reroute failed:" && maxPickup > 0 && touchingEntities(base, id) > maxPickup) {
         return { ...part, keptWhy: `${keptWhy}; a full rip would pick up more than ${maxPickup}` }
       }
@@ -102,7 +103,48 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
   return all
 }
 
-/** B250: the module's entities and those of every route group touching it (what a full rip picks up at most). */
+/**
+ * B342 (user, 2026-12-06, in-session: "I would do 2"): the B242 cap counted every entity a growth picks up, so a
+ * module's own belts weighed as much as the power plant's coal line (b340f seed 3333: the blue block's growth was refused
+ * at 423 and blue stayed at ~12/min). What a growth breaks for others is what the cap is about: a route is the growing
+ * module's own when it and every route hanging off it (taps, merges) start or end at that module. Its pickup stops only
+ * the module, which its rebuild stops anyway. Anything else picked up interrupts another flow: a shared trunk, another
+ * module's route, a pole of a pole line (power for others), an entity of unknown owner.
+ */
+export function interruptingPickups(layout: LayoutState, id: string, remove: EntitySpec[]): EntitySpec[] {
+  const own: Record<string, boolean> = {}
+  const isOwn = (owner: string): boolean => {
+    if (owner === id) return true
+    const cached = own[owner]
+    if (cached !== undefined) return cached
+    let yes = layout.routes[owner as RouteId] !== undefined
+    if (yes) {
+      for (const rid of dependentRoutes(layout, [owner as RouteId])) {
+        const r = layout.routes[rid]
+        if (r === undefined || (r.to.module !== id && r.from?.module !== id)) {
+          yes = false
+          break
+        }
+      }
+    }
+    own[owner] = yes
+    return yes
+  }
+  // Codex review: a tap's or merge's splitter stands on the trunk it joins but is owned by the tap route. Picking it up
+  // breaks the trunk too, so a splitter is the module's own only when every route on the tiles it may cover is.
+  const splitterOwn = (e: EntitySpec): boolean => {
+    for (const dx of [-0.5, 0.5]) {
+      for (const dy of [-0.5, 0.5]) {
+        const rid = layout.routeOcc[tkey(math.floor(e.x + dx), math.floor(e.y + dy))]
+        if (rid !== undefined && !isOwn(rid)) return false
+      }
+    }
+    return true
+  }
+  return remove.filter((e) => !isOwn(e.owner) || (string.find(e.name, "splitter", 1, true)[0] !== undefined && !splitterOwn(e)))
+}
+
+/** B250: of the module's entities and those of every route group touching it (what a full rip picks up at most), those whose pickup interrupts another flow (B342). */
 function touchingEntities(layout: LayoutState, id: string): number {
   const roots: Record<string, boolean> = {}
   const routes: RouteId[] = []
@@ -115,7 +157,9 @@ function touchingEntities(layout: LayoutState, id: string): number {
     roots[root] = true
     for (const g of dependentRoutes(layout, [root])) routes.push(g)
   }
-  return partEntities(layout, { modules: [id], routes, poles: [] }).length
+  // B342: what such a rip would interrupt for others (the cap's measure), not every entity it picks up. A lower bound
+  // (Codex review): evicted poles and bystanders join only in the final plan, which the cap checks again.
+  return interruptingPickups(layout, id, partEntities(layout, { modules: [id], routes, poles: [] })).length
 }
 
 /** B250: the outside tiles of `m`'s belt ports that hold a route starting or ending at that port of `m`. */

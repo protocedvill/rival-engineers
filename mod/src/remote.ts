@@ -16,7 +16,7 @@ import { claimView, entryPolicy, exportGraph, getPlannerEntry, islands, startPla
 import { claimed, otherClaims } from "./world/claims"
 import { tkey } from "./planner/grid"
 import { planTrace } from "./planner/trace"
-import { planGrowth } from "./planner/grow"
+import { interruptingPickups, planGrowth } from "./planner/grow"
 import { prototypeFacts } from "./modules/prototype-facts"
 import { getTerrain, terrainView } from "./planner/terrain"
 import { dumpEntities, writeTelemetry } from "./telemetry"
@@ -277,7 +277,17 @@ export function registerRemoteInterface(): void {
       const after = plan.ok ? plan.layout : base
       const ownerBefore = base.routeOcc[k]
       const ownerAfter = after.routeOcc[k]
-      return { ok: plan.ok, reason: plan.reason, ownerBefore, ownerAfter, module, touching }
+      // B342: what the growth picks up, by owner, and how much of it the cap counts (other flows).
+      const pickups: Record<string, { n: number; other: number; to?: string; from?: string | null }> = {}
+      const other = interruptingPickups(base, module, plan.remove)
+      const isOther: Record<string, number> = {}
+      for (const e of other) isOther[e.owner] = (isOther[e.owner] ?? 0) + 1
+      for (const e of plan.remove) {
+        const r = base.routes[e.owner as never]
+        pickups[e.owner] ??= { n: 0, other: isOther[e.owner] ?? 0, to: r?.to.module, from: r !== undefined ? (r.from?.module ?? null) : undefined }
+        pickups[e.owner].n++
+      }
+      return { ok: plan.ok, reason: plan.reason, ownerBefore, ownerAfter, module, touching, remove: plan.remove.length, interrupts: other.length, pickups, rerouted: plan.rerouted, keptWhy: plan.keptWhy }
     },
 
     // Burner bootstrap (M3).

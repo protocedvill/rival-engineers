@@ -536,7 +536,8 @@ data.extend([
     default_value: true,
     order: "j-ia",
   },
-  // B242 (proposed value): a growth that would pick up half the base is refused (parallel provider instead).
+  // B242 (proposed value): a growth that would pick up half the base is refused (parallel provider instead). B342 (user,
+  // 2026-12-06): counts only entities whose pickup interrupts another flow (not the growing module's own routes).
   {
     type: "int-setting",
     name: Settings.factoryGrowMaxPickup,
