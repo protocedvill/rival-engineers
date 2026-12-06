@@ -58,6 +58,11 @@ export interface Measured {
    * the line ahead of every consumer: the belt is "filling", not broken.
    */
   bufferIn?: number
+  /**
+   * B337 (user, in-session 2026-12-06: "more production", "size for crew draws"): items a second the crew took out of the
+   * module's buffer chests, over a 10 game-minute window. The design counts it as one more consumer of the module.
+   */
+  depotDraw?: number
   /** Power nodes: generated power / the node's full output (0..1). */
   load?: number
 }

@@ -1,4 +1,5 @@
 import { LuaEntity, LuaSurface } from "factorio:runtime"
+import { takenFrom } from "../modules/buffers"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { Rate } from "../modules/types"
 import { findModule, findPort, LayoutState, portOutside, portTile } from "../planner/layout"
@@ -51,6 +52,8 @@ export interface Counters {
   insUnfuelled: number
   /** D51: items the module's buffer chests gained, summed over samples (absent in counters from older saves). */
   bufferIn?: number
+  /** B337: items taken out of the module's buffer chests (the crew's withdrawals), summed over samples. */
+  bufferOut?: number
 }
 
 type MachineKind = "crafter" | "drill" | "lab" | "boiler" | "generator"
@@ -69,6 +72,12 @@ export interface NodeMeter {
   /** D51: the module's buffer chests, and the items they held at the last sample. */
   buffers?: LuaEntity[]
   bufferLast?: number
+  /** B337: the start of the current depot-draw window, `cum.bufferOut` then, and the last full window's draw (items/s). */
+  drawAt?: number
+  drawOut?: number
+  draw?: number
+  /** B337: the crew's cumulative withdrawals from the buffer chests at the last sample. */
+  takenLast?: number
   /** The node's builtTick when the machines were found (a grown node is searched again). */
   builtTick: number
   /** B48: machines the module's layout plans; while fewer are found, they are searched again every sample. */
@@ -120,6 +129,12 @@ export interface MeterState {
 export function newMeter(): MeterState {
   return { nodes: {}, lastSample: -math.huge, queue: [], cursor: 0, probes: 0 }
 }
+
+/**
+ * B337 (agent guess): the window of a module's depot-draw rate. The crew takes a build's materials in bursts (45
+ * circuits for a roboport); a one-minute window read a burst as a rate.
+ */
+const DEPOT_DRAW_TICKS = 10 * 3600
 
 const MACHINE_TYPES = ["assembling-machine", "furnace", "mining-drill", "lab", "boiler", "generator"]
 const BELT_TYPES = ["transport-belt", "underground-belt", "splitter"]
@@ -391,7 +406,7 @@ function evaluate(n: LogicalNode, meter: NodeMeter): void {
   const ins = cur.insSamples - old.insSamples
   const inserters = ins > 0 ? { unpowered: (cur.insUnpowered - old.insUnpowered) / ins, unfuelled: (cur.insUnfuelled - old.insUnfuelled) / ins } : undefined
   const bufferIn = (((cur.bufferIn ?? 0) - (old.bufferIn ?? 0)) * 60) / window
-  n.measured = { tick: cur.tick, window, inputs, outputs, machines: meter.machines.length, states, missing, estimated, load, inserters, bufferIn: bufferIn > 0 ? bufferIn : undefined }
+  n.measured = { tick: cur.tick, window, inputs, outputs, machines: meter.machines.length, states, missing, estimated, load, inserters, bufferIn: bufferIn > 0 ? bufferIn : undefined, depotDraw: (meter.draw ?? 0) > 0 ? meter.draw : undefined }
   if (n.item !== undefined && outputs.some((o) => o.item === n.item && o.perSecond > 0)) n.madeTick = cur.tick
 }
 
@@ -427,6 +442,7 @@ export function sampleNodes(meter: MeterState, graph: LogicalGraph, layout: Layo
         nm.inserters = found.inserters
         nm.buffers = found.buffers
         nm.bufferLast = bufferItems(found.buffers)
+        nm.takenLast = undefined
       }
     }
     let lost = false
@@ -450,6 +466,7 @@ export function sampleNodes(meter: MeterState, graph: LogicalGraph, layout: Layo
     if (nm.buffers === undefined) {
       nm.buffers = findMachines(surface, force, layout, n).buffers
       nm.bufferLast = bufferItems(nm.buffers)
+      nm.takenLast = undefined
     }
     // D87: what the buffer chests took in since the last sample. Net of crew withdrawals in the same interval, so it can
     // read low (never high): the reconciler then falls back to its usual checks.
@@ -460,6 +477,12 @@ export function sampleNodes(meter: MeterState, graph: LogicalGraph, layout: Layo
         const held = bufferItems(nm.buffers)
         nm.cum.bufferIn = (nm.cum.bufferIn ?? 0) + math.max(0, held - (nm.bufferLast ?? held))
         nm.bufferLast = held
+        // B337 (Codex review): the crew's withdrawals as counted where it takes them (a drop in the chest's contents
+        // missed what its inserter refilled between samples).
+        let taken = 0
+        for (const b of nm.buffers) taken += takenFrom(b)
+        nm.cum.bufferOut = (nm.cum.bufferOut ?? 0) + math.max(0, taken - (nm.takenLast ?? taken))
+        nm.takenLast = taken
       } else lost = true
     }
     if (lost) {
@@ -469,8 +492,18 @@ export function sampleNodes(meter: MeterState, graph: LogicalGraph, layout: Layo
       nm.inserters = found.inserters
       nm.buffers = found.buffers
       nm.bufferLast = bufferItems(found.buffers)
+      nm.takenLast = undefined
     }
     nm.cum.tick = tick
+    // B337: the crew's draw from the buffer chests over a long window (withdrawals come in bursts).
+    if (nm.drawAt === undefined) {
+      nm.drawAt = tick
+      nm.drawOut = nm.cum.bufferOut ?? 0
+    } else if (tick - nm.drawAt >= DEPOT_DRAW_TICKS) {
+      nm.draw = (((nm.cum.bufferOut ?? 0) - (nm.drawOut ?? 0)) * 60) / (tick - nm.drawAt)
+      nm.drawAt = tick
+      nm.drawOut = nm.cum.bufferOut ?? 0
+    }
     nm.ring.push(copyCounters(nm.cum))
     while (nm.ring.length > windowSamples + 1) nm.ring.shift()
     if (nm.ring.length >= 2) evaluate(n, nm)

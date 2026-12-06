@@ -1597,6 +1597,42 @@ test("B336: a complex run for lubricant burns its surplus petroleum as solid fue
   near(pet2[0].rate, pet[0].rate, 1e-6, "sized from the kept lubricant demand")
 })
 
+test("B337: the crew's measured draw from a module's depot counts as one more consumer, up its inputs", () => {
+  // b335f seed 44444: the roboport rollout took 0.233/s of an advanced-circuit block's 0.25/s from its depot.
+  const base = {
+    enabled: { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true },
+    resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"],
+    assemblers: ["assembling-machine-1", "assembling-machine-2"],
+    rowInputs: 3,
+    packs: [RED, "logistic-science-pack", "chemical-science-pack"],
+  }
+  const target = { item: "chemical-science-pack", perSecond: 10 / 60 }
+  const first = design(ctx(base), target)
+  const circuits = first.nodes.find((n) => n.item === "advanced-circuit")!
+  const inputsOf = (d: typeof first): Record<string, number> => {
+    const out: Record<string, number> = {}
+    for (const e of d.edges) if (e.to === circuits.role) out[e.from] = (out[e.from] ?? 0) + 0
+    for (const n of d.nodes) if (out[n.role] !== undefined) out[n.role] = n.need
+    return out
+  }
+  const before = inputsOf(first)
+  const drawn = design(ctx({ ...base, depotDraw: { [circuits.role]: 0.2 } }), target)
+  const again = drawn.nodes.find((n) => n.role === circuits.role)!
+  near(again.need, circuits.need + 0.2, 1e-6, "the module is sized for its consumers and the crew's draw")
+  const after = inputsOf(drawn)
+  let raised = 0
+  for (const [role, need] of pairs(before)) if ((after[role as string] ?? 0) > (need as number) + 1e-6) raised++
+  const show = (m: Record<string, number>): string => {
+    const parts: string[] = []
+    for (const [k, v] of pairs(m)) parts.push(string.format("%s=%.4g", k as string, v as number))
+    parts.sort()
+    return parts.join(", ")
+  }
+  ok(raised > 0, `its input providers are raised too: ${show(before)} -> ${show(after)}`)
+  const none = design(ctx({ ...base, depotDraw: {} }), target)
+  near(none.nodes.find((n) => n.role === circuits.role)!.need, circuits.need, 1e-9, "no draw: unchanged")
+})
+
 test("review fix: consumers kept by a parallel oil complex (oil-complex~2) are not planned again", () => {
   const base = {
     enabled: { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true, "advanced-oil-processing": true, lubricant: true, "sulfuric-acid": true, battery: true, "electric-engine-unit": true },

@@ -5,6 +5,7 @@ import { distance } from "./steering"
 import { ActionRecord, ActionSpec, ActionStatus, ControllerState, FailureReason, ReachGoal } from "./types"
 import { newWalk, reachSatisfied, stepWalk, StepResult, stopWalking } from "./walk"
 import { findEntities } from "../work"
+import { noteTaken } from "../modules/buffers"
 import { markDirty } from "../planner/terrain"
 import { blastProjectile, blastRange, FILL_REACH_MARGIN, fillTile } from "./cliffs"
 
@@ -805,6 +806,8 @@ function stepTransfer(
   const removed = entity.remove_item({ name: item, count: want })
   const inserted = removed > 0 ? character.insert({ name: item, count: removed }) : 0
   if (inserted < removed) entity.insert({ name: item, count: removed - inserted })
+  // B337: a module depot's draw is what the crew takes from it.
+  noteTaken(entity, inserted)
   action.stats.items = inserted
   if (spec.allowPartial) return inserted > 0 ? "done" : fail("inventory-full", item)
   return inserted < want ? fail("inventory-full", `took ${inserted} of ${want}`) : "done"

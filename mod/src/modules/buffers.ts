@@ -15,6 +15,8 @@ interface BufferEntry {
   y: number
   force: string
   entity?: LuaEntity
+  /** B337: items the crew has taken out of this chest (cumulative). */
+  taken?: number
 }
 
 declare global {
@@ -68,6 +70,19 @@ export function setBufferSlots(chest: LuaEntity, slots: number): void {
 export function bufferAt(surface: string, pos: MapPosition): LuaEntity | undefined {
   const e = storage.buffers?.[key(surface, pos)]
   return e !== undefined && e.entity !== undefined && e.entity.valid ? e.entity : undefined
+}
+
+/** B337: the crew took `count` items out of `entity`; counted if it is a registered buffer chest. */
+export function noteTaken(entity: LuaEntity, count: number): void {
+  if (count <= 0 || storage.buffers === undefined || !entity.valid) return
+  const e = storage.buffers[key(entity.surface.name, entity.position)]
+  if (e !== undefined) e.taken = (e.taken ?? 0) + count
+}
+
+/** B337: the items the crew has taken out of the registered buffer chest `entity` so far. */
+export function takenFrom(entity: LuaEntity): number {
+  if (!entity.valid) return 0
+  return storage.buffers?.[key(entity.surface.name, entity.position)]?.taken ?? 0
 }
 
 /** B36: a built buffer chest is registered at `pos`. */

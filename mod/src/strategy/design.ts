@@ -126,6 +126,11 @@ export interface DesignContext {
   /** B336: each built oil-complex role's output capacity per fluid: only a built complex gets a surplus burner. */
   oilCaps?: Record<string, Record<string, number>>
   /**
+   * B337 (user, in-session 2026-12-06: "more production", "size for crew draws"): per built module role, the items a
+   * second the crew takes from its buffer chests (measured `depotDraw`), counted as one more consumer of its product.
+   */
+  depotDraw?: Record<string, number>
+  /**
    * M7d.4: generators of the roles already in the factory graph. A built (or building) fluid chain keeps its role as
    * a fluid chain after the switch to the oil complex: only new providers and parallel ones use the new modules.
    */
@@ -1814,6 +1819,15 @@ function supplyPass(ctx: DesignContext, all: DesignNode[], allEdges: DesignEdge[
   }
   if (nodes.length === 0) return
   for (const e of allEdges) edges.push({ from: e.from, to: e.to, item: e.item, rate: e.rate })
+  // B337: the crew's measured draw from a module's depot is one more consumer of its product (to a virtual "crew" node),
+  // so the module is sized for it and its inputs' providers with it. The draw takes the product ahead of every consumer
+  // (the depot inserter is upstream of the port), so while a rollout lasts the draw is the module's whole output.
+  if (ctx.depotDraw !== undefined) {
+    for (const n of all) {
+      const d = ctx.depotDraw[n.role]
+      if (d !== undefined && d > EPS && n.kind !== "sink") edges.push({ from: n.role, to: "<crew>", item: n.item, rate: d })
+    }
+  }
   const req = requiredRates(nodes, edges)
   for (const n of all) {
     if (n.kind === "sink") continue

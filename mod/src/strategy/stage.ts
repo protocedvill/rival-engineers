@@ -234,7 +234,13 @@ export function designSignals(f: FactoryState): string {
     const e = f.graph.edges[id]
     if (e.kind === "belt" && (e.measuredRate ?? 0) > e.plannedRate) draws.push(`${id}:${math.floor((e.measuredRate! - e.plannedRate) * DRAW_KEY_STEPS)}`)
   }
-  return `${runningOut.join(";")}|${draws.join(";")}`
+  // B337 (Codex review): the crew's depot draws (design.ts supplyPass), in the same steps.
+  const depots: string[] = []
+  for (const id of f.graph.nodeOrder) {
+    const d = f.graph.nodes[id].measured?.depotDraw
+    if (d !== undefined && d > 0) depots.push(`${id}:${math.floor(d * DRAW_KEY_STEPS)}`)
+  }
+  return `${runningOut.join(";")}|${draws.join(";")}|${depots.join(";")}`
 }
 
 /**

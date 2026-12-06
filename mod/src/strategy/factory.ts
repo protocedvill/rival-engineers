@@ -566,9 +566,13 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
   const factory = getFactory(ctx.faction.name)
   const oilLube: Record<string, boolean> = {}
   const oilCaps: Record<string, Record<string, number>> = {}
+  const depotDraw: Record<string, number> = {}
   if (factory !== undefined) {
     for (const id of factory.graph.nodeOrder) {
       const n = factory.graph.nodes[id]
+      // B337: the crew's measured draw from a built module's depot.
+      const draw = n.lifecycle === "built" ? n.measured?.depotDraw : undefined
+      if (draw !== undefined && draw > 0) depotDraw[n.role] = draw
       if (n.generator !== "oil-complex") continue
       const m = LO.findModule(factory.layout, id)
       // B336: only a built complex gets a burner (its power goal would otherwise need the complex's later goal).
@@ -620,6 +624,7 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     labCounts: ST.builtLabCounts(getFactory(ctx.faction.name), ctx.entities.lab ?? "lab"),
     oilLube,
     oilCaps,
+    depotDraw,
     builtGenerators: ST.builtGenerators(getFactory(ctx.faction.name)),
     providerFeeds: ST.providerFeeds(getFactory(ctx.faction.name)),
     // B185: in solar mode every built steam block keeps its capacity; the rest of the power is solar.
