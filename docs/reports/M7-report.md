@@ -1972,9 +1972,30 @@ decided at 14.0 h and not built by 16 h. In `b329r` the block's failed growths h
 (user, 2026-12-05) ends the small blue stage once the robot technologies are researched; fresh soaks `d93f` (44444)
 and `d93g` (3333) on B328-B333 + D93 are the check.
 
-For the user: **P69** (SPEC §11) — on seed 44444 the advanced-circuit block's parallel copy waited 2.4 game-hours behind
-about ten production goals that build one at a time. Options (bottleneck first; concurrent production goals; size
-first-cluster blocks for the final target) all change the planning order, so none is built.
+P69 is decided: **D94** (user, in-session 2026-12-05) chose "bottleneck goes first" (see below).
+
+#### 2026-12-05/06: user decisions D93, D94 and B334; fixes B332, B333, B335
+
+All decided in-session by the user on 2026-12-05 (SPEC §2); none is an agent proposal.
+
+- **D93: the small blue stage ends once the robot technologies are researched.** The 120 game-min timer (B272, still an
+  agent value) kept the blue chain sized for 10/min until 12.7 h on `b332r`; the research goal needs ~5,100 blue packs
+  by 16 h. On `d93g` (seed 3333) stage 4 began at 6.78 h (D93) instead of on the timer.
+- **D94: a goal relieving the science chain's measured bottleneck goes first** (P69 option a). A new provider for a
+  built consumer feeding the labs, short of the item while its built provider runs flat out (the reconciler's
+  `busyShare` 0.85 and `minActive` 0.1, no new numbers), shares D92's one-at-a-time urgent turn.
+- **B334: plastic stock from the basic-oil chain** (user chose "stock from the oil chain"): a new `buffer-sink`
+  module stocks an item no stock row can make.
+- **B332** (agent): modules planned with medium poles can upgrade in place (`upgradedDef` infers the pole).
+  **B333** (agent): a module's measurement counts only machines its layout places (bootstrap drills inside a coal
+  mine's footprint read it 81% blocked).
+- **B335** (agent): `d93f` and `d94r` (seed 44444) fell from 13.9 and 12.6 blue/min at ~10 h to 0: two crude trunks
+  into one sulfur chain plus a tap made one 336-tile fluid segment, past the 320-tile extent, which carried nothing for
+  6 game-hours. Segment lengths now count lines joined through shared module ports, at plan time and in the B248 repair.
+
+Runs on the build with all of the above (`b335f` seeds 44444 and 3333, `b335h` seed 11) started 2026-12-06.
+Seed 11 lost 3.3 game-hours to the crude-oil search in `d93h` (19 radar outposts; oil ~400 tiles west): exploration
+order is D62's and unchanged.
 
 ### Magic numbers for the user (M7)
 
