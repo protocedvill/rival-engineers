@@ -1003,8 +1003,9 @@ export function circuitBlock(facts: ProtoFacts, p: CircuitBlockParams): ModuleDe
   if (splitInputs && others.indexOf(midInput) >= 0) error(`circuit-block: ${recipeName} takes ${midInput} itself and two more ingredients`)
   const inputs = splitInputs ? others : [midInput, others[0]]
   const xt = 20 * p.units
-  // B344 (user-approved 2026-12-06): head-fed by default (`rowHead`); not yet for a split-input block.
-  const headFed = headFedParam(p.headFed) && !splitInputs
+  // B344 (user-approved 2026-12-06): head-fed by default (`rowHead`; a split-input block uses its three-input head, the
+  // copper riding row 7 straight from the west edge).
+  const headFed = headFedParam(p.headFed)
   for (let u = 0; u < p.units; u++) {
     const ux = 20 * u
     const kinds: [number, string][] = [
@@ -1059,17 +1060,19 @@ export function circuitBlock(facts: ProtoFacts, p: CircuitBlockParams): ModuleDe
   // the first unit's cable machines (a 4-unit block made 0.25 advanced circuits/s). A spacer column before the tail
   // (row-6 belt only) lets the copper belt run through every unit's full width and end in it. Its id says "split2" so
   // a block saved with the old width never shares an id (and upgrade cache entries) with a new one (Codex review).
-  const tx = splitInputs ? xt + 1 : xt
-  if (splitInputs) L.beltAt(xt + 0.5, 6.5, WEST)
+  // Head-fed: no spacer (no input belt at the tail); both input rows end pointing at the empty tail column.
+  const tx = splitInputs && !headFed ? xt + 1 : xt
+  if (splitInputs && !headFed) L.beltAt(xt + 0.5, 6.5, WEST)
   let ports: Port[]
   let fed = 0
   if (headFed) {
     L.beltAt(xt + 0.5, 0.5, WEST)
-    const h = rowHead(L, inputs, 6, 0)
+    if (splitInputs) for (let x = 0; x < xt; x++) L.beltAt(x + 0.5, 7.5, EAST)
+    const h = rowHead(L, splitInputs ? [...inputs, midInput] : inputs, 6, 0)
     ports = h.ports
     fed = h.D
   } else ports = rowTail(L, tx, inputs, 6)
-  if (splitInputs) {
+  if (splitInputs && !headFed) {
     // The copper belt runs the other way, from the west edge, so it never shares the row-6 merge column at the east
     // edge. It ends at the spacer column.
     for (let x = 0; x <= xt - 1; x++) L.beltAt(x + 0.5, 7.5, EAST)

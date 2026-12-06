@@ -60,7 +60,7 @@ const samples: [string, ModuleDef, boolean][] = [
   ["row frames", assemblerRow(F, { recipe: "flying-robot-frame", count: 2, machine: "assembling-machine-2" }), true],
   ["row electric engines", assemblerRow(F, { recipe: "electric-engine-unit", count: 2, machine: "assembling-machine-2" }), true],
   ["circuit block buffer", circuitBlock(F, { units: 1, buffer: "iron-chest" }), true],
-  ["adv circuit block", circuitBlock(F, { units: 1, recipe: "advanced-circuit", machine: "assembling-machine-2" }), false],
+  ["adv circuit block", circuitBlock(F, { units: 1, recipe: "advanced-circuit", machine: "assembling-machine-2" }), true],
 ]
 
 test("B344: head-fed generators keep every port when they grow; ports stay on the edge, outside tiles outside", () => {
