@@ -1269,3 +1269,8 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   **(b)** the crew may not take an item from a buffer while that module's graph consumers of the item are starved
   (the rollout waits for surplus); **(c)** the roboport rollout pauses while a science line is starved of an item a
   roboport needs. Agent recommendation: (a), with (b) as the cheaper first step.
+  **Correction (agent, same day, after a probe of the 10 h save):** the premise was wrong for this case. The buffer
+  chest was full (200 circuits, its one slot) and took nothing; the crew only places roboports, which the
+  `stock:roboport` row makes. n89's advanced-circuit assemblers were short of *electronic circuits* (their shared
+  belt carried plastic along its whole length), so the real limit is the electronic-circuit supply (n90, itself short of
+  iron plate: B348). The reconciler's "buffer chest takes 0.467/s" reading is to be checked.
