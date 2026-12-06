@@ -1995,6 +1995,22 @@ All decided in-session by the user on 2026-12-05 (SPEC §2); none is an agent pr
 
 Runs on the build with all of the above (`b335f` seeds 44444 and 3333, `b335h` seed 11) started 2026-12-06.
 Seed 11 lost 3.3 game-hours to the crude-oil search in `d93h` (19 radar outposts; oil ~400 tiles west): exploration
+
+Results on that build (16 h; best 30-min window, then the last): `b335f` seed 44444 5.0/min at 11.9 h, 1.3 at 14.1 h;
+seed 3333 15.3/15.8/15.8 at 12.0 h, 4.1 at 14.7 h; `b335h` seed 11 14.9/15.0/14.3 at 9.7 h, 1.8/1.7/0 at 16 h. All three
+collapsed after the robot technologies: the roboport rollout (59, 97 and 38 roboports, 45 advanced circuits, steel and
+gears each) took the science lines' products from their depots (seed 44444's advanced-circuit block sent 0.233 of its
+0.25/s into its depot, none reached the blue packs). B336 (resumed d93f save, `b336v`): a lubricant-only complex's
+petroleum had no consumer and stopped the refinery.
+
+- **D95 / B336** (user, in-session 2026-12-06): an oil complex burns its surplus petroleum as solid fuel in its own steam
+  block (planned in the power goal, outside the power pool), with an overflow chest at the end of its fuel belt (the
+  first test ran at 18% grid load: the boilers burned half the surplus).
+- **D96 / B337** (user, in-session 2026-12-06): "more production": a module is sized for the crew's measured draw from
+  its depot (counted where the crew takes items, over 10 game-minutes). Told that a depot inserter is upstream of the
+  module's port (a drain still takes the whole output while it lasts), the user kept "size only".
+
+Runs on the build with both (`b337f` seeds 44444, 3333 and 11) started 2026-12-06.
 order is D62's and unchanged.
 
 ### Magic numbers for the user (M7)
