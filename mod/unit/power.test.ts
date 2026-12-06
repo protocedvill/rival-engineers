@@ -44,7 +44,7 @@ function poleProblems(layout: LayoutState, view: TerrainView): string[] {
 }
 
 const steam = steamBlock(F, { boilers: 1 })
-const labs = labArray(F, { labs: 2, packs: ["automation-science-pack"] })
+const labs = labArray(F, { labs: 2, packs: ["automation-science-pack"], headFed: false })
 
 test("power roles: the steam block is a source, a lab array a consumer", () => {
   const layout = newLayout()

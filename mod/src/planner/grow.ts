@@ -78,10 +78,19 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
       }
       // Codex review: a kept route on a port that moves joins the rip set (one retry per such route, at most the
       // module's ports), instead of falling back to ripping every route.
-      let part = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, inWay)
+      // B343 (user-approved 2026-12-06): first reroute only the module's own tap legs, keeping the trunks they tap; if
+      // that fails (a leg finds no path from the kept trunk, or crosses itself), rip the tap groups from their roots.
+      let part = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, inWay, true)
       for (let i = 0; !part.ok && part.movedRoute !== undefined && !extra[part.movedRoute] && i < m0.def.ports.length; i++) {
         extra[part.movedRoute] = true
-        part = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, inWay)
+        part = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, inWay, true)
+      }
+      if (!part.ok) {
+        part = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, inWay, false)
+        for (let i = 0; !part.ok && part.movedRoute !== undefined && !extra[part.movedRoute] && i < m0.def.ports.length; i++) {
+          extra[part.movedRoute] = true
+          part = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, inWay, false)
+        }
       }
       if (part.ok) {
         part.keptWhy = `${kept}; ripped only the routes in the way`
@@ -98,7 +107,8 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
       }
     }
   }
-  const all = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim)
+  let all = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, undefined, true)
+  if (!all.ok) all = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, undefined, false)
   all.keptWhy = keptWhy
   return all
 }
@@ -151,8 +161,8 @@ function touchingEntities(layout: LayoutState, id: string): number {
   for (const rid of layout.routeOrder) {
     const r = layout.routes[rid]
     if (r.to.module !== id && r.from?.module !== id) continue
-    let root = rid
-    while (layout.routes[root]?.tapOf !== undefined) root = layout.routes[root]!.tapOf!
+    // B343: the leg-only rip comes first, so the estimate counts the module's own tap legs, not their trunks.
+    const root = ripRoot(layout, rid, id, true)
     if (roots[root]) continue
     roots[root] = true
     for (const g of dependentRoutes(layout, [root])) routes.push(g)
@@ -160,6 +170,18 @@ function touchingEntities(layout: LayoutState, id: string): number {
   // B342: what such a rip would interrupt for others (the cap's measure), not every entity it picks up. A lower bound
   // (Codex review): evicted poles and bystanders join only in the final plan, which the cap checks again.
   return interruptingPickups(layout, id, partEntities(layout, { modules: [id], routes, poles: [] })).length
+}
+
+/**
+ * The route a growth of module `id` rips to free `rid` (a route touching `id`). M6a.2: a tap's whole group, from its
+ * root. B343 (`legOnly`): a tap that feeds `id` is ripped alone; the trunk it taps and the trunk's other taps stay.
+ */
+function ripRoot(layout: LayoutState, rid: RouteId, id: string, legOnly: boolean): RouteId {
+  const r = layout.routes[rid]
+  if (legOnly && r !== undefined && r.tapOf !== undefined && r.to.module === id) return rid
+  let root = rid
+  while (layout.routes[root]?.tapOf !== undefined) root = layout.routes[root]!.tapOf!
+  return root
 }
 
 /** B250: the outside tiles of `m`'s belt ports that hold a route starting or ending at that port of `m`. */
@@ -193,7 +215,7 @@ function growthGround(m: PlacedModule, units: number, ring: number): Record<numb
  * when given), grows it and routes the ripped connections again. With `inWay`, a moved port whose route was kept
  * refuses the growth.
  */
-function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole: string, polePrefix: string, reclaim: boolean, inWay?: (rid: RouteId) => boolean): GrowthPlan {
+function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole: string, polePrefix: string, reclaim: boolean, inWay: ((rid: RouteId) => boolean) | undefined, legOnly: boolean): GrowthPlan {
   const layout = cloneLayout(base)
   const m = findModule(layout, id)
   if (m === undefined) return { ok: false, reason: `no module ${id}`, layout: base, remove: [], add: [], rerouted: [] }
@@ -208,14 +230,13 @@ function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts,
     const r = layout.routes[rid]
     if (r === undefined || (r.to.module !== id && r.from?.module !== id)) continue
     if (inWay !== undefined) {
-      let root0 = rid
-      while (layout.routes[root0]?.tapOf !== undefined) root0 = layout.routes[root0]!.tapOf!
+      const root0 = ripRoot(layout, rid, id, legOnly)
       if (!dependentRoutes(layout, [root0]).some((g) => inWay(g))) continue
     }
     // M6a.2 (seed 222): the touching route may itself be a tap of its group (n1's fuel route was the deepest tap of
     // the coal line): rip the group's root so the whole chain is freed and rerouted, not just the root's own taps.
-    let root = rid
-    while (layout.routes[root]?.tapOf !== undefined) root = layout.routes[root]!.tapOf!
+    // B343: or, `legOnly`, a tap that feeds this module alone (`ripRoot`).
+    const root = ripRoot(layout, rid, id, legOnly)
     if (roots[root]) continue
     roots[root] = true
     // The route and the splitter taps hanging off it (ripRoute rips those too): their entities are picked up, their

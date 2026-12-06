@@ -17,6 +17,7 @@ import { claimed, otherClaims } from "./world/claims"
 import { tkey } from "./planner/grid"
 import { planTrace } from "./planner/trace"
 import { interruptingPickups, planGrowth } from "./planner/grow"
+import { dependentRoutes } from "./planner/layout"
 import { prototypeFacts } from "./modules/prototype-facts"
 import { getTerrain, terrainView } from "./planner/terrain"
 import { dumpEntities, writeTelemetry } from "./telemetry"
@@ -288,6 +289,63 @@ export function registerRemoteInterface(): void {
         pickups[e.owner].n++
       }
       return { ok: plan.ok, reason: plan.reason, ownerBefore, ownerAfter, module, touching, remove: plan.remove.length, interrupts: other.length, pickups, rerouted: plan.rerouted, keptWhy: plan.keptWhy }
+    },
+
+    /**
+     * proto/flexible-belts: for every built module that can grow, what a one-unit growth would pick up, by category.
+     * own: the module; ownRoute: routes that are its own (B342); trunkIn: a route into it whose taps or merges feed
+     * others; foreignTrunk: a route not touching it, ripped as the root/sibling of a tap that feeds it; inWay: a route
+     * neither touching it nor in its tap groups; pole: pole-line poles.
+     */
+    growth_survey: (name: string, units?: number) => {
+      const faction = storage.factions?.[name]
+      const f = storage.factories?.[name]
+      const t = f !== undefined ? storage.terrains?.[f.terrain] : undefined
+      if (faction === undefined || f === undefined || t === undefined) return undefined
+      const base = f.layout
+      const policy = entryPolicy({ request: { modules: [], connections: [], center: { x: 0, y: 0 }, region: { x: 0, y: 0, w: 0, h: 0 } }, policy: getConfig().layoutPolicy } as never)
+      const out: unknown[] = []
+      for (const m of base.modules) {
+        if (m.canonical.expand === undefined || m.canonical.expand.maxUnits <= 0 || m.minePlan !== undefined) continue
+        const node = f.graph.nodes[m.id]
+        if (node === undefined || node.lifecycle !== "built") continue
+        const id = m.id as string
+        // The tap groups touching the module (their roots), to tell a foreign trunk from a route in the way.
+        const group: Record<string, boolean> = {}
+        for (const rid of base.routeOrder) {
+          const r = base.routes[rid]
+          if (r.to.module !== id && r.from?.module !== id) continue
+          let root = rid
+          while (base.routes[root]?.tapOf !== undefined) root = base.routes[root]!.tapOf!
+          for (const g of dependentRoutes(base, [root])) group[g] = true
+        }
+        const plan = planGrowth(base, claimView(faction.name, faction.surface, terrainView(t), false), prototypeFacts, policy, tiers()[0], moduleId(id), units ?? 1)
+        const other: Record<string, number> = {}
+        for (const e of interruptingPickups(base, id, plan.remove)) other[e.owner] = (other[e.owner] ?? 0) + 1
+        const cat: Record<string, number> = { own: 0, ownRoute: 0, trunkIn: 0, foreignTrunk: 0, inWay: 0, pole: 0, other: 0 }
+        for (const e of plan.remove) {
+          const r = base.routes[e.owner as never]
+          let c: string
+          if (e.owner === id) c = "own"
+          else if (r === undefined) c = "pole"
+          else if (other[e.owner] === undefined) c = "ownRoute"
+          else if (r.to.module === id || r.from?.module === id) c = "trunkIn"
+          else if (group[e.owner]) c = "foreignTrunk"
+          else c = "inWay"
+          cat[c]++
+        }
+        // What holds the tile a kept-routes growth was blocked at: the module's own route, another route, a module.
+        let blocker: string | undefined
+        const bm = string.match(plan.keptWhy ?? plan.reason ?? "", "blocked at (%-?%d+),(%-?%d+)")
+        if (bm[0] !== undefined) {
+          const k = tkey(tonumber(bm[0])!, tonumber(bm[1])!)
+          const rid = base.routeOcc[k]
+          const r = rid !== undefined ? base.routes[rid] : undefined
+          blocker = r !== undefined ? (r.to.module === id || r.from?.module === id ? "own-route" : group[rid as string] ? "group-route" : "other-route") : base.occ[k] !== undefined ? `module ${base.occ[k]}` : "terrain/reserved"
+        }
+        out.push({ id, role: node.role, ok: plan.ok, reason: plan.reason, keptWhy: plan.keptWhy, blocker, remove: plan.remove.length, interrupts: interruptingPickups(base, id, plan.remove).length, cat, rerouted: plan.rerouted.length })
+      }
+      return out
     },
 
     // Burner bootstrap (M3).

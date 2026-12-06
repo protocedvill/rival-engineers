@@ -725,7 +725,8 @@ data.extend([
     type: "double-setting",
     name: Settings.plannerRouterSoftClaim,
     setting_type: "runtime-global",
-    default_value: 8,
+    // D97 (user-approved in-session 2026-12-06: raise it): 16, an agent value (was 8, the user's D86 value).
+    default_value: 16,
     minimum_value: 0,
     maximum_value: 100,
     order: "l-e",

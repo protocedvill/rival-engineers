@@ -66,6 +66,8 @@ export function inPlaceSwaps(a: ModuleDef, b: ModuleDef, pairs: Record<string, s
 
 /** The generated module, grown by `expandedBy` units like the built one was (`expandModule` records them). */
 function build(facts: ProtoFacts, gen: GeneratorName, params: Record<string, unknown>, expandedBy: number): ModuleDef {
+  // B344: a module built before head-fed layouts has no `headFed` param: it is tail-fed, whatever today's default is.
+  if (params.headFed === undefined) params = { ...params, headFed: 0 }
   const d = generate(facts, gen, params)
   return expandedBy > 0 ? expandModule(d, expandedBy, facts) : d
 }

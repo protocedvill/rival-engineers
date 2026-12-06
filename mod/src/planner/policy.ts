@@ -327,7 +327,8 @@ export const EARLY_COMPACT: LayoutPolicy = {
     underModules: false,
     tunnel: 12,
     bundleFactor: 0.9,
-    softClaim: 8,
+    // D97: raised from the D86 value 8 (agent value; the setting overrides it).
+    softClaim: 16,
     softClaimDecay: 0.5,
     sealCheck: 2000,
     sealRetry: 0,

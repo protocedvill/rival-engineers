@@ -159,8 +159,8 @@ test("D42 / B5: a smelter column's buffer depot: an inserter off the west output
 
 test("D51 / B14: gear rows and circuit blocks get a buffer head at the output end; rates and units unchanged", () => {
   const cases: [ModuleDef, ModuleDef, string][] = [
-    [assemblerRow(F, { recipe: "iron-gear-wheel", count: 2 }), assemblerRow(F, { recipe: "iron-gear-wheel", count: 2, buffer: "iron-chest" }), "iron-gear-wheel"],
-    [circuitBlock(F, { units: 1 }), circuitBlock(F, { units: 1, buffer: "iron-chest" }), "electronic-circuit"],
+    [assemblerRow(F, { recipe: "iron-gear-wheel", count: 2, headFed: false }), assemblerRow(F, { recipe: "iron-gear-wheel", count: 2, buffer: "iron-chest", headFed: false }), "iron-gear-wheel"],
+    [circuitBlock(F, { units: 1, headFed: false }), circuitBlock(F, { units: 1, buffer: "iron-chest", headFed: false }), "electronic-circuit"],
   ]
   for (const [plain, def, item] of cases) {
     eq(def.footprint.w, plain.footprint.w + 2, `${def.id}: two columns wider`)
@@ -227,7 +227,7 @@ test("M7d.5: a passive-provider buffer head is a chest like an iron one: same ra
 })
 
 test("M7d.5 (user request in-session 2026-11-04): a roboport head puts the row's robots into a roboport, the rest into the supply chest", () => {
-  const plain = assemblerRow(F, { recipe: "construction-robot", count: 2, buffer: "passive-provider-chest" })
+  const plain = assemblerRow(F, { recipe: "construction-robot", count: 2, buffer: "passive-provider-chest", headFed: false })
   const hub = assemblerRow(F, { recipe: "construction-robot", count: 2, buffer: "passive-provider-chest", roboport: "roboport", storageChest: "storage-chest", storage: 2 })
   near(rateOf(hub.rates.outputs, "construction-robot"), rateOf(plain.rates.outputs, "construction-robot"), 1e-9, "same output")
   eq(hub.footprint.w - plain.footprint.w, 4, "four columns wider than a buffer head")
@@ -393,7 +393,7 @@ test("B25: beltLeaks flags a belt, an underground exit or a splitter half pointi
 })
 
 test("B25: row modules' input belts end at the first machine's inserter; head growth that would open a belt is refused", () => {
-  const row = assemblerRow(F, { recipe: "iron-gear-wheel", count: 2 })
+  const row = assemblerRow(F, { recipe: "iron-gear-wheel", count: 2, headFed: false })
   let head: ModuleEntity | undefined
   for (const e of row.entities) if (e.name === "transport-belt" && e.y === 6.5 && (head === undefined || e.x < head.x)) head = e
   eq(head?.x, 1.5, "the input belt's last tile is under the first input inserter")
@@ -403,7 +403,10 @@ test("B25: row modules' input belts end at the first machine's inserter; head gr
     const grown = expandHeadModule(def, 1, F)
     if (grown !== undefined) eq(beltLeaks(grown, F).length, 0, `${def.id} grown at the head`)
   }
-  eq(expandHeadModule(labArray(F, { labs: 2, packs: ["automation-science-pack"] }), 1, F), undefined, "lab array head growth refused")
+  eq(expandHeadModule(labArray(F, { labs: 2, packs: ["automation-science-pack"], headFed: false }), 1, F), undefined, "lab array head growth refused")
+  // B344: a head-fed module never grows at its head (the unit would stand in front of its input ports).
+  eq(expandHeadModule(labArray(F, { labs: 2, packs: ["automation-science-pack", "logistic-science-pack"], headFed: true }), 1, F), undefined, "head-fed lab array head growth refused")
+  eq(expandHeadModule(smelterColumn(F, { recipe: "iron-plate", furnaces: 4 }), 1, F), undefined, "head-fed smelter head growth refused")
 })
 
 test("expandModule(gen(n), k) is exactly gen(n + k): growth never moves a unit", () => {
@@ -431,7 +434,7 @@ test("expandModule(gen(n), k) is exactly gen(n + k): growth never moves a unit",
 })
 
 test("expandTail lists only the entities that move (the tail beyond insertAt)", () => {
-  const base = smelterColumn(F, { recipe: "iron-plate", furnaces: 4 })
+  const base = smelterColumn(F, { recipe: "iron-plate", furnaces: 4, headFed: false })
   const tail = expandTail(base)
   eq(tail.length, 5, "the merge belts and the two input port belts")
   for (const e of tail) ok(e.y >= base.expand!.insertAt, "tail entity beyond insertAt")

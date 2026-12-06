@@ -281,6 +281,12 @@ describe("module validation lab", () => {
     game.speed = speed
   })
   for (const entry of V1_CATALOG) labTest(entry)
+  // B344: the catalog builds head-fed modules (the default); their tail-fed twins, for comparison. Run with:
+  // npm test -- --no-build "tail%-fed"
+  labTest({ name: "tail-fed gear 4", generator: "assembler-row", params: { recipe: "iron-gear-wheel", count: 4, headFed: 0 } })
+  labTest({ name: "tail-fed engine 2", generator: "assembler-row", params: { recipe: "engine-unit", count: 2, machine: "assembling-machine-2", headFed: 0 }, slow: true })
+  labTest({ name: "tail-fed flying-robot-frame 4", generator: "assembler-row", params: { recipe: "flying-robot-frame", count: 4, machine: "assembling-machine-2", headFed: 0 }, slow: true })
+  labTest({ name: "tail-fed lab-array 4 blue", generator: "lab-array", params: { labs: 4, packs: ["automation-science-pack", "logistic-science-pack", "chemical-science-pack"], headFed: 0 }, slow: true })
 
   test("validation slow: the mall makes every product (chests capped, 20 game-min)", () => {
     const def = catalogModule({ name: "mall", curated: "mall-polse" })

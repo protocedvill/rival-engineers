@@ -168,7 +168,7 @@ test("B9: an expandable module's soft claim is exactly where tryExpand grows it,
 })
 
 test("B9: placement keeps off another module's growth area (a cost, not a block)", () => {
-  const def = smelterColumn(F, { recipe: "iron-plate", furnaces: 4 })
+  const def = smelterColumn(F, { recipe: "iron-plate", furnaces: 4, headFed: false })
   const terrain = asciiTerrain(field(120, 120))
   const state = newLayout()
   const m = place(state, { ...def, id: "s" }, 50, 30, IDENTITY, 2)

@@ -154,7 +154,7 @@ test("M7c.8: a pumpjack whose north output lies in its neighbour faces another w
 })
 
 test("assembler row, three ingredients: engines (steel, gear, pipe) with pipes on their own belt", () => {
-  const def = assemblerRow(F, { recipe: "engine-unit", count: 2, machine: "assembling-machine-2" })
+  const def = assemblerRow(F, { recipe: "engine-unit", count: 2, machine: "assembling-machine-2", headFed: false })
   // Assembler 2 (speed 0.75), 10 s: 0.075 engines/s each.
   near(rateOf(def.rates.outputs, "engine-unit"), 0.15, 1e-6, "two machines")
   near(rateOf(def.rates.inputs, "pipe"), 0.3, 1e-6, "pipe")
@@ -195,7 +195,7 @@ test("lab array, three packs: blue on a top belt with regular inserters, every p
 
 test("M7d.5: assembler row, four ingredients: robot frames take the two most used on row 7's lanes; every port feeds its row", () => {
   for (const count of [2, 4]) {
-    const def = assemblerRow(F, { recipe: "flying-robot-frame", count, machine: "assembling-machine-2" })
+    const def = assemblerRow(F, { recipe: "flying-robot-frame", count, machine: "assembling-machine-2", headFed: false })
     occupancy(def.entities, F)
     eq(def.footprint.h, 10, "a bottom row for the row-7 inputs")
     near(rateOf(def.rates.outputs, "flying-robot-frame"), count * 0.0375, 1e-6, "0.75 / 20 s per machine")

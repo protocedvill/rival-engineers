@@ -133,7 +133,9 @@ export const V1_CATALOG: CatalogEntry[] = [
   { name: "lab-array 4 blue", generator: "lab-array", params: { labs: 4, packs: ["automation-science-pack", "logistic-science-pack", "chemical-science-pack"] }, slow: true },
   { name: "assembler-row advanced-circuit 2", generator: "assembler-row", params: { recipe: "advanced-circuit", count: 2, machine: "assembling-machine-2" } },
   // M7d.5: four ingredients (the two used most on row 7's lanes).
-  { name: "assembler-row flying-robot-frame 2", generator: "assembler-row", params: { recipe: "flying-robot-frame", count: 2, machine: "assembling-machine-2" }, slow: true },
+  // B344: four machines; with two, a 27 s craft makes the 5-min measurement a matter of where the crafts fall (the
+  // head-fed row measured 89%, its tail-fed twin 96%; both 104% at four).
+  { name: "assembler-row flying-robot-frame 4", generator: "assembler-row", params: { recipe: "flying-robot-frame", count: 4, machine: "assembling-machine-2" }, slow: true },
   // M7d.5: self-contained cells. The robot cell is validated without the roboport (the lab measures its chests; a
   // roboport would move robots out of them); the roboport variant is covered by the pure generator test.
   { name: "circuit-block advanced 1", generator: "circuit-block", params: { recipe: "advanced-circuit", units: 1, machine: "assembling-machine-2" } },

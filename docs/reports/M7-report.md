@@ -2011,6 +2011,14 @@ petroleum had no consumer and stopped the refinery.
   module's port (a drain still takes the whole output while it lasts), the user kept "size only".
 
 Runs on the build with both (`b337f` seeds 44444, 3333 and 11) started 2026-12-06.
+
+- **B342** (user, in-session 2026-12-06, "I would do 2"): the growth pickup cap counts only what a growth interrupts for
+  other flows. On its own it did not unblock the case that raised it (414 of 423 entities were shared trunks).
+- **D97 / B343 / B344** (user, in-session 2026-12-06, "go with the recommendations", after the flexible-belts prototype
+  write-up): growth reroutes only the module's own tap legs (the whole group as the fallback) and modules are fed at
+  the head, so tail growth moves no port. Bus, city blocks and trains wait until after M7.
+  Done since: other modules' growth ground costs 16 per tile to route over (was 8, agent value), and a module whose
+  growth moves no port pays it on its own ground too. Still to do: the trunk cut.
 order is D62's and unchanged.
 
 ### Magic numbers for the user (M7)
@@ -2126,7 +2134,7 @@ order is D62's and unchanged.
 | Solar building stock | `strategy/design.ts` `POWER_STOCK` | 25 of each item | Agent guess (B185, proposed): enough panels and accumulators for a few units per goal, filled over `STOCK_FILL_SECONDS`. | no |
 | Generated building stock | `strategy/design.ts` `BUILD_STOCK` | 10 of each building | Agent guess (B205, proposed): enough for a goal or two of labs, furnaces or steam engines, filled over `STOCK_FILL_SECONDS`. | no |
 | Generated stock threshold | `strategy/design.ts` `BUILD_STOCK_MIN` | 1 placed in the design (was 10) | M7d.6 (user in-session 2026-11-16: widen the generated stock): every building the factory builds with gets a row (D79). Each row is its own last goal, so its planning cost no longer joins other goals. | no |
-| Growth-area weights | `settings.ts` / `planner/policy.ts` | placement soft claim 2, growth band 8 × 4 units, blocked 20 per unit, router soft claim 8 | User values from 2026-10-19 (branch `b37-pole-eviction`), applied in-session 2026-11-16 (D86). One of 35 replays flips to failing (B224). | yes |
+| Growth-area weights | `settings.ts` / `planner/policy.ts` | placement soft claim 2, growth band 8 × 4 units, blocked 20 per unit, router soft claim **16** | User values from 2026-10-19 (branch `b37-pole-eviction`), applied in-session 2026-11-16 (D86). One of 35 replays flips to failing (B224). **Router soft claim 8 → 16** (D97, the user approved raising it in-session 2026-12-06; 16 is an agent value, for the user to confirm): with head-fed modules (B344) a route on another module's growth ground blocks that growth instead of moving with it; all 51 plan replays still pass. Since B344 a module's own routes pay it too when its growth moves no port. | yes |
 | Hand-craft chain depth | `strategy/stock-wait.ts` `MAX_DEPTH` | 8 recipes | Agent choice (M7d.6): a guard against recipe loops when timing a hand-craft; vanilla building chains are 3-4 deep. | no |
 | Depot free stacks kept | `settings.ts` `depot-free-stacks` | 64 | Agent guess (B232, replaces the B183 trigger of 3 + carried; the user asked in-session 2026-11-18 to "overshoot depo capacity by a lot"): the depot adds chests while it has fewer free stacks than this plus what the crew carries. 64 is about one full relocation's handed-back belts and ore. | yes |
 | Depot free stacks per used stack | `settings.ts` `depot-free-per-used` | 1 | Agent guess (B232): the depot stays at most about half full, so a burst of pickups always fits. | yes |

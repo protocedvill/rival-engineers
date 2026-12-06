@@ -24,6 +24,30 @@ import { LayoutPolicy } from "./policy"
 import { joinTiles, tunnelSite } from "./tunnel"
 import { proveSealFromGoal, SealOutcome } from "./route-seal"
 
+const movesPortsCache: Record<string, boolean> = {}
+
+/**
+ * B344 (D97): whether growing module `id` at its tail moves one of its belt or pipe ports (a tail-fed module), by its
+ * canonical expand spec: a port at or beyond `insertAt` moves with the tail. Pure in the module definition (cached by id).
+ */
+function growthMovesPorts(state: LayoutState, id: string): boolean {
+  const m = findModule(state, id as PlacedModule["id"])
+  if (m === undefined) return false
+  const def = m.canonical
+  const cached = movesPortsCache[def.id]
+  if (cached !== undefined) return cached
+  let moves = false
+  const spec = def.expand
+  if (spec !== undefined) {
+    for (const p of def.ports) {
+      if (p.kind !== "belt-in" && p.kind !== "belt-out" && p.kind !== "pipe-in" && p.kind !== "pipe-out") continue
+      if ((spec.axis === "x" ? p.pos.x : p.pos.y) >= spec.insertAt) moves = true
+    }
+  }
+  movesPortsCache[def.id] = moves
+  return moves
+}
+
 /**
  * B230 (`b229-fresh` seed 222, g140): the trunk tile this request joins (its merge splitter's, or the side-load's
  * target), not committed yet. A tunnel under the trunk may not put an underground end there: g140's merge splitter took
@@ -304,14 +328,15 @@ export function tileCost(state: LayoutState, terrain: TerrainView, policy: Layou
     if (b !== OWN || r === undefined || !req.own[r]) return -1
   }
   if (terrain.ore(x, y) !== undefined) extra += w.oreTile
-  // B9: another module's room to grow (a route there would block its expansion). A module's own routes don't pay: its
-  // ports sit at the growing end and move with it, so its routes are rerouted when it grows anyway.
+  // B9: another module's room to grow (a route there would block its expansion). A tail-fed module's own routes don't
+  // pay: its ports sit at the growing end and move with it, so its routes are rerouted when it grows anyway. B344 (D97):
+  // a module whose growth moves no port (head-fed, mines) keeps its routes, so its own routes pay too.
   const soft = w.softClaim ?? 0
   if (soft > 0) {
     const owner = state.soft?.[k]
     // B52: most next to the module, less for each unit farther out: a route that must cross a growth strip crosses
     // its far end, keeping the module's next units free.
-    if (owner !== undefined && owner !== req.to.module && owner !== req.from?.module) extra += soft * (w.softClaimDecay ?? 1) ** (state.softUnit?.[k] ?? 0)
+    if (owner !== undefined && ((owner !== req.to.module && owner !== req.from?.module) || !growthMovesPorts(state, owner))) extra += soft * (w.softClaimDecay ?? 1) ** (state.softUnit?.[k] ?? 0)
   }
   let f = state.corridor[k] ? w.corridorFactor : 1
   // B7: next to another route's belt, routes bundle.

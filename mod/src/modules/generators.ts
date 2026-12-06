@@ -138,6 +138,16 @@ export interface SmelterParams extends CommonParams {
    * inserters only (a burner buffer inserter would need fuel).
    */
   buffer?: string
+  /**
+   * B344 (user-approved 2026-12-06): ore and fuel enter at the head beside the output and the input belt runs south to a
+   * dead end at the last furnace, so a growth moves no port (default). false: the old column, fed at its tail.
+   */
+  headFed?: boolean | number
+}
+
+/** B344: a `headFed` param (absent: the default, head-fed; params store 1 or 0). */
+export function headFedParam(v: boolean | number | undefined): boolean {
+  return v === undefined || v === true || v === 1
 }
 
 /**
@@ -158,12 +168,29 @@ export function smelterColumn(facts: ProtoFacts, p: SmelterParams): ModuleDef {
   const units = p.furnaces / 4
   const H = 4 * units + 4
   const yt = 2 + 4 * units
-  // Head: output collector (row 0) and the gap row (row 1).
-  for (let x = 0; x <= 4; x++) L.beltAt(x + 0.5, 0.5, EAST)
-  L.beltAt(5.5, 0.5, NORTH)
-  for (let x = 6; x <= 10; x++) L.beltAt(x + 0.5, 0.5, WEST)
-  L.beltAt(0.5, 1.5, NORTH)
-  L.beltAt(10.5, 1.5, NORTH)
+  const headFed = headFedParam(p.headFed)
+  // B344: head-fed, the centre belt and the east collector flow south (the east half's plates loop back at the tail).
+  const centre = headFed ? SOUTH : NORTH
+  const east = headFed ? SOUTH : NORTH
+  if (headFed) {
+    // Head: the output leaves north at the west collector's top; fuel (from the west) and ore (from the east) enter on
+    // row 0 and sideload onto the centre belt's first tile (5, 1), which has nothing behind it.
+    L.beltAt(0.5, 0.5, NORTH)
+    L.beltAt(0.5, 1.5, NORTH)
+    L.beltAt(4.5, 0.5, SOUTH)
+    L.beltAt(4.5, 1.5, EAST)
+    L.beltAt(6.5, 0.5, SOUTH)
+    L.beltAt(6.5, 1.5, WEST)
+    L.beltAt(5.5, 1.5, SOUTH)
+    L.beltAt(10.5, 1.5, SOUTH)
+  } else {
+    // Head: output collector (row 0) and the gap row (row 1).
+    for (let x = 0; x <= 4; x++) L.beltAt(x + 0.5, 0.5, EAST)
+    L.beltAt(5.5, 0.5, NORTH)
+    for (let x = 6; x <= 10; x++) L.beltAt(x + 0.5, 0.5, WEST)
+    L.beltAt(0.5, 1.5, NORTH)
+    L.beltAt(10.5, 1.5, NORTH)
+  }
   // D42 buffer: in the gap row, an inserter picking from the west output belt (it faces west: the side it picks from)
   // drops into a chest east of it. Powered by the first unit's west pole (1.5, 3.5).
   const buffer = electric && p.buffer !== undefined && p.buffer !== "" ? p.buffer : undefined
@@ -183,8 +210,8 @@ export function smelterColumn(facts: ProtoFacts, p: SmelterParams): ModuleDef {
       L.ins(9.5, yy + 0.5, WEST)
       for (const dy of [0.5, 1.5]) {
         L.beltAt(0.5, yy + dy, NORTH)
-        L.beltAt(5.5, yy + dy, NORTH)
-        L.beltAt(10.5, yy + dy, NORTH)
+        L.beltAt(5.5, yy + dy, centre)
+        L.beltAt(10.5, yy + dy, east)
       }
     }
     if (electric) {
@@ -193,23 +220,39 @@ export function smelterColumn(facts: ProtoFacts, p: SmelterParams): ModuleDef {
       L.poleAt(9.5, y0 + 1.5)
     }
   }
-  // Tail: fuel (left lane) and ore (right lane) merge onto the central belt.
-  L.beltAt(4.5, yt + 0.5, EAST)
-  L.beltAt(5.5, yt + 0.5, NORTH)
-  L.beltAt(6.5, yt + 0.5, WEST)
-  L.beltAt(4.5, yt + 1.5, NORTH)
-  L.beltAt(6.5, yt + 1.5, NORTH)
-  const ports: Port[] = [
-    { id: "out", kind: "belt-out", pos: { x: 5.5, y: 0.5 }, dir: NORTH, item: plate.name },
-    { id: "in-fuel", kind: "belt-in", pos: { x: 4.5, y: H - 0.5 }, dir: NORTH, item: fuel },
-    { id: "in-ore", kind: "belt-in", pos: { x: 6.5, y: H - 0.5 }, dir: NORTH, item: ore.name },
-  ]
+  let ports: Port[]
+  if (headFed) {
+    // Tail: the centre belt ends at the last furnaces (row yt stays empty under it: a dead end, not a sideload); the east
+    // collector turns west along row yt + 1 and joins the west collector, which carries every plate to the head.
+    L.beltAt(0.5, yt + 0.5, NORTH)
+    L.beltAt(10.5, yt + 0.5, SOUTH)
+    L.beltAt(10.5, yt + 1.5, WEST)
+    for (let x = 1; x <= 9; x++) L.beltAt(x + 0.5, yt + 1.5, WEST)
+    L.beltAt(0.5, yt + 1.5, NORTH)
+    ports = [
+      { id: "out", kind: "belt-out", pos: { x: 0.5, y: 0.5 }, dir: NORTH, item: plate.name },
+      { id: "in-fuel", kind: "belt-in", pos: { x: 4.5, y: 0.5 }, dir: SOUTH, item: fuel },
+      { id: "in-ore", kind: "belt-in", pos: { x: 6.5, y: 0.5 }, dir: SOUTH, item: ore.name },
+    ]
+  } else {
+    // Tail: fuel (left lane) and ore (right lane) merge onto the central belt.
+    L.beltAt(4.5, yt + 0.5, EAST)
+    L.beltAt(5.5, yt + 0.5, NORTH)
+    L.beltAt(6.5, yt + 0.5, WEST)
+    L.beltAt(4.5, yt + 1.5, NORTH)
+    L.beltAt(6.5, yt + 1.5, NORTH)
+    ports = [
+      { id: "out", kind: "belt-out", pos: { x: 5.5, y: 0.5 }, dir: NORTH, item: plate.name },
+      { id: "in-fuel", kind: "belt-in", pos: { x: 4.5, y: H - 0.5 }, dir: NORTH, item: fuel },
+      { id: "in-ore", kind: "belt-in", pos: { x: 6.5, y: H - 0.5 }, dir: NORTH, item: ore.name },
+    ]
+  }
   if (electric) ports.push({ id: "power", kind: "power", pos: { x: 4.5, y: 3.5 }, dir: NORTH })
   const speed = facts.entity(furnace)?.craftingSpeed ?? 1
   const orePerFurnace = (speed / recipe.energy) * ore.amount
   const maxFurnaces = Math.floor(laneCapacity(facts, L.belt) / orePerFurnace + 1e-9)
   const draft: ModuleDraft = {
-    id: `smelter-column/${p.recipe}/${p.furnaces}/${L.belt}/${L.inserter}${buffer !== undefined ? `/buffer=${buffer}` : ""}`,
+    id: `smelter-column/${p.recipe}/${p.furnaces}/${L.belt}/${L.inserter}${buffer !== undefined ? `/buffer=${buffer}` : ""}${headFed ? "/head-fed" : ""}`,
     source: "generated",
     generator: "smelter-column",
     provenance: "generator smelter-column (Rival Engineers)",
@@ -220,7 +263,7 @@ export function smelterColumn(facts: ProtoFacts, p: SmelterParams): ModuleDef {
     recipe: p.recipe,
     rotatable: true,
     mirrorable: true,
-    params: { furnaces: p.furnaces, recipe: p.recipe, belt: L.belt, inserter: L.inserter, fuel, buffer: buffer ?? "" },
+    params: { furnaces: p.furnaces, recipe: p.recipe, belt: L.belt, inserter: L.inserter, fuel, buffer: buffer ?? "", headFed: headFed ? 1 : 0 },
     expand: {
       unit: { footprint: { w: 11, h: 4 }, entities: sliceUnit(L.entities, "y", 2, 6) },
       axis: "y",
@@ -346,6 +389,11 @@ export interface SteamParams extends CommonParams {
    * burner inserter with whatever fuel the boilers' inserters let pass. The block then does not expand.
    */
   overflow?: string
+  /**
+   * B344 (user-approved 2026-12-06): the fuel enters from the south at the first boiler (one more row) and runs east to a
+   * dead end in the tail column, so adding boilers moves no port (default; an overflow block never grows and stays as is).
+   */
+  headFed?: boolean | number
 }
 
 /**
@@ -364,8 +412,10 @@ export function steamBlock(facts: ProtoFacts, p: SteamParams): ModuleDef {
   const B = p.boilers
   const W = 2 + 4 * B
   const overflow = p.overflow !== undefined && p.overflow !== "" ? p.overflow : undefined
+  const headFed = headFedParam(p.headFed) && overflow === undefined
   // B336: the overflow inserter and chest below the belt's last tile (x 1.5), outside the pump column (which may be wet).
-  const H = overflow !== undefined ? 16 : 14
+  // B344: a head-fed block's fuel port sits on row 14, below the first boiler's belt.
+  const H = overflow !== undefined ? 16 : headFed ? 15 : 14
   const inland = p.water === "pipe"
   if (inland) L.add(pipe, 0.5, 11.5)
   else L.add(pump, 0.5, 11.5, WEST)
@@ -379,9 +429,12 @@ export function steamBlock(facts: ProtoFacts, p: SteamParams): ModuleDef {
     L.poleAt(g + 0.5, 2.5)
     L.poleAt(g + 0.5, 7.5)
     L.ins(x0 + 1.5, 12.5, SOUTH)
-    for (let x = x0; x < x0 + 4; x++) L.beltAt(x + 0.5, 13.5, WEST)
+    for (let x = x0; x < x0 + 4; x++) L.beltAt(x + 0.5, 13.5, headFed ? EAST : WEST)
   }
-  L.beltAt(W - 0.5, 13.5, WEST)
+  // Head-fed: the port belt turns east onto row 13; the belt ends before the empty tail column (a dead end inside the
+  // footprint, never pointing at a neighbour). Tail-fed: the port belt at the east end.
+  if (headFed) L.beltAt(1.5, 14.5, NORTH)
+  else L.beltAt(W - 0.5, 13.5, WEST)
   if (overflow !== undefined) {
     // Faces north: it picks from the belt's last tile and drops into the chest south of it. A burner inserter fuels
     // itself from the fuel it carries.
@@ -395,14 +448,14 @@ export function steamBlock(facts: ProtoFacts, p: SteamParams): ModuleDef {
   const steamPerBoiler = ef?.fluidPerTick && ef.maxPowerPerTick ? ((bf?.energyPerTick ?? 0) * ef.fluidPerTick) / ef.maxPowerPerTick : 1
   const maxBoilers = Math.floor((pf?.pumpingPerTick ?? 20) / Math.max(1e-9, steamPerBoiler) + 1e-9)
   const ports: Port[] = [
-    { id: "in-fuel", kind: "belt-in", pos: { x: W - 0.5, y: 13.5 }, dir: WEST, item: fuel },
+    headFed ? { id: "in-fuel", kind: "belt-in", pos: { x: 1.5, y: 14.5 }, dir: NORTH, item: fuel } : { id: "in-fuel", kind: "belt-in", pos: { x: W - 0.5, y: 13.5 }, dir: WEST, item: fuel },
     { id: "power", kind: "power", pos: { x: 4.5, y: 7.5 }, dir: NORTH },
   ]
   // The water pipe on the pump's tile feeds the first boiler's west connection, as the pump's output did.
   if (inland) ports.push({ id: "in-water", kind: "pipe-in", pos: { x: 0.5, y: 11.5 }, dir: EAST, item: "water" })
   const draft: ModuleDraft = {
     // B336: a block burning another fuel is another module (the id keys module caches and built-module matching).
-    id: `steam-block/${B}/${L.inserter}${inland ? "/pipe" : ""}${fuel !== "coal" ? `/${fuel}` : ""}${overflow !== undefined ? `/overflow=${overflow}` : ""}`,
+    id: `steam-block/${B}/${L.inserter}${inland ? "/pipe" : ""}${fuel !== "coal" ? `/${fuel}` : ""}${overflow !== undefined ? `/overflow=${overflow}` : ""}${headFed ? "/head-fed" : ""}`,
     source: "generated",
     generator: "steam-block",
     provenance: "generator steam-block (Rival Engineers)",
@@ -416,10 +469,11 @@ export function steamBlock(facts: ProtoFacts, p: SteamParams): ModuleDef {
     // The pump faces west: it needs water on the 2×3 tiles west of it (checked in-game by the validation lab).
     // M7c.8 (seed 11): the pump's column holds nothing else, so it may stand in water where the coast curves.
     anchor: inland ? undefined : { water: [{ x: -2, y: 10, w: 2, h: 3 }], wet: [{ x: 0, y: 0, w: 1, h: 11 }, { x: 0, y: 12, w: 1, h: 2 }] },
-    params: { boilers: B, fuel, inserter: L.inserter, ...(inland ? { water: "pipe" } : {}), ...(overflow !== undefined ? { overflow } : {}) },
+    params: { boilers: B, fuel, inserter: L.inserter, ...(inland ? { water: "pipe" } : {}), ...(overflow !== undefined ? { overflow } : {}), headFed: headFed ? 1 : 0 },
     // The first unit holds the overflow (its slice would copy it into every new unit): an overflow block never grows.
     expand: {
-      unit: { footprint: { w: 4, h: H }, entities: sliceUnit(L.entities, "x", 1, 5) },
+      // B344: the head-fed port belt (row 14) stands in the first unit's columns but belongs to the head, not the unit.
+      unit: { footprint: { w: 4, h: H }, entities: sliceUnit(L.entities, "x", 1, 5).filter((e) => e.y < 14) },
       axis: "x",
       insertAt: W - 1,
       maxUnits: overflow !== undefined ? 0 : Math.max(0, maxBoilers - B),
@@ -451,6 +505,72 @@ function rowTail(L: Layout, xt: number, inputs: string[], inRow: number, top = 0
     return [{ id: `in-${inputs[0]}`, kind: "belt-in", pos: { x: xt + 1.5, y: inRow + 1.5 }, dir: WEST, item: inputs[0] }, second]
   }
   return [{ id: `in-${inputs[0]}`, kind: "belt-in", pos: { x: xt + 0.5, y: inRow + 1.5 }, dir: NORTH, item: inputs[0] }, second]
+}
+
+/**
+ * B344 (user-approved 2026-12-06): the head of a head-fed row whose output belt runs west along row `outRow` and whose
+ * one or two inputs share the belt on row `inRow` (no output belt: `outRow` undefined) (flowing east, so the caller lays it EAST and ends it before an empty
+ * tail column). Shifts every entity `D` columns east (1 for one input, 2 for two), extends the output belt over them and
+ * lays the input head: one input enters straight on `inRow`; two merge onto (1, inRow), which flows east with nothing
+ * behind it, the first sideloading from the south (row inRow + 1), the second from the north (row inRow - 1). Those
+ * rows' first two columns must be free. Returns the input ports and D; the caller shifts its own port positions.
+ */
+function rowHead(L: Layout, inputs: string[], inRow: number, outRow: number | undefined): { ports: Port[]; D: number } {
+  const D = inputs.length === 1 ? 1 : inputs.length === 2 ? 2 : 3
+  for (const e of L.entities) e.x += D
+  if (outRow !== undefined) for (let x = 0; x < D; x++) L.beltAt(x + 0.5, outRow + 0.5, WEST)
+  if (inputs.length >= 3) {
+    // Three or four inputs (rows 4 .. inRow + 3 of columns 0-2 free): the first two merge onto a south-flowing tile at
+    // (1, inRow - 1) with nothing behind it, the first from the west, the second from the east after a loop through
+    // row inRow - 2 and column 2; it curves east onto `inRow`. The third rides row inRow + 1 straight from the west edge;
+    // with a fourth, they merge the same way, mirrored, onto a north-flowing tile at (1, inRow + 2) that curves east
+    // onto row inRow + 1. Every port is on the west edge, facing east.
+    const r = inRow
+    L.beltAt(1.5, r - 0.5, SOUTH)
+    L.beltAt(0.5, r - 0.5, EAST)
+    L.beltAt(0.5, r - 1.5, EAST)
+    L.beltAt(1.5, r - 1.5, EAST)
+    L.beltAt(2.5, r - 1.5, SOUTH)
+    L.beltAt(2.5, r - 0.5, WEST)
+    L.beltAt(1.5, r + 0.5, EAST)
+    L.beltAt(2.5, r + 0.5, EAST)
+    const ports: Port[] = [
+      { id: `in-${inputs[0]}`, kind: "belt-in", pos: { x: 0.5, y: r - 0.5 }, dir: EAST, item: inputs[0] },
+      { id: `in-${inputs[1]}`, kind: "belt-in", pos: { x: 0.5, y: r - 1.5 }, dir: EAST, item: inputs[1] },
+    ]
+    if (inputs.length === 3) {
+      for (let x = 0; x < 3; x++) L.beltAt(x + 0.5, r + 1.5, EAST)
+      ports.push({ id: `in-${inputs[2]}`, kind: "belt-in", pos: { x: 0.5, y: r + 1.5 }, dir: EAST, item: inputs[2] })
+    } else {
+      L.beltAt(1.5, r + 2.5, NORTH)
+      L.beltAt(0.5, r + 2.5, EAST)
+      L.beltAt(0.5, r + 3.5, EAST)
+      L.beltAt(1.5, r + 3.5, EAST)
+      L.beltAt(2.5, r + 3.5, NORTH)
+      L.beltAt(2.5, r + 2.5, WEST)
+      L.beltAt(1.5, r + 1.5, EAST)
+      L.beltAt(2.5, r + 1.5, EAST)
+      ports.push({ id: `in-${inputs[2]}`, kind: "belt-in", pos: { x: 0.5, y: r + 2.5 }, dir: EAST, item: inputs[2] })
+      ports.push({ id: `in-${inputs[3]}`, kind: "belt-in", pos: { x: 0.5, y: r + 3.5 }, dir: EAST, item: inputs[3] })
+    }
+    return { ports, D }
+  }
+  if (inputs.length === 1) {
+    L.beltAt(0.5, inRow + 0.5, EAST)
+    return { ports: [{ id: `in-${inputs[0]}`, kind: "belt-in", pos: { x: 0.5, y: inRow + 0.5 }, dir: EAST, item: inputs[0] }], D }
+  }
+  L.beltAt(1.5, inRow + 0.5, EAST)
+  L.beltAt(0.5, inRow + 1.5, EAST)
+  L.beltAt(1.5, inRow + 1.5, NORTH)
+  L.beltAt(0.5, inRow - 0.5, EAST)
+  L.beltAt(1.5, inRow - 0.5, SOUTH)
+  return {
+    ports: [
+      { id: `in-${inputs[0]}`, kind: "belt-in", pos: { x: 0.5, y: inRow + 1.5 }, dir: EAST, item: inputs[0] },
+      { id: `in-${inputs[1]}`, kind: "belt-in", pos: { x: 0.5, y: inRow - 0.5 }, dir: EAST, item: inputs[1] },
+    ],
+    D,
+  }
 }
 
 function inserterCaps(facts: ProtoFacts, inserter: string): { belt: number; machine: number } {
@@ -563,6 +683,12 @@ export interface AssemblerRowParams extends CommonParams {
   /** M7d.5: the storage chest entity and how many the roboport head holds (0–2). */
   storageChest?: string
   storage?: number
+  /**
+   * B344 (user-approved 2026-12-06): inputs enter at the head (west edge, beside the output) and run east to a dead end at
+   * the tail, so growing the row moves no port and reroutes no route. Default where supported (one or two solid inputs,
+   * no fluid, buffer or roboport); 0/false: fed at the tail.
+   */
+  headFed?: boolean | number
 }
 
 /**
@@ -604,6 +730,10 @@ export function assemblerRow(facts: ProtoFacts, p: AssemblerRowParams): ModuleDe
   const ptg = "pipe-to-ground"
   const units = p.count / 2
   const xt = 6 * units
+  // B344: head-fed by default (not yet with a roboport head, whose roboport takes the head's rows).
+  const headFed = headFedParam(p.headFed) && p.roboport === undefined
+  // Head-fed: the input belts flow east (from the head to the dead end at the tail).
+  const inDir = headFed ? EAST : WEST
   for (let u = 0; u < units; u++) {
     const ux = 6 * u
     for (const j of [0, 1]) {
@@ -619,8 +749,8 @@ export function assemblerRow(facts: ProtoFacts, p: AssemblerRowParams): ModuleDe
       if (three) L.add(long, x0 + 2.5, 5.5, SOUTH)
       for (let dx = 0; dx < 3; dx++) {
         L.beltAt(x0 + dx + 0.5, 0.5, WEST)
-        L.beltAt(x0 + dx + 0.5, 6.5, WEST)
-        if (three) L.beltAt(x0 + dx + 0.5, 7.5, WEST)
+        L.beltAt(x0 + dx + 0.5, 6.5, inDir)
+        if (three) L.beltAt(x0 + dx + 0.5, 7.5, inDir)
       }
     }
     L.poleAt(ux + 0.5, 1.5)
@@ -632,7 +762,15 @@ export function assemblerRow(facts: ProtoFacts, p: AssemblerRowParams): ModuleDe
   L.beltAt(xt + 0.5, 0.5, WEST)
   let ports: Port[]
   let W: number
-  if (inputs.length === 1) {
+  let fed = 0
+  if (headFed) {
+    // The head: D columns west of the first unit (`rowHead`); the input belts end pointing at the empty tail column.
+    const h = rowHead(L, third === undefined ? inputs : fourth === undefined ? [...inputs, third.name] : [...inputs, third.name, fourth.name], 6, 0)
+    L.poleAt(0.5, 1.5)
+    ports = h.ports
+    fed = h.D
+    W = xt + 1
+  } else if (inputs.length === 1) {
     ports = rowTail(L, xt, inputs, 6)
     W = xt + 1
   } else if (four) {
@@ -646,7 +784,9 @@ export function assemblerRow(facts: ProtoFacts, p: AssemblerRowParams): ModuleDe
     ports = rowTail(L, xt + 1, inputs, 6)
     W = xt + 2
   }
-  if (fourth !== undefined) {
+  if (headFed) {
+    // The head took every input.
+  } else if (fourth !== undefined) {
     // M7d.5, four ingredients. Row 7 carries the third and fourth, one per lane: its tail (xt .. xt + 1, 7) is fed from the
     // merge tile (xt + 1, 8), which flows north with nothing behind it; the third sideloads into it from the west
     // (xt, 8) and the fourth from the east (xt + 2, 8), each entering from the bottom row 9. Row 6's first input, whose
@@ -681,14 +821,14 @@ export function assemblerRow(facts: ProtoFacts, p: AssemblerRowParams): ModuleDe
   ports.push({ id: "power", kind: "power", pos: { x: 0.5, y: 1.5 }, dir: NORTH })
   const roboHead = rowRoboportHead(facts, L, ports, p)
   const buffered = roboHead || rowBufferHead(facts, L, ports, p.buffer)
-  const head = roboHead ? ROW_ROBOPORT_W : buffered ? ROW_BUFFER_W : 0
+  const head = (roboHead ? ROW_ROBOPORT_W : buffered ? ROW_BUFFER_W : 0) + fed
   W += head
   const H = four ? 10 : three || fluid !== undefined ? 9 : inputs.length === 1 ? 7 : 8
   if (fluid !== undefined) {
     // The fluid manifold on row 8 under the machines (each unit's slice carries its part), its port at the west end.
     for (let x = 0; x < xt + head; x++) L.add("pipe", x + 0.5, 8.5)
     ports.push({ id: `in-${fluid.name}`, kind: "pipe-in", pos: { x: 0.5, y: 8.5 }, dir: EAST, item: fluid.name })
-    if (inputs.length === 2) {
+    if (inputs.length === 2 && !headFed) {
       // The lanes' first input entered at row 7 (its outside tile inside the footprint): it starts on the edge.
       L.beltAt(xt + head + 1.5, 8.5, NORTH)
       for (const port of ports) if (port.kind === "belt-in" && port.item === inputs[0]) port.pos = { x: xt + head + 1.5, y: 8.5 }
@@ -699,7 +839,7 @@ export function assemblerRow(facts: ProtoFacts, p: AssemblerRowParams): ModuleDe
   let maxMachines = (2 * lane) / (crafts * product.amount)
   for (const i of solids) maxMachines = Math.min(maxMachines, (inputs.length === 1 || (i === third && !four) ? 2 * lane : lane) / (crafts * i.amount))
   const draft: ModuleDraft = {
-    id: `assembler-row/${p.recipe}/${p.count}/${machine}/${L.belt}/${L.inserter}${buffered ? `/buffer=${p.buffer}` : ""}${roboHead ? `/roboport=${p.roboport}+${p.storage ?? 0}` : ""}`,
+    id: `assembler-row/${p.recipe}/${p.count}/${machine}/${L.belt}/${L.inserter}${buffered ? `/buffer=${p.buffer}` : ""}${roboHead ? `/roboport=${p.roboport}+${p.storage ?? 0}` : ""}${headFed ? "/head-fed" : ""}`,
     source: "generated",
     generator: "assembler-row",
     provenance: "generator assembler-row (Rival Engineers)",
@@ -710,7 +850,7 @@ export function assemblerRow(facts: ProtoFacts, p: AssemblerRowParams): ModuleDe
     recipe: p.recipe,
     rotatable: true,
     mirrorable: true,
-    params: { recipe: p.recipe, count: p.count, machine, belt: L.belt, inserter: L.inserter, buffer: buffered ? p.buffer! : "", ...(roboHead ? { roboport: p.roboport!, storageChest: p.storageChest ?? "storage-chest", storage: p.storage ?? 0 } : {}) },
+    params: { recipe: p.recipe, count: p.count, machine, belt: L.belt, inserter: L.inserter, buffer: buffered ? p.buffer! : "", headFed: headFed ? 1 : 0, ...(roboHead ? { roboport: p.roboport!, storageChest: p.storageChest ?? "storage-chest", storage: p.storage ?? 0 } : {}) },
     expand: {
       unit: { footprint: { w: 6, h: H }, entities: sliceUnit(L.entities, "x", head, head + 6) },
       axis: "x",
@@ -719,8 +859,8 @@ export function assemblerRow(facts: ProtoFacts, p: AssemblerRowParams): ModuleDe
     },
   }
   // B25: the input belt ends at the first machine's inserters (a buffer head already moved it off the edge).
-  if (!buffered) draft.entities = dropBelt(draft.entities, L.belt, 0.5, 6.5)
-  if (!buffered && three) draft.entities = dropBelt(draft.entities, L.belt, 0.5, 7.5)
+  if (!buffered && !headFed) draft.entities = dropBelt(draft.entities, L.belt, 0.5, 6.5)
+  if (!buffered && !headFed && three) draft.entities = dropBelt(draft.entities, L.belt, 0.5, 7.5)
   return finalizeModule(draft, facts)
 }
 
@@ -733,6 +873,8 @@ export interface RedLineParams extends CommonParams {
   /** Units of [product, intermediate, product]. */
   units: number
   machine?: string
+  /** B344: fed at the head (default) or, 0/false, at the tail. */
+  headFed?: boolean | number
 }
 
 /**
@@ -756,6 +898,8 @@ export function redLine(facts: ProtoFacts, p: RedLineParams): ModuleDef {
   const midRecipe = need(mid, `red-line: ${recipeName} has no single-ingredient intermediate`)
   const inputs = [midRecipe.ingredients[0].name, need(other, `red-line: ${recipeName} needs a second ingredient`)]
   const xt = 12 * p.units
+  // B344 (user-approved 2026-12-06): fed at the head by default (`rowHead`); the input belt flows east to the tail.
+  const headFed = headFedParam(p.headFed)
   for (let u = 0; u < p.units; u++) {
     const ux = 12 * u
     L.add(machine, ux + 1.5, 3.5, undefined, { recipe: recipeName })
@@ -773,34 +917,42 @@ export function redLine(facts: ProtoFacts, p: RedLineParams): ModuleDef {
     L.poleAt(ux + 11.5, 3.5)
     for (let dx = 0; dx < 12; dx++) {
       L.beltAt(ux + dx + 0.5, 0.5, WEST)
-      L.beltAt(ux + dx + 0.5, 6.5, WEST)
+      L.beltAt(ux + dx + 0.5, 6.5, headFed ? EAST : WEST)
     }
   }
-  const ports = rowTail(L, xt, inputs, 6)
+  let ports: Port[]
+  let head = 0
+  if (headFed) {
+    // The tail column keeps only the output belt: the input belt ends pointing at an empty tile of the module.
+    L.beltAt(xt + 0.5, 0.5, WEST)
+    const h = rowHead(L, inputs, 6, 0)
+    ports = h.ports
+    head = h.D
+  } else ports = rowTail(L, xt, inputs, 6)
   ports.unshift({ id: "out", kind: "belt-out", pos: { x: 0.5, y: 0.5 }, dir: WEST, item: product.name })
-  ports.push({ id: "power", kind: "power", pos: { x: 3.5, y: 3.5 }, dir: NORTH })
+  ports.push({ id: "power", kind: "power", pos: { x: 3.5 + head, y: 3.5 }, dir: NORTH })
   const draft: ModuleDraft = {
-    id: `red-line/${recipeName}/${p.units}/${machine}/${L.belt}/${L.inserter}`,
+    id: `red-line/${recipeName}/${p.units}/${machine}/${L.belt}/${L.inserter}${headFed ? "/head-fed" : ""}`,
     source: "generated",
     generator: "red-line",
     provenance: "generator red-line (Rival Engineers)",
     description: `${2 * p.units} ${machine} making ${recipeName}, ${p.units} making ${midRecipe.name} by direct insertion`,
-    footprint: { w: xt + 1, h: 8 },
+    footprint: { w: xt + 1 + head, h: 8 },
     entities: L.entities,
     ports,
     recipe: recipeName,
     rotatable: true,
     mirrorable: true,
-    params: { recipe: recipeName, units: p.units, machine, belt: L.belt, inserter: L.inserter },
+    params: { recipe: recipeName, units: p.units, machine, belt: L.belt, inserter: L.inserter, headFed: headFed ? 1 : 0 },
     expand: {
-      unit: { footprint: { w: 12, h: 8 }, entities: sliceUnit(L.entities, "x", 0, 12) },
+      unit: { footprint: { w: 12, h: 8 }, entities: sliceUnit(L.entities, "x", head, head + 12) },
       axis: "x",
-      insertAt: xt,
+      insertAt: xt + head,
       maxUnits: Math.max(0, 10 - p.units),
     },
   }
   // B25: the input belt ends at the first machine's inserters.
-  draft.entities = dropBelt(draft.entities, L.belt, 0.5, 6.5)
+  if (!headFed) draft.entities = dropBelt(draft.entities, L.belt, 0.5, 6.5)
   return finalizeModule(draft, facts)
 }
 
@@ -817,6 +969,8 @@ export interface CircuitBlockParams extends CommonParams {
   buffer?: string
   /** M7d.5: the inserter that reaches the cable-copper belt one row below (default long-handed-inserter). */
   longInserter?: string
+  /** B344: fed at the head (default where supported: two inputs on one belt, no buffer) or, 0/false, at the tail. */
+  headFed?: boolean | number
 }
 
 /**
@@ -849,6 +1003,8 @@ export function circuitBlock(facts: ProtoFacts, p: CircuitBlockParams): ModuleDe
   if (splitInputs && others.indexOf(midInput) >= 0) error(`circuit-block: ${recipeName} takes ${midInput} itself and two more ingredients`)
   const inputs = splitInputs ? others : [midInput, others[0]]
   const xt = 20 * p.units
+  // B344 (user-approved 2026-12-06): head-fed by default (`rowHead`); not yet for a split-input block.
+  const headFed = headFedParam(p.headFed) && !splitInputs
   for (let u = 0; u < p.units; u++) {
     const ux = 20 * u
     const kinds: [number, string][] = [
@@ -894,7 +1050,7 @@ export function circuitBlock(facts: ProtoFacts, p: CircuitBlockParams): ModuleDe
     L.poleAt(ux + 19.5, 3.5)
     for (let dx = 0; dx < 20; dx++) {
       L.beltAt(ux + dx + 0.5, 0.5, WEST)
-      L.beltAt(ux + dx + 0.5, 6.5, WEST)
+      L.beltAt(ux + dx + 0.5, 6.5, headFed ? EAST : WEST)
     }
   }
   // B255 (bench16 seed 3333): a split block's copper belt (row 7, flowing east) must not end next to the tail's
@@ -905,7 +1061,14 @@ export function circuitBlock(facts: ProtoFacts, p: CircuitBlockParams): ModuleDe
   // a block saved with the old width never shares an id (and upgrade cache entries) with a new one (Codex review).
   const tx = splitInputs ? xt + 1 : xt
   if (splitInputs) L.beltAt(xt + 0.5, 6.5, WEST)
-  const ports = rowTail(L, tx, inputs, 6)
+  let ports: Port[]
+  let fed = 0
+  if (headFed) {
+    L.beltAt(xt + 0.5, 0.5, WEST)
+    const h = rowHead(L, inputs, 6, 0)
+    ports = h.ports
+    fed = h.D
+  } else ports = rowTail(L, tx, inputs, 6)
   if (splitInputs) {
     // The copper belt runs the other way, from the west edge, so it never shares the row-6 merge column at the east
     // edge. It ends at the spacer column.
@@ -913,9 +1076,9 @@ export function circuitBlock(facts: ProtoFacts, p: CircuitBlockParams): ModuleDe
     ports.push({ id: `in-${midInput}`, kind: "belt-in", pos: { x: 0.5, y: 7.5 }, dir: EAST, item: midInput })
   }
   ports.unshift({ id: "out", kind: "belt-out", pos: { x: 0.5, y: 0.5 }, dir: WEST, item: product.name })
-  ports.push({ id: "power", kind: "power", pos: { x: 3.5, y: 3.5 }, dir: NORTH })
+  ports.push({ id: "power", kind: "power", pos: { x: 3.5 + fed, y: 3.5 }, dir: NORTH })
   const buffered = rowBufferHead(facts, L, ports, p.buffer)
-  const head = buffered ? ROW_BUFFER_W : 0
+  const head = (buffered ? ROW_BUFFER_W : 0) + fed
   const lane = laneCapacity(facts, L.belt)
   // The growth cap is the input belt(s), not the number of cable machines: cable machines only run as fast as the
   // circuit machines consume them. For a split-input block the copper lane carries `2 * crafts * cablePerCraft *
@@ -931,7 +1094,7 @@ export function circuitBlock(facts: ProtoFacts, p: CircuitBlockParams): ModuleDe
     maxUnits = math.floor(lane / ((3 * machineSpeed(facts, machine)) / mid.energy) + 1e-9) - p.units
   }
   const draft: ModuleDraft = {
-    id: `circuit-block/${recipeName}/${p.units}/${machine}/${L.belt}/${L.inserter}${splitInputs ? "/split2" : ""}${buffered ? `/buffer=${p.buffer}` : ""}`,
+    id: `circuit-block/${recipeName}/${p.units}/${machine}/${L.belt}/${L.inserter}${splitInputs ? "/split2" : ""}${buffered ? `/buffer=${p.buffer}` : ""}${headFed ? "/head-fed" : ""}`,
     source: "generated",
     generator: "circuit-block",
     provenance: "generator circuit-block (Rival Engineers)",
@@ -942,7 +1105,7 @@ export function circuitBlock(facts: ProtoFacts, p: CircuitBlockParams): ModuleDe
     recipe: recipeName,
     rotatable: true,
     mirrorable: true,
-    params: { recipe: recipeName, intermediate: midName, units: p.units, machine, belt: L.belt, inserter: L.inserter, buffer: buffered ? p.buffer! : "" },
+    params: { recipe: recipeName, intermediate: midName, units: p.units, machine, belt: L.belt, inserter: L.inserter, buffer: buffered ? p.buffer! : "", headFed: headFed ? 1 : 0 },
     expand: {
       unit: { footprint: { w: 20, h: 8 }, entities: sliceUnit(L.entities, "x", head, head + 20) },
       axis: "x",
@@ -951,7 +1114,7 @@ export function circuitBlock(facts: ProtoFacts, p: CircuitBlockParams): ModuleDe
     },
   }
   // B25: the input belt ends at the first machine's inserters (a buffer head already moved it off the edge).
-  if (!buffered) draft.entities = dropBelt(draft.entities, L.belt, 0.5, 6.5)
+  if (!buffered && !headFed) draft.entities = dropBelt(draft.entities, L.belt, 0.5, 6.5)
   return finalizeModule(draft, facts)
 }
 
@@ -1176,6 +1339,8 @@ export interface LabArrayParams extends CommonParams {
   /** Seconds per research unit used for the declared rates (the technology being researched decides). */
   unitTime?: number
   lab?: string
+  /** B344: fed at the head (default) or, 0/false, at the tail. */
+  headFed?: boolean | number
 }
 
 /**
@@ -1194,6 +1359,9 @@ export function labArray(facts: ProtoFacts, p: LabArrayParams): ModuleDef {
   const dy = three ? 2 : 0
   const units = p.labs / 2
   const xt = 8 * units
+  // B344 (user-approved 2026-12-06): fed at the head by default (`rowHead`; the third pack's top belt also enters at the
+  // head), the belts flowing east to the tail.
+  const headFed = headFedParam(p.headFed)
   for (let u = 0; u < units; u++) {
     const ux = 8 * u
     L.add(lab, ux + 1.5, dy + 1.5)
@@ -1202,15 +1370,27 @@ export function labArray(facts: ProtoFacts, p: LabArrayParams): ModuleDef {
     L.ins(ux + 1.5, dy + 3.5, SOUTH)
     L.poleAt(ux + 3.5, dy + 2.5)
     L.poleAt(ux + 7.5, dy + 2.5)
-    for (let dx = 0; dx < 8; dx++) L.beltAt(ux + dx + 0.5, dy + 4.5, WEST)
+    for (let dx = 0; dx < 8; dx++) L.beltAt(ux + dx + 0.5, dy + 4.5, headFed ? EAST : WEST)
     if (three) {
       // The third pack: the top belt, an inserter picking from it (it faces north: the side it picks from), a pole.
       L.ins(ux + 1.5, 1.5, NORTH)
       L.poleAt(ux + 3.5, 1.5)
     }
   }
-  const ports = rowTail(L, xt, lanes, dy + 4, dy)
-  if (three) {
+  let ports: Port[]
+  let head = 0
+  if (headFed) {
+    // The top belt runs east from the head to the last unit (laid before the shift, so it moves with the units).
+    if (three) for (let x = 0; x < xt; x++) L.beltAt(x + 0.5, 0.5, EAST)
+    const h = rowHead(L, lanes, dy + 4, undefined)
+    ports = h.ports
+    head = h.D
+    if (three) {
+      for (let x = 0; x < head; x++) L.beltAt(x + 0.5, 0.5, EAST)
+      ports.push({ id: `in-${p.packs[2]}`, kind: "belt-in", pos: { x: 0.5, y: 0.5 }, dir: EAST, item: p.packs[2] })
+    }
+  } else ports = rowTail(L, xt, lanes, dy + 4, dy)
+  if (three && !headFed) {
     // One more column east: the top belt flows west from its port on the east edge (row 0), and the lanes' second input
     // enters on that edge at row dy and curves south into the tail column (nothing behind it, so a curve).
     for (let x = 0; x <= xt + 1; x++) L.beltAt(x + 0.5, 0.5, WEST)
@@ -1221,31 +1401,32 @@ export function labArray(facts: ProtoFacts, p: LabArrayParams): ModuleDef {
       port.dir = WEST
     }
   }
-  ports.push({ id: "power", kind: "power", pos: { x: 3.5, y: dy + 2.5 }, dir: NORTH })
+  ports.push({ id: "power", kind: "power", pos: { x: 3.5 + head, y: dy + 2.5 }, dir: NORTH })
   const unitTime = p.unitTime ?? 30
   const H = dy + (lanes.length === 2 ? 6 : 5)
   const draft: ModuleDraft = {
-    id: `lab-array/${p.labs}/${p.packs.join("+")}/${L.belt}/${L.inserter}`,
+    id: `lab-array/${p.labs}/${p.packs.join("+")}/${L.belt}/${L.inserter}${headFed ? "/head-fed" : ""}`,
     source: "generated",
     generator: "lab-array",
     provenance: "generator lab-array (Rival Engineers)",
     description: `${p.labs} labs, ${p.packs.join(" + ")}`,
-    footprint: { w: three ? xt + 2 : xt + 1, h: H },
+    // Head-fed: an empty tail column (the belts end pointing at it).
+    footprint: { w: headFed ? xt + head + 1 : three ? xt + 2 : xt + 1, h: H },
     entities: L.entities,
     ports,
     rotatable: true,
     mirrorable: true,
-    params: { labs: p.labs, packs: p.packs.join(","), unitTime, belt: L.belt, inserter: L.inserter },
+    params: { labs: p.labs, packs: p.packs.join(","), unitTime, belt: L.belt, inserter: L.inserter, headFed: headFed ? 1 : 0 },
     expand: {
-      unit: { footprint: { w: 8, h: H }, entities: sliceUnit(L.entities, "x", 0, 8) },
+      unit: { footprint: { w: 8, h: H }, entities: sliceUnit(L.entities, "x", head, head + 8) },
       axis: "x",
-      insertAt: xt,
+      insertAt: xt + head,
       maxUnits: Math.max(0, 10 - units),
     },
   }
   // B25: the pack belt ends at the first lab's inserter.
-  draft.entities = dropBelt(draft.entities, L.belt, 0.5, dy + 4.5)
-  if (three) draft.entities = dropBelt(draft.entities, L.belt, 0.5, 0.5)
+  if (!headFed) draft.entities = dropBelt(draft.entities, L.belt, 0.5, dy + 4.5)
+  if (three && !headFed) draft.entities = dropBelt(draft.entities, L.belt, 0.5, 0.5)
   return finalizeModule(draft, facts)
 }
 

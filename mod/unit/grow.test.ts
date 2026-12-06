@@ -39,10 +39,14 @@ function claimProblems(layout: LayoutState): string[] {
   return checkClaimOwners(layout)
 }
 
-test("a built 4-furnace smelter grows to 8: 4 furnaces added, the moved end rebuilt, its routes rerouted and valid", () => {
+test("a built 4-furnace smelter grows to 8: 4 furnaces added; tail-fed, the moved end rebuilt and its routes rerouted; head-fed (B344), its route kept", () => {
+  for (const headFed of [false, true]) growSmelter(headFed)
+})
+
+function growSmelter(headFed: boolean): void {
   const view = free(90, 90)
   const l = newLayout()
-  const smelter = smelterColumn(F, { recipe: "iron-plate", furnaces: 4 })
+  const smelter = smelterColumn(F, { recipe: "iron-plate", furnaces: 4, headFed })
   const ore = miningOutpost(F, { resource: "iron-ore", rows: 2, sides: 1 })
   place(l, "smelt", smelter, 40, 20)
   place(l, "mine", ore, 44, 60)
@@ -60,13 +64,18 @@ test("a built 4-furnace smelter grows to 8: 4 furnaces added, the moved end rebu
   for (const e of g.add) if (e.name === "stone-furnace") added++
   eq(added, 4, "4 furnaces to build")
   for (const e of g.remove) ok(e.name !== "stone-furnace", "no furnace picked up")
-  ok(g.remove.length > 0, "the moved end is picked up")
-  eq(g.rerouted.join(","), "ore", "the ore route rerouted")
+  if (headFed) {
+    // B344 / D97: the ore enters at the head and its route kept off the growth ground (own routes pay there).
+    eq(g.rerouted.join(","), "", "head-fed: no route rerouted")
+  } else {
+    ok(g.remove.length > 0, "the moved end is picked up")
+    eq(g.rerouted.join(","), "ore", "the ore route rerouted")
+  }
   const problems = checkLayout(g.layout, view, () => 5).problems
   eq(problems.length, 0, problems.join("; "))
   const claims = claimProblems(g.layout)
   eq(claims.length, 0, claims.join("; "))
-})
+}
 
 test("growing a producer with a splitter tap rips and reroutes the tap too (seed 11: tap belts left under the new drills)", () => {
   const view = oreField(120, 120, 45)
@@ -218,15 +227,15 @@ test("B250 (bench14): built routes read as own ground; the module's own route at
   eq(problems.length, 0, problems.join("; "))
 })
 
-test("growing a module fed by a tap of its tap group rips the whole group (M6a.2, seed 222: route at 41,367)", () => {
+test("growing a module fed by a tap reroutes only its own tap; the trunk and its other taps stay (B343; M6a.2 seed 222: route at 41,367)", () => {
   const view = free(120, 120)
   const l = newLayout()
   const tapPolicy = { ...selectPolicy("early-compact", {}), topology: "splitter-tap" as const }
   const ore = miningOutpost(F, { resource: "iron-ore", rows: 2, sides: 1 })
   place(l, "mine", ore, 50, 70)
-  place(l, "b", smelterColumn(F, { recipe: "iron-plate", furnaces: 4 }), 30, 20)
-  place(l, "c", smelterColumn(F, { recipe: "iron-plate", furnaces: 4 }), 70, 20)
-  place(l, "d", smelterColumn(F, { recipe: "iron-plate", furnaces: 4 }), 10, 20)
+  place(l, "b", smelterColumn(F, { recipe: "iron-plate", furnaces: 4, headFed: false }), 30, 20)
+  place(l, "c", smelterColumn(F, { recipe: "iron-plate", furnaces: 4, headFed: false }), 70, 20)
+  place(l, "d", smelterColumn(F, { recipe: "iron-plate", furnaces: 4, headFed: false }), 10, 20)
   const conns: ConnectionRequest[] = [
     { id: connectionId("ore-b"), from: { module: "mine", port: "out" }, to: { module: "b", port: "in-ore" } },
     { id: connectionId("ore-c"), from: { module: "mine", port: "out" }, to: { module: "c", port: "in-ore" } },
@@ -243,7 +252,10 @@ test("growing a module fed by a tap of its tap group rips the whole group (M6a.2
   ok(dr.tapOf !== undefined && job.layout.routes[dr.tapOf].to.module === "b", "the root feeds b (not d)")
   const g = planGrowth(job.layout, view, F, POLICY, TIER, "d", 1)
   ok(g.ok, `grown: ${g.reason}`)
-  eq([...g.rerouted].sort().join(","), "ore-b,ore-c,ore-d", "the whole tap group rerouted")
+  // B343 (user-approved 2026-12-06): the tap feeding d is rerouted alone, off the kept trunk (M6a.2 ripped the whole
+  // group from its root; that is now the fallback when the leg cannot be rerouted).
+  eq([...g.rerouted].sort().join(","), "ore-d", "only d's own tap rerouted")
+  ok(g.layout.routes[dr.tapOf!] !== undefined, "the trunk to b is kept")
   const problems = checkLayout(g.layout, view, () => 5).problems
   eq(problems.length, 0, problems.join("; "))
   const claims = claimProblems(g.layout)
@@ -278,7 +290,7 @@ test("a mining outpost may grow beside another mine, but not beside a non-mining
 
   const blocked = newLayout()
   place(blocked, "a", mine, 50, 70)
-  place(blocked, "c", smelterColumn(F, { recipe: "iron-plate", furnaces: 4 }), 44, 83)
+  place(blocked, "c", smelterColumn(F, { recipe: "iron-plate", furnaces: 4, headFed: false }), 44, 83)
   const besideSmelter = tryExpand(blocked, view, F, POLICY, "a", 1, "tail")
   ok(!besideSmelter.ok && string.find(besideSmelter.reason ?? "", "too close to m:c", 1, true)[0] !== undefined, `non-mine adjacency refused: ${besideSmelter.reason}`)
 })
@@ -335,7 +347,7 @@ test("B75: growing a consumer fed by a provider-group merge keeps the merge: the
   const view = oreField(120, 120, 60)
   const l = newLayout()
   const ore = miningOutpost(F, { resource: "iron-ore", rows: 2, sides: 1 })
-  place(l, "smelt", smelterColumn(F, { recipe: "iron-plate", furnaces: 4 }), 50, 15)
+  place(l, "smelt", smelterColumn(F, { recipe: "iron-plate", furnaces: 4, headFed: false }), 50, 15)
   place(l, "mine", ore, 30, 75)
   place(l, "mine2", ore, 75, 75)
   const conns: ConnectionRequest[] = [
