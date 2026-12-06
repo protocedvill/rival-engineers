@@ -183,6 +183,36 @@ test("B334: a buffer sink takes the item off its belt into its buffer chest", ()
   })
 })
 
+test("B336: a surplus burner's boilers take their fuel first and the rest goes into the overflow chest", () => {
+  const lab = createLab(30)
+  // Inland (water by pipe) so no shore is needed: the boilers take fuel without water.
+  const def = generatedModule("steam-block", { boilers: 2, fuel: "solid-fuel", overflow: "iron-chest", water: "pipe" })
+  const origin = { x: lab.origin.x - 5, y: lab.origin.y - 8 }
+  const placed = stampModule(lab.surface, labForce(), def, origin)
+  const belts: LuaEntity[] = []
+  const boilers: LuaEntity[] = []
+  let chest: LuaEntity | undefined
+  for (let i = 0; i < def.entities.length; i++) {
+    const e = placed[i]
+    assert(e !== undefined && e.valid, `${def.entities[i].name} placed`)
+    if (e!.type === "transport-belt") belts.push(e!)
+    if (e!.type === "boiler") boilers.push(e!)
+    if (e!.name === "iron-chest") chest = e
+  }
+  assert(chest !== undefined && boilers.length === 2, "two boilers and an overflow chest")
+  let put = 0
+  for (const b of belts) for (const line of [1, 2]) for (const pos of [0.1, 0.6]) if (b.get_transport_line(line).insert_at(pos, { name: "solid-fuel", count: 1 })) put++
+  after_ticks(1800, () => {
+    const kept = chest!.get_item_count("solid-fuel")
+    let fed = 0
+    for (const b of boilers) if (b.get_fuel_inventory()!.get_item_count("solid-fuel") > 0) fed++
+    let onBelt = 0
+    for (const b of belts) onBelt += b.get_transport_line(1).get_item_count() + b.get_transport_line(2).get_item_count()
+    assert(fed === 2, `both boilers took fuel (${fed}; ${put} put on the belt, ${kept} in the chest, ${onBelt} on the belt)`)
+    assert(kept > 0 && kept >= put - 20, `the rest went into the chest: ${kept} of ${put} (${onBelt} still on the belt)`)
+  })
+})
+
 test("B185: a solar field's panels and accumulators are all on its power port's network and carry a load at noon", () => {
   const lab = createLab(40)
   const def = generatedModule("solar-field", { units: 2 })

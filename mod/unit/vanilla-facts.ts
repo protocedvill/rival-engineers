@@ -72,6 +72,7 @@ const RECIPES: RecipeFacts[] = [
   { name: "battery", energy: 4, category: "chemistry", ingredients: [{ name: "sulfuric-acid", amount: 20, fluid: true }, { name: "iron-plate", amount: 1 }, { name: "copper-plate", amount: 1 }], products: [{ name: "battery", amount: 1 }] },
   { name: "electric-engine-unit", energy: 10, category: "crafting-with-fluid", ingredients: [{ name: "engine-unit", amount: 1 }, { name: "electronic-circuit", amount: 2 }, { name: "lubricant", amount: 15, fluid: true }], products: [{ name: "electric-engine-unit", amount: 1 }] },
   { name: "lubricant", energy: 1, category: "chemistry", ingredients: [{ name: "heavy-oil", amount: 10, fluid: true }], products: [{ name: "lubricant", amount: 10, fluid: true }] },
+  { name: "solid-fuel-from-petroleum-gas", energy: 1, category: "chemistry", ingredients: [{ name: "petroleum-gas", amount: 20, fluid: true }], products: [{ name: "solid-fuel", amount: 1 }] },
 ]
 
 /** M7d.3: assembling machines 2/3 (2.0): one input box on the north side, one output box on the south. */
@@ -180,7 +181,7 @@ export const vanillaFacts: ProtoFacts = {
   },
   resourceMiningTime: (res) => RESOURCES[res]?.time,
   resourceProduct: (res) => RESOURCES[res]?.product,
-  fuelValue: (item) => (item === "coal" ? 4e6 : item === "wood" ? 2e6 : 0),
+  fuelValue: (item) => (item === "coal" ? 4e6 : item === "wood" ? 2e6 : item === "solid-fuel" ? 12e6 : 0),
   unlockedBy: (recipe) => UNLOCKS[recipe],
   recipeForItem: (item) => {
     for (const x of RECIPES) if (x.name === item) return item

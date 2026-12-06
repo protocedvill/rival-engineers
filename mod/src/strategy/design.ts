@@ -123,6 +123,8 @@ export interface DesignContext {
   oilComplexOutputs?: string[]
   /** M7d.5: built oil-complex roles that have a lubricant plant, so they can serve lubricant demand. */
   oilLube?: Record<string, boolean>
+  /** B336: each built oil-complex role's output capacity per fluid: only a built complex gets a surplus burner. */
+  oilCaps?: Record<string, Record<string, number>>
   /**
    * M7d.4: generators of the roles already in the factory graph. A built (or building) fluid chain keeps its role as
    * a fluid chain after the switch to the oil complex: only new providers and parallel ones use the new modules.
@@ -922,6 +924,8 @@ interface Walk {
    * design asked a short provider for twice its capacity and planned no parallel provider (seed 11, min 222).
    */
   builtUsed: Record<string, number>
+  /** B336: per oil-complex role, the demand of consumers it already feeds (kept: not designed again), per fluid. */
+  oilKept?: Record<string, Record<string, number>>
 }
 
 /**
@@ -1425,7 +1429,13 @@ function expandOilComplex(w: Walk): void {
   const fresh: Demand[] = []
   for (const d of mine) {
     const kept = ctx.sharing?.keep[`${d.item}@${d.to}@${d.toPort}`] ?? ctx.sharing?.keep[`${d.item}@${d.to}`]
-    if (kept !== undefined && isOilComplexRole(kept)) continue
+    if (kept !== undefined && isOilComplexRole(kept)) {
+      // B336: its burner still counts what this complex feeds.
+      w.oilKept = w.oilKept ?? {}
+      const k = (w.oilKept[kept] = w.oilKept[kept] ?? {})
+      k[d.item] = (k[d.item] ?? 0) + d.rate
+      continue
+    }
     fresh.push(d)
   }
   if (fresh.length === 0) return
@@ -1515,6 +1525,136 @@ function addOilComplex(w: Walk, role: string, consumers: Demand[], fixedCapacity
   w.nodes.push(node)
   for (const c of consumers) w.edges.push(edge(w, role, outPort(chosen.def, c.item), c))
   for (const p of node.inputs) if (p.rate > EPS) addDemand(w, p.item, p.rate, role, p.port)
+}
+
+/** B336: surplus petroleum per second below which a complex counts as balanced (rounding only: any surplus backs up). */
+const OIL_SURPLUS_MIN = 1e-3
+
+/** B336: a surplus burner's steam block (`<complex>>burner`). */
+function burnerRole(role: string): boolean {
+  return string.sub(role, -7) === ">burner"
+}
+
+/**
+ * B336 (user, in-session 2026-12-06, D95: "solid fuel to boilers", in "its own steam block"): an oil complex run for
+ * another output (lubricant) makes petroleum no consumer takes. Backed up, it blocks the refineries and the other output
+ * stops (`b335v` seed 44444: a lubricant-only complex made no lubricant). Each complex whose petroleum need is below what
+ * it makes at the rate its other outputs are needed burns the surplus. Needs add up over the cluster walks (one complex
+ * may feed several) and count the consumers it already feeds (kept, not designed again); a built complex this design
+ * does not plan again still gets its burner, or a pending burner would leave the design and its goal be dropped.
+ */
+function oilBurners(ctx: DesignContext, walks: Walk[]): void {
+  const outs = ctx.oilComplexOutputs ?? OIL_COMPLEX_OUTPUTS
+  const pet = outs[0]
+  const need: Record<string, Record<string, number>> = {}
+  const home: Record<string, Walk> = {}
+  const roles: string[] = []
+  const note = (w: Walk, role: string): Record<string, number> => {
+    if (need[role] === undefined) {
+      need[role] = {}
+      home[role] = w
+      roles.push(role)
+    }
+    return need[role]
+  }
+  for (const w of walks) {
+    for (const n of w.nodes) if (n.generator === "oil-complex") note(w, n.role)
+    for (const e of w.edges) {
+      if (!isOilComplexRole(e.from) || outs.indexOf(e.item) < 0) continue
+      const m = note(w, e.from)
+      m[e.item] = (m[e.item] ?? 0) + e.rate
+    }
+    for (const [role, items] of pairs(w.oilKept ?? {})) {
+      const m = note(w, role as string)
+      for (const [item, rate] of pairs(items)) m[item as string] = (m[item as string] ?? 0) + rate
+    }
+  }
+  roles.sort()
+  for (const role of roles) {
+    // Second review: only a built complex (its capacity in `oilCaps`). A burner plans in the power goal, which goes
+    // before the production goal of a new complex: its petroleum edge would wait on a complex not yet built.
+    const c = ctx.oilCaps?.[role]
+    if (c === undefined) continue
+    const m = need[role]
+    let util = 0
+    for (const o of outs) if ((c[o] ?? 0) > EPS) util = math.max(util, (m[o] ?? 0) / c[o])
+    const surplus = math.min(1, util) * (c[pet] ?? 0) - (m[pet] ?? 0)
+    if (surplus > OIL_SURPLUS_MIN && outs.some((o) => o !== pet && (m[o] ?? 0) > EPS)) addSurplusBurner(home[role], role, `out-${pet}`, pet, surplus)
+  }
+}
+/**
+ * B336 (agent guess): the grid load a surplus burner is sized for. Steam engines share the grid's load evenly, so a block
+ * sized to burn the surplus at full load burns only this share of it and backs up when the grid runs below it.
+ */
+const BURNER_LOAD = 0.5
+
+/**
+ * B336: a chemistry row turning `rate`/s of an oil complex's surplus `fluid` into a fuel item (an enabled one-fluid
+ * chemistry recipe whose product burns), and a steam block burning only that fuel (one item per belt, D23). Edges come
+ * straight from the complex, which is already sized: the surplus is not a demand on any oil complex. The block is
+ * outside the power pool (need 0, no `powerW`, its capacity left out of `diffDesign`'s pool): it makes only what its fuel
+ * sustains, at the grid's load, so other power is sized as if it were not there.
+ */
+function addSurplusBurner(w: Walk, oilRole: string, fromPort: string, fluid: string, rate: number): void {
+  const ctx = w.ctx
+  let recipe: RecipeFacts | undefined
+  for (const [name, on] of pairs(ctx.enabled)) {
+    const r = on === true ? ctx.facts.recipe(name as string) : undefined
+    if (r === undefined || !chemRowFits(ctx, r) || r.ingredients.length !== 1 || r.ingredients[0].name !== fluid) continue
+    if (r.products[0].fluid === true || ctx.facts.fuelValue(r.products[0].name) <= 0) continue
+    if (recipe === undefined || r.name < recipe.name) recipe = r
+  }
+  if (recipe === undefined) return
+  const fuel = recipe.products[0].name
+  const fuelRate = (rate * recipe.products[0].amount) / recipe.ingredients[0].amount
+  const steamRole = `${oilRole}>burner`
+  const chemRole = `${fuel}>${steamRole}`
+  let chem: Sized | undefined
+  for (let c = 1; c <= 12 && (chem === undefined || chem.short); c++) {
+    const params: Record<string, unknown> = { recipe: recipe.name, chemPlants: c, chemPlant: ctx.chemPlant ?? "chemical-plant" }
+    if (ctx.pole !== undefined) params.pole = ctx.pole
+    const [ok, def] = pcall(ctx.make, "chem-row", params)
+    if (!ok) break
+    const d = def as ModuleDef
+    const capacity = outputRate(d, fuel)
+    chem = { params, def: d, capacity, short: capacity + EPS < fuelRate }
+  }
+  // B336 (user, in-session 2026-12-06: "burner + overflow chest"): at a low grid load (18% on `b336v`) the boilers burn
+  // less than the surplus; what they let pass goes into a chest at the end of their fuel belt, so the row never blocks
+  // until the chest is full.
+  const chest = ctx.enabled["steel-chest"] === true ? "steel-chest" : "iron-chest"
+  // Sized here, not by `sizeModule`: an overflow block does not expand, which `sizeModule` reads as its largest size.
+  const want = (fuelRate * ctx.facts.fuelValue(fuel)) / BURNER_LOAD
+  let steam: Sized | undefined
+  for (let b = 1; b <= 10 && (steam === undefined || steam.short); b++) {
+    const params: Record<string, unknown> = { boilers: b, fuel, boiler: ctx.boiler, engine: ctx.engine, overflow: chest, ...(steamExtra(ctx, steamRole) ?? {}) }
+    if (ctx.pole !== undefined) params.pole = ctx.pole
+    const [ok, def] = pcall(ctx.make, "steam-block", params)
+    if (!ok) break
+    const d = def as ModuleDef
+    const capacity = outputRate(d, "electricity")
+    steam = { params, def: d, capacity, short: capacity + EPS < want }
+  }
+  if (chem === undefined || steam === undefined) {
+    w.errors.push(`${steamRole}: no valid size`)
+    return
+  }
+  // Never `w.short`: an undersized burner only burns less, and a short walk splits the whole target into clusters.
+  const chemUtil = chem.capacity > EPS ? math.min(1, fuelRate / chem.capacity) : 1
+  const chemInputs = inputPorts(chem.def, chemUtil)
+  w.nodes.push({ role: chemRole, kind: "module", generator: "chem-row", params: chem.params, def: chem.def, item: fuel, need: fuelRate, capacity: chem.capacity, inputs: chemInputs, powerW: powerOf(chem.def.rates.inputs) * chemUtil, cluster: w.cluster })
+  for (const p of chemInputs) if (p.item === fluid) w.edges.push(edge(w, oilRole, fromPort, { item: fluid, rate, to: chemRole, toPort: p.port }))
+  let burn = 0
+  for (const r of steam.def.rates.inputs) if (r.item === fuel) burn += r.perSecond
+  const steamInputs = inputPorts(steam.def, burn > EPS ? math.min(1, fuelRate / burn) : 1)
+  w.nodes.push({ role: steamRole, kind: "power", generator: "steam-block", params: steam.params, def: steam.def, item: "electricity", need: 0, capacity: steam.capacity, inputs: steamInputs, powerW: 0, cluster: w.cluster })
+  for (const p of steamInputs) {
+    if (p.item === fuel) w.edges.push(edge(w, chemRole, outPort(chem.def, fuel), { item: fuel, rate: fuelRate, to: steamRole, toPort: p.port }))
+    else if (ctx.facts.isFluid?.(p.item) === true && p.rate > EPS) {
+      w.demands.push({ item: p.item, rate: p.rate, to: steamRole, toPort: p.port })
+      expandItem(w, p.item)
+    }
+  }
 }
 
 function expandItem(w: Walk, item: string): void {
@@ -2066,6 +2206,7 @@ function designOnce(ctx: DesignContext, target: DesignTarget): Design {
     let short = false
     const builtUsed: Record<string, number> = {}
     for (let c = 1; c <= clusters; c++) walks.push(designCluster(ctx, target, order, c, clusters, builtUsed))
+    oilBurners(ctx, walks)
     // One steam block (in cluster 1) for every cluster: the other clusters mine their own fuel (their electric coal
     // drills add demand), then cluster 1's power is sized for the whole factory.
     // If even the largest steam block can't, every cluster gets its own (power#c).
@@ -2138,6 +2279,11 @@ export function servesByFeeds(nodes: DesignNode[], edges: DesignEdge[]): void {
     if (n.serves !== "power" || n.kind === "power" || feedsPower[n.role] === true) continue
     n.serves = undefined
   }
+  // B336: a surplus burner (`<complex>>burner`, not `power#N`) and its fuel row serve power: both plan in the power goal,
+  // ahead of production. Only burner roles: no other node changes goal (second review: a splitter-tap `coal` provider
+  // feeding only the steam block would have moved).
+  for (const n of nodes) if (burnerRole(n.role)) n.serves = "power"
+  for (const e of edges) if (burnerRole(e.to) && power[e.to] === true) for (const n of nodes) if (n.role === e.from) n.serves = "power"
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -2213,7 +2359,8 @@ export function diffDesign(d: Design, g: LogicalGraph, canonical: (this: void, n
   for (const n of d.nodes) if (n.kind === "power") powerNeed += n.need
   for (const id of g.nodeOrder) {
     const n = g.nodes[id]
-    if (n.kind === "power") powerHave += rateIn(n.capacity.outputs, "electricity")
+    // B336: a surplus burner makes only what its fuel sustains; it is outside the pool.
+    if (n.kind === "power" && !burnerRole(n.role)) powerHave += rateIn(n.capacity.outputs, "electricity")
   }
   const powerPoolShort = powerNeed > powerHave + 1e-6
   for (const n of d.nodes) {

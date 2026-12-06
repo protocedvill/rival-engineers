@@ -17,6 +17,7 @@ const samples: [string, ModuleDef][] = [
   ["smelter", smelterColumn(F, { recipe: "iron-plate", furnaces: 4 })],
   ["mine", miningOutpost(F, { resource: "iron-ore", rows: 2, sides: 2 })],
   ["steam", steamBlock(F, { boilers: 1 })],
+  ["steam overflow (B336)", steamBlock(F, { boilers: 1, fuel: "solid-fuel", overflow: "iron-chest" })],
   ["row 1", assemblerRow(F, { recipe: "iron-gear-wheel", count: 2 })],
   ["row 2", assemblerRow(F, { recipe: "transport-belt", count: 2 })],
   ["row 3 engines", assemblerRow(F, { recipe: "engine-unit", count: 2, machine: "assembling-machine-2" })],

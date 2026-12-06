@@ -341,6 +341,11 @@ export interface SteamParams extends CommonParams {
    * there instead (`in-water`), stands anywhere and takes its water from a water-pump module.
    */
   water?: "pump" | "pipe"
+  /**
+   * B336 (user, in-session 2026-12-06: "burner + overflow chest"): a chest at the end of the fuel belt, filled by a
+   * burner inserter with whatever fuel the boilers' inserters let pass. The block then does not expand.
+   */
+  overflow?: string
 }
 
 /**
@@ -358,7 +363,9 @@ export function steamBlock(facts: ProtoFacts, p: SteamParams): ModuleDef {
   if (p.boilers < 1) error("steam-block: boilers must be ≥ 1")
   const B = p.boilers
   const W = 2 + 4 * B
-  const H = 14
+  const overflow = p.overflow !== undefined && p.overflow !== "" ? p.overflow : undefined
+  // B336: the overflow inserter and chest below the belt's last tile (x 1.5), outside the pump column (which may be wet).
+  const H = overflow !== undefined ? 16 : 14
   const inland = p.water === "pipe"
   if (inland) L.add(pipe, 0.5, 11.5)
   else L.add(pump, 0.5, 11.5, WEST)
@@ -375,6 +382,12 @@ export function steamBlock(facts: ProtoFacts, p: SteamParams): ModuleDef {
     for (let x = x0; x < x0 + 4; x++) L.beltAt(x + 0.5, 13.5, WEST)
   }
   L.beltAt(W - 0.5, 13.5, WEST)
+  if (overflow !== undefined) {
+    // Faces north: it picks from the belt's last tile and drops into the chest south of it. A burner inserter fuels
+    // itself from the fuel it carries.
+    L.ins(1.5, 14.5, NORTH)
+    L.add(overflow, 1.5, 15.5)
+  }
   // Boiler: water + steam per tick at full power, so pump capacity caps the boiler count.
   const pf = facts.entity(pump)
   const ef = facts.entity(engine)
@@ -388,7 +401,8 @@ export function steamBlock(facts: ProtoFacts, p: SteamParams): ModuleDef {
   // The water pipe on the pump's tile feeds the first boiler's west connection, as the pump's output did.
   if (inland) ports.push({ id: "in-water", kind: "pipe-in", pos: { x: 0.5, y: 11.5 }, dir: EAST, item: "water" })
   const draft: ModuleDraft = {
-    id: `steam-block/${B}/${L.inserter}${inland ? "/pipe" : ""}`,
+    // B336: a block burning another fuel is another module (the id keys module caches and built-module matching).
+    id: `steam-block/${B}/${L.inserter}${inland ? "/pipe" : ""}${fuel !== "coal" ? `/${fuel}` : ""}${overflow !== undefined ? `/overflow=${overflow}` : ""}`,
     source: "generated",
     generator: "steam-block",
     provenance: "generator steam-block (Rival Engineers)",
@@ -402,12 +416,13 @@ export function steamBlock(facts: ProtoFacts, p: SteamParams): ModuleDef {
     // The pump faces west: it needs water on the 2×3 tiles west of it (checked in-game by the validation lab).
     // M7c.8 (seed 11): the pump's column holds nothing else, so it may stand in water where the coast curves.
     anchor: inland ? undefined : { water: [{ x: -2, y: 10, w: 2, h: 3 }], wet: [{ x: 0, y: 0, w: 1, h: 11 }, { x: 0, y: 12, w: 1, h: 2 }] },
-    params: inland ? { boilers: B, fuel, inserter: L.inserter, water: "pipe" } : { boilers: B, fuel, inserter: L.inserter },
+    params: { boilers: B, fuel, inserter: L.inserter, ...(inland ? { water: "pipe" } : {}), ...(overflow !== undefined ? { overflow } : {}) },
+    // The first unit holds the overflow (its slice would copy it into every new unit): an overflow block never grows.
     expand: {
       unit: { footprint: { w: 4, h: H }, entities: sliceUnit(L.entities, "x", 1, 5) },
       axis: "x",
       insertAt: W - 1,
-      maxUnits: Math.max(0, maxBoilers - B),
+      maxUnits: overflow !== undefined ? 0 : Math.max(0, maxBoilers - B),
     },
   }
   return finalizeModule(draft, facts)

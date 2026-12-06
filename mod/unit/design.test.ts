@@ -8,7 +8,7 @@ import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
 import { shortSplit, BUILD_STOCK_MIN, buildMaterials, crewSourced, buildStock, Design, checkEdges, design, DesignContext, DesignEdge, DesignNode, diffDesign, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor } from "../src/strategy/design"
 import { parseStages, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
-import { rolePower as isPowerRole } from "../src/strategy/node-facts"
+import { nodeServes, rolePower as isPowerRole } from "../src/strategy/node-facts"
 import { eq, near, ok, run, test } from "./harness"
 import { vanillaFacts as F } from "./vanilla-facts"
 import { upgradedDef } from "../src/modules/upgrade"
@@ -1537,6 +1537,64 @@ test("B193: lubricant with a built complex that has no lubricant plant goes to a
   ok(lube.length > 0, "the engines take lubricant")
   for (const e of lube) eq(e.from, "oil-complex~2", `${e.role}: from the parallel complex`)
   eq(d.nodes.filter((n) => n.generator === "oil-complex").map((n) => n.role).join(","), "oil-complex~2", "one new complex, not the built role")
+})
+
+test("B336: a complex run for lubricant burns its surplus petroleum as solid fuel in a steam block of its own", () => {
+  // `b335v` seed 44444: the lubricant-only complex's petroleum had no consumer; backed up, it stopped the refinery, so
+  // no heavy oil and no lubricant (and no construction robots).
+  const enabled = { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "plastic-bar": true, "basic-oil-processing": true, "advanced-oil-processing": true, lubricant: true, "electric-engine-unit": true, "solid-fuel-from-petroleum-gas": true }
+  const base = { enabled, resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"], assemblers: ["assembling-machine-1", "assembling-machine-2"], rowInputs: 3, packs: ["electric-engine-unit"], providerCaps: { "oil-complex": 10 } }
+  // Second review: only a built complex gets a burner (its power goal would wait on the new complex's later goal).
+  const fresh = design(ctx(base), { item: "electric-engine-unit", perSecond: 0.1 })
+  eq(fresh.errors.length, 0, fresh.errors.join("; "))
+  ok(!fresh.nodes.some((n) => string.find(n.role, ">burner", 1, true)[0] !== undefined), "a new complex: no burner yet")
+  const planned = fresh.nodes.find((n) => n.role === "oil-complex~2")!
+  const builtCaps: Record<string, number> = {}
+  for (const r of planned.def.rates.outputs) builtCaps[r.item] = (builtCaps[r.item] ?? 0) + r.perSecond
+  const c = ctx({ ...base, oilCaps: { "oil-complex~2": builtCaps } })
+  const d = design(c, { item: "electric-engine-unit", perSecond: 0.1 })
+  eq(d.errors.length, 0, d.errors.join("; "))
+  const burner = d.nodes.find((n) => n.role === "oil-complex~2>burner")
+  ok(burner !== undefined, `a burner block: ${d.nodes.map((n) => n.role).join(", ")}`)
+  eq(burner!.generator, "steam-block", "a steam block")
+  eq(burner!.params.fuel, "solid-fuel", "burning solid fuel only")
+  ok(burner!.params.overflow === "iron-chest" || burner!.params.overflow === "steel-chest", "with an overflow chest")
+  ok((burner!.params.boilers as number) > 1, `sized for the surplus, not the smallest block (${burner!.params.boilers})`)
+  eq(burner!.need, 0, "it never asks the power pool to grow")
+  const row = d.nodes.find((n) => n.role === "solid-fuel>oil-complex~2>burner")
+  eq(row?.generator, "chem-row", "a chemistry row makes the fuel")
+  eq(row?.params.recipe, "solid-fuel-from-petroleum-gas", "from petroleum")
+  const pet = d.edges.filter((e) => e.from === "oil-complex~2" && e.item === "petroleum-gas")
+  eq(pet.map((e) => e.to).join(","), "solid-fuel>oil-complex~2>burner", "the complex's petroleum goes to the row")
+  const complex = d.nodes.find((n) => n.role === "oil-complex~2")!
+  const lubeCap = complex.def.rates.outputs.find((r) => r.item === "lubricant")!.perSecond
+  const petCap = complex.def.rates.outputs.find((r) => r.item === "petroleum-gas")!.perSecond
+  let lube = 0
+  for (const e of d.edges) if (e.from === "oil-complex~2" && e.item === "lubricant") lube += e.rate
+  near(pet[0].rate, (lube / lubeCap) * petCap, 1e-6, "the row takes what the complex makes at its lubricant rate")
+  const fuel = d.edges.find((e) => e.from === "solid-fuel>oil-complex~2>burner")
+  eq(fuel?.to, "oil-complex~2>burner", "the fuel goes to the block")
+  eq(fuel?.item, "solid-fuel", "as solid fuel")
+  // Without the recipe nothing changes (B193's design), and a complex that only makes petroleum gets no burner.
+  const plain = design(ctx({ ...base, enabled: { ...enabled, "solid-fuel-from-petroleum-gas": false }, oilCaps: { "oil-complex~2": builtCaps } }), { item: "electric-engine-unit", perSecond: 0.1 })
+  ok(!plain.nodes.some((n) => string.find(n.role, ">burner", 1, true)[0] !== undefined), "no recipe: no burner")
+  const blue = design(ctx({ enabled: { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true, "solid-fuel-from-petroleum-gas": true }, resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"], assemblers: ["assembling-machine-1", "assembling-machine-2"], rowInputs: 3, packs: [RED, "logistic-science-pack", "chemical-science-pack"] }), { item: "chemical-science-pack", perSecond: 10 / 60 })
+  ok(!blue.nodes.some((n) => string.find(n.role, ">burner", 1, true)[0] !== undefined), "petroleum only: no burner")
+  eq(burner!.powerW, 0, "outside the power pool")
+  eq(nodeServes(burner!), "power", "the block plans in the power goal")
+  eq(nodeServes(row!), "power", "and so does its fuel row (it feeds only the block)")
+  for (const n of d.nodes) if (n !== burner && n !== row) eq(nodeServes(n) === "power", isPowerRole(n.role), `${n.role}: classified by its role as before`)
+  // Review fix: once the complex's consumers are kept (built), the design does not plan the complex again; its burner
+  // must stay in the design, sized from the kept demand and the built complex's capacity.
+  const keep: Record<string, string> = {}
+  for (const e of d.edges) if (e.from === "oil-complex~2" && e.item === "lubricant") keep[`${e.item}@${e.to}@${e.toPort}`] = "oil-complex~2"
+  const oilCaps: Record<string, Record<string, number>> = { "oil-complex~2": { "petroleum-gas": petCap, lubricant: lubeCap } }
+  const again = design(ctx({ enabled, resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"], assemblers: ["assembling-machine-1", "assembling-machine-2"], rowInputs: 3, packs: ["electric-engine-unit"], providerCaps: { "oil-complex": 10, "oil-complex~2": petCap }, oilLube: { "oil-complex~2": true }, oilCaps, sharing: { keep, spare: {} } }), { item: "electric-engine-unit", perSecond: 0.1 })
+  eq(again.errors.length, 0, again.errors.join("; "))
+  eq(again.nodes.filter((n) => n.generator === "oil-complex").map((n) => `${n.role}:${again.edges.filter((e) => e.from === n.role).map((e) => `${e.item}>${e.to}.${e.toPort}`).join("/")}`).join(","), "", `the kept complex is not planned again (kept ${Object.keys(keep).join(",")})`)
+  const pet2 = again.edges.filter((e) => e.from === "oil-complex~2" && e.item === "petroleum-gas")
+  eq(pet2.map((e) => e.to).join(","), "solid-fuel>oil-complex~2>burner", "its burner stays in the design")
+  near(pet2[0].rate, pet[0].rate, 1e-6, "sized from the kept lubricant demand")
 })
 
 test("review fix: consumers kept by a parallel oil complex (oil-complex~2) are not planned again", () => {

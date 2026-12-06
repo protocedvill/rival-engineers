@@ -565,11 +565,18 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
   const e = ctx.entities
   const factory = getFactory(ctx.faction.name)
   const oilLube: Record<string, boolean> = {}
+  const oilCaps: Record<string, Record<string, number>> = {}
   if (factory !== undefined) {
     for (const id of factory.graph.nodeOrder) {
       const n = factory.graph.nodes[id]
       if (n.generator !== "oil-complex") continue
       const m = LO.findModule(factory.layout, id)
+      // B336: only a built complex gets a burner (its power goal would otherwise need the complex's later goal).
+      if (n.lifecycle === "built") {
+        const caps: Record<string, number> = {}
+        for (const r of n.capacity.outputs) caps[r.item] = (caps[r.item] ?? 0) + r.perSecond
+        oilCaps[n.role] = caps
+      }
       const lube = (m?.canonical.params?.lubePlants as number | undefined) ?? 0
       if (lube > 0) oilLube[n.role] = true
     }
@@ -612,6 +619,7 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     providerCaps: ST.providerCaps(getFactory(ctx.faction.name)),
     labCounts: ST.builtLabCounts(getFactory(ctx.faction.name), ctx.entities.lab ?? "lab"),
     oilLube,
+    oilCaps,
     builtGenerators: ST.builtGenerators(getFactory(ctx.faction.name)),
     providerFeeds: ST.providerFeeds(getFactory(ctx.faction.name)),
     // B185: in solar mode every built steam block keeps its capacity; the rest of the power is solar.
@@ -3808,6 +3816,8 @@ function upkeep(ctx: Ctx): void {
     const m = LO.findModule(f.layout, id)
     const names = m?.canonical.upkeep?.fuel.map((x) => x.name) ?? []
     if (m === undefined || names.length === 0) continue
+    // B336: a block burning another fuel (a surplus burner's overflow inserter) fuels itself from what it carries.
+    if (((m.canonical.params?.fuel as string | undefined) ?? fuel) !== fuel) continue
     const found = findEntities(ctx.surface, { name: names, force: ctx.faction.force, area: { left_top: { x: m.rect.x, y: m.rect.y }, right_bottom: { x: m.rect.x + m.rect.w, y: m.rect.y + m.rect.h } } })
     for (const e of found) {
       const inv = e.get_fuel_inventory()
@@ -3828,6 +3838,8 @@ function upkeep(ctx: Ctx): void {
 export function refuelBoilers(ctx: Pick<Ctx, "faction" | "f" | "surface" | "tick" | "entities">, id: string, fuel: string): void {
   const m = LO.findModule(ctx.f.layout, id)
   if (m === undefined) return
+  // B336: a block burning another fuel (a surplus burner's solid fuel) is fed by its own belt only.
+  if (((m.canonical.params?.fuel as string | undefined) ?? fuel) !== fuel) return
   const area = { left_top: { x: m.rect.x, y: m.rect.y }, right_bottom: { x: m.rect.x + m.rect.w, y: m.rect.y + m.rect.h } }
   const count = prototypes.item[fuel].stack_size
   for (const e of findEntities(ctx.surface, { name: ctx.entities.boiler ?? "boiler", force: ctx.faction.force, area })) {
