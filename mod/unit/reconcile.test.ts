@@ -403,6 +403,30 @@ test("B348: a producer partly short of an input is traced through that input (it
   eq(r.remedies.filter((x) => x.kind === "grow" && x.node === "mine").length, 1, "the flat-out mine grows")
 })
 
+test("B348: a 'filling' belt from a producer partly short of an input is traced through that input", () => {
+  // b348r44 seed 44444, 16-17 h: an advanced-circuit block got 0.4 of 0.72/s from a circuit block 47% short of copper;
+  // the trace said "the belt is filling" for hours.
+  const g = newGraph()
+  node(g, "cu", "module", "copper-plate", 1, st({ working: 1 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "copper-plate", perSecond: 1.5 }], machines: 8, states: st({ working: 1 }) },
+  })
+  node(g, "ec", "module", "electronic-circuit", 1.1, st({ working: 0.53, starved: 0.47 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "electronic-circuit", perSecond: 1.12 }], machines: 4, states: st({ working: 0.53, starved: 0.47 }), missing: { "copper-plate": 0.47 } },
+  })
+  node(g, "other", "module", "iron-chest", 0.1, st({ working: 1 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-chest", perSecond: 0.1 }], machines: 1, states: st({ working: 1 }) },
+  })
+  node(g, "adv", "module", "advanced-circuit", 0.3, st({ working: 0.4, starved: 0.6 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "advanced-circuit", perSecond: 0.1 }], machines: 4, states: st({ working: 0.4, starved: 0.6 }), missing: { "electronic-circuit": 0.6 } },
+  })
+  belt(g, "cu-ec", "cu", "ec", "copper-plate", 1.5, { rate: 1.5, from: 0, to: 0 })
+  belt(g, "ec-other", "ec", "other", "electronic-circuit", 0.06, { rate: 0.4, from: 0, to: 0 })
+  belt(g, "ec-adv", "ec", "adv", "electronic-circuit", 0.55, { rate: 0.4, from: 0, to: 0 })
+  const { r } = settle(g)
+  eq(g.nodes.adv.cause!.id, "cu", g.nodes.adv.cause!.why)
+  eq(r.remedies.filter((x) => x.kind === "grow" && x.node === "cu").length, 1, "the flat-out copper supply grows")
+})
+
 test("B99: a consumer fed by a node folded into a shared mine is traced through that mine (backed up, nothing arrives → repair)", () => {
   // Soak vps-b97b-7625436: cluster 3's coal came from n41, an alias of the power plant's whole-patch coal mine n15. n41
   // has no machines of its own, so it was never measured ("unknown") and the unfuelled smelter never got a remedy;

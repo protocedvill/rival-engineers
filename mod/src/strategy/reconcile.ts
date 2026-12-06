@@ -435,6 +435,19 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
         continue
       }
       if (prod.status === "starved" || prod.status === "unfuelled" || prod.status === "unpowered") return trace(t, prod, depth + 1)
+      // B348 (b346r seed 3333, 11-13 h): a producer neither flat out nor starved enough to be called starved, but whose
+      // machines spend part of the time short of an input, is held back by that input. The blue chain's circuit block
+      // (77% working, 23% short of iron plate) and its smelter (likewise) read "below plan" with no remedy for 2 game-h
+      // while the chemical-science row starved: their belts brought more than their stale plans, so nothing looked
+      // short. b348r44 seed 44444 (16-17 h): the same for "filling" — the advanced-circuit block's circuit belt got 0.4
+      // of 0.72/s from a circuit block 47% short of copper, read "the belt is filling" for hours. Trace the producer's
+      // own missing inputs first; an answer with something to act on wins.
+      const heldBack = (): RootCause | undefined => {
+        if (shares(prod).starved < p.minActive || t.seen[prod.id]) return undefined
+        t.seen[prod.id] = true
+        const sub = traceInputs(t, prod, missingItems(t, prod), depth + 1)
+        return sub.what !== "unknown" && sub.what !== "below plan" && sub.what !== "filling" ? sub : undefined
+      }
       // The producer makes more than arrives: the belt between is still filling (or losing items). Wait.
       const made = rateIn(prod.measured?.outputs ?? [], item)
       // B96 (sweep 3e1c4d7 seed 1264816): a shared producer's other belts of this item carry the rest of its output;
@@ -449,6 +462,8 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       const buffered = prod.measured?.bufferIn ?? 0
       // Only when the buffer accounts for what does not arrive: a trickle into it must not hide a broken route.
       if (buffered > 0 && (e.measuredRate ?? 0) < p.arrivedShare * forThis && buffered + (e.measuredRate ?? 0) >= p.arrivedShare * forThis) {
+        const held = heldBack()
+        if (held !== undefined) return held
         passive ??= { kind: "edge", id: e.id, what: "filling", why: `${label(prod)}'s buffer chest takes ${fmt(buffered)}/s of the ${fmt(made)}/s of ${item} it makes while it fills: ${fmt(e.measuredRate)}/s arrive` }
         continue
       }
@@ -461,6 +476,8 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
         return { kind: "edge", id: e.id, what: "broken", why: `${e.role}: nothing arrives while ${label(prod)} makes ${fmt(made)}/s` }
       }
       if (forThis > 0 && (e.measuredRate ?? 0) < p.arrivedShare * forThis) {
+        const held = heldBack()
+        if (held !== undefined) return held
         passive ??= { kind: "edge", id: e.id, what: "filling", why: `${label(prod)} makes ${fmt(made)}/s of ${item}, ${fmt(forThis)}/s of it for this belt, but ${fmt(e.measuredRate)}/s arrive: the belt is filling` }
         continue
       }
@@ -486,16 +503,8 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
         if (!anyFull(t.g, prod, item, t.input.tick, p)) remedy(t, { key: `grow:${prod.id}`, kind: "grow", node: prod.id, why: `${label(prod)} runs flat out (${fmt(rateIn(prod.measured?.outputs ?? [], prod.item ?? ""))}/s) and ${label(n)} still lacks ${item}` })
         return { kind: "node", id: prod.id, what: "undersized", why: `${label(prod)} runs flat out and ${label(n)} still lacks ${item}` }
       }
-      // B348 (b346r seed 3333, 11-13 h): a producer neither flat out nor starved enough to be called starved, but whose
-      // machines spend part of the time short of an input, is held back by that input. The blue chain's circuit block
-      // (77% working, 23% short of iron plate) and its smelter (likewise) read "below plan" with no remedy for 2 game-h
-      // while the chemical-science row starved: their belts brought more than their stale plans, so nothing looked
-      // short. Trace the producer's own missing inputs; an answer with something to act on wins.
-      if (shares(prod).starved >= p.minActive && !t.seen[prod.id]) {
-        t.seen[prod.id] = true
-        const sub = traceInputs(t, prod, missingItems(t, prod), depth + 1)
-        if (sub.what !== "unknown" && sub.what !== "below plan") return sub
-      }
+      const held = heldBack()
+      if (held !== undefined) return held
       passive ??= { kind: "node", id: prod.id, what: "below plan", why: `${label(prod)} delivers ${fmt(e.measuredRate)}/s of ${item} (${fmt(e.plannedRate)}/s planned) without being starved or blocked` }
     }
     if (passive !== undefined) return passive
