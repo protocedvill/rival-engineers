@@ -395,7 +395,9 @@ describe("M5b reconciler", () => {
     const c = chainLab()
     const s = c.lab.surface
     const route = c.f.layout.routes["route:ore"]
-    const step = route.steps[math.floor(route.steps.length / 2)]
+    // The route's last piece, on the consumer port's outside tile: every reroute ends there, whatever path it takes
+    // (B344/D97 changed the middle of this one).
+    const step = route.steps[route.steps.length - 1]
     const cut = s.find_entities_filtered({ position: { x: step.x + 0.5, y: step.y + 0.5 }, type: "transport-belt" })[0]
     assert(cut !== undefined, "a belt to cut")
     cut.destroy()

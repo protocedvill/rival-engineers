@@ -69,14 +69,14 @@ function revive(ghosts: LuaEntity[]): number {
 }
 
 /** A mining outpost and a smelter column 60 tiles apart, joined by an ore route; modules built, the route as ghosts. */
-function smeltingLab(lab: Lab, force: string): { layout: LayoutState; ghosts: LuaEntity[] } {
+function smeltingLab(lab: Lab, force: string, headFed = true): { layout: LayoutState; ghosts: LuaEntity[] } {
   const s = lab.surface
   const ox = math.floor(lab.origin.x)
   const oy = math.floor(lab.origin.y)
   for (let x = -20; x < 0; x++) for (let y = 30; y < 50; y++) s.create_entity({ name: "iron-ore", position: at(lab, x + 0.5, y + 0.5), amount: 100000 })
   const t = scan(lab, `conf-${++seq}`, force)
   const layout = newLayout()
-  place(layout, "smelt", "smelter-column", { recipe: "iron-plate", furnaces: 4 }, { x: ox - 5, y: oy - 30 })
+  place(layout, "smelt", "smelter-column", { recipe: "iron-plate", furnaces: 4, headFed: headFed ? 1 : 0 }, { x: ox - 5, y: oy - 30 })
   place(layout, "mine", "mining-outpost", { resource: "iron-ore", rows: 4, sides: 2 }, { x: ox - 15, y: oy + 30 })
   const job = runJob(newRoutingJob({ modules: [], connections: [{ id: connectionId("ore"), from: { module: moduleId("mine"), port: "out" }, to: { module: moduleId("smelt"), port: "in-ore" } }], center: { x: ox, y: oy }, region: { x: ox - 64, y: oy - 64, w: 128, h: 128 } }, beltTiers(prototypeFacts)[0], layout), terrainView(t), prototypeFacts, selectPolicy("early-compact", {}))
   assert(job.phase === "done", "ore routed")
@@ -624,7 +624,7 @@ describe("faction conflicts", () => {
     const lab = createLab(64)
     const a = faction(lab, "clog", 30, 0)
     const s = lab.surface
-    const { layout } = smeltingLab(lab, a.force)
+    const { layout } = smeltingLab(lab, a.force, false)
     const m = findModule(layout, "smelt")!
     const belts = partEntities(layout, { modules: [m.id], routes: [], poles: [] }).filter((e) => e.name === "transport-belt")
     const beltAt = (x: number, y: number) => s.find_entities_filtered({ name: "transport-belt", position: { x, y }, force: a.force })[0]
@@ -659,6 +659,42 @@ describe("faction conflicts", () => {
     assert(d.failed.length === 0, `ghosts: ${d.failed.join("; ")}`)
     revive(d.ghosts)
     for (const c of clog) assert(beltAt(c.x, c.y).get_transport_line(1).get_item_count() + beltAt(c.x, c.y).get_transport_line(2).get_item_count() === 0, `belt at ${c.x},${c.y} empty`)
+    assert(cloggedBelts(s, a.force, layout, "smelt", "in-ore").length === 0, "nothing clogged after the flush")
+  })
+
+  test("B107/B344: on a head-fed column, coal filling both lanes of the centre belt below the head merge is found and flushed", () => {
+    // Codex review (B344): the head merge (ore from the east, coal from the west onto the south-flowing centre belt at
+    // (5, 1)) curves while one of its feeds is missing, and the other input then takes both lanes.
+    const lab = createLab(64)
+    const a = faction(lab, "clog-head", 30, 0)
+    const s = lab.surface
+    const { layout } = smeltingLab(lab, a.force)
+    const m = findModule(layout, "smelt")!
+    assert(m.def.params?.headFed === 1, "a head-fed column")
+    const beltAt = (x: number, y: number) => s.find_entities_filtered({ name: "transport-belt", position: { x, y }, force: a.force })[0]
+    const fill = (x: number, y: number, item: string, lines: number[]) => {
+      const b = beltAt(x, y)
+      assert(b !== undefined, `a belt at ${x},${y}`)
+      for (const li of lines) for (let k = 0; k < 4; k++) b.get_transport_line(li).insert_at_back({ name: item, count: 1 })
+    }
+    const ox = m.origin.x
+    const oy = m.origin.y
+    // The normal state: coal on its port, ore on one lane and coal on the other of the centre belt (a south-flowing
+    // belt's left lane is its east side: the ore's).
+    fill(ox + 4.5, oy + 0.5, "coal", [1, 2])
+    fill(ox + 5.5, oy + 3.5, "iron-ore", [1])
+    fill(ox + 5.5, oy + 3.5, "coal", [2])
+    assert(cloggedBelts(s, a.force, layout, "smelt", "in-ore").length === 0, "a clean column has no clogged belt")
+    const clog = [{ x: ox + 5.5, y: oy + 1.5 }, { x: ox + 5.5, y: oy + 2.5 }]
+    for (const c of clog) fill(c.x, c.y, "coal", [1, 2])
+    const found = cloggedBelts(s, a.force, layout, "smelt", "in-ore")
+    const at = found.map((c) => `${c.spec.x},${c.spec.y}`).sort()
+    const want = clog.map((c) => `${c.x},${c.y}`).sort()
+    assert(serpent.line(at) === serpent.line(want), `clogged ${serpent.line(at)}, want ${serpent.line(want)}`)
+    for (const c of found) c.entity.destroy()
+    const d = applyDiff(s, a, [], found.map((c) => c.spec), {})
+    assert(d.failed.length === 0, `ghosts: ${d.failed.join("; ")}`)
+    revive(d.ghosts)
     assert(cloggedBelts(s, a.force, layout, "smelt", "in-ore").length === 0, "nothing clogged after the flush")
   })
 
@@ -897,7 +933,8 @@ describe("faction conflicts", () => {
     const check = checkBuild(s, a.force, layout, allParts(layout))
     log(`[conflict] module check: ${serpent.line(check.conflicts)}`)
     assert(check.conflicts.some((c) => c.kind === "module" && c.id === "smelt"), `conflict ${serpent.line(check.conflicts)}`)
-    const builtBefore = s.find_entities_filtered({ force: a.force, area: { left_top: { x: m.rect.x - 1, y: m.rect.y - 1 }, right_bottom: { x: m.rect.x + m.rect.w + 1, y: m.rect.y + m.rect.h + 1 } } }).filter((e) => e.type !== "entity-ghost").length
+    // Inside the footprint only: a head-fed column's route enters beside it, and its pieces count below (B344).
+    const builtBefore = s.find_entities_filtered({ force: a.force, area: { left_top: { x: m.rect.x, y: m.rect.y }, right_bottom: { x: m.rect.x + m.rect.w, y: m.rect.y + m.rect.h } } }).filter((e) => e.type !== "entity-ghost").length
     const r = abandonParts(s, a, layout, { modules: [moduleId("smelt")], routes: [], poles: [] })
     log(`[conflict] abandoned: ${r.clearJobs.length} clear jobs, routes ${r.routes.join(",")}, ${r.tiles.length} tiles`)
     assert(findModule(layout, moduleId("smelt")) === undefined, "module left the layout")

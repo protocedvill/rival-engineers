@@ -8,7 +8,7 @@ import { allParts, partEntities } from "../planner/build-list"
 import { beltTiers } from "../planner/capacity"
 import { tkey, Vec } from "../planner/grid"
 import { planGrowth, planUpgrade } from "../planner/grow"
-import { commitModule, findModule, newLayout, PlacedModule } from "../planner/layout"
+import { commitModule, findModule, newLayout, PlacedModule, portTile } from "../planner/layout"
 import { dropPlannedPoles, FactoryGoal, getFactory, rework, startFactory } from "../strategy/factory"
 import { dropEvictedPoleGhosts } from "../strategy/ghost-adopt"
 import { restoreLifted } from "../strategy/lifted"
@@ -225,7 +225,9 @@ describe("M5a power and growth", () => {
         fuel()
         // Sink: the column's output belt tile is emptied every tick.
         const m = findModule(job.layout, moduleId("smelt"))!
-        for (const b of s.find_entities_filtered({ type: "transport-belt", area: [{ x: m.rect.x, y: m.rect.y - 1 }, { x: m.rect.x + m.rect.w, y: m.rect.y + 1 }] })) for (const i of [1, 2]) b.get_transport_line(i).clear()
+        // B344: only the output port's tile (a head-fed column's inputs enter on the same row).
+        const op = portTile(m, m.def.ports.find((p) => p.kind === "belt-out")!)
+        for (const b of s.find_entities_filtered({ type: "transport-belt", area: [{ x: op.x, y: op.y }, { x: op.x + 1, y: op.y + 1 }] })) for (const i of [1, 2]) b.get_transport_line(i).clear()
         n++
         if (n === 3600) start = plates()
         if (n < 3600 + ticks) return
@@ -339,7 +341,9 @@ describe("M5a power and growth", () => {
         fuel()
         // Sink: the column's output belt tile is emptied every tick.
         const m = findModule(job.layout, moduleId("smelt"))!
-        for (const b of s.find_entities_filtered({ type: "transport-belt", area: [{ x: m.rect.x, y: m.rect.y - 1 }, { x: m.rect.x + m.rect.w, y: m.rect.y + 1 }] })) for (const i of [1, 2]) b.get_transport_line(i).clear()
+        // B344: only the output port's tile (a head-fed column's inputs enter on the same row).
+        const op = portTile(m, m.def.ports.find((p) => p.kind === "belt-out")!)
+        for (const b of s.find_entities_filtered({ type: "transport-belt", area: [{ x: op.x, y: op.y }, { x: op.x + 1, y: op.y + 1 }] })) for (const i of [1, 2]) b.get_transport_line(i).clear()
         n++
         if (n === 3600) start = plates()
         if (n < 3600 + ticks) return
