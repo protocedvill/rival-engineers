@@ -427,6 +427,30 @@ test("B348: a 'filling' belt from a producer partly short of an input is traced 
   eq(r.remedies.filter((x) => x.kind === "grow" && x.node === "cu").length, 1, "the flat-out copper supply grows")
 })
 
+test("B349: a pipe never 'fills': a flat-out well field whose other consumer overdraws grows", () => {
+  // b349r seed 3333: 3 pumpjacks flat out at 42/s, an oil complex drew 20/s (0.34 planned), two plastic chains got 8.3 of
+  // 12-14/s and their pipes read "filling" for game-hours.
+  const mk = (fluid: boolean): ReturnType<typeof reconcile> => {
+    const g = newGraph()
+    node(g, "wells", "module", "crude-oil", 33, st({ working: 1 }), 0, {
+      measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "crude-oil", perSecond: 42 }], machines: 3, states: st({ working: 1 }) },
+    })
+    node(g, "complex", "module", "petroleum-gas", 1, st({ working: 1 }), 0, {
+      measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "petroleum-gas", perSecond: 9 }], machines: 1, states: st({ working: 1 }) },
+    })
+    node(g, "plastic", "module", "plastic-bar", 1, st({ working: 0.3, starved: 0.7 }), 0, {
+      measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "plastic-bar", perSecond: 0.3 }], machines: 2, states: st({ working: 0.3, starved: 0.7 }), missing: { "crude-oil": 0.7 } },
+    })
+    belt(g, "to-complex", "wells", "complex", "crude-oil", 0.34, { rate: 20, from: 0, to: 0 })
+    belt(g, "to-plastic", "wells", "plastic", "crude-oil", 14, { rate: 8.3, from: 0, to: 0 })
+    const r = reconcile(g, newReconcileState(), { tick: TICK, params: P, isFuel, isFluid: fluid ? (i) => i === "crude-oil" : undefined })
+    return r
+  }
+  const rf = mk(true)
+  eq(rf.remedies.filter((x) => x.kind === "grow" && x.node === "wells").length, 1, `the well field grows: ${rf.remedies.map((x) => `${x.kind}:${x.node ?? x.edge}`).join(" ")}`)
+  eq(mk(false).remedies.filter((x) => x.kind === "grow" && x.node === "wells").length, 0, "a belt of the same numbers is still filling")
+})
+
 test("B99: a consumer fed by a node folded into a shared mine is traced through that mine (backed up, nothing arrives → repair)", () => {
   // Soak vps-b97b-7625436: cluster 3's coal came from n41, an alias of the power plant's whole-patch coal mine n15. n41
   // has no machines of its own, so it was never measured ("unknown") and the unfuelled smelter never got a remedy;

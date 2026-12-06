@@ -94,6 +94,8 @@ export interface ReconcileInput {
   params: ReconcileParams
   /** Items that are fuel: an unfuelled node is traced along its fuel edges. */
   isFuel: (this: void, item: string) => boolean
+  /** B349: items that are fluids (their edges are pipes: they carry at once and never "fill"). Absent: none. */
+  isFluid?: (this: void, item: string) => boolean
   /**
    * D49: whether the crew supplies `item` to node `n` by design (hand-fed labs before the pack is automated). A node
    * short only of such items is "expected": not reported as a problem and never remedied.
@@ -400,7 +402,7 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       if (prod.lifecycle !== "built") return { kind: "building", id: prod.id, what: "under construction", why: `${item} comes from ${label(prod)}, still being built` }
       const v = edgeVerdict(e, t.input.tick, p)
       if (v === "stale" || staleForStatus(e, prod, n)) return wantProbe(t, e)
-      if (v === "full") {
+      if (v === "full" && t.input.isFluid?.(item) !== true) {
         const why = `${e.role} carries ${fmt(e.measuredRate)}/s, its belt's capacity (${fmt(e.capacityRate)}/s): undersized for ${fmt(e.plannedRate)}/s planned`
         // B60 group remedy: a shared trunk is undersized as a group. Growing one producer would not widen the belt it
         // shares, so the group gets a parallel provider instead (the design keeps this one at its real capacity and
@@ -475,7 +477,11 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
         remedy(t, { key: `repair:${e.id}`, kind: "repair", edge: e.id, why: `${label(prod)} makes ${fmt(made)}/s of ${item} but none reaches ${label(n)}` })
         return { kind: "edge", id: e.id, what: "broken", why: `${e.role}: nothing arrives while ${label(prod)} makes ${fmt(made)}/s` }
       }
-      if (forThis > 0 && (e.measuredRate ?? 0) < p.arrivedShare * forThis) {
+      // B349 (b349r seed 3333, 14-16 h): a pipe does not fill over minutes. A flat-out pumpjack field made 42/s while
+      // an oil complex drew 20/s of the 0.34/s planned for it and the two plastic chains got 8.3 of their 12-14/s; the
+      // trace called their pipes "filling" for game-hours and blue science stayed at 15/min. A fluid edge skips the
+      // wait: the checks below find a broken pipe, a dry well field, or a flat-out producer to grow.
+      if (forThis > 0 && (e.measuredRate ?? 0) < p.arrivedShare * forThis && t.input.isFluid?.(item) !== true) {
         const held = heldBack()
         if (held !== undefined) return held
         passive ??= { kind: "edge", id: e.id, what: "filling", why: `${label(prod)} makes ${fmt(made)}/s of ${item}, ${fmt(forThis)}/s of it for this belt, but ${fmt(e.measuredRate)}/s arrive: the belt is filling` }
@@ -500,7 +506,8 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       if (shares(prod).working >= p.busyShare) {
         // Unless one of this producer's belts is already full: then the group remedy below covers it, and growing the
         // producer would not widen a belt that is at capacity.
-        if (!anyFull(t.g, prod, item, t.input.tick, p)) remedy(t, { key: `grow:${prod.id}`, kind: "grow", node: prod.id, why: `${label(prod)} runs flat out (${fmt(rateIn(prod.measured?.outputs ?? [], prod.item ?? ""))}/s) and ${label(n)} still lacks ${item}` })
+        // B349: a pipe is never "full" at a belt's capacity (a pipe carries ~1000/s): only belts can be the group's limit.
+        if (t.input.isFluid?.(item) === true || !anyFull(t.g, prod, item, t.input.tick, p)) remedy(t, { key: `grow:${prod.id}`, kind: "grow", node: prod.id, why: `${label(prod)} runs flat out (${fmt(rateIn(prod.measured?.outputs ?? [], prod.item ?? ""))}/s) and ${label(n)} still lacks ${item}` })
         return { kind: "node", id: prod.id, what: "undersized", why: `${label(prod)} runs flat out and ${label(n)} still lacks ${item}` }
       }
       const held = heldBack()

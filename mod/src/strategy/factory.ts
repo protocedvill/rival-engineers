@@ -3106,7 +3106,7 @@ function measureAndReconcile(ctx: Ctx): void {
     const retiring = (n: LogicalNode): boolean => f.retiring?.[n.role]?.node === n.id
     const params = reconcileParams(ctx.config)
     params.probeMaxAge = probeMaxAgeFor(params.probeMaxAge, ctx.config.measureProbeTicks, ctx.config.brainIntervalTicks, MS.probeableCount(f.graph))
-    const r = reconcile(f.graph, f.reconciler, { tick: ctx.tick, params, isFuel, crewSupplied, retiring })
+    const r = reconcile(f.graph, f.reconciler, { tick: ctx.tick, params, isFuel, isFluid: (item) => prototypes.fluid[item] !== undefined, crewSupplied, retiring })
     countWork("reconcilerEvaluations", f.graph.nodeOrder.length)
     MS.requestProbes(meter, r.probe)
     if (ctx.config.reconcileRemedies) for (const rem of r.remedies) applyRemedy(ctx, rem)
