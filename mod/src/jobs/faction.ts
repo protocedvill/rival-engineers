@@ -258,6 +258,18 @@ export function addUpgradeJob(faction: FactionState, target: LuaEntity, name: st
   return job.id
 }
 
+/**
+ * B345: a clear job for `e` at `priority` or above: an existing one (a retired bootstrap site's low-priority retire job)
+ * is raised to it, so the build that needs the tile waits on that job instead of a duplicate; else a new one.
+ */
+export function claimClearJob(faction: FactionState, e: LuaEntity, priority: number): JobId {
+  const id = clearJobFor(faction, e)
+  if (id === undefined) return addClearJob(faction, e, priority)
+  const job = faction.board.jobs[id]
+  if (job.priority < priority) job.priority = priority
+  return id as JobId
+}
+
 /** B42: the active clear job that removes `e`, if one is already scheduled. */
 export function clearJobFor(faction: FactionState, e: LuaEntity): number | undefined {
   const board = faction.board

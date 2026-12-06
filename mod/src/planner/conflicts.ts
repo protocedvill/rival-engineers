@@ -341,10 +341,23 @@ export function ghostBlockerKind(surface: LuaSurface, faction: FactionState, lay
       const bx = math.floor(b.position.x)
       const by = math.floor(b.position.y)
       if (planned()[`${b.name}@${bx},${by}@${keyDir(b.name, b.direction)}@${b.type === "underground-belt" ? b.belt_to_ground_type : ""}`] === true) continue
-      return { kind: ROUTE_TYPES.indexOf(b.type) >= 0 ? "stale" : "structure", at: { x, y }, blocker: b.name }
+      // B345: a retired bootstrap site's machine is being picked up (its retire job, or the build's own clear job via
+      // `evictSites`): retryable like a stale belt, not a reason to reject the build.
+      return { kind: ROUTE_TYPES.indexOf(b.type) >= 0 || retiredSitePart(faction, b) ? "stale" : "structure", at: { x, y }, blocker: b.name }
     }
   }
   return { kind: "none", at: { x: math.floor(e.x), y: math.floor(e.y) } }
+}
+
+/** B345: `e` is a standing part of one of the faction's retired or failed bootstrap sites (picked up in time). */
+function retiredSitePart(faction: FactionState, e: LuaEntity): boolean {
+  const id = e.unit_number
+  if (id === undefined) return false
+  for (const site of faction.brain?.sites ?? []) {
+    if (site.status !== "retired" && site.status !== "failed") continue
+    for (const part of site.parts) if (part.built !== undefined && part.built.valid && part.built.unit_number === id) return true
+  }
+  return false
 }
 
 /**

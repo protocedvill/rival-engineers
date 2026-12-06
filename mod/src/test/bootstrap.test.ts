@@ -16,7 +16,7 @@ import { reserveWorldTile } from "../world/claim-index"
 import { getPlannerEntry, removePlan, startBuild, startPlan } from "../planner/runtime"
 import { allParts, partTiles } from "../planner/build-list"
 import { generatedModule } from "../modules/library"
-import { addStockpile } from "../jobs/faction"
+import { addStockpile, claimClearJob } from "../jobs/faction"
 
 // M3 (SPEC §8): the burner bootstrap's pieces. The full bootstrap runs in the T3 soak (tools/harness), not here.
 // Debug parity toggles stay off.
@@ -458,6 +458,14 @@ describe("burner bootstrap", () => {
         const out = evictSites(faction, lab.surface, { [k]: true }, "a test plan")
         assert(out.length === 2 && first.status === "retired", `evicted: ${out.length} entities, status ${first.status}`)
         assert(brain.reserved[k] === undefined, "its tiles are released")
+        // B345: while its parts still stand, the retired site keeps making way: the next build over them clears them,
+        // through one clear job per part raised to the build's priority.
+        const again = evictSites(faction, lab.surface, { [k]: true }, "a second plan")
+        // Only the parts in the way (a live site is evicted whole; a retired one is already going).
+        assert(again.length === 1 && again[0] === drill && first.status === "retired", `the retired drill in the way: ${again.length}`)
+        const j1 = claimClearJob(faction, again[0], 77)
+        const j2 = claimClearJob(faction, again[0], 50)
+        assert(j1 === j2 && faction.board.jobs[j1].priority >= 77, `one clear job, raised: ${j1} ${j2} ${faction.board.jobs[j1].priority}`)
         // The planned module would be built there: keep the bootstrap off it.
         for (const e of out) {
           const box = e.bounding_box

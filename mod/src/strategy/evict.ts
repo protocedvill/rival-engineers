@@ -56,6 +56,18 @@ export function evictSites(faction: FactionState, surface: LuaSurface, keys: Rec
   const out: LuaEntity[] = []
   if (brain === undefined) return out
   for (const site of brain.sites) {
+    // B345 (d97f seed 3333, 9-10 h): a retired site's parts wait for low-priority retire jobs and can stand for hours;
+    // a repair whose pieces went over two of them failed "structure" again and again while the science lines starved.
+    // A build that needs their tiles picks them up itself, at its own priority (the retire jobs may race it harmlessly).
+    if (site.status === "retired") {
+      for (const part of site.parts) {
+        if (part.built === undefined || !part.built.valid) continue
+        let hit = false
+        for (const k of footprint(part)) if (keys[k]) hit = true
+        if (hit) out.push(part.built)
+      }
+      continue
+    }
     if (!evictable(site)) continue
     let hit = false
     for (const part of site.parts) for (const k of footprint(part)) if (keys[k]) hit = true

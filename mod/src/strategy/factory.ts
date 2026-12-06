@@ -1496,7 +1496,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     const y1 = math.floor(e.y - h / 2 + 0.01)
     for (let x = x1; x < x1 + w; x++) for (let y = y1; y < y1 + h; y++) taken[tkey(x, y)] = true
   }
-  for (const e of evictSites(ctx.faction, ctx.surface, taken, `goal ${g.id} (grow ${gr.role})`)) clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
+  for (const e of evictSites(ctx.faction, ctx.surface, taken, `goal ${g.id} (grow ${gr.role})`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
   // D71 (b): old poles are picked up once the growth's new poles stand (make before break). B207: one where a new pole
   // of another kind stands is picked up first: its replacement can't be placed over it.
   const breakAfter: LuaEntity[] = []
@@ -2975,7 +2975,7 @@ function replanGhosts(ctx: Ctx, g: FactoryGoal, b: NonNullable<ReturnType<typeof
     const n = ctx.f.graph.nodes[m.id]
     if (n !== undefined && n.lifecycle === "built" && ST.isTempRole(n.role)) retireTemp(ctx, n)
   }
-  for (const e of evictSites(faction, ctx.surface, under, `goal ${g.id}'s leftover ghosts`)) JF.addClearJob(faction, e, b!.priority)
+  for (const e of evictSites(faction, ctx.surface, under, `goal ${g.id}'s leftover ghosts`)) JF.claimClearJob(faction, e, b!.priority ?? ctx.config.factoryBuildPriority)
   // B327 (b326 seed 44444, g104 at 6.2-8.7 h): water under a leftover ghost never got its landfill (make-before-break
   // poles are ghosted before the fill round, which never ran again), and every round failed cannot-place on water while
   // four production goals waited on the power goal's routes. Each round fills what water is still under its ghosts.
@@ -3434,7 +3434,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       // B296: bootstrap sites (a depot's chests) standing where the new pieces go make way, as for a growth.
       const under: Record<number, boolean> = {}
       for (const sp of plan.add) under[tkey(math.floor(sp.x), math.floor(sp.y))] = true
-      for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${tree[0]} (B296)`)) d.clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
+      for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${tree[0]} (B296)`)) d.clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
       const g: FactoryGoal = {
         id: IDS.goalId(`g${f.nextGoal++}`),
         kind: "repair",
@@ -3667,6 +3667,10 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
     for (const e of check.intruders) if (e.type === "entity-ghost") e.destroy()
     else if (JF.clearJobFor(ctx.faction, e) === undefined) clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
     for (const c of clogged) if (JF.clearJobFor(ctx.faction, c.entity) === undefined) clearJobs.push(JF.addClearJob(ctx.faction, c.entity, ctx.config.factoryBuildPriority))
+    // B345: bootstrap sites (live or retired) standing where the pieces go make way first, as for a reroute (B296).
+    const under: Record<number, boolean> = {}
+    for (const sp of [...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec)]) under[tkey(math.floor(sp.x), math.floor(sp.y))] = true
+    for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${r.edge ?? r.key} (B345)`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
     const g: FactoryGoal = {
       id: IDS.goalId(`g${f.nextGoal++}`),
       kind: "repair",
