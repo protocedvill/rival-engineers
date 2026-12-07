@@ -2219,3 +2219,9 @@ before any parallel provider. Asked why crude struggles, the answer was: (1) con
 (seed 44444: sulfur and an oil complex on a one-pumpjack field beside a backed-up 8-pumpjack field), (2) far fields are
 slow and often unroutable (seed 3333), (3) the shared-port rule misread full pipes as broken (fixed as B361). The user
 approved (1) in-session. T1 design "D99" (fails without the change). Soak validation pending.
+
+**Decided (user, in-session 2026-12-07): stock-row taps keep even splits.** `b361full` seed 3333 (11 h): the blue row's
+advanced circuits (0.33/s) went down one trunk with three splitter taps to mall stock rows (storage chests, roboports
+418 tiles away, passive providers), and none reached the blue row. Asked whether a tap to a stock row should take only
+the overflow (splitter priority to the production side), the user chose "keep even splits": the remedy is more
+production of the item. The circuit row there is limited by plastic (crude), the same blocker as D99/B362.
