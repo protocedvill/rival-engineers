@@ -222,6 +222,21 @@ test("B97: on the sharing path too, a built provider feeding the shared role's c
   ok(d.edges.some((e) => e.from === "iron-plate>shared~2" && `${e.to}.${e.toPort}` === port), "it keeps feeding its consumer")
 })
 
+test("D99: a short provider's excess goes to a built provider with spare before a parallel provider", () => {
+  // d98r44 seed 44444: a one-pumpjack field fed the sulfur row while a backed-up 8-pumpjack field had room; the design
+  // planned a parallel field 1240 tiles out.
+  const d = design(ctx({
+    enabled: ELECTRIC,
+    providerShort: { "coal>power": true },
+    providerCaps: { "coal>power": 0.05, "coal*>other": 100 },
+    sharing: { keep: { "coal@power": "coal>power" }, spare: { coal: { "coal*>other": 100 } } },
+  }), { item: RED, perSecond: 1 })
+  const kept = byRole(d.nodes, "coal>power")
+  ok(kept !== undefined && kept.need <= 0.05 + 1e-9, `the short provider keeps its capacity: ${d.nodes.filter((n) => n.item === "coal").map((n) => `${n.role}=${n.need}`).join(",")}`)
+  ok(d.edges.some((e) => e.from === "coal*>other" && e.to === "power" && e.merge === true), `the spare provider takes the rest, joining the belt: ${d.edges.filter((e) => e.to === "power").map((e) => `${e.from}${e.merge ? "(merge)" : ""}`).join(",")}`)
+  ok(byRole(d.nodes, "coal>power~2") === undefined, "no parallel provider")
+})
+
 test("B71: a port that takes no merge stays whole on its short provider (no residual edge)", () => {
   // Soak vps-b69 seed 7718665: the residual merge into the mall's iron input had no side-load spot; 8 plans failed.
   const d = design(ctx({

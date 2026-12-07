@@ -2213,3 +2213,9 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 | `DEPOT_DRAW_TICKS` (B337, D96) | `strategy/measure.ts` | 10 game-min | window of the crew's depot-draw rate: withdrawals come in bursts (45 circuits per roboport), so a 1-min window read a burst as a rate | no |
 | `measure-probe-slots` default (B351) | `settings.ts`, `strategy/probe-pick.ts` | 4 | edge flow probes that run at once per faction; with ~200 probeable belts at 600-tick probes a reading now stays fresh for ~18 game-min (one slot: ~2.3 h, and the requests starved the round so readings reached 7 h); each probe reads one or two belt tiles every few ticks | yes (new setting; value is an agent guess) |
 | `DRILL_CAPACITY_STEP` (B355) | `strategy/measure.ts` | 0.05 | a pumpjack field's measured capacity is written back only when it moved this share or more (it shrinks a little with every pumped cycle; writing it every sample would change the design input every minute) | no (agent guess) |
+
+**Decided (user, in-session 2026-12-07, D99):** a short provider's excess goes to built providers of the item with spare
+before any parallel provider. Asked why crude struggles, the answer was: (1) consumers stay tied to their first field
+(seed 44444: sulfur and an oil complex on a one-pumpjack field beside a backed-up 8-pumpjack field), (2) far fields are
+slow and often unroutable (seed 3333), (3) the shared-port rule misread full pipes as broken (fixed as B361). The user
+approved (1) in-session. T1 design "D99" (fails without the change). Soak validation pending.

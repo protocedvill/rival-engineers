@@ -1224,6 +1224,56 @@ function edge(w: Walk, from: string, fromPort: string, c: Demand, merge = false)
 }
 
 /**
+ * D99 (user decision in-session 2026-12-07): a built provider that cannot grow (`providerShort`) keeps what its capacity
+ * carries; what it can't carry goes to built providers of the item with spare first (their `spare` left after the fresh
+ * consumers' taps), and only the rest to a parallel provider. `d98r44` seed 44444 (21-26 h): the sulfur row and an oil
+ * complex ran on a one-pumpjack crude field while an 8-pumpjack field ~30 tiles away had half its pumpjacks stopped on
+ * full outputs, and the design planned a parallel field ~1240 tiles out. A moved demand joins the port's existing belt or
+ * pipe (`merge`). Returns, per receiving provider, the ports it joins.
+ */
+function shortToSpare(w: Walk, byProducer: Record<string, Demand[]>, producers: string[], assign: string[], left: Record<string, number>, shared: NonNullable<DesignContext["sharing"]>): Record<string, Record<string, boolean>> {
+  const merge: Record<string, Record<string, boolean>> = {}
+  for (const p of [...producers]) {
+    if (w.ctx.providerShort?.[p] !== true) continue
+    const cap = builtLeft(w, p)
+    if (cap === undefined) continue
+    const group = byProducer[p]
+    let over = -cap
+    for (const d of group) over += d.rate
+    for (const q of assign) {
+      if (over <= EPS) break
+      if (q === p || w.ctx.providerShort?.[q] === true || w.ctx.retiring?.[q] === true) continue
+      let room = left[q] ?? 0
+      // The group's last demands move first: the first ones are what the short provider keeps (`splitDemand` order).
+      for (let i = group.length - 1; i >= 0 && over > EPS && room > EPS; i--) {
+        const d = group[i]
+        const port = `${d.to}.${d.toPort}`
+        if (shared.blocked?.[`${q}=>${port}`] === true || w.ctx.noMerge?.[port] === true) continue
+        const take = math.min(d.rate, room, over)
+        if (take <= EPS) continue
+        if (byProducer[q] === undefined) {
+          byProducer[q] = []
+          producers.push(q)
+        }
+        if (take >= d.rate - EPS) {
+          group.splice(i, 1)
+          byProducer[q].push(d)
+        } else {
+          group[i] = { ...d, rate: d.rate - take }
+          byProducer[q].push({ ...d, rate: take })
+        }
+        merge[q] ??= {}
+        merge[q][port] = true
+        room -= take
+        over -= take
+      }
+      left[q] = room
+    }
+  }
+  return merge
+}
+
+/**
  * B19: consumers already fed keep their producer (grouped by it, under its role); new consumers tap a producer of the
  * item with spare capacity, else share one new producer (`item*>first consumer`); a lone new consumer gets its own.
  * The steam block never waits for production: its fuel demand is never a new shared consumer.
@@ -1276,8 +1326,11 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
   const assign = producers.slice()
   for (const [p] of pairs(spare)) if (assign.indexOf(p as string) < 0) assign.push(p as string)
   assign.sort()
+  // D99: what each provider's spare still holds after the fresh consumers' taps (read by the short providers below).
+  const left: Record<string, number> = {}
   for (const p of assign) {
     let room = spare[p] ?? 0
+    left[p] = room
     if (room <= EPS) continue
     if (byProducer[p] === undefined) {
       byProducer[p] = []
@@ -1295,7 +1348,9 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
     }
     fresh.length = 0
     for (const d of rest) fresh.push(d)
+    left[p] = room
   }
+  const shortMerge = shortToSpare(w, byProducer, producers, assign, left, shared)
   producers.sort()
   // P36 (b): no room for a new producer of this item: the nearest built one takes the new consumers (and grows),
   // a steam block too (a built producer never makes it wait).
@@ -1362,7 +1417,7 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
     }
     let total = 0
     for (const d of byProducer[p]) total += d.rate
-    addProducer(w, item, total, byProducer[p], true, p)
+    addProducer(w, item, total, byProducer[p], true, p, undefined, shortMerge[p])
   }
   for (const p of heirRoles) {
     const group = heirs[p]
