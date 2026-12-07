@@ -330,6 +330,14 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
   // of the item may be broken or undersized. It is the answer only when no feed has more to say.
   let passive: RootCause | undefined
   for (const item of items) {
+    // B357 (b355f11 seed 11, 12-14 h): `depleted` is the share of a mine's drills over worked-out ore, not an item. A
+    // partly worked-out mine reached through `heldBack` (B348) was searched for a producer of "depleted" and the trace
+    // ended at "n34 lacks depleted, which no graph node produces": the steel and engine rows starved with no remedy.
+    // A share below `badShare` is not the cause (B339: a few dry drills); the caller then looks at its other feeds (B346).
+    if (item === "depleted") {
+      if ((n.measured?.missing?.depleted ?? 0) >= p.badShare && (passive === undefined || passive.what !== "depleted")) passive = depleted(t, n)
+      continue
+    }
     const edges = edgesInto(t.g, n.id).filter((e) => e.kind === "belt" && e.item === item)
     if (edges.length === 0) {
       external = external ?? { kind: "external", what: "no producer", why: `${label(n)} lacks ${item}, which no graph node produces (crew-supplied)` }
@@ -507,6 +515,7 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
     }
     if (passive !== undefined) return passive
   }
+  if (passive !== undefined) return passive
   return external ?? { kind: "node", id: n.id, what: "unknown", why: `${label(n)}: no input found short` }
 }
 

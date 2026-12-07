@@ -427,6 +427,33 @@ test("B348: a 'filling' belt from a producer partly short of an input is traced 
   eq(r.remedies.filter((x) => x.kind === "grow" && x.node === "cu").length, 1, "the flat-out copper supply grows")
 })
 
+test("B357: a partly worked-out mine's 'depleted' share is not traced as an item", () => {
+  // b355f11 seed 11, 12-14 h: the steel smelter starved of plates; the plate smelter was 25% short of ore; one of its two
+  // mines was partly worked out (missing { depleted: 0.13 }). The trace looked for a producer of the item "depleted",
+  // found none and ended at "n34 lacks depleted, which no graph node produces (crew-supplied)": no remedy for 2 game-h.
+  const g = newGraph()
+  node(g, "old", "outpost", "iron-ore", 0.4, st({ working: 0.8, starved: 0.15, blocked: 0.05 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-ore", perSecond: 0.42 }], machines: 4, states: st({ working: 0.8, starved: 0.15, blocked: 0.05 }), missing: { depleted: 0.13 }, estimated: true },
+  })
+  node(g, "new", "outpost", "iron-ore", 7, st({ working: 1 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-ore", perSecond: 7 }], machines: 14, states: st({ working: 1 }), estimated: true },
+  })
+  node(g, "smelt", "module", "iron-plate", 8, st({ working: 0.75, starved: 0.25 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-plate", perSecond: 7 }], machines: 16, states: st({ working: 0.75, starved: 0.25 }), missing: { "iron-ore": 0.25 } },
+  })
+  node(g, "steel", "module", "steel-plate", 0.2, st({ working: 0.4, starved: 0.6 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "steel-plate", perSecond: 0.08 }], machines: 4, states: st({ working: 0.4, starved: 0.6 }), missing: { "iron-plate": 0.6 } },
+  })
+  belt(g, "ore-old", "old", "smelt", "iron-ore", 0.4, { rate: 0.42, from: 0.16, to: 0 })
+  belt(g, "ore-new", "new", "smelt", "iron-ore", 7, { rate: 7, from: 0, to: 0 })
+  belt(g, "plates", "smelt", "steel", "iron-plate", 1, { rate: 0.4, from: 0, to: 0 })
+  settle(g)
+  const c = g.nodes.steel.cause!
+  ok(c.what !== "no producer", c.why)
+  ok(c.why.indexOf("lacks depleted") < 0, c.why)
+  eq(c.id, "new", `the flat-out second mine is the cause (${c.why}; old ${g.nodes.old.status}, smelt ${g.nodes.smelt.status} ${g.nodes.smelt.cause?.why})`)
+})
+
 test("B349: a pipe never 'fills': a flat-out well field whose other consumer overdraws grows", () => {
   // b349r seed 3333: 3 pumpjacks flat out at 42/s, an oil complex drew 20/s (0.34 planned), two plastic chains got 8.3 of
   // 12-14/s and their pipes read "filling" for game-hours.
