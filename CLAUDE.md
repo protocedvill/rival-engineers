@@ -243,6 +243,9 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
   to `ch`'s pocket), but it does **not** take the new item: remove it yourself (D82 a, `controller.ts` `stepUpgrade`;
   engine-capabilities "D82 a finding"). `next_upgrade`: stone → steel furnace, assembler 1 → 2, inserter → fast,
   belt tiers; burner drills and small poles have none.
+- **A pumpjack reads `working` behind full pipes** (2.0): with 8/s drained of a 30/s field every pumpjack stays `working`,
+  the wells deplete at the full rate, and its own fluidbox reads empty (the crude is in the segment). Its output is what
+  its consumers take (`strategy/fluid-draw.ts`, B352; engine test "B352 finding").
 - **Machine status alone misreads a module behind its own inserters**: the generated smelter column's inserters are
   electric; without power its furnaces just say `no_ingredients`. Measurement samples a module's inserters for power and
   fuel too (`measured.inserters`). Mining drills and labs have no output counter (`products_finished` errors on drills).

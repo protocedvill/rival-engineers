@@ -5,6 +5,7 @@ import { Rate } from "../modules/types"
 import { findModule, findPort, LayoutState, portOutside, portTile } from "../planner/layout"
 import { LogicalEdge, LogicalGraph, LogicalNode, portShare, rateIn, StateShares } from "../planner/logical"
 import * as PP from "./probe-pick"
+import * as FD from "./fluid-draw"
 export { expireReadings, probeableCount, probeMaxAgeFor } from "./probe-pick"
 import { findEntities } from "../work"
 
@@ -519,6 +520,12 @@ export function sampleNodes(meter: MeterState, graph: LogicalGraph, layout: Layo
     if (nm.ring.length >= 2) evaluate(n, nm)
   }
   for (const [id] of pairs(meter.nodes)) if (graph.nodes[id as string] === undefined) delete meter.nodes[id as string]
+  // B352: a pumpjack field's output is what its consumers take (a pumpjack reads working behind full pipes).
+  FD.applyConsumerDraw(graph, isFluidItem)
+}
+
+function isFluidItem(this: void, item: string): boolean {
+  return prototypes.fluid[item] !== undefined
 }
 
 // --------------------------------------------------------------------------------------------------------------

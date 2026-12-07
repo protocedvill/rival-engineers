@@ -526,6 +526,94 @@ describe("fluids", () => {
     })
   })
 
+  test("B352 finding: a pumpjack whose pipes are full reads as working (a working share overstates its crude)", () => {
+    async(3600 * 4)
+    const surface = game.create_surface("b352-field", { seed: 2, width: 200, height: 200, autoplace_controls: {} } as never)
+    surface.request_to_generate_chunks({ x: 0, y: 0 }, 2)
+    surface.force_generate_chunk_requests()
+    const tiles = []
+    for (let x = -40; x < 40; x++) for (let y = -40; y < 40; y++) tiles.push({ name: "lab-dark-1", position: { x, y } })
+    surface.set_tiles(tiles)
+    const normal = prototypes.entity["crude-oil"].normal_resource_amount
+    const wells = [
+      { x: -10, y: -10 },
+      { x: -4, y: -9 },
+      { x: -8, y: -3 },
+    ]
+    const res: LuaEntity[] = []
+    for (const w of wells) res.push(surface.create_entity({ name: "crude-oil", position: { x: w.x + 0.5, y: w.y + 0.5 }, amount: normal })!)
+    const def = generatedModule("pumpjack-field", { wells: encodeWells(wells.map((w) => ({ ...w, perSecond: 10 }))) })
+    const ox = -13
+    const oy = -13
+    const placed = stampModule(surface, "player", def, { x: ox, y: oy })
+    const jacks: LuaEntity[] = []
+    for (const e of placed) if (e !== undefined && e.valid && e.type === "mining-drill") jacks.push(e)
+    const port = def.ports.find((p) => p.kind === "pipe-out")!
+    const px = ox + math.floor(port.pos.x)
+    const py = oy + math.floor(port.pos.y)
+    const tank = surface.create_entity({ name: "pipe", position: { x: px + 1.5, y: py + 0.5 }, force: "player" })!
+    const powerPort = def.ports.find((p) => p.kind === "power")!
+    const eei = surface.create_entity({ name: "electric-energy-interface", position: { x: ox + powerPort.pos.x, y: oy - 3 }, force: "player" })!
+    eei.electric_buffer_size = 1e8
+    eei.power_production = 1e7
+    surface.create_entity({ name: "small-electric-pole", position: { x: ox + powerPort.pos.x, y: oy - 1.5 }, force: "player" })
+    // Phases with different drains at the end pipe; per phase, each pumpjack's statuses and how full its fluidbox is.
+    const drains = [0, 8, 20, 40]
+    const PHASE = 1800
+    const WARM = 600
+    const names: Record<number, string> = {}
+    for (const [k, v] of pairs(defines.entity_status)) names[v as unknown as number] = k as string
+    const start = game.tick
+    let got = 0
+    let samples = 0
+    let working = 0
+    const fills = [0.5, 0.8, 0.9, 0.95, 0.99]
+    const over: number[] = fills.map(() => 0)
+    const lines: string[] = []
+    let drained8 = 0
+    let working8 = 0
+    on_tick(() => {
+      const t = game.tick - start
+      const phase = math.floor(t / PHASE)
+      const inPhase = t % PHASE
+      const drain = drains[phase]
+      if (drain === undefined) {
+        log(`[b352] ${lines.join(" | ")}`)
+        // The fact measure.ts works around (fluid-draw.ts): status says working while only part of the crude leaves.
+        assert(drained8 > 7.5 && drained8 < 8.5 && working8 > 0.95, `pumpjacks at drain 8/s of 30/s: ${drained8}/s, working ${working8}`)
+        game.delete_surface(surface)
+        done()
+        return false
+      }
+      const took = tank.remove_fluid({ name: "crude-oil", amount: drain / 60 })
+      if (inPhase >= WARM) {
+        got += took
+        for (const j of jacks) {
+          if (names[j.status as unknown as number] === "working") working++
+          const cap = j.fluidbox.get_capacity(1)
+          const fill = (j.get_fluid_contents()["crude-oil"] ?? 0) / cap
+          for (let k = 0; k < fills.length; k++) if (fill >= fills[k]) over[k]++
+          samples++
+        }
+      }
+      if (inPhase === PHASE - 1) {
+        const secs = (PHASE - WARM) / 60
+        const parts: string[] = []
+        for (let k = 0; k < fills.length; k++) parts.push(`fill>=${fills[k]} ${string.format("%.2f", over[k] / samples)}`)
+        if (drain === 8) {
+          drained8 = got / secs
+          working8 = working / samples
+        }
+        lines.push(`drain ${drain}: got ${string.format("%.1f", got / secs)}/s, working ${string.format("%.2f", working / samples)}, ${parts.join(" ")}`)
+        got = 0
+        samples = 0
+        working = 0
+        for (let k = 0; k < fills.length; k++) over[k] = 0
+      }
+      return true
+    })
+  })
+
   test("M7b finding: fluid flow through a long pipe-to-ground pipeline (pumps, tank at the end)", () => {
     async(3600 * 2)
     const surface = game.create_surface("m7b-pipes", { seed: 1, width: 4000, height: 400, autoplace_controls: {} } as never)
