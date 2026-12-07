@@ -3,7 +3,7 @@ import { Config } from "../config"
 import { FactionState } from "../jobs/types"
 import { curatedIds, curatedModule } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
-import { edgeDraw, nodeByRole, rateIn, spareCapacity } from "../planner/logical"
+import { edgeDraw, edgesFrom, nodeByRole, rateIn, spareCapacity } from "../planner/logical"
 import type { LogicalNode } from "../planner/logical"
 import { findModule, growthDef } from "../planner/layout"
 import { tiers } from "../planner/runtime"
@@ -393,7 +393,16 @@ export function providerCaps(f: FactoryState | undefined): Record<string, number
   for (const id of f.graph.nodeOrder) {
     const n = f.graph.nodes[id]
     if (n.lifecycle !== "built" || n.item === undefined) continue
-    const cap = rateIn(n.capacity.outputs, n.item)
+    let cap = rateIn(n.capacity.outputs, n.item)
+    // B350 (b350r seed 3333, 17 h): a short provider's consumers that draw more than planned take that much of its
+    // capacity from the design's view, so the residual goes to a parallel provider (user, 2026-12-06: "build more
+    // production"). A flat-out pumpjack field (42/s) fed plastic chains 8.3 of their 12-14/s because an oil complex drew
+    // 20/s of 0.34/s planned; by plan it had spare capacity, and no parallel field came.
+    if (CS.has(f.constraints, "providerShort", n.role)) {
+      let over = 0
+      for (const e of edgesFrom(f.graph, id)) if (e.item === n.item) over += edgeDraw(e) - e.plannedRate
+      cap = math.max(0, cap - over)
+    }
     if (cap > 0) out[n.role] = math.max(out[n.role] ?? 0, cap)
   }
   // B262: a module whose sealed input is fed only by unexpandable providers makes what that input carries.

@@ -3311,7 +3311,10 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
     const n = f.graph.nodes[r.node!]
     const m = n !== undefined ? LO.findModule(f.layout, n.id) : undefined
     if (n === undefined || m === undefined || LO.growthDef(m).expand === undefined) {
-      say("cannot grow: no expandable module")
+      // B350: a flat-out module with no expansion is a fixed-capacity provider (B60): the design keeps it and plans a
+      // parallel provider for the rest, as after failed growths.
+      if (n !== undefined && m !== undefined && CS.add((f.constraints ??= {}), "providerShort", n.role)) say(`cannot grow: no expandable module; ${n.role} keeps its consumers and the rest go to a parallel provider`)
+      else say("cannot grow: no expandable module")
       return
     }
     growNode(ctx, r, say, n, false)
