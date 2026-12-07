@@ -455,7 +455,18 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       // only what they leave is this belt's to bring (0.3/s of 0.633 reached one of three consumers: "filling" for 300
       // game-min, no remedy).
       let others = 0
-      for (const o of beltsFrom(t.g, prod)) if (o.id !== e.id && o.kind === "belt" && o.item === item) others += o.measuredRate ?? 0
+      // B358 (b357f11 seed 11, 14 h): a built consumer's belt with no current reading (B351 drops old ones) is not 0/s.
+      // Counted as 0, a coal mine's whole 1/s looked owed to one of its four belts, and that belt was "repaired" again
+      // and again ("nothing missing"). Where the output goes is unknown until those belts are read: probe them first.
+      let unread: LogicalEdge | undefined
+      for (const o of beltsFrom(t.g, prod)) {
+        if (o.id === e.id || o.kind !== "belt" || o.item !== item) continue
+        if (o.measuredRate === undefined || edgeVerdict(o, t.input.tick, p) === "stale") {
+          if (unread === undefined && t.g.nodes[o.to]?.lifecycle === "built") unread = o
+          continue
+        }
+        others += o.measuredRate
+      }
       const forThis = math.max(0, made - others)
       // D51 (user, 2026-11-26, option c): the producer's own buffer chest takes its product ahead of every consumer until
       // it is full (advprobe seed 44444: an advanced-circuit block's buffer took all 154 circuits it made, and three
@@ -473,6 +484,7 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       // M7c.8 (fixes-360 seed 11, labs#2 iron plates): a tap that gets 0.03-0.5/s for this belt shows no item in some
       // 10 s probes; each zero re-laid an intact route ("nothing missing"). It must have been owed a few items.
       if (made > 0 && e.measuredRate === 0 && forThis * (p.probeTicks / 60) >= LOST_MIN_ITEMS) {
+        if (unread !== undefined) return wantProbe(t, unread)
         remedy(t, { key: `repair:${e.id}`, kind: "repair", edge: e.id, why: `${label(prod)} makes ${fmt(made)}/s of ${item} but none reaches ${label(n)}` })
         return { kind: "edge", id: e.id, what: "broken", why: `${e.role}: nothing arrives while ${label(prod)} makes ${fmt(made)}/s` }
       }

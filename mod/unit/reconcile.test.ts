@@ -454,6 +454,31 @@ test("B357: a partly worked-out mine's 'depleted' share is not traced as an item
   eq(c.id, "new", `the flat-out second mine is the cause (${c.why}; old ${g.nodes.old.status}, smelt ${g.nodes.smelt.status} ${g.nodes.smelt.cause?.why})`)
 })
 
+test("B358: 'none reaches' waits for a reading of the producer's other belts", () => {
+  // b357f11 seed 11, 14 h: a coal mine making 1/s fed four belts; three had no current reading (B351 drops old ones),
+  // counted as 0/s, so the whole 1/s looked owed to the fourth belt and it was "repaired" again and again ("nothing
+  // missing"). Where the output goes is unknown until those belts are measured.
+  const g = newGraph()
+  node(g, "coal", "outpost", "coal", 1, st({ working: 1 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "coal", perSecond: 1 }], machines: 2, states: st({ working: 1 }), estimated: true },
+  })
+  for (const id of ["a", "b", "c"]) {
+    node(g, id, "module", "iron-gear-wheel", 1, st({ working: 1 }), 0, {
+      measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-gear-wheel", perSecond: 1 }], machines: 2, states: st({ working: 1 }) },
+    })
+  }
+  node(g, "smelt", "module", "iron-plate", 1, st({ working: 0.4, unfuelled: 0.6 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-plate", perSecond: 0.4 }], machines: 8, states: st({ working: 0.4, unfuelled: 0.6 }) },
+  })
+  belt(g, "to-a", "coal", "a", "coal", 0.3)
+  belt(g, "to-b", "coal", "b", "coal", 0.3)
+  belt(g, "to-c", "coal", "c", "coal", 0.3)
+  belt(g, "to-smelt", "coal", "smelt", "coal", 0.3, { rate: 0, from: 0, to: 0 })
+  const { r } = settle(g)
+  eq(r.remedies.filter((x) => x.kind === "repair" && x.edge === "to-smelt").length, 0, "no repair before the other belts are read")
+  eq(g.nodes.smelt.cause!.what, "probe", g.nodes.smelt.cause!.why)
+})
+
 test("B349: a pipe never 'fills': a flat-out well field whose other consumer overdraws grows", () => {
   // b349r seed 3333: 3 pumpjacks flat out at 42/s, an oil complex drew 20/s (0.34 planned), two plastic chains got 8.3 of
   // 12-14/s and their pipes read "filling" for game-hours.
