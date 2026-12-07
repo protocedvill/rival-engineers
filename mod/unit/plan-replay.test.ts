@@ -13,11 +13,11 @@ import { rekeyLayout, rekeyRequest } from "../src/planner/rekey"
 import { dirIndex, FOREIGN, FREE, keyX, keyY, OWN, ROCK, TerrainView, tkey, TREE, UNKNOWN } from "../src/planner/grid"
 import { checkLayoutIndexes, findModule, growthUnitRects, LayoutState, moduleMargin, portOutside, portTag, ripRoute } from "../src/planner/layout"
 import { CompareResult, logisticsFirst, newPlanJob, PlanRequest, runJob, stepPlan } from "../src/planner/plan"
-import { laneLeadsOut, openPortEnds, sealedInputs } from "../src/planner/placement"
+import { laneLeadsOut, laneWayOut, layoutLaneGround, openPortEnds, sealedInputs } from "../src/planner/placement"
 import { EARLY_COMPACT, LayoutPolicy } from "../src/planner/policy"
 import { newSearch, RouteRequest, stepSearch } from "../src/planner/router"
 import { checkClaimOwners } from "../src/planner/claims"
-import { defPipeFluids } from "../src/planner/fluids"
+import { defPipeFluids, fluidConflicts } from "../src/planner/fluids"
 import { unpoweredModules } from "../src/planner/power"
 import { finishReplay, startTrace } from "./dump"
 import { planTrace } from "../src/planner/trace"
@@ -1119,4 +1119,27 @@ test("B279: a plan that uses up the per-plan work cap fails", () => {
 const adhocPlan = os.getenv("PLAN_REPLAY")
 if (adhocPlan !== undefined) replay(adhocPlan, { expect: "any" })
 
+// B364 (`b361full` seed 11, 12.5 h): g195 placed a second oil complex 2 tiles beside a built one. The built one's petroleum
+// output then opened into a 12-tile pocket: a water line's pipe-to-ground span crossed the corridor on the same column,
+// which a new underground there would pair with. The placement's lane check hopped under that span, so it passed, and every
+// later solid-fuel plan failed "no pipe path" until the soak stopped. Pipe lane hops now respect pipe spans.
+test("B364: a new oil complex leaves the built one's petroleum lane a way out a pipe can take", () => {
+  const fx = load("b364-s11-g195-oil-complex")
+  const tier = tierByBelt(fx.tiers, fx.belt) ?? fx.tiers[0]
+  const view = fixtureView(fx)
+  const job = newPlanJob(fx.request, tier, fx.base, fx.tiers)
+  runJob(job, view, F, fx.policy, 100000)
+  ok(job.phase === "done", `plan done (${job.phase})`)
+  const l = job.layout
+  const lane = openPortEnds(l, undefined).find((a) => a.x === 193 && a.y === 68)
+  ok(lane !== undefined && lane.fluid === "petroleum-gas", "n181's petroleum lane end is open")
+  const g = layoutLaneGround(l, view, "p:n181.out-petroleum-gas", { conflicts: fluidConflicts(l, "petroleum-gas"), hop: 10 })
+  const out = laneWayOut(lane!, g.free, fx.policy.placement.portEscape ?? 32, g.hop)
+  const n188 = findModule(l, "n188")!
+  print(`  b364: n188 at ${n188.rect.x},${n188.rect.y}; petroleum lane ${out === undefined ? "sealed" : "leads out"}`)
+  ok(out !== undefined, "the petroleum lane leads out with pipe spans respected")
+  ok(n188.rect.x + n188.rect.w <= 189, `n188 keeps clear of the corridor (right edge ${n188.rect.x + n188.rect.w})`)
+})
+
 run("plan-replay")
+

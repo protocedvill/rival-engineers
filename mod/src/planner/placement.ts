@@ -20,7 +20,7 @@ import { laneTag } from "./claim-tags"
 import { EgressGround, EgressJob, newEgress, stepEgress } from "./egress"
 import { defPipeFluids, fluidConflicts, fluidRouteMap } from "./fluids"
 import { CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, manhattan, OWN, Rect, rectContains, ROCK, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
-import { commitModule, findModule, isPoleTag, Route, growthEnd, growthStrip, LayoutState, layoutMargins, lineKey, markModule, PlacedModule, portApproach, portOutside, portTag, portTile, spanConflicts, unmarkModule } from "./layout"
+import { commitModule, findModule, isPoleTag, Route, growthEnd, growthStrip, LayoutState, layoutMargins, lineKey, markModule, PlacedModule, pipeLine, portApproach, portOutside, portTag, portTile, spanConflicts, unmarkModule } from "./layout"
 import { CandidateFeatures, LayoutPolicy, packingScorer, placementTerms } from "./policy"
 import { CandidateTrace, describeTile, newPlacementAcc, noteFeasible, noteReject, PlacementAcc, planTrace, RejectTrace } from "./trace"
 import { claimPart, connectedPatch, materializeMinePlan, planWholePatch } from "./mine-plan"
@@ -139,7 +139,9 @@ export interface PlacementSearch {
    * `box` the bounds of that way out, and `sealedBy` whether a candidate footprint (`rectKey`) walls it in (M7: the
    * transforms of a module share two footprints, and the refine pass revisits origins: each is flooded once).
    */
-  openPorts?: { x: number; y: number; out?: number; ok?: boolean; path?: Vec[]; box?: Rect; sealedBy?: Record<string, boolean> }[]
+  openPorts?: { x: number; y: number; out?: number; fluid?: string; ok?: boolean; path?: Vec[]; box?: Rect; sealedBy?: Record<string, boolean> }[]
+  /** B364: per fluid, the tiles a plain pipe of that fluid may not take (`fluidConflicts`), for pipe port lanes. */
+  laneConflicts?: Record<string, Record<number, boolean>>
 }
 
 const LAYERS = ["hard", "ore", "clear", "water", "mods", "res", "soft", "band", "gblock", "busy"]
@@ -517,6 +519,7 @@ export function openPortEnds(state: LayoutState, except: string | undefined, are
       // reserves `portTag` for belt lanes), so a pipe counts as open unless its outside tile already feeds a route.
       if (!pipe && state.reserved[tkey(a.x, a.y)] !== portTag(m.id, p.id)) continue
       if (area !== undefined && !rectContains(area, a.x, a.y)) continue
+      if (pipe && p.item !== undefined) a.fluid = p.item
       out.push(a)
     }
   }
@@ -548,14 +551,18 @@ export interface LaneHop {
   under: (this: void, x: number, y: number) => boolean
   max: number
   state?: LayoutState
+  /** B364: pipe-to-ground hops: they may not overlap another pipe span on their line (the router's `pipeSpanAt`). */
+  pipe?: boolean
 }
 
 /** B57: an underground from (x, y) heading `d` to (ex, ey) overlaps no other underground on its line. */
-function spanFree(state: LayoutState | undefined, x: number, y: number, ex: number, ey: number, d: number): boolean {
+function spanFree(state: LayoutState | undefined, x: number, y: number, ex: number, ey: number, d: number, pipe?: boolean): boolean {
   if (state === undefined) return true
   const a = d % 2 === 1 ? math.min(x, ex) : math.min(y, ey)
   const b = d % 2 === 1 ? math.max(x, ex) : math.max(y, ey)
-  return spanConflicts(state, lineKey(x, y, d), a, b).length === 0
+  // B364 (`b361full` seed 11): a pipe lane hopped under a water line's pipe-to-ground span on the same column; the router
+  // can't (its end would pair with that span), so a lane the check called open was a 12-tile pocket.
+  return spanConflicts(state, pipe === true ? pipeLine(x, y, d % 2) : lineKey(x, y, d), a, b).length === 0
 }
 
 /**
@@ -594,7 +601,7 @@ export function laneWayOut(start: LaneEnd, free: (this: void, x: number, y: numb
     if (from[ns] !== undefined || !free(x, y)) return -1
     if (ex !== undefined && ey !== undefined) {
       const es = tkey(ex, ey) * 4 + d
-      if (from[es] !== undefined || !free(ex, ey) || !spanFree(hop!.state, cx, cy, ex, ey, d)) return -1
+      if (from[es] !== undefined || !free(ex, ey) || !spanFree(hop!.state, cx, cy, ex, ey, d, hop!.pipe)) return -1
       from[es] = st
       from[ns] = es
     } else from[ns] = st
@@ -645,6 +652,8 @@ export function laneWayOut(start: LaneEnd, free: (this: void, x: number, y: numb
 /** B85: a lane end, and the heading a belt leaves it with (away from its module); undefined: any. */
 export interface LaneEnd extends Vec {
   out?: number
+  /** B364: a pipe port's fluid: its lane may not lead through another fluid's line or port moat. */
+  fluid?: string
 }
 
 /** B85: the direction index (DX/DY) of a unit step, or undefined. */
@@ -684,7 +693,7 @@ export function layoutLaneGround(state: LayoutState, terrain: TerrainView, tag: 
     const o = state.occ[tkey(x, y)]
     return !(o !== undefined && string.sub(o, 1, 2) === "m:") && terrain.block(x, y) !== UNKNOWN
   }
-  return { free, hop: { under, max: pipe?.hop ?? LANE_HOP, state } }
+  return { free, hop: { under, max: pipe?.hop ?? LANE_HOP, state, pipe: pipe !== undefined } }
 }
 
 /** B57: the reservation tag of a protected lane's way out (a plan keeps it clear; see plan.ts `guardLanes`). */
@@ -718,19 +727,28 @@ export function laneLeadsOut(start: LaneEnd, free: (this: void, x: number, y: nu
  * B45: whether `blocked` walls in an open port lane that leads out without it. B57: each lane's way out is found once
  * (`openPorts[].path`); only a candidate that touches it is checked again.
  */
-function sealsPortLane(s: PlacementSearch, state: LayoutState | undefined, blocked: Rect, need: number): boolean {
+function sealsPortLane(s: PlacementSearch, state: LayoutState | undefined, blocked: Rect, need: number, moats?: CandidateMoats): boolean {
   const ports = s.openPorts ?? []
   for (const p of ports) {
     if (p.ok === undefined) wayOutWithout(s, state, p, need)
-    if (!p.ok || !rectsOverlap(p.box!, blocked)) continue
+    // B364: a pipe lane is also walled in by the candidate's ports of another fluid (their moat: a plain pipe beside one
+    // joins it), up to a tile beyond the footprint ring.
+    const pipeMoat = p.fluid !== undefined && moats !== undefined && moats.sig !== "" ? moats : undefined
+    const reach = pipeMoat !== undefined ? inflate(blocked, 1) : blocked
+    if (!p.ok || !rectsOverlap(p.box!, reach)) continue
+    const cut = (x: number, y: number): boolean => {
+      if (rectContains(blocked, x, y)) return true
+      const f = pipeMoat?.tiles[tkey(x, y)]
+      return f !== undefined && f !== p.fluid
+    }
     let touches = false
-    for (const t of p.path!) if (rectContains(blocked, t.x, t.y)) touches = true
+    for (const t of p.path!) if (cut(t.x, t.y)) touches = true
     if (!touches) continue
     p.sealedBy ??= {}
-    const key = `${blocked.x},${blocked.y},${blocked.w},${blocked.h}`
+    const key = `${blocked.x},${blocked.y},${blocked.w},${blocked.h}${pipeMoat !== undefined ? `|${pipeMoat.sig}` : ""}`
     let sealed = p.sealedBy[key]
     if (sealed === undefined) {
-      sealed = laneWayOut(p, laneFree(s, state, blocked), need, laneHop(s, state, blocked)) === undefined
+      sealed = laneWayOut(p, laneFree(s, state, blocked, p.fluid, pipeMoat), need, laneHop(s, state, blocked, p.fluid !== undefined)) === undefined
       p.sealedBy[key] = sealed
     }
     if (sealed) return true
@@ -738,9 +756,29 @@ function sealsPortLane(s: PlacementSearch, state: LayoutState | undefined, block
   return false
 }
 
+/** B364: a candidate's pipe-port moats (outside tile and its four neighbours, by fluid) and a key for them. */
+export interface CandidateMoats {
+  tiles: Record<number, string>
+  sig: string
+}
+
+export function candidateMoats(ports: { ox: number; oy: number; pipe: boolean; item?: string }[], ox: number, oy: number): CandidateMoats {
+  const tiles: Record<number, string> = {}
+  let sig = ""
+  for (const p of ports) {
+    if (!p.pipe || p.item === undefined) continue
+    const x = ox + p.ox
+    const y = oy + p.oy
+    sig += `${x},${y},${p.item};`
+    tiles[tkey(x, y)] = p.item
+    for (let d = 0; d < 4; d++) tiles[tkey(x + DX[d], y + DY[d])] = p.item
+  }
+  return { tiles, sig }
+}
+
 /** B45: a port lane's way out with no candidate in it (`p.path`, `p.ok`, and its bounds `p.box`). */
 function wayOutWithout(s: PlacementSearch, state: LayoutState | undefined, p: NonNullable<PlacementSearch["openPorts"]>[number], need: number): void {
-  p.path = laneWayOut(p, laneFree(s, state), need, laneHop(s, state))
+  p.path = laneWayOut(p, laneFree(s, state, undefined, p.fluid), need, laneHop(s, state, undefined, p.fluid !== undefined))
   p.ok = p.path !== undefined
   if (p.path === undefined) return
   let x1 = math.huge
@@ -757,14 +795,27 @@ function wayOutWithout(s: PlacementSearch, state: LayoutState | undefined, p: No
 }
 
 /** B45 / B85: ground a lane may lead out over in the window: not hard, not a placed module's margin ring, not `blocked`. */
-function laneFree(s: PlacementSearch, state: LayoutState | undefined, blocked?: Rect): (this: void, x: number, y: number) => boolean {
+function laneFree(s: PlacementSearch, state: LayoutState | undefined, blocked?: Rect, fluid?: string, moats?: CandidateMoats): (this: void, x: number, y: number) => boolean {
   const margins = state !== undefined ? layoutMargins(state) : {}
-  return (x, y) => margins[tkey(x, y)] !== true && (sum(s, "hard", { x, y, w: 1, h: 1 }) ?? 0) === 0 && (blocked === undefined || !rectContains(blocked, x, y))
+  // B364: a pipe lane may not lead through another fluid's line or port moat (the router's `pipeClear`).
+  let conflicts: Record<number, boolean> | undefined
+  if (fluid !== undefined && state !== undefined) {
+    s.laneConflicts ??= {}
+    conflicts = s.laneConflicts[fluid] ??= fluidConflicts(state, fluid)
+  }
+  return (x, y) => {
+    const k = tkey(x, y)
+    if (margins[k] === true || (sum(s, "hard", { x, y, w: 1, h: 1 }) ?? 0) !== 0) return false
+    if (blocked !== undefined && rectContains(blocked, x, y)) return false
+    if (conflicts !== undefined && conflicts[k] === true) return false
+    const f = moats?.tiles[k]
+    return f === undefined || f === fluid
+  }
 }
 
 /** B57: a lane's undergrounds go under anything but a module (or `blocked`). */
-function laneHop(s: PlacementSearch, state: LayoutState | undefined, blocked?: Rect): LaneHop {
-  return { under: (x, y) => (sum(s, "mods", { x, y, w: 1, h: 1 }) ?? 0) === 0 && (blocked === undefined || !rectContains(blocked, x, y)), max: LANE_HOP, state }
+function laneHop(s: PlacementSearch, state: LayoutState | undefined, blocked?: Rect, pipe?: boolean): LaneHop {
+  return { under: (x, y) => (sum(s, "mods", { x, y, w: 1, h: 1 }) ?? 0) === 0 && (blocked === undefined || !rectContains(blocked, x, y)), max: pipe === true ? PIPE_LANE_HOP : LANE_HOP, state, pipe }
 }
 
 function rectsOverlap(a: Rect, b: Rect): boolean {
@@ -1263,7 +1314,7 @@ function evaluate(s: PlacementSearch, policy: LayoutPolicy, td: TDef, ox: number
   }
   // B45: nor wall in another module's unconnected port lane (its margin ring reads as own ground to later plans).
   const escape = policy.placement.portEscape ?? 0
-  if (escape > 0 && sealsPortLane(s, state, inflate(rect, 1), escape)) {
+  if (escape > 0 && sealsPortLane(s, state, inflate(rect, 1), escape, candidateMoats(td.ports, ox, oy))) {
     return reject(s, "port-sealed", ox, oy)
   }
   const adjacent = sum(s, "mods", inflate(rect, policy.corridor.preferred + 1)) ?? 0

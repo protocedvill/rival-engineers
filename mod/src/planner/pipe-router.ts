@@ -168,6 +168,8 @@ export interface PipeSearch {
   started?: boolean
   /** B156: the goal-side flood proved the port sealed after the search failed (`provePipeSeal`). */
   sealed?: SealProof
+  /** B364: the coarse pass found the ends unconnected: the nodes it reached and their cells (`proveStartEnclosed`). */
+  coarseDead?: { closed: Record<number, boolean>; comps: Record<number, number[]> }
 }
 
 /** Perf: heap size beside the arrays (as router.ts `Heap`: `#` on a big table costs ~1 µs in Factorio's Lua). */
@@ -509,6 +511,7 @@ function stepCoarse(s: PipeSearch, cb: PipeCallbacks, budget: number): number {
   while (used < budget) {
     if (heapSize(co) === 0) {
       // The traversable tiles do not connect the ends: no move sequence can either.
+      s.coarseDead = { closed: co.closed, comps: co.comps }
       s.coarse = undefined
       s.status = "failed"
       s.reason = "search exhausted"
@@ -869,7 +872,20 @@ export function pipeFailureNotes(s: PipeSearch, cb: PipeCallbacks): string {
  * coarse pass.
  */
 export function proveStartEnclosed(s: PipeSearch, unknown: (this: void, x: number, y: number) => boolean): SealProof | undefined {
-  if (s.status !== "failed" || s.reason !== "search exhausted" || s.coarse !== undefined || s.corridor !== undefined || s.nx.length === 0) return undefined
+  if (s.status !== "failed" || s.reason !== "search exhausted" || s.coarse !== undefined || s.corridor !== undefined) return undefined
+  // B364 (`b361full` seed 11, 12.5 h): the coarse pass ran out ("pass tiles, 0 nodes"): the tiles of every component it
+  // reached from the start are the start's side. Same test as the tile search's nodes below.
+  if (s.coarseDead !== undefined) {
+    let tiles = 0
+    let edge = false
+    coarseDeadTiles(s, (x, y) => {
+      tiles++
+      for (let d = 0; d < 4; d++) if (unknown(x + DX[d], y + DY[d])) edge = true
+      return edge
+    })
+    return { side: "start", tiles, edge }
+  }
+  if (s.nx.length === 0) return undefined
   const seen: Record<number, boolean> = {}
   let tiles = 0
   for (let i = 0; i < s.nx.length; i++) {
@@ -880,6 +896,27 @@ export function proveStartEnclosed(s: PipeSearch, unknown: (this: void, x: numbe
     for (let d = 0; d < 4; d++) if (unknown(s.nx[i] + DX[d], s.ny[i] + DY[d])) return { side: "start", tiles, edge: true }
   }
   return { side: "start", tiles, edge: false }
+}
+
+/** B364: calls `f` on each tile of the components a dead coarse pass reached from the start, until it returns true. */
+function coarseDeadTiles(s: PipeSearch, f: (this: void, x: number, y: number) => boolean): void {
+  const dead = s.coarseDead
+  if (dead === undefined) return
+  const C = cellSize(s)
+  const g = s.p.goal
+  for (const [n] of pairs(dead.closed)) {
+    const node = n as number
+    const ck = math.floor(node / (C * C))
+    const comp = node - ck * C * C
+    const cell = dead.comps[ck]
+    if (cell === undefined) continue
+    const cx = keyX(ck)
+    const cy = keyY(ck)
+    for (let i = 0; i < C * C; i++) {
+      if (cell[i] !== comp) continue
+      if (f(g.x + cx * C + (i % C), g.y + cy * C + math.floor(i / C))) return
+    }
+  }
 }
 
 /**
