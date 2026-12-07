@@ -362,6 +362,10 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
         let measured = 0
         let planned = 0
         let backed = false
+        // B361 (`d98r44` seed 44444, 21-23 h): the oil complex n139's crude port read "0/s arrives" (a fluid edge's rate
+        // is what the consumer used) with its pipes full; the rule rerouted the merge tree again and again. A feed whose
+        // consumer end is full ("intake") delivers: the consumer is the limit, as for a single feed.
+        let intake = false
         for (const e of group) {
           if (e.from === undefined) continue
           const own = t.g.nodes[e.from]
@@ -372,11 +376,12 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
             stale = true
             break
           }
+          if (edgeVerdict(e, t.input.tick, p) === "intake") intake = true
           planned += e.plannedRate
           measured = math.max(measured, e.measuredRate ?? 0)
           if (prod.status === "backed-up") backed = true
         }
-        if (!stale && backed && planned > 0 && measured < planned * (1 - p.shortfall)) {
+        if (!stale && !intake && backed && planned > 0 && measured < planned * (1 - p.shortfall)) {
           remedy(t, { key: `shared:${n.id}:${item}`, kind: "repair", edge: group[0].id, why: `${label(n)}'s ${item} port has ${group.length} feeds: ${fmt(measured)}/s arrives of ${fmt(planned)}/s planned while a producer is backed up` })
           return { kind: "edge", id: group[0].id, what: "shared-port", why: `${label(n)}'s ${item} port is fed by ${group.length} merged belts and receives ${fmt(measured)}/s of ${fmt(planned)}/s planned` }
         }

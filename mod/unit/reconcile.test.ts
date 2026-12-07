@@ -237,6 +237,19 @@ test("B140: several feeds into one starved port get one group repair", () => {
   eq(r.remedies.filter((x) => x.kind === "repair" && (x.edge === "ea" || x.edge === "eb")).length, 1, "not one repair per feed")
 })
 
+test("B361: merged feeds whose consumer end is full are not rerouted (the consumer is the limit)", () => {
+  // d98r44 seed 44444: the oil complex's crude port read 0/s used with full pipes, and the shared-port rule rerouted it.
+  const g = newGraph()
+  node(g, "smelt", "module", "iron-plate", 3, st({ starved: 1 }), 0)
+  node(g, "a", "outpost", "iron-ore", 1, st({ working: 1 }), 0.5)
+  node(g, "b", "outpost", "iron-ore", 1, st({ blocked: 1 }), 0)
+  belt(g, "ea", "a", "smelt", "iron-ore", 1, { rate: 0, from: 0, to: 1 })
+  belt(g, "eb", "b", "smelt", "iron-ore", 1, { rate: 0, from: 1, to: 1 })
+  const { r } = settle(g)
+  eq(r.remedies.filter((x) => x.key === "shared:smelt:iron-ore").length, 0, `no shared-port reroute (${g.nodes.smelt.cause?.why})`)
+  ok(g.nodes.smelt.cause?.what !== "shared-port", g.nodes.smelt.cause?.why ?? "no cause")
+})
+
 test("starved chain: gears ← smelter ← outpost without power: the root cause is the outpost's power", () => {
   const g = chain(st({ working: 0.1, unpowered: 0.9 }), 0.2, st({ working: 0.1, starved: 0.9 }), 0.2, st({ working: 0.1, starved: 0.9 }), 0.1)
   belt(g, "ore", "mine", "smelt", "iron-ore", 2, { rate: 0.2, from: 0, to: 0 })
