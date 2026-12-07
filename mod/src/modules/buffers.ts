@@ -17,6 +17,8 @@ interface BufferEntry {
   entity?: LuaEntity
   /** B337: items the crew has taken out of this chest (cumulative). */
   taken?: number
+  /** D98: the module feeds production (not the mall): the crew takes from it last (`jobs/take-rank.ts`). */
+  production?: boolean
 }
 
 declare global {
@@ -83,6 +85,19 @@ export function noteTaken(entity: LuaEntity, count: number): void {
 export function takenFrom(entity: LuaEntity): number {
   if (!entity.valid) return 0
   return storage.buffers?.[key(entity.surface.name, entity.position)]?.taken ?? 0
+}
+
+/** D98: marks the registered buffer chest `entity` as feeding production (true) or the mall. */
+export function setBufferProduction(entity: LuaEntity, production: boolean): void {
+  if (!entity.valid) return
+  const e = storage.buffers?.[key(entity.surface.name, entity.position)]
+  if (e !== undefined) e.production = production ? true : undefined
+}
+
+/** D98: whether the registered buffer chest `entity` feeds production (taken from last). */
+export function bufferFeedsProduction(entity: LuaEntity): boolean {
+  if (!entity.valid) return false
+  return storage.buffers?.[key(entity.surface.name, entity.position)]?.production === true
 }
 
 /** B36: a built buffer chest is registered at `pos`. */

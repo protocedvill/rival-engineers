@@ -28,7 +28,7 @@ export interface SupplyPoint {
  * stock row's chest (roboports, robots), also at any amount (seed 11: the hub's roboport place job could not take the
  * one roboport made so far, "below minimum 5", and hand-crafted one from 90 plastic).
  */
-export type SupplyKind = "depot" | "chest-out" | "temp-out" | "buffer" | "furnace" | "chest-site" | "pair" | "module-furnace" | "module-out" | "stock-out"
+export type SupplyKind = "depot" | "chest-out" | "temp-out" | "buffer" | "furnace" | "chest-site" | "pair" | "module-furnace" | "module-out" | "stock-out" | "buffer-prod"
 
 
 /** What one source holds of one item, after what it keeps back. `depot`: a stockpile (no minimum take). */

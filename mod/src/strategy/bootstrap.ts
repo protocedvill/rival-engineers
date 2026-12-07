@@ -15,7 +15,7 @@ import { requiredResources } from "../world/spawn"
 import { buildCatalog, depotChests, expandRecipe, handRecipe, hasHandRecipe } from "./catalog"
 import { moduleAssemblers, moduleFurnaceLists, repairBuffers, stockRowWaits, supplyChests, tempCells } from "./factory-report"
 import { pickTreeItem } from "./tree-products"
-import { bufferChests } from "../modules/buffers"
+import { bufferChests, bufferFeedsProduction } from "../modules/buffers"
 import { setSupplies, SupplyKind, SupplyPoint, supplyStock } from "../jobs/supply"
 import { BrainState, Catalog, DepotBlock, Goal, Site, SiteKind, SitePart } from "./types"
 import { NO_SOURCE } from "./design"
@@ -1287,7 +1287,8 @@ function registerSupplies(ctx: Ctx): void {
   for (const c of supplyChests(ctx.faction.name)) add(c.entity, defines.inventory.chest, c.temp ? "temp-out" : c.stock ? "stock-out" : "chest-out")
   // B36: buffers of modules the planner stamped were never registered; register any built one that is missing.
   repairBuffers(ctx.faction.name)
-  for (const chest of bufferChests(ctx.faction.force)) add(chest, defines.inventory.chest, "buffer")
+  // D98 (user, in-session 2026-12-07): a production module's buffer is the crew's last resort for its item.
+  for (const chest of bufferChests(ctx.faction.force)) add(chest, defines.inventory.chest, bufferFeedsProduction(chest) ? "buffer-prod" : "buffer")
   const fuel = ctx.brain.catalog.fuel
   for (const site of ctx.brain.sites) {
     if (site.status === "failed" || site.status === "retired") continue

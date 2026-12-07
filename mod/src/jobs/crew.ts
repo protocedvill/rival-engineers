@@ -46,6 +46,7 @@ import { countEntities, countWork, findEntities } from "../work"
 import { tkey } from "../planner/grid"
 import { carryAllowance, parseLoadout } from "../strategy/loadout"
 import { wornBy } from "../character/equipment"
+import * as TR from "./take-rank"
 
 // Crew runtime (SPEC §5.2): every tick, each crew member of each faction turns its claimed jobs into
 // Character Controller actions and watches them finish. An idle member claims the highest-priority ready
@@ -952,12 +953,15 @@ function otherSpots(faction: FactionState, member: CrewMember): Rect[] {
 function nearestSource(faction: FactionState, from: Pos, item: string, config: Config): LuaEntity | undefined {
   let best: LuaEntity | undefined
   let bestD = 0
+  let bestKind = ""
   for (const h of takeable(faction, config.supplyMinTake)) {
     if (h.item !== item) continue
     const d = distance(from, h.entity.position)
-    if (best === undefined || d < bestD) {
+    // D98: a production module's buffer only when no other source holds the item.
+    if (best === undefined || TR.betterTake(h.kind, d, bestKind, bestD)) {
       best = h.entity
       bestD = d
+      bestKind = h.kind
     }
   }
   return best
@@ -1472,24 +1476,29 @@ function haul(faction: FactionState, member: CrewMember, missing: ItemCount[], t
     let best = -1
     let bestFull = false
     let bestCost = 0
+    let bestLast = false
     for (let i = 0; i < groups.length; i++) {
       if (used[i]) continue
       const g = groups[i]
       let covers = false
       let full = false
+      // D98: a source whose only useful holdings are production buffers comes after every other source.
+      let last = true
       for (const h of g.items) {
         const want = left[h.item] ?? 0
         if (want <= 0) continue
         covers = true
         if (h.amount >= want) full = true
+        if (!TR.lastResort(h.kind)) last = false
       }
       if (!covers) continue
       const p = g.entity.position
       const cost = distance(cur, p) + distance(p, toward) - distance(cur, toward)
-      if (best < 0 || (full && !bestFull) || (full === bestFull && cost < bestCost - 1e-9)) {
+      if (best < 0 || (last !== bestLast ? !last : (full && !bestFull) || (full === bestFull && cost < bestCost - 1e-9))) {
         best = i
         bestFull = full
         bestCost = cost
+        bestLast = last
       }
     }
     if (best < 0) break

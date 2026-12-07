@@ -8,7 +8,8 @@ import { entryPolicy, tiers } from "../planner/runtime"
 import { statusCounts } from "./reconcile"
 import { isTempRole } from "./stage"
 import { findEntities } from "../work"
-import { bufferAt, bufferSlotsFor, registerBuffer, setBufferSlots } from "../modules/buffers"
+import { bufferAt, bufferSlotsFor, registerBuffer, setBufferProduction, setBufferSlots } from "../modules/buffers"
+import { servesMall } from "../jobs/take-rank"
 import type { FactoryState } from "./factory"
 import * as CS from "./constraints"
 import * as SW from "./stock-wait"
@@ -136,14 +137,17 @@ export function repairBuffers(factionName: string): void {
       if (!e.buffer) continue
       const pos = { x: m.origin.x + e.x, y: m.origin.y + e.y }
       const known = bufferAt(surface.name, pos)
+      const production = !servesMall(n.role)
       if (known !== undefined) {
         setBufferSlots(known, slots)
+        setBufferProduction(known, production)
         continue
       }
       const chest = findEntities(surface, { type: ["container", "logistic-container"], force: faction.force, position: pos, limit: 1 })[0]
       if (chest !== undefined) {
         registerBuffer(surface, faction.force, chest)
         setBufferSlots(chest, slots)
+        setBufferProduction(chest, production)
       }
     }
   }

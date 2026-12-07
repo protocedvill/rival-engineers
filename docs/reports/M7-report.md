@@ -2069,6 +2069,12 @@ fill. Proposal: production consumers should not be fed from a stock row's output
 provider), or a stock row's buffer should only take what its production consumers leave. Not changed: buffers are a
 user decision (D51, D87).
 
+**Decided (user, in-session 2026-12-07, D98):** "make more steel for the crew to take" and the crew takes from a mall
+supplier's buffer first, a production module's buffer last. Done: buffers of modules whose role supplies the mall
+(`stock:` in the role) stay supply kind `buffer`; the others are `buffer-prod`, which the crew's source choice takes only
+when no other source holds the item (T1 `take-rank`). Sizing for the crew's draw is D96/B337; on seed 11 it had not
+grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked in the next seed 11 soak.
+
 ### Magic numbers for the user (M7)
 
 | Name | Where | Value | Why | Setting? |
