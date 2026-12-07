@@ -338,6 +338,38 @@ describe("faction conflicts", () => {
     assert(goals[0].growBuild!.clearJobs.length === 4, `4 furnace swaps (${goals[0].growBuild!.clearJobs.length})`)
   })
 
+  test("B365: a mine whose growth area is blocked (ore left) counts failed growths and gets a parallel provider", () => {
+    // b363full seed 3333, 8-11 h: the 2-drill coal mine n30 fed 16 consumers; its growth area was blocked by other ground,
+    // so `growNode` said "cannot grow" and returned 20 times without counting a failure, and no parallel mine came.
+    const lab = createLab(64)
+    const a = faction(lab, "b365", 40, 0)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    for (let x = -30; x < 30; x++) for (let y = -30; y < 30; y++) s.create_entity({ name: "iron-ore", position: at(lab, x + 0.5, y + 0.5), amount: 100000 })
+    const layout = newLayout()
+    const m = place(layout, "mine", "mining-outpost", { resource: "iron-ore", rows: 2, sides: 2 }, { x: ox - 5, y: oy - 5 })
+    // Own walls one tile outside the footprint on every side: the ground blocks growth at both ends, the ore does not.
+    const r = m.rect
+    for (let x = r.x - 1; x <= r.x + r.w; x++) {
+      for (let y = r.y - 1; y <= r.y + r.h; y++) {
+        if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) continue
+        s.create_entity({ name: "stone-wall", position: { x: x + 0.5, y: y + 0.5 }, force: a.force })
+      }
+    }
+    const t = scan(lab, `conf-b365-${++seq}`, a.force)
+    const node = { id: "mine", role: "iron-ore>mine", kind: "outpost", item: "iron-ore", lifecycle: "built", capacity: { inputs: [], outputs: m.canonical.rates.outputs } } as never
+    const f = { layout, graph: { nodes: { mine: node }, nodeOrder: ["mine"], edges: {}, edgeOrder: [] }, center: { x: ox, y: oy }, terrain: t.id, goals: [] as FactoryGoal[], nextGoal: 1, reconciler: { remedies: {} } } as never
+    const ctx = { faction: a, f, force: game.forces[a.force], config: getConfig(), surface: s, tick: game.tick, entities: {}, waiting: [] as string[] } as never
+    const said: string[] = []
+    const remedy = { key: "b365", kind: "grow", node: "mine", why: "test" } as never
+    for (let i = 0; i < 3; i++) growNode(ctx, remedy, (x) => said.push(x), node, false)
+    const c = (f as { constraints?: { providerShort?: Record<string, unknown> } }).constraints
+    assert(said.length === 3 && said[0].indexOf("growth area is blocked (failure 1)") >= 0, `blocked, counted: ${said.join("; ")}`)
+    assert(said[2].indexOf("planning a parallel provider (B365)") >= 0, `the third try plans a parallel provider: ${said[2]}`)
+    assert(c?.providerShort?.["iron-ore>mine"] !== undefined, "marked a short provider")
+  })
+
   test("B338: a rolled-back upgrade restores the entities it already upgraded, including a swap that lands after the rollback", () => {
     // b337f seed 3333, 8-10.7 h: a stalled upgrade rolled the layout back but left its swapped entities upgraded; the next
     // growth and every repair could not place the old tier over them and the advanced-circuit block made nothing.

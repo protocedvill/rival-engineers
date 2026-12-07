@@ -3761,7 +3761,19 @@ export function growNode(ctx: Ctx, r: Remedy, say: RemedySay, n: LogicalNode, de
         if (GROW.outOfOre(f.layout, view, prototypeFacts, policyFor(ctx.config), n.id) && CS.add((f.constraints ??= {}), "providerShort", n.role)) {
           CS.remove(f.constraints, "sealedShort", n.role)
           say("cannot grow: no ore in the growth area; planning a parallel provider (B263)")
-        } else say("cannot grow: no ore in the growth area")
+        } else {
+          // B365 (`b363full` seed 3333, 8-11 h): growth blocked by the ground around the mine (not its ore) said "cannot
+          // grow" and returned, 20 times: no growth goal ran, so no failure was counted and B60's parallel provider never
+          // came. The 2-drill coal mine n30 (1/s) fed 16 consumers; plastic, then blue, then the labs stopped. A blocked
+          // growth area counts as a failed growth, like a growth plan that fails.
+          const c = (f.constraints ??= {})
+          const fails = (CS.value(c, "growFails", n.role) ?? 0) + 1
+          CS.setValue(c, "growFails", n.role, fails)
+          if (fails >= ST.GROW_MAX_FAILS && CS.add(c, "providerShort", n.role)) {
+            CS.remove(c, "sealedShort", n.role)
+            say(`cannot grow: its growth area is blocked (failure ${fails}); planning a parallel provider (B365)`)
+          } else say(`cannot grow: its growth area is blocked (failure ${fails})`)
+        }
       }
       return
     }
