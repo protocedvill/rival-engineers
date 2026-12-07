@@ -6,6 +6,8 @@ import { addStockpile, createFaction, destroyFaction } from "../jobs/faction"
 import { FactionState } from "../jobs/types"
 import { generatedModule } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
+import { portOutsideTile } from "../modules/geometry"
+import { worldPos } from "../modules/stamp"
 import { EAST, ModuleDef, NORTH, SOUTH } from "../modules/types"
 import { beltTiers } from "../planner/capacity"
 import { tkey, Vec } from "../planner/grid"
@@ -770,6 +772,52 @@ describe("M5b reconciler", () => {
       const statuses = meter.nodes["cell"].machines.map((mc) => `${mc.recipe}:${names[mc.entity.status as unknown as number]}:${mc.entity.get_recipe()[0]?.name}`).join(" ")
       assert(c.blocked === 0 && c.starved > 0, `${statuses} working ${c.working} idle ${c.idle} unpowered ${c.unpowered}; the cell's status comes from its engine assemblers: starved ${c.starved}, blocked ${c.blocked} of ${c.samples}`)
       assert((c.missing["steel-plate"] ?? 0) > 0, "steel is what it lacks")
+      done()
+    })
+  })
+
+  // B353 (b350r seed 3333): an oil complex whose petroleum could not leave read "starved, lacks heavy-oil" (its crackers
+  // wait on its own refinery), and the reconciler stopped at "no producer of heavy-oil" instead of the output route.
+  test("B353: an oil complex behind its full petroleum output reads backed up, not short of its own heavy and light oil", () => {
+    const lab = createLab(40)
+    const { faction, f } = testFaction(lab, 30, 30)
+    const s = lab.surface
+    const layout = newLayout()
+    const def = generatedModule("oil-complex", { refineries: 1, lubePlants: 0 })
+    const cx = placeDef(layout, "oil", def, { x: math.floor(lab.origin.x) - 14, y: math.floor(lab.origin.y) - 8 })
+    const r = stampParts(s, faction.force, layout, { modules: [moduleId("oil")], routes: [], poles: [] }, false)
+    assert(r.failed.length === 0, r.failed.join("; "))
+    power(s, faction.force, cx)
+    f.layout = layout
+    node(f.graph, cx, "module", "petroleum-gas", 19.5, game.tick)
+    for (const name of ["advanced-oil-processing", "heavy-oil-cracking", "light-oil-cracking"]) game.forces[faction.force].recipes[name].enabled = true
+    // Crude and water from infinity pipes at the input ports; nothing takes the petroleum.
+    for (const port of def.ports) {
+      if (port.kind !== "pipe-in") continue
+      const src = s.create_entity({ name: "infinity-pipe", position: worldPos(cx.origin, portOutsideTile(port)), force: faction.force })
+      assert(src !== undefined, `no room for the ${port.item} source`)
+      src!.set_infinity_pipe_filter({ name: port.item!, percentage: 1, mode: "at-least" })
+    }
+    const meter = newMeter()
+    sampleNodes(meter, f.graph, layout, s, faction.force, game.tick, 5)
+    for (const mc of meter.nodes["oil"].machines) if (mc.recipe !== undefined) mc.entity.set_recipe(mc.recipe)
+    let n = 0
+    async(60 * 60 * 3)
+    everyTickFor(60 * 60 * 2 + 600, () => {
+      n++
+      if (n === 60 * 60 * 2) sampleNodes(meter, f.graph, layout, s, faction.force, game.tick, 5)
+      if (n > 60 * 60 * 2 && n % 30 === 0) sampleNodes(meter, f.graph, layout, s, faction.force, game.tick, 5)
+      if (n < 60 * 60 * 2 + 600) return
+      const ring = meter.nodes["oil"].ring
+      const a = ring[0]
+      const c = meter.nodes["oil"].cum
+      const names: Record<number, string> = {}
+      for (const [k, v] of pairs(defines.entity_status)) names[v as unknown as number] = k as string
+      const statuses = meter.nodes["oil"].machines.map((mc) => `${mc.recipe}:${names[mc.entity.status as unknown as number]}`).join(" ")
+      const d = (k: "blocked" | "starved" | "idle" | "working"): number => c[k] - a[k]
+      assert(statuses.indexOf("advanced-oil-processing:full_output") >= 0, `the refinery is behind its full output (${statuses})`)
+      assert(d("starved") === 0 && d("blocked") > 0, `${statuses}: blocked ${d("blocked")}, starved ${d("starved")}, idle ${d("idle")}`)
+      assert((c.missing["heavy-oil"] ?? 0) === (a.missing["heavy-oil"] ?? 0) && (c.missing["light-oil"] ?? 0) === (a.missing["light-oil"] ?? 0), "its own heavy and light oil are not missing")
       done()
     })
   })

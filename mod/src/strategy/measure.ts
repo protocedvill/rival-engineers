@@ -287,19 +287,30 @@ function add(t: Record<string, number>, k: string, v: number): void {
   t[k] = (t[k] ?? 0) + v
 }
 
-/** Which ingredients a starved crafting machine lacks (each gets an equal share of the sample). */
-function crafterMissing(c: Counters, e: LuaEntity, recipe: string | undefined): void {
+/** Which ingredients a starved crafting machine lacks. */
+function crafterLacking(e: LuaEntity, recipe: string | undefined): string[] {
   const r = recipe !== undefined ? prototypeFacts.recipe(recipe) : undefined
   const inv = e.get_inventory(defines.inventory.crafter_input)
-  if (r === undefined || inv === undefined) return
   const lacking: string[] = []
+  if (r === undefined || inv === undefined) return lacking
   // M7c.8: a fluid ingredient is in the machine's fluid boxes (`get_item_count` throws on a fluid name: seed 11 crashed
   // on the first refinery chain's petroleum gas).
   for (const ing of r.ingredients) {
     const have = ing.fluid === true ? e.get_fluid_count(ing.name) : inv.get_item_count(ing.name)
     if (have < ing.amount) lacking.push(ing.name)
   }
-  for (const item of lacking) add(c.missing, item, 1 / lacking.length)
+  return lacking
+}
+
+/** Products of a module's crafters' recipes: items the module makes for itself (B353). */
+function madeInside(machines: Machine[]): Record<string, boolean> {
+  const out: Record<string, boolean> = {}
+  for (const mc of machines) {
+    if (mc.kind !== "crafter" || mc.recipe === undefined) continue
+    const r = prototypeFacts.recipe(mc.recipe)
+    if (r !== undefined) for (const p of r.products) out[p.name] = true
+  }
+  return out
 }
 
 /** Whether a crafter's recipe makes `item` (machines of a multi-recipe module that make its product). */
@@ -314,13 +325,27 @@ function makes(mc: Machine, item: string | undefined): boolean {
  * the module (its parts wait for the product machines), so that sample is left out; starved, unpowered or unfuelled
  * it counts like any machine (Codex review: an unpowered frame assembler must still show). Made/used always count.
  */
-function sampleMachine(c: Counters, mc: Machine, packs: string[], intermediate = false): boolean {
+function sampleMachine(c: Counters, mc: Machine, packs: string[], intermediate = false, inside: Record<string, boolean> = {}): boolean {
   const e = mc.entity
   if (!e.valid) return false
   const status = e.status as unknown as number | undefined
   const cls = statusClass(status)
+  // B353 (b350r seed 3333): an oil complex's crackers starve on heavy and light oil whenever its refinery is blocked; two
+  // of three machines read starved, the module "lacks heavy-oil, which no graph node produces", and the trace stopped
+  // there instead of following the refinery's full petroleum output downstream. A crafter starved only of items its own
+  // module makes waits on the module's other machines: that sample counts as idle (neutral: the others' states decide,
+  // and a module jammed inside still has samples); lacking anything from outside, it counts as starved, with only the
+  // outside items as missing.
+  let missing: string[] = []
+  let state = cls
+  if (cls === "starved" && mc.kind === "crafter") {
+    const recipeNow = e.type === "furnace" ? (e.get_recipe()[0]?.name ?? mc.recipe) : mc.recipe
+    const lacking = crafterLacking(e, recipeNow)
+    missing = lacking.filter((i) => inside[i] !== true)
+    if (lacking.length > 0 && missing.length === 0) state = "idle"
+  }
   if (!(intermediate && cls === "blocked")) {
-    c[cls]++
+    c[state]++
     c.samples++
   }
   if (mc.kind === "crafter") {
@@ -336,7 +361,7 @@ function sampleMachine(c: Counters, mc: Machine, packs: string[], intermediate =
         for (const i of r.ingredients) add(c.used, i.name, d * i.amount)
       }
     }
-    if (cls === "starved") crafterMissing(c, e, recipe)
+    if (state === "starved") for (const item of missing) add(c.missing, item, 1 / missing.length)
   } else if (mc.kind === "lab") {
     if (cls === "starved") {
       const inv = e.get_inventory(defines.inventory.lab_input)
@@ -462,7 +487,8 @@ export function sampleNodes(meter: MeterState, graph: LogicalGraph, layout: Layo
     // again and again instead of tracing the steel. An intermediate crafter's full output is not the module's.
     let finals = false
     for (const mc of nm.machines) if (makes(mc, n.item)) finals = true
-    for (const mc of nm.machines) if (!sampleMachine(nm.cum, mc, nm.packs, finals && !makes(mc, n.item))) lost = true
+    const inside = madeInside(nm.machines)
+    for (const mc of nm.machines) if (!sampleMachine(nm.cum, mc, nm.packs, finals && !makes(mc, n.item), inside)) lost = true
     for (const e of nm.inserters) {
       if (!e.valid) {
         lost = true
