@@ -1457,7 +1457,9 @@ function expandOilComplex(w: Walk): void {
     const name = r as string
     if (string.sub(name, 1, role.length) !== role) continue
     const tail = string.sub(name, role.length + 1, role.length + 1)
-    if (name === role || tail === "~") family.push(name)
+    // B359 (b355r seed 3333, 20 h): only complexes. `oil-complex~3>burner` (a steam block, 3.6 MW read as petroleum
+    // capacity) passed the `~` test, was picked as the complex and given a crude input it does not have.
+    if ((name === role || tail === "~") && isOilComplexRole(name)) family.push(name)
   }
   family.sort()
   for (const r of family) {
@@ -1475,8 +1477,9 @@ function expandOilComplex(w: Walk): void {
 
 /** Whether `role` is a member of an oil family: the base complex or a cluster/parallel one (`#2`, `~2`). */
 export function isOilComplexRole(role: string): boolean {
-  const base = "oil-complex"
-  return string.sub(role, 1, base.length) === base
+  // B359: the whole role is the base and cluster/parallel suffixes. A prefix match also took the roles named after a
+  // complex (its surplus burner `oil-complex~3>burner` and that burner's fuel row).
+  return string.match(role, "^oil%-complex[~#%d]*$")[0] !== undefined
 }
 
 function addOilComplex(w: Walk, role: string, consumers: Demand[], fixedCapacity?: number): void {

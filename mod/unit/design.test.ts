@@ -1649,6 +1649,15 @@ test("review fix: consumers kept by a parallel oil complex (oil-complex~2) are n
   eq(again.nodes.filter((n) => n.generator === "oil-complex").map((n) => n.role).join(","), "", "every oil consumer is kept: no new complex")
   ok(isOilComplexRole("oil-complex") && isOilComplexRole("oil-complex~2") && isOilComplexRole("oil-complex#2~3"), "family roles")
   ok(!isOilComplexRole("oil-comple"), "not a prefix of the base name")
+  // B359: a surplus burner's steam block and fuel row are named after their complex; they are not complexes.
+  ok(!isOilComplexRole("oil-complex~3>burner") && !isOilComplexRole("solid-fuel>oil-complex~3>burner"), "burner roles are not complexes")
+  // B359 (b355r/b357r/b358r seed 3333, 20 h): the family search reused a built role by prefix; the steam block
+  // `oil-complex~3>burner` (3.6 MW of electricity read as petroleum capacity) was picked as the complex, given a crude
+  // input it does not have, and 8 power plans failed "no pipe ports" (soak stopped).
+  const caps: Record<string, number> = { "oil-complex~3>burner": 3600000 }
+  const burner = design(ctx({ ...base, providerCaps: caps }), { item: "chemical-science-pack", perSecond: 10 / 60 })
+  eq(burner.nodes.filter((n) => n.generator === "oil-complex" && n.role === "oil-complex~3>burner").length, 0, "the steam block is never the oil complex")
+  eq(burner.edges.filter((e) => e.to === "oil-complex~3>burner" && e.item === "crude-oil").length, 0, "no crude into the steam block")
 })
 
 test("M7d.4: electric engines and plastic: one oil complex makes the lubricant and the petroleum", () => {
