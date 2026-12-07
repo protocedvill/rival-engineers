@@ -1925,6 +1925,15 @@ function pruneBoard(faction: FactionState, tick: number): void {
   const board = faction.board
   const needed: Record<number, boolean> = {}
   for (const id of board.active) for (const dep of board.jobs[id].deps) needed[dep] = true
+  // B363 (`b361full` seed 3333, 11.5 h): a crew member's queued action can outlive its job's end by more than the prune
+  // age; the job was deleted and the next poll indexed a nil job (`crew.lua` pollActions), killing the game. A job a
+  // member still claims or has an action for stays.
+  for (const mid of faction.crew) {
+    const m = storage.crew?.[mid]
+    if (m === undefined) continue
+    for (const c of m.claims) needed[c] = true
+    for (const a of m.actions) if (a.job !== undefined) needed[a.job] = true
+  }
   const f = storage.factories?.[faction.name]
   // B139: a long build counts its progress and invariants from the jobs it queued. Pruning a completed job while its
   // goal is still building made `placed` stop advancing and produced hundreds of false `build-job-missing` invariants
