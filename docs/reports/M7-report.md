@@ -2036,6 +2036,31 @@ order is D62's and unchanged.
   passing, but a stockpile could make a 30-min window pass without the factory producing the rate. Proposal: also require
   packs *made* to meet the target over the same window. Left for the user.
 
+### Diagnosis dead ends and crude (B353-B358, 2026-12-07)
+
+Fresh readings (B351) exposed traces that ended without a remedy; each fix is a general rule, not a seed patch:
+
+- **B353:** a crafter short only of an intermediate its own module makes is idle, not starved: the module's real
+  shortage (an outside input) is traced instead.
+- **B354:** a repair that finds every piece standing runs the layout's connection checks on the edge's routes and routes
+  again any route that breaks one (seed 3333's petroleum tap had started beside a pipe-to-ground after its line moved).
+  Not yet seen firing in a soak (the B83/B88 path re-laid that tap first).
+- **B355:** a pumpjack field's capacity follows its wells' current yields (seed 3333's main field: 42/s planned, ~15/s
+  left). The design now sees the field short; with B352 the earlier "blocked" share was really lost yield.
+- **B356:** a pipe search whose goal segment already fills the pump-free extent fails at once instead of spending
+  400000 expansions.
+- **B357:** a mine's `depleted` share is never traced as an item (seed 11's steel and engine rows ended at "n34 lacks
+  depleted" for 2 game-h; blue science stopped).
+- **B358:** "none reaches" waits for readings of the producer's other belts (a belt with no current reading counted as
+  0/s, so one belt looked owed the whole output; seed 11's coal and iron repairs found "nothing missing" again and again).
+
+State at 2026-12-07 04:00 (soaks resumed from 20 h / 20 h / 14 h saves): seed 3333's best 30-min window reached
+30.3 red, 29.9 green, 20.0 blue per minute (19.9 h). Blue is held by crude on seeds 3333 and 44444: fields deplete
+(~12% yield an hour at full draw) and replacement fields land far from the plastic rows (650-1550 tiles), where routes
+fail or are churned through relocation; on seed 3333 two built oil complexes stood idle with no petroleum line out
+after their consumer's plan failed. A large production goal re-laying a shared steel tap tree (seed 3333 g402, 4681
+placements) also cut steel to the blue rows for ~45 game-min. Neither is fixed yet.
+
 ### Magic numbers for the user (M7)
 
 | Name | Where | Value | Why | Setting? |
