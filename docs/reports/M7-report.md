@@ -2225,3 +2225,17 @@ advanced circuits (0.33/s) went down one trunk with three splitter taps to mall 
 418 tiles away, passive providers), and none reached the blue row. Asked whether a tap to a stock row should take only
 the overflow (splitter priority to the production side), the user chose "keep even splits": the remedy is more
 production of the item. The circuit row there is limited by plastic (crude), the same blocker as D99/B362.
+
+### Soak status 2026-12-07 (B360-B365, D99)
+
+D75 not met on any seed yet. Best 30-minute window by packs the labs *used* (red / green / blue per minute):
+
+| Run | Build | Seed | Ended at | Best window | Techs | Notes |
+|---|---|---|---|---|---|---|
+| `b364full` | B364 | 11 | 16.0 h | 18.2 / 18.2 / 18.2 at 15.9 h | 75 | labs/2 relocated by B57 at ~11 h (850 entities); blue 0 until ~13 h |
+| `b365r33` | B365, from 8 h | 3333 | 16.0 h | 22.0 / 22.1 / 22.2 at 12.4 h | 88 | blue 8 -> 17/min after B365; capped by advanced circuits |
+| `b362r44` | D99+B362, from 20 h | 44444 | 23.9 h (stopped) | - | 89 | B362 pump join built, 3.15/s crude to the sulfur row |
+
+Reading: each fix removed a hard stop (crash B363, sealed port B364, coal that never got a second mine B365), but blue
+grows one bottleneck at a time (coal, then plastic, then circuits), each step taking game-hours. Fresh 16 h runs of seeds
+11, 3333 and 44444 on the B365 build are running (`b365pair`, `b365full`). The 20/10-seed pass-rate sweeps have not run.
