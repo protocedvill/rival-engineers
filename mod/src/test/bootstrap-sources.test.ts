@@ -274,7 +274,8 @@ describe("B17 material sources", () => {
       const msg = `${watch.describe()}, buffer ${buffer.get_item_count("iron-plate")}, takes ${describeTakes(faction)}`
       assert(watch.handSourcing === 0, `nothing was hand-mined (${msg})`)
       assert(buffer.get_item_count("iron-plate") === 40, `the craft's 60 plates came out of the buffer (${msg})`)
-      assert(takesOf(faction, "buffer") === 60, `60 takes counted from a buffer (${msg})`)
+      // D98: a smelter module that feeds no stock row is a production buffer, the crew's last resort (the only source here).
+      assert(takesOf(faction, "buffer-prod") === 60, `60 takes counted from a production buffer (${msg})`)
     })
   })
 
