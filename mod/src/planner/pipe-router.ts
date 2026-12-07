@@ -757,6 +757,13 @@ export function stepPipeSearch(s: PipeSearch, cb: PipeCallbacks, budget: number)
   if (s.status !== "running") return 0
   if (!s.started) {
     s.started = true
+    // B356 (b355r seed 3333 g368): the goal's own segment (a joined line's) already held the whole pump-free extent, so
+    // every arrival was refused ("run 48+312/312") and the search spent its 400000 expansions. No arrival can fit: fail now.
+    if ((s.p.goalRun ?? 0) + 1 > s.p.extent) {
+      s.status = "failed"
+      s.reason = `goal segment full (${s.p.goalRun}/${s.p.extent})`
+      return 0
+    }
     used += newCoarse(s, cb)
     if (s.coarse === undefined) seedTiles(s)
   }

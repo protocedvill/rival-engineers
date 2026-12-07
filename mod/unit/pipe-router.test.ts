@@ -167,6 +167,16 @@ test("pipe router: M7c.8 a tap joining a nearly full segment puts a pump right a
   ok(pumps.length >= 1 && pumps[0].x - 1 + 95 <= 100, `the first pump within the joined segment's last 5 tiles (${pumps[0]?.x})`)
 })
 
+test("pipe router: B356 a goal whose segment is already full fails at once", () => {
+  const req = request(OPEN, { x: 1, y: 2, dir: 1 }, { x: 40, y: 2, dir: 1 }, { extent: 100, goalRun: 100 })
+  eq(routePipe(req), undefined)
+  const s = newPipeSearch(req)
+  const used = stepPipeSearch(s, req, 100000)
+  eq(s.status, "failed")
+  eq(used, 0)
+  ok(s.reason !== undefined && s.reason.indexOf("goal segment full") >= 0, s.reason ?? "")
+})
+
 test("pipe router: B120 a tap starts beside an existing line of the same fluid", () => {
   // The line runs along row 1 (x 2..30); a tap may start on row 2 below any of its pipes, heading south.
   const starts: PipeRequest["starts"] = []
