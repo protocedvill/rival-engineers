@@ -3622,6 +3622,32 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
           if (rerouteInPlace(long, r.why)) return
         }
       }
+      // B354 (b350r seed 3333, 18 h): every pipe stood, but the tap feeding n122 started beside a pipe-to-ground of the
+      // petroleum line (its line was routed again after the tap was laid), and a pipe-to-ground joins only along its axis:
+      // the tap's segment stayed empty for hours, "nothing missing". The layout's own connection rules (a tap starts beside
+      // a plain pipe of its line, a tap splitter stands on a straight belt, a route ends into its port...) are checked on
+      // the edge's routes; any route that breaks one is routed again in place.
+      if (e.kind === "belt" && check.missing.length === 0 && check.conflicts.length === 0) {
+        const mine: Record<string, boolean> = {}
+        for (const rid of LO.dependentRoutes(f.layout, e.physical.map((x) => IDS.routeId(x)))) mine[rid] = true
+        const broken: IDS.RouteId[] = []
+        const first: string[] = []
+        for (const prob of LO.checkLayout(f.layout, { block: () => 0 } as never, (ug) => prototypes.entity[ug]?.max_underground_distance ?? 5).problems) {
+          const cut = prob.indexOf(": ")
+          const rid = cut > 0 ? prob.substring(0, cut) : ""
+          if (mine[rid] !== true || prob.indexOf("blocked terrain") >= 0 || prob.indexOf("shares a tile") >= 0 || prob.indexOf("inside module") >= 0) continue
+          if (broken.indexOf(rid as IDS.RouteId) < 0) broken.push(rid as IDS.RouteId)
+          if (first.length < 2) first.push(prob)
+        }
+        if (broken.length > 0) {
+          if (planning(f) !== undefined) {
+            say(`${broken.length} route(s) break the layout's connection rules (${first.join("; ")}): rerouted after the current plan (B354)`, true)
+            return
+          }
+          say(`${broken.length} route(s) break the layout's connection rules (${first.join("; ")}): routing them again (B354)`)
+          if (rerouteInPlace(broken, r.why)) return
+        }
+      }
       // B67: with every planned pole standing, say whether the plan itself leaves the consumer off the network (a layout
       // gap, e.g. a growth that moved its poles) or the plan joins it and the game disagrees.
       const off = e.kind === "power" && e.to !== undefined && PW.unpoweredModules(f.layout, prototypeFacts).indexOf(e.to) >= 0
