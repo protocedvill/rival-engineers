@@ -1,4 +1,4 @@
-import { LuaEntity, LuaSurface } from "factorio:runtime"
+import { LuaEntity, LuaForce, LuaSurface } from "factorio:runtime"
 import { takenFrom } from "../modules/buffers"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { Rate } from "../modules/types"
@@ -541,6 +541,7 @@ export function sampleNodes(meter: MeterState, graph: LogicalGraph, layout: Layo
       nm.drawAt = tick
       nm.drawOut = nm.cum.bufferOut ?? 0
     }
+    fluidDrillCapacity(n, nm.machines)
     nm.ring.push(copyCounters(nm.cum))
     while (nm.ring.length > windowSamples + 1) nm.ring.shift()
     if (nm.ring.length >= 2) evaluate(n, nm)
@@ -548,6 +549,42 @@ export function sampleNodes(meter: MeterState, graph: LogicalGraph, layout: Layo
   for (const [id] of pairs(meter.nodes)) if (graph.nodes[id as string] === undefined) delete meter.nodes[id as string]
   // B352: a pumpjack field's output is what its consumers take (a pumpjack reads working behind full pipes).
   FD.applyConsumerDraw(graph, isFluidItem)
+}
+
+/** B355: a capacity change smaller than this share is not written back (it moves a little with every pumped cycle). */
+const DRILL_CAPACITY_STEP = 0.05
+
+/**
+ * B355 (b350r seed 3333, 18 h): a pumpjack field's capacity was its wells' yields when it was planned (42.15/s); 10 game-h
+ * later the wells were at 25%, 30% and 93% (about 15/s: a well loses about 10 amount per pumped second, roughly 12% yield
+ * an hour at 100%). The design counted 42/s and never planned more wells while every pipe from the field stood empty.
+ * A node whose machines are all fluid drills takes its capacity from its wells' current amounts (a fluid product's
+ * amount x amount / normal amount x mining speed / mining time, with the force's mining productivity), written back
+ * when it moved by `DRILL_CAPACITY_STEP` or more.
+ */
+function fluidDrillCapacity(n: LogicalNode, machines: Machine[]): void {
+  if (machines.length === 0 || n.capacity.outputs.length !== 1) return
+  const item = n.capacity.outputs[0].item
+  if (prototypes.fluid[item] === undefined) return
+  let rate = 0
+  for (const mc of machines) {
+    if (mc.kind !== "drill") return
+    const e = mc.entity
+    if (!e.valid) return
+    // `mining_target` is set once the drill has mined (empty on an unpowered or new pumpjack): the well under it.
+    const t = e.mining_target ?? e.surface.find_entities_filtered({ position: e.position, type: "resource", limit: 1 })[0]
+    if (t === undefined || !t.valid) continue
+    const rp = t.prototype
+    const props = rp.mineable_properties
+    const normal = rp.normal_resource_amount ?? 0
+    if (normal <= 0 || props.mining_time <= 0) continue
+    let per = 0
+    for (const p of props.products ?? []) if (p.name === item) per += (p as { amount?: number }).amount ?? 0
+    rate += (per * (t.amount / normal) * (e.prototype.mining_speed ?? 1) * (1 + (e.force as LuaForce).mining_drill_productivity_bonus)) / props.mining_time
+  }
+  const old = n.capacity.outputs[0].perSecond
+  if (old > 0 && math.abs(rate - old) < DRILL_CAPACITY_STEP * old) return
+  n.capacity = { inputs: n.capacity.inputs, outputs: [{ item, perSecond: rate }] }
 }
 
 function isFluidItem(this: void, item: string): boolean {

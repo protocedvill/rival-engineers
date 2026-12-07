@@ -4,6 +4,7 @@ import { moduleId, connectionId, routeId } from "../shared/ids"
 import type { ModuleId } from "../shared/ids"
 import { addStockpile, createFaction, destroyFaction } from "../jobs/faction"
 import { FactionState } from "../jobs/types"
+import { encodeWells } from "../modules/generators"
 import { generatedModule } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { portOutsideTile } from "../modules/geometry"
@@ -774,6 +775,34 @@ describe("M5b reconciler", () => {
       assert((c.missing["steel-plate"] ?? 0) > 0, "steel is what it lacks")
       done()
     })
+  })
+
+  // B355 (b350r seed 3333): a pumpjack field kept the capacity of its wells' yields at planning (42/s) while they fell to
+  // about 15/s; the design never planned more wells.
+  test("B355: a pumpjack field's capacity follows its wells' current yields", () => {
+    const lab = createLab(32)
+    const { faction, f } = testFaction(lab, 20, 20)
+    const s = lab.surface
+    const normal = prototypes.entity["crude-oil"].normal_resource_amount ?? 300000
+    const wells = [
+      { x: -10, y: -10 },
+      { x: -4, y: -9 },
+      { x: -8, y: -3 },
+    ]
+    for (const w of wells) s.create_entity({ name: "crude-oil", position: at(lab, w.x + 0.5, w.y + 0.5), amount: normal / 4 })
+    const def = generatedModule("pumpjack-field", { wells: encodeWells(wells.map((w) => ({ x: w.x + math.floor(lab.origin.x), y: w.y + math.floor(lab.origin.y), perSecond: 10 }))) })
+    const layout = newLayout()
+    const field = placeDef(layout, "field", def, { x: math.floor(lab.origin.x) - 13, y: math.floor(lab.origin.y) - 13 })
+    const r = stampParts(s, faction.force, layout, { modules: [moduleId("field")], routes: [], poles: [] }, false)
+    assert(r.failed.length === 0, r.failed.join("; "))
+    f.layout = layout
+    const n = node(f.graph, field, "outpost", "crude-oil", 30, game.tick)
+    assert(math.abs(n.capacity.outputs[0].perSecond - 30) < 0.01, `planned at 30/s (${n.capacity.outputs[0].perSecond})`)
+    const meter = newMeter()
+    sampleNodes(meter, f.graph, layout, s, faction.force, game.tick, 5)
+    assert(meter.nodes["field"].machines.length === 3, `three pumpjacks measured (${meter.nodes["field"].machines.length})`)
+    const cap = f.graph.nodes["field"].capacity.outputs[0].perSecond
+    assert(math.abs(cap - 7.5) < 0.1, `three wells at 25%: 7.5/s, read ${cap}`)
   })
 
   // B353 (b350r seed 3333): an oil complex whose petroleum could not leave read "starved, lacks heavy-oil" (its crackers
