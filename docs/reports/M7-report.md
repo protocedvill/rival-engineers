@@ -2061,6 +2061,14 @@ fail or are churned through relocation; on seed 3333 two built oil complexes sto
 after their consumer's plan failed. A large production goal re-laying a shared steel tap tree (seed 3333 g402, 4681
 placements) also cut steel to the blue rows for ~45 game-min. Neither is fixed yet.
 
+**Open question (proposed, for the user):** on seed 11 (`b358f11`, 14-16.4 h) both blue engine rows get their steel
+from n53, a *stock* row (`steel-plate>stock:medium-electric-pole`, D51/D87: stock rows keep full buffer slots). Its buffer
+chest took 0.45 of the 0.467/s it made, the trace read the belts as "filling" (D87 (c)), and blue science ran at
+2.7/min for over 2 game-h while red was made at 34.8/min. The chest is drained by the crew's building, so it may never
+fill. Proposal: production consumers should not be fed from a stock row's output (the design gives them their own
+provider), or a stock row's buffer should only take what its production consumers leave. Not changed: buffers are a
+user decision (D51, D87).
+
 ### Magic numbers for the user (M7)
 
 | Name | Where | Value | Why | Setting? |
