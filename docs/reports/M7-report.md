@@ -2021,6 +2021,21 @@ Runs on the build with both (`b337f` seeds 44444, 3333 and 11) started 2026-12-0
   growth moves no port pays it on its own ground too. Still to do: the trunk cut.
 order is D62's and unchanged.
 
+### Fresh measurements (B351, B352) and a scoring gap (2026-12-07)
+
+- **B351:** edge readings were up to 7.3 h old on seed 3333 (119 of 203 over an hour): one probe at a time, and the
+  reconciler's requests starved the round. Now `measure-probe-slots` (4) probes run at once, requests and the stalest edge
+  take turns, and readings past the freshness limit are dropped. B349's and B350's evidence was such a stale reading.
+- **B352:** a pumpjack reads `working` behind full pipes (engine test), so a field always looked flat out (42/s read,
+  ~18/s taken). A pumpjack field's output is now its consumers' counted intake; the rest of its time is blocked.
+- Seed 3333's oil complexes are idle because their petroleum has no taker (refineries blocked 67%), not short of crude;
+  blue is held by plastic reaching the advanced-circuit block n89 (starved 47% on plastic) while another chain's plastic
+  row n122 is backed up 92%.
+- **Scoring gap (proposed, not decided):** `m6_scorecard.py` judges the bar on packs *used*. At 14.7-14.9 h seed 3333's
+  labs used ~150 red/green per sample while ~126 were made per sample: a stockpile drawdown. Here blue kept the window from
+  passing, but a stockpile could make a 30-min window pass without the factory producing the rate. Proposal: also require
+  packs *made* to meet the target over the same window. Left for the user.
+
 ### Magic numbers for the user (M7)
 
 | Name | Where | Value | Why | Setting? |
