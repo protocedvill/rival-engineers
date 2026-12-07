@@ -26,7 +26,7 @@ import { sealedInputs } from "../planner/placement"
 import * as PW from "../planner/power"
 import { claimOreField, claimOwner, foreignEntitiesOn } from "../world/claims"
 import { researchGoal } from "./research-queue"
-import { BUSY_SHARE, MIN_ACTIVE, newReconcileState, probeMaxAgeFor, reconcile, ReconcileParams, ReconcileState, recordRemedy, Remedy } from "./reconcile"
+import { BUSY_SHARE, MIN_ACTIVE, newReconcileState, reconcile, ReconcileParams, ReconcileState, recordRemedy, Remedy } from "./reconcile"
 import type { RemedyKind } from "./reconcile"
 import { countWork, findEntities } from "../work"
 import { evictSites, isSitePart, resyncReserved } from "./evict"
@@ -954,7 +954,7 @@ export function factoryEdgeDebug(name: string, filter = ""): unknown {
     if (e === undefined || e.kind !== "belt" || !(has(e.role) || has(e.item))) continue
     out.push({ id, item: e.item, planned: e.plannedRate, measured: e.measuredRate, tick: e.measuredTick, full: e.measuredFull, capacity: e.capacityRate })
   }
-  return { probe: f.meter?.probe?.edge, probes: f.meter?.probes, edges: out }
+  return { probe: (f.meter?.active ?? []).map((p) => p.edge).join(","), probes: f.meter?.probes, edges: out }
 }
 
 /** Debug probe (M7c.8): the build check of an edge's routes (what a repair would find). */
@@ -3105,13 +3105,15 @@ function measureAndReconcile(ctx: Ctx): void {
     }
     const retiring = (n: LogicalNode): boolean => f.retiring?.[n.role]?.node === n.id
     const params = reconcileParams(ctx.config)
-    params.probeMaxAge = probeMaxAgeFor(params.probeMaxAge, ctx.config.measureProbeTicks, ctx.config.brainIntervalTicks, MS.probeableCount(f.graph))
+    params.probeMaxAge = MS.probeMaxAgeFor(params.probeMaxAge, ctx.config.measureProbeTicks, ctx.config.brainIntervalTicks, MS.probeableCount(f.graph), ctx.config.measureProbeSlots)
+    // B351: a reading older than that is dropped, for the reconciler and the design alike (it read 7 h old draws).
+    MS.expireReadings(f.graph, ctx.tick, params.probeMaxAge)
     const r = reconcile(f.graph, f.reconciler, { tick: ctx.tick, params, isFuel, isFluid: (item) => prototypes.fluid[item] !== undefined, crewSupplied, retiring })
     countWork("reconcilerEvaluations", f.graph.nodeOrder.length)
     MS.requestProbes(meter, r.probe)
     if (ctx.config.reconcileRemedies) for (const rem of r.remedies) applyRemedy(ctx, rem)
   }
-  if (meter.probe === undefined) MS.startProbe(meter, f.graph, f.layout, ctx.surface, ctx.tick, ctx.config.measureProbeTicks)
+  MS.startProbes(meter, f.graph, f.layout, ctx.surface, ctx.tick, ctx.config.measureProbeTicks, ctx.config.measureProbeSlots)
 }
 
 /** Every tick: the running edge probes sample when due (cheap when none is due). */
@@ -3121,7 +3123,7 @@ export function onFactoryMeterTick(): void {
   const tick = game.tick
   for (const name of storage.factionOrder) {
     const f = all[name]
-    if (f?.meter?.probe !== undefined) MS.probeTick(f.meter, f.graph, tick)
+    if (f?.meter !== undefined) MS.probeTick(f.meter, f.graph, tick)
   }
 }
 

@@ -4,6 +4,8 @@ import { prototypeFacts } from "../modules/prototype-facts"
 import { Rate } from "../modules/types"
 import { findModule, findPort, LayoutState, portOutside, portTile } from "../planner/layout"
 import { LogicalEdge, LogicalGraph, LogicalNode, portShare, rateIn, StateShares } from "../planner/logical"
+import * as PP from "./probe-pick"
+export { expireReadings, probeableCount, probeMaxAgeFor } from "./probe-pick"
 import { findEntities } from "../work"
 
 // Measurement (SPEC §5.8, D26): measured rates and machine states per Factory Graph node, measured flow per belt edge.
@@ -16,10 +18,11 @@ import { findEntities } from "../work"
 //   which ingredient is missing. Drills and labs have no counter: their rates are estimated from the working share
 //   and full-speed rates. Steam engines add the power they generated. Cumulative counters are snapshotted into a
 //   ring; a node's `measured` is the difference across the ring (a sliding window of `measure-window-samples`).
-// - **Edges**, one probe at a time per faction for `measure-probe-ticks`: the belt tile at the consumer's port is
+// - **Edges**, up to `measure-probe-slots` probes at a time per faction (B351), each for `measure-probe-ticks`: the belt tile at the consumer's port is
 //   sampled often enough to see every item cross it (items on belts keep a `unique_id`), so arrivals per second is
 //   the flow the consumer actually gets. The probe also records how often the tiles at both ports were full (items
-//   piling up). Edges are probed round-robin, and the reconciler's requests go first.
+//   piling up). The reconciler's requests and the edge measured longest ago take turns; readings older than the
+//   reconciler's freshness limit are dropped (B351, `probe-pick.ts`).
 // - **Fluid edges** (M7c.8, a pipe port at the consumer): fluids have no ids and the API has no flow counter, so the
 //   probe samples how full the pipes at both ports are (`fullFrom`/`fullTo`: the share of samples at least
 //   `PIPE_FULL_SHARE` full) and the edge's rate is what the consumer used of the fluid in its measurement window (its
@@ -112,16 +115,23 @@ export interface EdgeProbe {
   /** M7c.8: each port tile's lanes at the last sample (item ids), to tell a stopped full lane from a moving one. */
   laneTo?: string[]
   laneFrom?: string[]
+  /** B351: finished or dropped (removed from `active` after this tick's samples). */
+  done?: boolean
 }
 
 export interface MeterState {
   nodes: Record<string, NodeMeter>
   lastSample: number
+  /** Before B351: the one running probe (moved into `active` on the next start). */
   probe?: EdgeProbe
-  /** Edges the reconciler wants measured first. */
+  /** B351: the running probes (up to `measure-probe-slots`). */
+  active?: EdgeProbe[]
+  /** Edges the reconciler wants measured (they take turns with the stalest edge, B351). */
   queue: string[]
-  /** Round-robin position over belt edges. */
+  /** Before B351: round-robin position over belt edges (unused). */
   cursor: number
+  /** B351: whether the queue has the next turn. */
+  queueTurn?: boolean
   /** Probes finished so far (telemetry). */
   probes: number
 }
@@ -569,34 +579,36 @@ function fluidUsed(graph: LogicalGraph, edge: LogicalEdge): number {
   return planned > 0 ? (used * edge.plannedRate) / planned : used
 }
 
-function probeable(graph: LogicalGraph, e: LogicalEdge | undefined): boolean {
-  if (e === undefined || e.kind !== "belt" || e.from === undefined || e.toPort === undefined) return false
-  return graph.nodes[e.from]?.lifecycle === "built" && graph.nodes[e.to]?.lifecycle === "built"
+/** B351: the running probes (moves a pre-B351 single probe into the list). */
+export function activeProbes(meter: MeterState): EdgeProbe[] {
+  meter.active ??= []
+  if (meter.probe !== undefined) {
+    meter.active.push(meter.probe)
+    meter.probe = undefined
+  }
+  return meter.active
 }
 
-/** B104: belt edges a probe can measure now (the round the probes go through). */
-export function probeableCount(graph: LogicalGraph): number {
-  let n = 0
-  for (const id of graph.edgeOrder) if (probeable(graph, graph.edges[id])) n++
-  return n
+/** B351: fills free probe slots (requested edges and the stalest edge take turns). */
+export function startProbes(meter: MeterState, graph: LogicalGraph, layout: LayoutState, surface: LuaSurface, tick: number, length: number, slots: number): void {
+  const active = activeProbes(meter)
+  const busy: Record<string, boolean> = {}
+  for (const p of active) busy[p.edge] = true
+  // Bounded: an edge with no port belt is read at once (0/s) and starts no probe.
+  for (let i = 0; i < slots * 2 && active.length < slots; i++) {
+    const pick = PP.pickProbe(graph, meter.queue, busy, meter.queueTurn ?? true)
+    if (pick === undefined) return
+    meter.queueTurn = !pick.fromQueue
+    busy[pick.edge.id] = true
+    const p = newProbe(pick.edge, graph, layout, surface, tick, length)
+    if (p !== undefined) active.push(p)
+  }
 }
 
-/** Starts the next edge probe (requested edges first, then round-robin over belt edges between built nodes). */
-export function startProbe(meter: MeterState, graph: LogicalGraph, layout: LayoutState, surface: LuaSurface, tick: number, length: number): void {
-  let edge: LogicalEdge | undefined
-  while (meter.queue.length > 0 && edge === undefined) {
-    const e = graph.edges[meter.queue.shift()!]
-    if (probeable(graph, e)) edge = e
-  }
-  for (let i = 0; i < graph.edgeOrder.length && edge === undefined; i++) {
-    meter.cursor = (meter.cursor + 1) % graph.edgeOrder.length
-    const e = graph.edges[graph.edgeOrder[meter.cursor]]
-    if (probeable(graph, e)) edge = e
-  }
-  if (edge === undefined) return
+function newProbe(edge: LogicalEdge, graph: LogicalGraph, layout: LayoutState, surface: LuaSurface, tick: number, length: number): EdgeProbe | undefined {
   if (isPipePort(layout, edge.to, edge.toPort)) {
     const pipe = portPipe(surface, layout, edge.to, edge.toPort)
-    meter.probe = {
+    return {
       edge: edge.id,
       to: pipe ?? (undefined as unknown as LuaEntity),
       from: portPipe(surface, layout, edge.from, edge.fromPort),
@@ -613,7 +625,6 @@ export function startProbe(meter: MeterState, graph: LogicalGraph, layout: Layou
       capacity: PIPE_CAPACITY,
       fluid: edge.item,
     }
-    return
   }
   const to = portBelt(surface, layout, edge.to, edge.toPort)
   if (to === undefined) {
@@ -621,10 +632,10 @@ export function startProbe(meter: MeterState, graph: LogicalGraph, layout: Layou
     edge.measuredRate = 0
     edge.measuredTick = tick
     edge.measuredFull = { from: 0, to: 0 }
-    return
+    return undefined
   }
   const speed = to.prototype.belt_speed ?? 0.03125
-  meter.probe = {
+  return {
     edge: edge.id,
     to,
     from: portBelt(surface, layout, edge.from, edge.fromPort),
@@ -665,18 +676,25 @@ function backedUp(e: LuaEntity, last: string[]): boolean {
   return full
 }
 
-/** Samples the running probe when due; finishes it into the edge's measured values. */
+/** Samples the running probes when due; finishes each into its edge's measured values. */
 export function probeTick(meter: MeterState, graph: LogicalGraph, tick: number): void {
-  const p = meter.probe
-  if (p === undefined || tick < p.next) return
+  const active = activeProbes(meter)
+  if (active.length === 0) return
+  let done = false
+  for (const p of active) if (tick >= p.next && stepProbe(meter, p, graph, tick)) done = true
+  if (!done) return
+  const left: EdgeProbe[] = []
+  for (const p of active) if (!p.done) left.push(p)
+  meter.active = left
+}
+
+/** One sample of `p`; true when it finished or was dropped (marked `done`). */
+function stepProbe(meter: MeterState, p: EdgeProbe, graph: LogicalGraph, tick: number): boolean {
   const edge = graph.edges[p.edge]
-  if (p.fluid !== undefined) {
-    fluidProbeTick(meter, p, edge, graph, tick)
-    return
-  }
+  if (p.fluid !== undefined) return fluidProbeTick(meter, p, edge, graph, tick)
   if (edge === undefined || !p.to.valid) {
-    meter.probe = undefined
-    return
+    p.done = true
+    return true
   }
   p.next = tick + p.every
   for (const i of [1, 2]) {
@@ -698,20 +716,21 @@ export function probeTick(meter: MeterState, graph: LogicalGraph, tick: number):
   p.laneFrom ??= []
   if (backedUp(p.to, p.laneTo)) p.fullTo++
   if (p.from !== undefined && p.from.valid && backedUp(p.from, p.laneFrom)) p.fullFrom++
-  if (tick < p.end) return
+  if (tick < p.end) return false
   const span = p.last - p.first
   edge.measuredRate = portShare(graph, edge, span > 0 ? (p.arrivals * 60) / span : 0)
   edge.measuredTick = tick
   edge.measuredFull = { from: p.fullFrom / p.samples, to: p.fullTo / p.samples }
   edge.capacityRate = p.capacity
-  meter.probe = undefined
+  p.done = true
   meter.probes++
+  return true
 }
 
-function fluidProbeTick(meter: MeterState, p: EdgeProbe, edge: LogicalEdge | undefined, graph: LogicalGraph, tick: number): void {
+function fluidProbeTick(meter: MeterState, p: EdgeProbe, edge: LogicalEdge | undefined, graph: LogicalGraph, tick: number): boolean {
   if (edge === undefined) {
-    meter.probe = undefined
-    return
+    p.done = true
+    return true
   }
   p.next = tick + p.every
   if (p.first === undefined) p.first = tick
@@ -720,18 +739,21 @@ function fluidProbeTick(meter: MeterState, p: EdgeProbe, edge: LogicalEdge | und
   // A port with no fluid entity reads empty (nothing built there, or the machine's own box: no pipe to sample).
   if (p.to !== undefined && p.to.valid && pipeFill(p.to, p.fluid!) >= PIPE_FULL_SHARE) p.fullTo++
   if (p.from !== undefined && p.from.valid && pipeFill(p.from, p.fluid!) >= PIPE_FULL_SHARE) p.fullFrom++
-  if (tick < p.end) return
+  if (tick < p.end) return false
   edge.measuredRate = fluidUsed(graph, edge)
   edge.measuredTick = tick
   edge.measuredFull = { from: p.fullFrom / p.samples, to: p.fullTo / p.samples }
   edge.capacityRate = p.capacity
-  meter.probe = undefined
+  p.done = true
   meter.probes++
+  return true
 }
 
 /** Requests probes for edges (front of the queue, no duplicates). */
 export function requestProbes(meter: MeterState, edges: string[]): void {
-  for (const id of edges) if (meter.queue.indexOf(id) < 0 && meter.probe?.edge !== id) meter.queue.push(id)
+  const busy: Record<string, boolean> = {}
+  for (const p of activeProbes(meter)) busy[p.edge] = true
+  for (const id of edges) if (meter.queue.indexOf(id) < 0 && !busy[id]) meter.queue.push(id)
 }
 
 /** Debug: a node's machines and their statuses (probes, tests). */

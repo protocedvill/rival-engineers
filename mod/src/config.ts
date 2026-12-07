@@ -154,6 +154,8 @@ export interface Config {
   measureWindowSamples: number
   /** M5b measurement: ticks one edge flow probe runs. */
   measureProbeTicks: number
+  /** B351: edge flow probes that run at once per faction. */
+  measureProbeSlots: number
   /** M5b reconciler: act on root causes (off: classify and report only). */
   reconcileRemedies: boolean
   /** M5b reconciler: a node is classified only this long after it and its feeders were built. */

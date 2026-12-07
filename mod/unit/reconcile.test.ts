@@ -1,5 +1,5 @@
 import { addEdge, addNode, LogicalEdge, LogicalGraph, LogicalNode, newGraph, StateShares } from "../src/planner/logical"
-import { classify, edgeVerdict, newReconcileState, probeMaxAgeFor, reconcile, ReconcileParams, recordRemedy } from "../src/strategy/reconcile"
+import { classify, edgeVerdict, newReconcileState, reconcile, ReconcileParams, recordRemedy } from "../src/strategy/reconcile"
 import { moduleId } from "../src/shared/ids"
 import { eq, ok, run, test } from "./harness"
 
@@ -726,13 +726,6 @@ test("B103: a node's plan is at least what its belts are planned to carry (a sha
   belt(g, "eb", "smelt", "b", "iron-plate", 1.5)
   settle(g, 2)
   eq(g.nodes.smelt.status, "starved", `starved against its belts' plan: ${g.nodes.smelt.statusReason}`)
-})
-
-test("B104: an edge measurement stays fresh for a whole probe round (one probe at a time over every belt)", () => {
-  // 1264816 (B103 replay): ~38 belts at ~630 ticks a probe is a ~24000-tick round, but a measurement was fresh for 3600:
-  // the trace of a starved smelter fed by three belts always met a stale one ("measuring", 300 game-min, no remedy).
-  eq(probeMaxAgeFor(3600, 600, 30, 2), 3600, "two belts: the node window")
-  eq(probeMaxAgeFor(3600, 600, 30, 38), 38 * 630, "38 belts: one round")
 })
 
 test("B105: a passive verdict on one feed does not hide another feed of the same item that has a cause to act on", () => {

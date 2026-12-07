@@ -72,6 +72,7 @@ export const Settings = {
   measureIntervalTicks: "rival-engineers-measure-interval-ticks",
   measureWindowSamples: "rival-engineers-measure-window-samples",
   measureProbeTicks: "rival-engineers-measure-probe-ticks",
+  measureProbeSlots: "rival-engineers-measure-probe-slots",
   reconcileRemedies: "rival-engineers-reconcile-remedies",
   reconcileWarmupTicks: "rival-engineers-reconcile-warmup-ticks",
   reconcileConfirm: "rival-engineers-reconcile-confirm",

@@ -625,6 +625,15 @@ data.extend([
     order: "k-c",
   },
   {
+    type: "int-setting",
+    name: Settings.measureProbeSlots,
+    setting_type: "runtime-global",
+    default_value: 4,
+    minimum_value: 1,
+    maximum_value: 32,
+    order: "k-ca",
+  },
+  {
     type: "bool-setting",
     name: Settings.reconcileRemedies,
     setting_type: "runtime-global",

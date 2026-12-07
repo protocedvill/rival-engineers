@@ -226,15 +226,6 @@ export function expectedShortage(n: LogicalNode, raw: { status: NodeStatus; why:
 /** What a belt edge's last flow probe says (see `trace`). */
 export type EdgeVerdict = "stale" | "full" | "intake" | "broken" | "sparse"
 
-/**
- * B104 (1264816): how long an edge measurement stays fresh: a node window, but at least one round of probes over every
- * probeable belt (one probe at a time: `probeTicks`, then up to `gapTicks` until the next starts). Shorter, a trace
- * through several belts always meets a stale one and waits for a probe forever.
- */
-export function probeMaxAgeFor(windowTicks: number, probeTicks: number, gapTicks: number, belts: number): number {
-  return math.max(windowTicks, belts * (probeTicks + gapTicks))
-}
-
 export function edgeVerdict(e: LogicalEdge, tick: number, p: ReconcileParams): EdgeVerdict {
   if (e.measuredTick === undefined || e.measuredRate === undefined || tick - e.measuredTick > p.probeMaxAge) return "stale"
   const full = e.measuredFull ?? { from: 0, to: 0 }
