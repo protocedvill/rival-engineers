@@ -639,6 +639,21 @@ export function obstaclesFor(surface: LuaSurface, specs: EntitySpec[], types: st
   return out
 }
 
+/**
+ * B360 make before break: the removal half of `applyDiff` without its clear jobs. Removed pieces' ghosts go now; the
+ * built ones are returned for the caller to pick up once their replacements stand.
+ */
+export function oldPieces(surface: LuaSurface, faction: FactionState, remove: EntitySpec[]): LuaEntity[] {
+  const out: LuaEntity[] = []
+  for (const e of remove) {
+    const ghost = ownGhostAny(surface, faction.force, e)
+    if (ghost !== undefined) destroyEntity(ghost)
+    const built = ownBuilt(surface, faction.force, e)
+    if (built !== undefined) out.push(built)
+  }
+  return out
+}
+
 export function applyDiff(surface: LuaSurface, faction: FactionState, remove: EntitySpec[], add: EntitySpec[], opts: { fuel?: { item: string; count: number }; priority?: number }, layout?: LayoutState, plannedKeys?: (this: void) => Record<string, boolean>): { ghosts: LuaEntity[]; placeJobs: JobId[]; clearJobs: JobId[]; failed: string[]; failedSpecs: EntitySpec[] } {
   const force = faction.force
   const clearJobs: JobId[] = []

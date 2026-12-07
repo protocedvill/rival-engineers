@@ -864,7 +864,29 @@ export function startBuild(entry: PlannerEntry, opts: { fuel?: { item: string; c
  * first wait for the normal stamp (which reuses a live pole or ghost at its spot).
  */
 export function placeReplacementPoles(surface: LuaSurface, faction: FactionState, specs: EntitySpec[], clearJobs: JobId[], opts: { fuel?: { item: string; count: number }; priority?: number }): JobId[] {
+  return placeBeforeBreak(surface, faction, specs, clearJobs, [], POLE_ONLY, opts)
+}
+
+const POLE_ONLY: Record<string, boolean> = { "electric-pole": true }
+
+/**
+ * B360: a reroute's new pieces that can stand beside the old line without touching it: plain belts, pipes and poles.
+ * Undergrounds pair with the nearest matching end (a new entrance could take an old exit and cut the live line);
+ * splitters and pumps join lines; inserters move items.
+ */
+export const BEFORE_BREAK_TYPES: Record<string, boolean> = { "electric-pole": true, "transport-belt": true, pipe: true }
+
+/**
+ * D71 (b) / B360 make before break: places the specs whose prototype type is in `types` and whose box is clear of
+ * `clearJobs`' targets and of `old` (pieces still to be picked up), as ghosts with place jobs. Returns the jobs.
+ */
+export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, specs: EntitySpec[], clearJobs: JobId[], old: LuaEntity[], types: Record<string, boolean>, opts: { fuel?: { item: string; count: number }; priority?: number }): JobId[] {
   const blocked: { x1: number; y1: number; x2: number; y2: number }[] = []
+  for (const e of old) {
+    if (!e.valid) continue
+    const b = e.bounding_box
+    blocked.push({ x1: b.left_top.x, y1: b.left_top.y, x2: b.right_bottom.x, y2: b.right_bottom.y })
+  }
   for (const id of clearJobs) {
     const j = getJob(faction.board, id)
     // B327: a tile still to be filled blocks a replacement pole too (it was ghosted on water before its landfill).
@@ -881,7 +903,7 @@ export function placeReplacementPoles(surface: LuaSurface, faction: FactionState
   const out: JobId[] = []
   for (const spec of specs) {
     const proto = prototypes.entity[spec.name]
-    if (proto?.type !== "electric-pole") continue
+    if (proto === undefined || types[proto.type] !== true) continue
     const hw = (proto?.tile_width ?? 1) / 2
     const hh = (proto?.tile_height ?? 1) / 2
     if (blocked.some((b) => spec.x + hw > b.x1 && spec.x - hw < b.x2 && spec.y + hh > b.y1 && spec.y - hh < b.y2)) continue

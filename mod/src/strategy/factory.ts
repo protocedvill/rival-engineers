@@ -19,7 +19,7 @@ import { preparePlanDelta } from "../planner/plan-delta"
 import type { PlanDelta } from "../planner/plan-delta"
 import { recordDiagnostic } from "../diagnostic-events"
 import * as IDS from "../shared/ids"
-import { abandonParts, applyDiff, checkBuild, cloggedBelts, obstaclesFor, routeCheck } from "../planner/conflicts"
+import { abandonParts, applyDiff, checkBuild, cloggedBelts, obstaclesFor, oldPieces, routeCheck } from "../planner/conflicts"
 import { planReroute } from "../planner/reroute"
 import { CompareOptions, CompareResult, ConnectionRequest, logisticsFirst, ModuleRequest, overlongTaps, PlanEvidence, PlanRequest, portFedByOther } from "../planner/plan"
 import { sealedInputs } from "../planner/placement"
@@ -3434,12 +3434,18 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         }
         if (physical.length > 0) e.physical = physical
       }
-      // Old pieces first (picked up, items kept), then the new ones: a ghost can't go where a belt stands.
-      const d = applyDiff(ctx.surface, ctx.faction, plan.remove, [], { priority: ctx.config.factoryBuildPriority }, f.layout)
+      // B360 (`d98f11` seed 11, 20.3 h): picking up the whole tree before placing anything cut a mall iron trunk and
+      // every tap on it for the length of a 959-piece rebuild, and blue science fell to 0. New plain belts, pipes and
+      // poles on tiles the old pieces leave free go first (make before break, as D71 does for poles); the old pieces are
+      // picked up once those stand, then the rest is placed (a ghost can't go where a belt stands).
+      const old = oldPieces(ctx.surface, ctx.faction, plan.remove)
+      const clearJobs: IDS.JobId[] = []
       // B296: bootstrap sites (a depot's chests) standing where the new pieces go make way, as for a growth.
       const under: Record<number, boolean> = {}
       for (const sp of plan.add) under[tkey(math.floor(sp.x), math.floor(sp.y))] = true
-      for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${tree[0]} (B296)`)) d.clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
+      for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${tree[0]} (B296)`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
+      const early = RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add, clearJobs, old, RT.BEFORE_BREAK_TYPES, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: ctx.config.factoryBuildPriority })
+      if (early.length === 0) for (const e of old) clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
       const g: FactoryGoal = {
         id: IDS.goalId(`g${f.nextGoal++}`),
         kind: "repair",
@@ -3454,10 +3460,12 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         placed: 0,
         rounds: 0,
         reason: why,
-        growBuild: { phase: d.clearJobs.length > 0 ? "clear" : "place", clearJobs: d.clearJobs, add: plan.add, ghosts: [], placeJobs: [] },
+        growBuild: early.length > 0
+          ? { phase: "poles", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs: early, breakAfter: old, priority: ctx.config.factoryBuildPriority }
+          : { phase: clearJobs.length > 0 ? "clear" : "place", clearJobs, add: plan.add, ghosts: [], placeJobs: [] },
       }
       f.goals.push(g)
-      say(`its routes do not reach their port in the layout: goal ${g.id} reroutes ${tree.length} routes in place (${plan.remove.length} entities to pick up, ${plan.add.length} to build) (B83, B88)`)
+      say(`its routes do not reach their port in the layout: goal ${g.id} reroutes ${tree.length} routes in place (${plan.remove.length} entities to pick up, ${plan.add.length} to build, ${early.length} of them before the pick-up) (B83, B88, B360)`)
       return true
     }
     // B140: several feeds share one consumer port. Reroute the whole merge tree once instead of repairing each feed

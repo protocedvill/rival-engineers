@@ -16,7 +16,7 @@ import { commitModule, findModule, LayoutState, newLayout, PlacedModule } from "
 import { addEdge, addNode, LogicalGraph, LogicalNode, NodeKind } from "../planner/logical"
 import { newRoutingJob, runJob } from "../planner/plan"
 import { selectPolicy } from "../planner/policy"
-import { stampParts } from "../planner/runtime"
+import { BEFORE_BREAK_TYPES, placeBeforeBreak, stampParts } from "../planner/runtime"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { startBootstrap } from "../strategy/bootstrap"
 import { beginRetire, checkMineOre, powerFuelled, serviceRetiring } from "../strategy/fuel"
@@ -416,6 +416,31 @@ describe("M5b reconciler", () => {
     assert(goal !== undefined, `a repair goal: ${serpent.line(said)}`)
     const add = goal.growBuild?.add ?? []
     assert(add.some((e) => e.name === "transport-belt" && math.floor(e.x) === step.x && math.floor(e.y) === step.y), `the lost belt at ${step.x},${step.y} is rebuilt: ${serpent.line(add.map((e) => `${e.name}@${e.x},${e.y}`))} (${serpent.line(said)})`)
+  })
+
+  test("B360: a reroute places its new plain belts and poles beside the old line first; pieces on old tiles and undergrounds wait", () => {
+    // `d98f11` seed 11 (20.3 h): an in-place reroute picked up a mall iron trunk and its taps before placing anything, and
+    // the 959-piece rebuild starved every engine row (blue science 18/min -> 0).
+    const lab = createLab(24)
+    const { faction } = testFaction(lab, 0, 0)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const old = s.create_entity({ name: "transport-belt", position: { x: ox + 0.5, y: oy + 0.5 }, direction: EAST, force: faction.force })!
+    const specs = [
+      { name: "transport-belt", x: ox + 0.5, y: oy + 0.5, dir: NORTH, owner: "route:x" },
+      { name: "transport-belt", x: ox + 0.5, y: oy - 0.5, dir: NORTH, owner: "route:x" },
+      { name: "underground-belt", x: ox + 0.5, y: oy - 1.5, dir: NORTH, ioType: "input", owner: "route:x" },
+      { name: "small-electric-pole", x: ox + 2.5, y: oy - 0.5, dir: NORTH, owner: "poles" },
+    ] as unknown as Parameters<typeof placeBeforeBreak>[2]
+    const jobs = placeBeforeBreak(s, faction, specs, [], [old], BEFORE_BREAK_TYPES, { priority: 50 })
+    const ghostAt = (x: number, y: number): boolean => s.find_entities_filtered({ name: "entity-ghost", area: [[x + 0.1, y + 0.1], [x + 0.9, y + 0.9]] }).length > 0
+    assert(jobs.length === 2, `2 pieces go first (${jobs.length})`)
+    assert(ghostAt(ox, oy - 1), "the free belt is ghosted")
+    assert(ghostAt(ox + 2, oy - 1), "the pole is ghosted")
+    assert(!ghostAt(ox, oy), "the belt on the old belt's tile waits")
+    assert(!ghostAt(ox, oy - 2), "the underground waits")
+    assert(old.valid && old.direction === EAST, "the old belt is untouched")
   })
 
   test("B101: a repair whose belt tile a tree from the next tile overlaps clears the tree first, then places the belt", () => {
