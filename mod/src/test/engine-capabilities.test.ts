@@ -666,6 +666,26 @@ describe("fluids", () => {
   })
 })
 
+describe("B362 pump segments", () => {
+  // B362 (d99r44 seed 44444): a line joining a pipe stretch already at the pipeline extent adds to it and the plan fails
+  // "goal segment full". A pump at the end of the joining line would separate it, if the pump itself is not part of the
+  // stretch it pushes into. Which fluid segment a pump's own box belongs to decides that.
+  test("B362 finding: a pump's own fluid box is not in the segment of the pipe it pushes into", () => {
+    const lab = createLab(16)
+    const s = lab.surface
+    const f = "player"
+    // West to east: pipe, pump (2 tiles, facing east: takes from the west, pushes east), pipe.
+    const inPipe = s.create_entity({ name: "pipe", position: at(lab, 0.5, 0.5), force: f })!
+    const pump = s.create_entity({ name: "pump", position: at(lab, 2, 0.5), direction: defines.direction.east, force: f })!
+    const outPipe = s.create_entity({ name: "pipe", position: at(lab, 3.5, 0.5), force: f })!
+    const seg = (e: LuaEntity): number | undefined => e.fluidbox.get_fluid_segment_id(1)
+    const ids = `in ${seg(inPipe)}, pump ${seg(pump)}, out ${seg(outPipe)}`
+    log(`[b362] fluid segments: ${ids}`)
+    assert(seg(inPipe) !== seg(outPipe), `a pump separates the segments (${ids})`)
+    assert(seg(pump) !== seg(outPipe), `the pump's box is not in the output pipe's segment (${ids})`)
+  })
+})
+
 describe("ghosts", () => {
   // B173 (m7-benchLayers15 g216): unlike a pole (B41/B66), a belt ghost is refused on its live twin, and on a belt facing
   // another way. A route piece that already stands as planned must be reused, not ghosted (`stampParts`).

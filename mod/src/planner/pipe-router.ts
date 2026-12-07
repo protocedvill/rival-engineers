@@ -699,6 +699,16 @@ function expand(s: PipeSearch, cb: PipeCallbacks, i: number): void {
   if (x === goal.x && y === goal.y && run + 1 + (p.goalRun ?? 0) <= p.extent && pipeClear(cb, x, y, back, tkey(x + DX[goal.dir], y + DY[goal.dir]))) {
     if (found(s, i, [{ kind: "pipe", x, y, dir: d0 }], g0 + c)) return
   }
+  // B362 (d99r44 seed 44444): arrived through a pump whose output end is the goal tile. A pump belongs to no fluid
+  // segment (engine test "B362 finding"), so a joined stretch already at the extent gains nothing: the pump on this
+  // tile and the goal tile pushes into the joined pipe. A plain arrival there was refused ("goal segment full").
+  // Only when a plain arrival from here would pass the extent: a plain pipe is the cheaper, simpler end.
+  if (run > 0 && run + 2 + (p.goalRun ?? 0) > p.extent && d0 === goal.dir && x + DX[d0] === goal.x && y + DY[d0] === goal.y) {
+    const cg = cachedCost(s, cb, goal.x, goal.y)
+    if (cg >= 0 && !heldBy(tkey(goal.x, goal.y)) && (cb.pole === undefined || cb.pole(goal.x, goal.y, d0))) {
+      if (found(s, i, [{ kind: "pump", x, y, dir: d0 }], g0 + c + cg + p.pumpCost)) return
+    }
+  }
   // A plain pipe here, turning any way but back.
   if (run + 1 <= p.extent) {
     for (let d = 0; d < 4; d++) {
@@ -759,7 +769,12 @@ export function stepPipeSearch(s: PipeSearch, cb: PipeCallbacks, budget: number)
     s.started = true
     // B356 (b355r seed 3333 g368): the goal's own segment (a joined line's) already held the whole pump-free extent, so
     // every arrival was refused ("run 48+312/312") and the search spent its 400000 expansions. No arrival can fit: fail now.
-    if ((s.p.goalRun ?? 0) + 1 > s.p.extent) {
+    // B362: unless a pump can arrive (its tiles: the one before the goal and the goal, a pole beside it).
+    const g = s.p.goal
+    const bx = g.x - DX[g.dir]
+    const by = g.y - DY[g.dir]
+    const pumpIn = cb.cost(bx, by) >= 0 && cb.cost(g.x, g.y) >= 0 && (cb.pole === undefined || cb.pole(g.x, g.y, g.dir))
+    if ((s.p.goalRun ?? 0) + 1 > s.p.extent && !pumpIn) {
       s.status = "failed"
       s.reason = `goal segment full (${s.p.goalRun}/${s.p.extent})`
       return 0

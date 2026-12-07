@@ -167,8 +167,22 @@ test("pipe router: M7c.8 a tap joining a nearly full segment puts a pump right a
   ok(pumps.length >= 1 && pumps[0].x - 1 + 95 <= 100, `the first pump within the joined segment's last 5 tiles (${pumps[0]?.x})`)
 })
 
-test("pipe router: B356 a goal whose segment is already full fails at once", () => {
+test("pipe router: B362 a goal whose segment is already full is reached through a pump at the goal", () => {
+  // d99r44 seed 44444: the joined crude stretch was at the extent. A pump belongs to no fluid segment, so a pump whose
+  // output end is the goal tile adds nothing to it.
   const req = request(OPEN, { x: 1, y: 2, dir: 1 }, { x: 40, y: 2, dir: 1 }, { extent: 100, goalRun: 100 })
+  const r = routePipe(req)
+  ok(r !== undefined, "a route")
+  const last = r!.steps[r!.steps.length - 1]
+  eq(last.kind, "pump", `ends in a pump (${r!.steps.map((x) => x.kind).join(",")})`)
+  eq(last.x + 1, 40, `its output end is the goal tile (${last.x},${last.y})`)
+  eq(last.dir, 1, "facing the joined pipe")
+})
+
+test("pipe router: B356 a goal whose segment is already full fails at once when no pump fits there", () => {
+  // The tile before the goal is blocked: no pump can arrive.
+  const rows = OPEN.map((row, y) => (y === 2 ? row.substring(0, 39) + "#" + row.substring(40) : row))
+  const req = request(rows, { x: 1, y: 2, dir: 1 }, { x: 40, y: 2, dir: 1 }, { extent: 100, goalRun: 100 })
   eq(routePipe(req), undefined)
   const s = newPipeSearch(req)
   const used = stepPipeSearch(s, req, 100000)
