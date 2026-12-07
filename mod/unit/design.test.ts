@@ -1073,6 +1073,15 @@ test("M7c: spare capacity counts a consumer's measured draw when it is above the
   near(spareCapacity(g, "m"), 0.811, 1e-9, "a draw below the plan still reserves the plan")
 })
 
+test("B366: labs take what arrives, so their draw above the plan is not demand (proposed)", () => {
+  const g = newGraph()
+  addNode(g, { id: moduleId("m"), role: `${RED}>labs`, kind: "module", item: RED, capacity: { inputs: [], outputs: [{ item: RED, perSecond: 1 }] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 })
+  addNode(g, { id: moduleId("l"), role: "labs", kind: "labs", item: "research-unit", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 })
+  addEdge(g, { id: "e", role: `${RED}>labs=>labs.in-${RED}`, kind: "belt", item: RED, from: moduleId("m"), to: moduleId("l"), plannedRate: 0.5, physical: [] })
+  g.edges["e"].measuredRate = 0.9
+  near(spareCapacity(g, "m"), 0.5, 1e-9, "1 - planned 0.5, not the 0.9 the labs took")
+})
+
 test("M7c: a kept consumer measured drawing more than planned sizes its provider for that draw (seed 11 iron columns)", () => {
   const s1 = design(greenCtx({ researchUnitTime: 15 }), { item: RED, perSecond: 10 / 60 })
   const fuel = s1.edges.find((e) => e.item === "coal" && e.to === SMELT_FE)!

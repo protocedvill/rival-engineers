@@ -2239,3 +2239,7 @@ D75 not met on any seed yet. Best 30-minute window by packs the labs *used* (red
 Reading: each fix removed a hard stop (crash B363, sealed port B364, coal that never got a second mine B365), but blue
 grows one bottleneck at a time (coal, then plastic, then circuits), each step taking game-hours. Fresh 16 h runs of seeds
 11, 3333 and 44444 on the B365 build are running (`b365pair`, `b365full`). The 20/10-seed pass-rate sweeps have not run.
+
+**Decided (user, in-session 2026-12-07): labs' draw above plan is not demand (B366).** Labs take every pack that
+arrives, so M7c's measured draw and B350's residual kept adding red and green rows (8 green rows for a 33/min target on
+seed 44444) while blue waited for the crew. The user approved excluding labs from the draw rules ("yes make that fix").

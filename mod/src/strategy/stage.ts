@@ -3,7 +3,7 @@ import { Config } from "../config"
 import { FactionState } from "../jobs/types"
 import { curatedIds, curatedModule } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
-import { edgeDraw, edgesFrom, nodeByRole, rateIn, spareCapacity } from "../planner/logical"
+import { edgeDraw, edgesFrom, elasticConsumer, nodeByRole, rateIn, spareCapacity } from "../planner/logical"
 import type { LogicalNode } from "../planner/logical"
 import { findModule, growthDef } from "../planner/layout"
 import { tiers } from "../planner/runtime"
@@ -141,7 +141,7 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
       keep[`${e.item}@${c.role}`] = p.role
       // M7c (user-approved 2026-11-01): a consumer takes what it can, not what was planned: its draw counts at the
       // measured rate when that is higher.
-      const used = edgeDraw(e)
+      const used = edgeDraw(e, f.graph)
       out[p.id] = (out[p.id] ?? 0) + used
       if (used > e.plannedRate) draw[key] = (draw[key] ?? 0) + used
     }
@@ -232,7 +232,7 @@ export function designSignals(f: FactoryState): string {
   const draws: string[] = []
   for (const id of f.graph.edgeOrder) {
     const e = f.graph.edges[id]
-    if (e.kind === "belt" && (e.measuredRate ?? 0) > e.plannedRate) draws.push(`${id}:${math.floor((e.measuredRate! - e.plannedRate) * DRAW_KEY_STEPS)}`)
+    if (e.kind === "belt" && !elasticConsumer(f.graph, e) && (e.measuredRate ?? 0) > e.plannedRate) draws.push(`${id}:${math.floor((e.measuredRate! - e.plannedRate) * DRAW_KEY_STEPS)}`)
   }
   // B337 (Codex review): the crew's depot draws (design.ts supplyPass), in the same steps.
   const depots: string[] = []
@@ -400,7 +400,7 @@ export function providerCaps(f: FactoryState | undefined): Record<string, number
     // 20/s of 0.34/s planned; by plan it had spare capacity, and no parallel field came.
     if (CS.has(f.constraints, "providerShort", n.role)) {
       let over = 0
-      for (const e of edgesFrom(f.graph, id)) if (e.item === n.item) over += edgeDraw(e) - e.plannedRate
+      for (const e of edgesFrom(f.graph, id)) if (e.item === n.item) over += edgeDraw(e, f.graph) - e.plannedRate
       cap = math.max(0, cap - over)
     }
     if (cap > 0) out[n.role] = math.max(out[n.role] ?? 0, cap)

@@ -342,8 +342,20 @@ export function connectModule(g: LogicalGraph, id: string, inLayout: (this: void
  * M7c (user-approved 2026-11-01): what an edge's consumer takes: its planned rate, or the measured rate when that is
  * higher (a consumer with room takes what it can, not what was planned).
  */
-export function edgeDraw(e: LogicalEdge): number {
+export function edgeDraw(e: LogicalEdge, g?: LogicalGraph): number {
+  if (g !== undefined && elasticConsumer(g, e)) return e.plannedRate
   return math.max(e.plannedRate, e.measuredRate ?? 0)
+}
+
+/**
+ * B366 (`b365full` seed 44444): labs research as fast as packs arrive, so what they take is set by supply, not need. Read
+ * as M7c draw, it grew the red and green rows without end: every parallel row (B350's residual) let the labs take more,
+ * which read as more unmet demand (4 green rows planned for 51/min at 4 h, 8 for 114/min at 8 h, labs using 90-250/min,
+ * stage target 33/min), and the crew hand-built them while blue waited. A lab's demand is the stage target its edges were
+ * planned for.
+ */
+export function elasticConsumer(g: LogicalGraph, e: LogicalEdge): boolean {
+  return g.nodes[e.to]?.kind === "labs"
 }
 
 /**
@@ -368,6 +380,6 @@ export function spareCapacity(g: LogicalGraph, id: string): number {
   const n = g.nodes[id]
   if (n === undefined || n.item === undefined) return 0
   let used = 0
-  for (const e of edgesFrom(g, id)) if (e.kind === "belt") used += edgeDraw(e)
+  for (const e of edgesFrom(g, id)) if (e.kind === "belt") used += edgeDraw(e, g)
   return rateIn(n.capacity.outputs, n.item) - used
 }
