@@ -52,6 +52,22 @@ export function homeRadius(ctx: ExploreCtx): number {
   return ctx.config.scanRadius * Arms.HOME_SCANS
 }
 
+/**
+ * B368 (user, in-session 2026-12-08: "wider search"): how far a mine or pumpjack field looks around the hub before the
+ * radar search: the home zone, or the base radar's sector-scan reach if that is farther (game data: 480 tiles for the
+ * vanilla radar). The base radar scans that ground anyway, one chunk per ~33 s; generating it for the search finds a
+ * patch there now. Seed 11 with the faction's starting area clear of the origin's: crude 401 tiles out, past the
+ * 384-tile home zone, which would have started a radar search for it.
+ */
+export function mineRadius(ctx: ExploreCtx): number {
+  return math.max(homeRadius(ctx), radarReach(ctx).sector)
+}
+
+function minesAny(g: FactoryGoal): boolean {
+  for (const n of g.nodes) if (n.generator === "mining-outpost" || n.generator === "pumpjack-field") return true
+  return false
+}
+
 /** The radar's scan reach (game data): nearby square in chunks, sector scan in tiles from the radar. */
 function radarReach(ctx: ExploreCtx): { nearby: number; sector: number } {
   const p = prototypes.entity[ctx.entities.radar ?? "radar"]
@@ -73,12 +89,10 @@ export function planRegion(ctx: ExploreCtx, g: FactoryGoal, r: number): Rect {
   let region: Rect = { x: c.x - r, y: c.y - r, w: 2 * r, h: 2 * r }
   if (g.site !== undefined) return Arms.rectUnion(region, g.site.strip)
   if (f.arms === undefined) return region
-  let mine = false
   // B115: a pumpjack field mines a fluid resource: it searches the explored ground too.
-  for (const n of g.nodes) if (n.generator === "mining-outpost" || n.generator === "pumpjack-field") mine = true
-  if (!mine) return region
+  if (!minesAny(g)) return region
   const reach = radarReach(ctx).sector
-  region = Arms.rectUnion(region, Arms.homeRect(c, homeRadius(ctx)))
+  region = Arms.rectUnion(region, Arms.homeRect(c, mineRadius(ctx)))
   for (const o of f.arms.outposts) region = Arms.rectUnion(region, { x: o.x - reach, y: o.y - reach, w: 2 * reach, h: 2 * reach })
   for (const s of f.arms.strips) region = Arms.rectUnion(region, s)
   return region
@@ -88,7 +102,7 @@ export function planRegion(ctx: ExploreCtx, g: FactoryGoal, r: number): Rect {
 export function knownGround(ctx: ExploreCtx, g: FactoryGoal): Arms.KnownGround {
   const explored = [...(ctx.f.arms?.strips ?? [])]
   if (g.site !== undefined) for (const r of g.site.strips ?? [g.site.strip]) explored.push(r)
-  return { home: Arms.homeRect(ctx.f.center, homeRadius(ctx)), explored, scanned: ctx.f.radarChunks }
+  return { home: Arms.homeRect(ctx.f.center, minesAny(g) ? mineRadius(ctx) : homeRadius(ctx)), explored, scanned: ctx.f.radarChunks }
 }
 
 /**
@@ -168,7 +182,7 @@ export function exploreFor(ctx: ExploreCtx, g: FactoryGoal, ore: string): boolea
   const need = searchNeed(ctx, ore)
   if (ex === undefined) {
     f.explore = { resource: ore, kind: g.kind, since: ctx.tick, phase: "outpost", outposts: 0, need }
-    log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62) since tick ${ctx.tick} (${need}): goal ${g.id} (${g.kind}) found no free ${ore} patch within ${homeRadius(ctx)} tiles or on explored ground; radar outposts N, E, S, W in turn`)
+    log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62) since tick ${ctx.tick} (${need}): goal ${g.id} (${g.kind}) found no free ${ore} patch within ${mineRadius(ctx)} tiles or on explored ground; radar outposts N, E, S, W in turn`)
     return true
   }
   // An outpost is being built or scanned already: this failure waits for it like the others.

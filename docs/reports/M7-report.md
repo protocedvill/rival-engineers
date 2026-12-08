@@ -2243,3 +2243,20 @@ grows one bottleneck at a time (coal, then plastic, then circuits), each step ta
 **Decided (user, in-session 2026-12-07): labs' draw above plan is not demand (B366).** Labs take every pack that
 arrives, so M7c's measured draw and B350's residual kept adding red and green rows (8 green rows for a 33/min target on
 seed 44444) while blue waited for the crew. The user approved excluding labs from the draw rules ("yes make that fix").
+
+### 2026-12-08: why crude was far (B368), B367
+
+**Decided (user, in-session 2026-12-08): B367** (labs fed their planned packs are not short; the reconciler stops growing
+red and green rows). No new numbers.
+
+**Decided (user, in-session 2026-12-08): spawn far + wider search (B368, D44 changed).** Blue waited for crude on every
+seed (72-244 game-min of radar search). The faction's starting area at 450 tiles overlapped the origin's, and map
+generation keeps crude out of both: nearest crude 623-808 tiles from the faction instead of 360-550. Map previews of the
+three seeds at spawn distances 450-1050 showed the origin's area stops moving the faction's crude from 900 tiles
+(`spawn-min-distance` default 450 → 900, a setting). Mine and pumpjack searches now cover the base radar's sector reach
+(480 tiles, game data) before radar outposts. An agent change that built the next stage's raw sources ahead (D100) was
+reverted: it changed the planning order, and the user preferred fixing the cause.
+
+| Magic number | Where | Value | Why | Setting? |
+|---|---|---|---|---|
+| spawn-min-distance (default) | `settings.ts` | 900 (was 450) | smallest of 450/600/750/900/1050 where the origin's starting area no longer moves crude on seeds 11, 3333, 44444 | yes |
