@@ -3702,14 +3702,17 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       return
     }
     const clearJobs: IDS.JobId[] = []
-    for (const w of check.misdirected) clearJobs.push(JF.addClearJob(ctx.faction, w.entity, ctx.config.factoryBuildPriority))
-    for (const s of check.stale) for (const e of s.entities) if (JF.clearJobFor(ctx.faction, e) === undefined) clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
+    // B370 (`b368` seed 3333, 9.6-10.1 h): a clear job another goal already scheduled is waited for too. A repair that only
+    // added jobs for entities without one went straight to placing over a stale splitter the previous repair's job had
+    // not picked up yet; two repairs in a row placed nothing for 10 rounds each and steel had no iron for 30 game-min.
+    for (const w of check.misdirected) clearJobs.push(JF.claimClearJob(ctx.faction, w.entity, ctx.config.factoryBuildPriority))
+    for (const s of check.stale) for (const e of s.entities) clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
     // B306: a ghost intruder has nothing to mine: it is removed at once. B310: the log below reads the first one's
     // position, so it is taken before (reading a destroyed ghost killed the game: b309r seed 44444, 7.7 h).
     const firstIntruder = check.intruders.length > 0 ? `${check.intruders[0].position.x},${check.intruders[0].position.y}` : ""
     for (const e of check.intruders) if (e.type === "entity-ghost") e.destroy()
-    else if (JF.clearJobFor(ctx.faction, e) === undefined) clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
-    for (const c of clogged) if (JF.clearJobFor(ctx.faction, c.entity) === undefined) clearJobs.push(JF.addClearJob(ctx.faction, c.entity, ctx.config.factoryBuildPriority))
+    else clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
+    for (const c of clogged) clearJobs.push(JF.claimClearJob(ctx.faction, c.entity, ctx.config.factoryBuildPriority))
     // B345: bootstrap sites (live or retired) standing where the pieces go make way first, as for a reroute (B296).
     const under: Record<number, boolean> = {}
     for (const sp of [...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec)]) under[tkey(math.floor(sp.x), math.floor(sp.y))] = true
