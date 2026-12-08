@@ -2260,3 +2260,32 @@ reverted: it changed the planning order, and the user preferred fixing the cause
 | Magic number | Where | Value | Why | Setting? |
 |---|---|---|---|---|
 | spawn-min-distance (default) | `settings.ts` | 900 (was 450) | smallest of 450/600/750/900/1050 where the origin's starting area no longer moves crude on seeds 11, 3333, 44444 | yes |
+
+### 2026-12-08: stuck repairs, island pumps, ghost wires, idle goals and starved jobs (B369-B374)
+
+Each of these stopped or collapsed one seed's soak; each fix is a general rule, not a tweak for that run.
+
+- **B369** (seed 11): a shore module's region radius was capped by the goal's radius, so an offshore pump could not
+  reach the base's lake. Shore modules now search the home radius.
+- **B370** (seed 3333, 9.6-10.1 h): a repair whose stale splitter already had an open clear job (from an earlier repair)
+  added none and did not wait for it, placed belts over the splitter and stuck for 10 rounds. Repairs now claim clear
+  jobs: reuse an open one and wait for it.
+- **B371** (seed 3333, 10.1 h): an island the claim view reads as water passed for an offshore pump's water; the game
+  refused the pump and every power plan gave up. Shore sites now need real water (`TerrainView.wet`).
+- **B372** (seed 44444, stopped at 7.9 h): a built pole's copper wires to *ghosts* of its own planned pole line use
+  its five slots, so the planner saw it full and no planned pole could join, though the poles on those ghosts were
+  already wired to it. Built poles now carry the ghosts they are wired to (`strategy/built-poles.ts`). The resumed run
+  passed 8 h with no failed plans.
+- **B373** (seed 3333, 9.17 h): a plan build counted only placements as progress, so a goal still clearing its site
+  (63 evicted poles) read as stalled after 15 min, lost its B180 hold, had a repair reroute under it, and gave up its
+  location (1052 entities). Finished clear jobs and pre-placed poles now count as progress; the B373 run built that
+  goal. Remaining risk: a goal idle for `stall-ticks` with work still to stamp still holds nothing.
+- **B374** (seed 3333, 9.8-10.7 h, after B373): a reroute's clear jobs 200 tiles from the crew waited 0.9 game-hours
+  behind 130 nearer jobs of the same priority made later, and red science's only ore feed waited with them (science
+  5.6/min each). The crew's anchor job now ages.
+
+| Magic number | Where | Value | Why | Setting? |
+|---|---|---|---|---|
+| crew-job-aging-tiles-per-minute (B374) | `settings.ts`, `jobs/board.ts` `better` | 20 tiles per game-minute | Agent guess (proposed): among equal priorities a job made N minutes earlier wins up to 20·N tiles of extra distance; a character walks ~9 tiles/s, so 10 minutes of waiting buys a ~22 s detour. 0 restores nearest-first. | yes |
+
+B369-B373 add no numbers.
