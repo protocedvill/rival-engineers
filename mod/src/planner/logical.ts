@@ -142,6 +142,10 @@ export interface LogicalEdge {
   /** M5b: measured items/s (W) and when. */
   measuredRate?: number
   measuredTick?: number
+  /** B375: the first tick of the probe window behind `measuredRate`. */
+  measuredFrom?: number
+  /** B375: when a goal last finished building (or rebuilding) this edge's physical routes. */
+  builtTick?: number
   /**
    * M5b: share of probe samples where the belt tile at the producer's port (`from`) and at the consumer's port (`to`)
    * was full: items piling up there.
@@ -406,4 +410,16 @@ export function spareCapacity(g: LogicalGraph, id: string): number {
   let used = 0
   for (const e of edgesFrom(g, id)) if (e.kind === "belt") used += edgeDraw(e, g)
   return rateIn(n.capacity.outputs, n.item) - used
+}
+
+/**
+ * B375: stamps `builtTick` on every belt edge whose physical routes include one of `routes`: a reading whose probe
+ * window began before then measured the old belts (or none) and is stale (`edgeVerdict`).
+ */
+export function markEdgesBuilt(g: LogicalGraph, routes: Record<string, boolean>, tick: number): void {
+  for (const id of g.edgeOrder) {
+    const e = g.edges[id]
+    if (e === undefined) continue
+    if (e.physical.some((rid) => routes[rid] === true)) e.builtTick = tick
+  }
 }

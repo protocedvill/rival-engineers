@@ -701,6 +701,7 @@ function newProbe(edge: LogicalEdge, graph: LogicalGraph, layout: LayoutState, s
     // No belt at the consumer's port: nothing arrives.
     edge.measuredRate = 0
     edge.measuredTick = tick
+    edge.measuredFrom = tick
     edge.measuredFull = { from: 0, to: 0 }
     return undefined
   }
@@ -790,6 +791,7 @@ function stepProbe(meter: MeterState, p: EdgeProbe, graph: LogicalGraph, tick: n
   const span = p.last - p.first
   edge.measuredRate = portShare(graph, edge, span > 0 ? (p.arrivals * 60) / span : 0)
   edge.measuredTick = tick
+  edge.measuredFrom = p.first ?? tick
   edge.measuredFull = { from: p.fullFrom / p.samples, to: p.fullTo / p.samples }
   edge.capacityRate = p.capacity
   p.done = true
@@ -812,6 +814,7 @@ function fluidProbeTick(meter: MeterState, p: EdgeProbe, edge: LogicalEdge | und
   if (tick < p.end) return false
   edge.measuredRate = fluidUsed(graph, edge)
   edge.measuredTick = tick
+  edge.measuredFrom = p.first ?? tick
   edge.measuredFull = { from: p.fullFrom / p.samples, to: p.fullTo / p.samples }
   edge.capacityRate = p.capacity
   p.done = true

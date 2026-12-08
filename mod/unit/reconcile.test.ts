@@ -1,4 +1,4 @@
-import { addEdge, addNode, LogicalEdge, LogicalGraph, LogicalNode, newGraph, StateShares } from "../src/planner/logical"
+import { addEdge, addNode, LogicalEdge, LogicalGraph, LogicalNode, markEdgesBuilt, newGraph, StateShares } from "../src/planner/logical"
 import { classify, edgeVerdict, newReconcileState, reconcile, ReconcileParams, recordRemedy } from "../src/strategy/reconcile"
 import { moduleId } from "../src/shared/ids"
 import { eq, ok, run, test } from "./harness"
@@ -131,6 +131,25 @@ test("edge verdict: stale, full (at its belt's capacity), intake-limited, broken
   const old = belt(g, "e5", "a", "b", "x", 5, { rate: 2, from: 0, to: 0 })
   old.measuredTick = TICK - P.probeMaxAge - 1
   eq(edgeVerdict(old, TICK, P), "stale", "too old")
+})
+
+test("edge verdict B375: a reading whose window began before the edge's routes were (re)built is stale", () => {
+  // b374s33 seed 3333, 9.75 h: g141 finished the trunk into red's iron smelter at 9.72 h; a shared-port reading of
+  // 0/s from before then started a 1037-piece reroute three minutes later.
+  const g = newGraph()
+  node(g, "a", "module", "x", 1, st({ working: 1 }), 1)
+  node(g, "b", "module", "y", 1, st({ working: 1 }), 1)
+  const e = belt(g, "e0", "a", "b", "x", 5, { rate: 0, from: 1, to: 0 })
+  e.measuredFrom = TICK - 600
+  eq(edgeVerdict(e, TICK, P), "broken", "no build since: broken")
+  markEdgesBuilt(g, { "route:e0": true }, TICK - 300)
+  eq(e.builtTick, TICK - 300, "the route's edge is stamped")
+  eq(edgeVerdict(e, TICK, P), "stale", "built during the window: stale")
+  e.measuredFrom = TICK - 200
+  eq(edgeVerdict(e, TICK, P), "broken", "a window after the build counts")
+  const other = belt(g, "e1", "a", "b", "x", 5, { rate: 0, from: 1, to: 0 })
+  markEdgesBuilt(g, { "route:e9": true }, TICK)
+  eq(other.builtTick, undefined, "other routes leave it alone")
 })
 
 test("B124: a starved consumer whose port is full while nothing goes in is a stopped lane: repair, not intake-limited", () => {

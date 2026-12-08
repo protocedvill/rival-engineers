@@ -228,6 +228,8 @@ export type EdgeVerdict = "stale" | "full" | "intake" | "broken" | "sparse"
 
 export function edgeVerdict(e: LogicalEdge, tick: number, p: ReconcileParams): EdgeVerdict {
   if (e.measuredTick === undefined || e.measuredRate === undefined || tick - e.measuredTick > p.probeMaxAge) return "stale"
+  // B375: a reading whose window began before the edge's routes were last built measured the old belts (or none).
+  if (e.builtTick !== undefined && (e.measuredFrom ?? e.measuredTick) < e.builtTick) return "stale"
   const full = e.measuredFull ?? { from: 0, to: 0 }
   if (e.capacityRate !== undefined && e.capacityRate > 0 && e.measuredRate >= p.edgeFull * e.capacityRate) return "full"
   // Items wait at the consumer's port: the consumer takes them slower than the belt brings them.

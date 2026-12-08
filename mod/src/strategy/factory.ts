@@ -140,7 +140,7 @@ export interface FactoryGoal {
   /** Growth goals: the node and units, and their own build (pick up moved entities, then build the new ones). */
   growth?: { node: string; units: number }
   /** A growth or repair build: `poles` (D71 b) places the new poles before the old ones in `breakAfter` are picked up. */
-  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; breakAfter?: LuaEntity[]; priority?: number; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
+  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; breakAfter?: LuaEntity[]; priority?: number; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
   /** Conflict repairs (M5a.2): reroutes and relocations so far, and a reroute waiting for its pick-ups. */
   repairs?: number
   /** D36 / B2: given up because undergrounds or splitters were worth researching first (planned again after it). */
@@ -1548,6 +1548,13 @@ function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
   const b = g.growBuild!
   const board = ctx.faction.board
   if (b.phase === "poles") {
+    // B375 (`b374s33` seed 3333, 10.7 h): pieces placed before the pick-up (D71 b, B360) are progress, as clear jobs are
+    // (D82 a). Repair g145 placed 968 of them and still read as stalled, so B180 held nothing for it and another repair
+    // rerouted the same port under it; g145's next stamp met the new ghosts.
+    let placed = 0
+    for (const id of b.poleJobs ?? []) if (getJob(board, id)?.status === "done") placed++
+    if (placed > (b.polesDone ?? 0)) g.progressTick = ctx.tick
+    b.polesDone = placed
     if (RT.polesPending(ctx.faction, (b.poleJobs ??= []), { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority })) return
     for (const e of b.breakAfter ?? []) if (e.valid && JF.clearJobFor(ctx.faction, e) === undefined) b.clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
     b.breakAfter = undefined
@@ -1675,6 +1682,10 @@ function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
   b.phase = "done"
   transitionGoal(g, "done")
   g.builtTick = ctx.tick
+  // B375: edges whose routes this build placed are measured again before any remedy judges them.
+  const rebuilt: Record<string, boolean> = {}
+  for (const s of b.add) rebuilt[s.owner] = true
+  LG.markEdgesBuilt(ctx.f.graph, rebuilt, ctx.tick)
   if (g.growth === undefined) {
     // A reconciler repair: its pieces are back.
     mark(ctx.faction, `${g.kind}-built`)
@@ -2719,6 +2730,11 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
   }
   transitionGoal(g, "done")
   g.builtTick = ctx.tick
+  // B375 (`b374s33` seed 3333, 9.75 h): a route-only goal sets no node's `builtTick`, so a shared-port reading taken
+  // before its belts stood judged them, and a 1037-piece reroute started three minutes after they were built.
+  const builtRoutes: Record<string, boolean> = {}
+  for (const rid of b.parts?.routes ?? entry.job?.layout.routeOrder ?? []) builtRoutes[rid] = true
+  LG.markEdgesBuilt(f.graph, builtRoutes, ctx.tick)
   for (const n of g.nodes) {
     const node = f.graph.nodes[n.id]
     if (node !== undefined) {
