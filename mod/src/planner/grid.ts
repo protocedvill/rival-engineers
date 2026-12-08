@@ -37,6 +37,17 @@ export interface TerrainView {
    * fresh memo per view). Only a view whose water and unscanned tiles are exactly the terrain's may offer it.
    */
   islandMemo?(): Record<number, boolean>
+  /**
+   * B371: whether the tile is real water. A view may read land as water (B243: an island no member can reach), but an
+   * offshore pump needs real water in front of it: the game refuses it over an island tile. Absent: `block` is WATER.
+   */
+  wet?(x: number, y: number): boolean
+}
+
+/** B371: real water under the view (its `block` is WATER and, if it knows better, `wet`). */
+export function isWet(t: TerrainView, x: number, y: number): boolean {
+  if (t.block(x, y) !== WATER) return false
+  return t.wet === undefined || t.wet(x, y)
 }
 
 export interface Vec {
@@ -142,6 +153,7 @@ export function asciiTerrain(rows: string[], ox = 0, oy = 0): TerrainView {
 export function overlayTerrain(base: TerrainView, blocks: Record<number, number>): TerrainView {
   return {
     block: (x, y) => blocks[tkey(x, y)] ?? base.block(x, y),
+    wet: (x, y) => isWet(base, x, y),
     clearCost: (x, y) => base.clearCost?.(x, y) ?? 0,
     ore: (x, y) => base.ore(x, y),
   }

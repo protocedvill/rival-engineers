@@ -23,7 +23,7 @@ import { allParts, BuildParts, EntitySpec, layoutTiles, partEntities, partTiles,
 import { beltTiers, BeltTier, tierByBelt } from "./capacity"
 import { buildGraph, FactoryGraph } from "./graph"
 import { claimed, otherClaims, otherOreFields } from "../world/claims"
-import { CLIFF, FOREIGN, FREE, inflate, keyX, keyY, OWN, Rect, ROCK, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
+import { CLIFF, FOREIGN, FREE, inflate, keyX, keyY, OWN, Rect, ROCK, isWet, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
 import { findModule, isPoleTag, LayoutState } from "./layout"
 import { newPlanJob, PlanJob, PlanRequest, stepPlan } from "./plan"
 import { LayoutPolicy, selectPolicy } from "./policy"
@@ -335,6 +335,8 @@ export function claimView(name: string | undefined, surface: string, base: Terra
     return b !== WATER && b !== UNKNOWN && isle(x, y) ? WATER : b
   }
   return {
+    // B371: islands read as water above; real water is the base's.
+    wet: (x, y) => isWet(base, x, y),
     clearCost: (x, y) => {
       const b = raw(x, y)
       if (b === CLIFF && blast()) return cliffCost

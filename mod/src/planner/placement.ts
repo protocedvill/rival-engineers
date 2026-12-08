@@ -19,7 +19,7 @@ import { laneClaimConflict, moduleGrowthClaimConflict, placementClaimConflict } 
 import { laneTag } from "./claim-tags"
 import { EgressGround, EgressJob, newEgress, stepEgress } from "./egress"
 import { defPipeFluids, fluidConflicts, fluidRouteMap } from "./fluids"
-import { CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, manhattan, OWN, Rect, rectContains, ROCK, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
+import { CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, manhattan, OWN, Rect, rectContains, ROCK, isWet, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
 import { commitModule, findModule, isPoleTag, Route, growthEnd, growthStrip, LayoutState, layoutMargins, lineKey, markModule, PlacedModule, pipeLine, portApproach, portOutside, portTag, portTile, spanConflicts, unmarkModule } from "./layout"
 import { CandidateFeatures, LayoutPolicy, packingScorer, placementTerms } from "./policy"
 import { CandidateTrace, describeTile, newPlacementAcc, noteFeasible, noteReject, PlacementAcc, planTrace, RejectTrace } from "./trace"
@@ -392,7 +392,7 @@ export function placedPatch(s: PlacementSearch): { key: string; area: Rect } | u
 
 function sitePoint(def: ModuleDef, terrain: TerrainView, x: number, y: number): boolean {
   if (def.site === "shore") {
-    if (terrain.block(x, y) !== WATER) return false
+    if (!isWet(terrain, x, y)) return false
     for (let d = 0; d < 4; d++) {
       const b = terrain.block(x + DX[d], y + DY[d])
       if (b !== WATER && b !== UNKNOWN && b !== CLIFF) return true
@@ -1099,7 +1099,7 @@ function satRow(s: PlacementSearch, state: LayoutState, terrain: TerrainView, po
     if (b === TREE) clear += clearTree
     else if (b === ROCK) clear += clearRock + (terrain.clearCost?.(x, y) ?? 0)
     if (pole) clear += clearPole
-    else if (aWater !== undefined && b === WATER) water++
+    else if (aWater !== undefined && b === WATER && (terrain.wet === undefined || terrain.wet(x, y))) water++
     if (o !== undefined && string.sub(o, 1, 2) === "m:") mods++
     if (aSoft !== undefined && softTiles !== undefined && softTiles[k] !== undefined && !exempt[softTiles[k]]) soft++
     if (aBand !== undefined && band[k]) nearBand++
@@ -1908,7 +1908,7 @@ function reclaimWholePatch(state: LayoutState, terrain: TerrainView, facts: Prot
     const k = tkey(x, y)
     return placementClaimConflict(state, k) !== undefined
   }
-  const view: TerrainView = { block: (x, y) => (taken(x, y) ? FOREIGN : terrain.block(x, y)), clearCost: (x, y) => terrain.clearCost?.(x, y) ?? 0, ore: (x, y) => terrain.ore(x, y) }
+  const view: TerrainView = { block: (x, y) => (taken(x, y) ? FOREIGN : terrain.block(x, y)), wet: (x, y) => isWet(terrain, x, y), clearCost: (x, y) => terrain.clearCost?.(x, y) ?? 0, ore: (x, y) => terrain.ore(x, y) }
   const cap = drillCount(m.minePlan.full, facts)
   // P44 (b): a mine keeps its collector: only a splitter-collector mine takes several rows.
   const collector = m.minePlan.full.params?.collector === "splitter" ? "splitter" : undefined

@@ -4,7 +4,7 @@
 import { ProtoFacts } from "../modules/facts"
 import { IDENTITY } from "../modules/geometry"
 import { moduleGrowthClaimConflict } from "./claims"
-import { FOREIGN, FREE, inflate, keyX, keyY, OWN, Rect, rectContains, ROCK, TerrainView, tkey, TREE, UNKNOWN, Vec } from "./grid"
+import { FOREIGN, FREE, inflate, keyX, keyY, OWN, Rect, rectContains, ROCK, isWet, TerrainView, tkey, TREE, UNKNOWN, Vec } from "./grid"
 import { findModule, LayoutState, moduleMargin, PlacedModule, portApproach, portOutside } from "./layout"
 import { beltDrillCap, claimPart, connectedPatch, materializeMinePlan, MaterializedMinePlan, newPatchSearch, PatchPlan, PatchSearch, stepPatchSearch } from "./mine-plan"
 import { drillCount, isMining, LANE_HOP, LaneEnd, LaneHop, laneLeadsOut, laneWayOut, openPortEnds, stripOreUnits } from "./placement"
@@ -162,6 +162,7 @@ function planView(p: WholePatchPrep, m: PlacedModule, a: WholePatchArgs): Terrai
   const taken = takenFn(m, a.state)
   return {
     block: (x, y) => (p.keepOut[tkey(x, y)] ? FOREIGN : taken(x, y) ? OWN : a.terrain.block(x, y)),
+    wet: (x, y) => isWet(a.terrain, x, y),
     clearCost: (x, y) => a.terrain.clearCost?.(x, y) ?? 0,
     ore: (x, y) => a.terrain.ore(x, y),
   }

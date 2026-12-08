@@ -1181,6 +1181,23 @@ test("placement: steam block lands on a shore (anchor water tiles are water)", (
   for (let x = m.rect.x; x < m.rect.x + m.rect.w; x++) for (let y = m.rect.y; y < m.rect.y + m.rect.h; y++) eq(terrain.block(x, y), FREE, "footprint on land")
 })
 
+test("placement B371: a steam block's pump water is real water, not land the view reads as water (b368 seed 3333)", () => {
+  // A lake at x 0..11; the view reads the strip x 10..11 as water above y 30, but it is land (an island, B243): the game
+  // refuses an offshore pump whose water area covers it. The block must take the shore below y 30 instead.
+  const rows = field(70, 60)
+  for (let y = 0; y < 60; y++) rows[y] = string.rep("~", 12) + rows[y].substring(12)
+  const base = asciiTerrain(rows)
+  const real = (x: number, y: number): boolean => !(x >= 10 && x < 12 && y < 30)
+  const terrain: TerrainView = { block: (x, y) => base.block(x, y), ore: (x, y) => base.ore(x, y), wet: (x, y) => base.block(x, y) === WATER && real(x, y) }
+  const def = steamBlock(F, { boilers: 1 })
+  const s = placeNow({ id: "steam", def, targets: {}, center: { x: 40, y: 10 }, region: { x: 0, y: 0, w: 70, h: 60 } }, newLayout(), terrain, policy())
+  eq(s.phase, "done", `placed (${s.reason})`)
+  const m = s.result!
+  for (const w of m.def.anchor!.water!) {
+    for (let x = w.x; x < w.x + w.w; x++) for (let y = w.y; y < w.y + w.h; y++) ok(real(m.origin.x + x, m.origin.y + y), `anchor water at ${m.origin.x + x},${m.origin.y + y} is real water`)
+  }
+})
+
 test("placement M7c.8: a steam block whose nearest shore is built out goes on to the next lake (seed 11)", () => {
   // A pond at x 4..9 ringed by own buildings (the base lake after six steam blocks), and a free lake at x 340..359.
   const rows = field(360, 40)

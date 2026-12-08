@@ -8,7 +8,7 @@ import type { PoleId, RouteId } from "../shared/ids"
 import { BuildParts, bystanderDiff, entityDiff, EntitySpec, partEntities, routeEntitiesById } from "./build-list"
 import { BeltTier } from "./capacity"
 import { isPoleTag } from "./claim-tags"
-import { FOREIGN, FREE, OWN, Rect, TerrainView, tkey } from "./grid"
+import { FOREIGN, FREE, OWN, Rect, isWet, TerrainView, tkey } from "./grid"
 import { dependentRoutes, LayoutState, pumpPoleLine, ripRoute, Route } from "./layout"
 import { cloneLayout, ConnectionRequest, newRoutingJob, runJob } from "./plan"
 import { LayoutPolicy } from "./policy"
@@ -106,6 +106,7 @@ export function planReroute(base: LayoutState, terrain: TerrainView, facts: Prot
   }
   for (const rid of layout.routeOrder) layout.routes[rid].fixed = true
   const view: TerrainView = {
+    wet: (x, y) => isWet(terrain, x, y),
     block: (x, y) => {
       const k = tkey(x, y)
       // M7c.8 (fixes-360 seed 11, minute 630): a reroute never evicts or re-lays pole lines, so their poles stay solid

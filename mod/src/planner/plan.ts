@@ -9,7 +9,7 @@ import type { PlanFailure } from "../shared/plan-failure"
 import { ProtoFacts } from "../modules/facts"
 import { BeltTier, tierByBelt } from "./capacity"
 import { claimPoleTile, releaseLaneReservation, reserveFreeTile } from "./claims"
-import { dirIndex, DX, DY, FREE, keyX, keyY, manhattan, Rect, TerrainView, tkey, UNKNOWN, Vec } from "./grid"
+import { dirIndex, DX, DY, FREE, keyX, keyY, manhattan, Rect, isWet, TerrainView, tkey, UNKNOWN, Vec } from "./grid"
 import { mergeGoals } from "./merge"
 import { tunnelRoute, tunnelSite } from "./tunnel"
 import type { MergeGoal } from "./merge"
@@ -638,6 +638,7 @@ function pipeTerrain(terrain: TerrainView, f: NonNullable<ConnectionRequest["flu
   if (f.verifiedFree === undefined) return terrain
   return {
     block: (x, y) => f.verifiedFree?.[tkey(x, y)] === true ? FREE : terrain.block(x, y),
+    wet: (x, y) => isWet(terrain, x, y),
     clearCost: (x, y) => terrain.clearCost?.(x, y) ?? 0,
     ore: (x, y) => terrain.ore(x, y),
   }

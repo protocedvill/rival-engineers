@@ -13,7 +13,7 @@ import type { PoleId, RouteId } from "../shared/ids"
 import { ProtoFacts } from "../modules/facts"
 import { BeltTier } from "./capacity"
 import { BuildParts, bystanderDiff, entityDiff, EntitySpec, partEntities, routeEntitiesById } from "./build-list"
-import { FREE, TerrainView, tkey } from "./grid"
+import { FREE, isWet, TerrainView, tkey } from "./grid"
 import { dependentRoutes, findModule, growthUnitRects, LayoutState, markModule, PlacedModule, portOutside, ripRoute, unmarkModule } from "./layout"
 import { cloneLayout, ConnectionRequest, newRoutingJob, PlanJob, runJob } from "./plan"
 import { HEAD_GROWTH_OPENS_BELT, tryExpand } from "./placement"
@@ -263,6 +263,7 @@ function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts,
   const portTiles = keptPortTiles(layout, m)
   let expanding = true
   const view: TerrainView = {
+    wet: (x, y) => isWet(terrain, x, y),
     block: (x, y) => {
       if (x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h) return FREE
       if (routeTiles[tkey(x, y)]) return FREE
@@ -353,6 +354,7 @@ function growKeepingRoutes(base: LayoutState, terrain: TerrainView, facts: Proto
   const portTiles = keptPortTiles(layout, m)
   let expanding = true
   const view: TerrainView = {
+    wet: (x, y) => isWet(terrain, x, y),
     block: (x, y) => (x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h ? FREE : expanding && portTiles[tkey(x, y)] ? FREE : terrain.block(x, y)),
     clearCost: (x, y) => terrain.clearCost?.(x, y) ?? 0,
     ore: (x, y) => terrain.ore(x, y),
@@ -491,6 +493,7 @@ function freedView(layout: LayoutState, terrain: TerrainView, m: PlacedModule, i
   }
   const rect = { ...m.rect }
   const view: TerrainView = {
+    wet: (x, y) => isWet(terrain, x, y),
     block: (x, y) => {
       if (x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h) return FREE
       if (routeTiles[tkey(x, y)]) return FREE
