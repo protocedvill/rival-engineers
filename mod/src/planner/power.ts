@@ -27,6 +27,12 @@ interface PoleNode {
 export interface BuiltPole {
   net: number
   wires: number
+  /**
+   * B372: tile keys of the own pole ghosts this pole is already wired to (their wires count in `wires`). A planned pole
+   * on such a ghost joins this pole without a new wire (`b368` seed 44444: a roboport's pole had all 5 slots wired to
+   * ghosts of its own pole line; every plan saw it full and failed "every pole has all wire connections in use").
+   */
+  ghosts?: number[]
 }
 
 export interface PoleJob {
@@ -220,7 +226,9 @@ function addNode(job: PoleJob, n: PoleNode): number {
       const both = built !== undefined && job.nets![j] !== undefined
       if (both && job.nets![j] !== built!.net) continue
       // Two built poles: their wires are already counted.
-      const exact = both ? -1 : built !== undefined ? i : wj >= 0 ? j : -1
+      let exact = both ? -1 : built !== undefined ? i : wj >= 0 ? j : -1
+      // B372: a planned pole on a ghost the built pole is wired to: that wire is already counted.
+      if (exact >= 0 && ghostWired(job, exact, exact === i ? job.nodes[j] : n)) exact = -1
       if (exact >= 0) {
         if (wires[exact] >= MAX_WIRE_CONNECTIONS) continue
         wires[exact]++
@@ -231,6 +239,14 @@ function addNode(job: PoleJob, n: PoleNode): number {
     deg[j]++
   }
   return i
+}
+
+/** B372: whether built pole `i` is already wired to an own ghost pole standing where `other` goes. */
+function ghostWired(job: PoleJob, i: number, other: PoleNode): boolean {
+  const me = job.nodes[i]
+  const b = job.built?.[tkey(math.floor(me.x), math.floor(me.y))]
+  if (b?.ghosts === undefined) return false
+  return b.ghosts.indexOf(tkey(math.floor(other.x), math.floor(other.y))) >= 0
 }
 
 /** Factorio electric poles have five copper-wire connections. The API exposes wire reach but not this count. */

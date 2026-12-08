@@ -4,7 +4,7 @@ import { moduleId, poleId, poleLineId, layoutClaimTag } from "../src/shared/ids"
 import { ModuleDef } from "../src/modules/types"
 import { CLIFF, FREE, OWN, TerrainView, tkey, UNKNOWN, WATER } from "../src/planner/grid"
 import { commitModule, growthArea, LayoutState, newLayout, PlacedModule, pumpPoleLine } from "../src/planner/layout"
-import { newPoleJob, polesNow, powerRoles, stepPoles, unpoweredModules } from "../src/planner/power"
+import { BuiltPole, newPoleJob, polesNow, powerRoles, stepPoles, unpoweredModules } from "../src/planner/power"
 import { selectPolicy } from "../src/planner/policy"
 import { RouteRequest, tileCost } from "../src/planner/router"
 import { beltTiers } from "../src/planner/capacity"
@@ -132,6 +132,28 @@ test("B210: a built pole with five wires is no source and no target", () => {
   }
   eq(job.failures[moduleId("labs")], "every pole has all wire connections in use", "the labs cannot join a full network")
   eq((layout.poles ?? []).length, 0, "no line from a full pole")
+})
+
+test("B372: a full built pole wired to the ghosts of planned poles still joins them (b368 seed 44444)", () => {
+  // A roboport's pole had all 5 copper slots wired to ghosts of its own pole line; every plan saw it full and failed
+  // "every pole has all wire connections in use". The labs' poles here are those ghosts: still unbuilt, already wired.
+  const layout = newLayout()
+  place(layout, "steam", steam, 2, 2)
+  place(layout, "labs", labs, steam.footprint.w + 4, 2)
+  const all = builtPoles(layout, { steam: 1, labs: 2 }, { steam: 5, labs: 0 })
+  const labsPoles: number[] = []
+  for (const e of labs.entities) if (F.entity(e.name)?.type === "electric-pole") labsPoles.push(tkey(math.floor(steam.footprint.w + 4 + e.x), math.floor(2 + e.y)))
+  const built: Record<number, BuiltPole> = {}
+  for (const [k, v] of pairs(all)) if (labsPoles.indexOf(k as number) < 0) built[k as number] = { ...v, ghosts: labsPoles }
+  const job = newPoleJob("poles:", "small-electric-pole", F)
+  job.built = built
+  while (!stepPoles(job, layout, terrain(80, 40), F, POLICY, 1000)) {
+    // budgeted steps
+  }
+  const why: string[] = []
+  for (const [k, v] of pairs(job.failures)) why.push(`${k as string}: ${v as string}`)
+  eq(why.length, 0, why.join("; "))
+  ok(job.connected.indexOf(moduleId("labs")) >= 0, "the labs joined through the wired ghosts")
 })
 
 test("B210: built poles on one network but out of reach are not joined (the poles between them may be evicted)", () => {

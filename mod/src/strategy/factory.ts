@@ -24,6 +24,7 @@ import { planReroute } from "../planner/reroute"
 import { CompareOptions, CompareResult, ConnectionRequest, logisticsFirst, ModuleRequest, overlongTaps, PlanEvidence, PlanRequest, portFedByOther } from "../planner/plan"
 import { sealedInputs } from "../planner/placement"
 import * as PW from "../planner/power"
+import * as BP from "./built-poles"
 import { claimOreField, claimOwner, foreignEntitiesOn } from "../world/claims"
 import { researchGoal } from "./research-queue"
 import { BUSY_SHARE, MIN_ACTIVE, newReconcileState, reconcile, ReconcileParams, ReconcileState, recordRemedy, Remedy } from "./reconcile"
@@ -1812,10 +1813,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
   // B320: an outpost's arm target or an anchored cell is where the plan must be, not where the base grows.
   const request: PlanRequest = { modules, connections, center, region, poles: ctx.entities.pole ?? "small-electric-pole", pinnedCenter: g.site !== undefined || g.anchor !== undefined || undefined }
   // B210: the pole step joins built poles as the game wired them (network, copper wires), not by reach.
-  request.builtPoles = {}
-  for (const p of findEntities(ctx.surface, { force: ctx.faction.force, type: "electric-pole" })) {
-    request.builtPoles[tkey(math.floor(p.position.x), math.floor(p.position.y))] = { net: p.electric_network_id ?? 0, wires: p.get_wire_connector(defines.wire_connector_id.pole_copper, false)?.connection_count ?? 0 }
-  }
+  request.builtPoles = BP.builtPoles(ctx.surface, ctx.faction.force)
   // B63: a consumer whose input port boxed a plan in gets a wider window for this whole plan (see wideJoin).
   for (const e of g.edges) if (CS.has(f.constraints, "wideJoin", CS.portKey(e.to, e.toPort))) request.windowScale = 3
   // D57 (c): patches earlier plans' mines found no room on.
@@ -3666,10 +3664,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       // B210: the layout's poles reach it, but the game may have wired none (every pole near it had 5 wires).
       let island = false
       if (e.kind === "power" && e.to !== undefined && !off) {
-        const wired: Record<number, PW.BuiltPole> = {}
-        for (const p of findEntities(ctx.surface, { force: ctx.faction.force, type: "electric-pole" })) {
-          wired[tkey(math.floor(p.position.x), math.floor(p.position.y))] = { net: p.electric_network_id ?? 0, wires: p.get_wire_connector(defines.wire_connector_id.pole_copper, false)?.connection_count ?? 0 }
-        }
+        const wired = BP.builtPoles(ctx.surface, ctx.faction.force)
         island = PW.unpoweredModules(f.layout, prototypeFacts, wired).indexOf(e.to) >= 0
       }
       // B107: every piece stands, but another input fills both lanes of the consumer's belts past this port: they are

@@ -165,6 +165,7 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
   now also counts finished queue entries.
 - Revived small-pole ghosts (`ghost.revive`) connect their copper wires to poles in reach, like a player's build: the
   pole network planner only has to put poles within wire reach (T2 "power-up").
+- **A pole ghost's copper wires take the built pole's slots**: `connection_count` on a built pole counts wires to ghosts too (B372: a roboport's pole had 5 wires, all to ghosts of its planned pole line). Read the targets (`connections[i].target.owner`) before calling a pole full.
 - **Poles skip redundant copper wires**: a medium-pole assembler row's poles each have up to 5 others within wire reach
   but only 2-3 wires, and a later pole still connects. Counting poles in reach overstates a pole's wires (planner/power.ts
   `wireDegree` is an upper bound). A wire's length is limited by the *shorter* reach of its two poles (small 7.5,
