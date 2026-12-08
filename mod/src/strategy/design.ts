@@ -29,8 +29,6 @@ import { familyOfRole as roleFamily, nodeServes, rolePower, stampNodeFacts } fro
 import type { Serves } from "./node-facts"
 import { solveNow, SolveResult } from "./solver"
 import { addEntities, buildSeconds, BuildEstimate } from "./power-choice"
-// D100: re-exported so `factory.ts` reaches them without another main-chunk local.
-export { aheadSources, cachedAhead } from "./ahead"
 
 /** A module kind: a generator, or "curated" (params.id names the curated module). */
 export type ModuleKind = GeneratorName | "curated"
@@ -2493,8 +2491,6 @@ export interface GoalSpec {
   phase?: string
   /** Internal build-order key (`power`, `labs#1`, `production#1@metals`, ...). */
   key?: string
-  /** D100: a raw provider of the next stage, built during this one (`ahead.ts`); it never holds the stage. */
-  ahead?: boolean
   nodes: DesignNode[]
   edges: DesignEdge[]
   growth?: Growth

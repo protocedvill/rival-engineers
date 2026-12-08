@@ -1,4 +1,3 @@
-import { aheadSources } from "../src/strategy/ahead"
 import { generate, GeneratorName, miningOutpost } from "../src/modules/generators"
 import { ModuleDef, Port } from "../src/modules/types"
 import { rateOf } from "../src/modules/rates"
@@ -1081,19 +1080,6 @@ test("B366: labs take what arrives, so their draw above the plan is not demand (
   addEdge(g, { id: "e", role: `${RED}>labs=>labs.in-${RED}`, kind: "belt", item: RED, from: moduleId("m"), to: moduleId("l"), plannedRate: 0.5, physical: [] })
   g.edges["e"].measuredRate = 0.9
   near(spareCapacity(g, "m"), 0.5, 1e-9, "1 - planned 0.5, not the 0.9 the labs took")
-})
-
-test("D100: the next stage's new raw resources are built ahead: crude for blue, not the ores the factory has (user, 2026-12-08)", () => {
-  const enabled = { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true }
-  const blue = design(ctx({ enabled, resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"], assemblers: ["assembling-machine-1", "assembling-machine-2"], rowInputs: 4, packs: [RED, "logistic-science-pack", "chemical-science-pack"] }), { item: "chemical-science-pack", perSecond: 10 / 60 })
-  const have: Record<string, boolean> = { "iron-ore": true, "copper-ore": true, coal: true, stone: true }
-  const ahead = aheadSources(blue.nodes, (item) => have[item] === true, () => false)
-  eq(ahead.map((n) => `${n.generator}:${n.item}`).join(","), "pumpjack-field:crude-oil", "only the crude field")
-  const field = blue.nodes.find((n) => n.generator === "pumpjack-field")!
-  eq(ahead[0].role, field.role, "the same role the blue stage plans, so it finds it built")
-  eq(ahead[0].need, field.need, "and the same need (the field it would pick)")
-  eq(aheadSources(blue.nodes, (item) => have[item] === true || item === "crude-oil", () => false).length, 0, "nothing once crude is produced")
-  eq(aheadSources(blue.nodes, (item) => have[item] === true, (role) => role === field.role).length, 0, "nor once its role is in the graph")
 })
 
 test("B367: labs fed what their feeds were planned for are not short, though they read starved (proposed)", () => {

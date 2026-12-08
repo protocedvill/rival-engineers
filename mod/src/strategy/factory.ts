@@ -106,8 +106,6 @@ export interface FactoryGoal {
   staleDiscards?: number
   /** B300: the goal builds the robot network's hub row or its feeders (`buildsRobots`): its jobs go first. */
   robots?: boolean
-  /** D100: builds a raw provider of the next stage ahead of it (never holds the current stage). */
-  ahead?: boolean
   id: IDS.GoalId
   kind: GoalKind
   status: GoalStatus
@@ -786,42 +784,12 @@ function designNow(ctx: Ctx): Design | undefined {
     }
     for (const role in f.coPlan) if (built[role]) delete f.coPlan[role]
   }
-  let goals = DS.goalsFrom(diff, researched, waitsOnTrigger, splitProduction, materials, f.coPlan ?? {})
+  const goals = DS.goalsFrom(diff, researched, waitsOnTrigger, splitProduction, materials, f.coPlan ?? {})
   for (const tech of [f.needUndergrounds, f.needSplitters]) {
     if (tech === undefined || researched[tech]) continue
     if (d.techs.indexOf(tech) < 0) d.techs = [...d.techs, tech]
     for (const spec of goals) if ((spec.kind === "production" || spec.kind === "mall") && spec.techs.indexOf(tech) < 0) spec.techs.push(tech)
     f.design.techs = d.techs
-  }
-  // D100 (user, in-session 2026-12-08): the next stage's new raw resources are found and tapped now (`ahead.ts`).
-  if (stageIndex + 1 < stages.length) {
-    const nextItems = stages[stageIndex + 1].map((t) => ({ item: t.item, perSecond: (t.perMinute / 60) * margin }))
-    // The next design's raw providers change with the stage, the technologies and the known patches, not with every
-    // graph change: one extra design per such change.
-    const raw = DS.cachedAhead(ctx.faction.name, `${f.stage}|${researchedCount}|${ctx.faction.brain!.patches.length}`, () => DS.design(designContext(ctx, stageIndex + 1), { item: nextItems[0].item, perSecond: nextItems[0].perSecond, also: nextItems.slice(1), mall, stock }).nodes)
-    const sites = ctx.faction.brain!.sites
-    const ahead = DS.aheadSources(raw, (item) => LG.nodesOf(f.graph).some((n) => n.item === item) || sites.some((st) => st.resource === item), (role) => LG.nodeByRole(f.graph, role) !== undefined)
-    if (ahead.length > 0) {
-      // Before the stage's own production goals (after power and labs), so the search starts with the stage; a goal that
-      // finds no site defers and the others go on (`exploreHolds` holds only goals needing that resource).
-      // Plain loops: `findIndex`/`splice` would add TSTL helper locals to this file's main chunk (near Lua's limit).
-      const early = DS.goalsFrom({ missing: ahead, grow: [], missingEdges: [] }, researched, waitsOnTrigger, true)
-      for (const spec of early) {
-        spec.ahead = true
-        spec.key = `${spec.key ?? spec.kind}~ahead`
-      }
-      const ordered: GoalSpec[] = []
-      let placed = false
-      for (const spec of goals) {
-        if (!placed && spec.kind === "production") {
-          for (const e of early) ordered.push(e)
-          placed = true
-        }
-        ordered.push(spec)
-      }
-      if (!placed) for (const e of early) ordered.push(e)
-      goals = ordered
-    }
   }
   ;(d as Design & { goals?: GoalSpec[] }).goals = goals
   designCache[ctx.faction.name] = { key: `${key}|${stockKey}`, design: d, dctx, target: { item: items[0].item, perSecond: items[0].perSecond, also: items.slice(1), mall, stock } }
@@ -1083,9 +1051,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   const due = ST.stageOverdue(ST.parseStages(ctx.config.factoryTargets), f.stage, LF.packsAutomated(f), f.stageReadyTick, ctx.tick, ctx.config.factoryStageMaxMinutes, ctx.config.factoryRobots && LF.robotTechs(ctx).length === 0)
   if (!due.ready) f.stageReadyTick = undefined
   else f.stageReadyTick ??= ctx.tick
-  // D100: the next stage's raw providers built ahead never hold this stage.
-  const stagePending = selection.pending - specs.filter((s) => s.ahead === true).length
-  if (due.overdue && stagePending > 0) {
+  if (due.overdue && selection.pending > 0) {
     f.stage++
     f.stageReadyTick = undefined
     f.stageStartTick = ctx.tick
@@ -1094,10 +1060,10 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${ST.parseStages(ctx.config.factoryTargets).length} (${due.robots === true ? "D93: the robot technologies are researched" : `B272: the last stage's packs were automated ${ctx.config.factoryStageMaxMinutes} game-min ago`}; ${selection.pending} goals still pending)`)
     return
   }
-  if (stagePending <= 0) {
+  if (selection.pending === 0) {
     // The stage is fully planned: once everything is built, move to the next stage.
     let allBuilt = true
-    for (const n of LG.nodesOf(f.graph)) if (n.lifecycle !== "built" && f.goals.find((g) => g.id === n.goal)?.ahead !== true) allBuilt = false
+    for (const n of LG.nodesOf(f.graph)) if (n.lifecycle !== "built") allBuilt = false
     const stages = ST.parseStages(ctx.config.factoryTargets)
     // B64: with the debug/soak infinite sink on, research is never finished: the labs still want packs, so the
     // factory must keep growing and repairing to sustain them (otherwise it idles and the sink only drains stockpiles).
@@ -1109,9 +1075,8 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
       for (const k of ["growFails", "providerShort", "providerSplit", "providerNoTap", "cluster1Caps", "noUpgrade", "sealedShort"]) CS.clear(f.constraints, k as CS.ConstraintKind)
       mark(ctx.faction, `stage-${f.stage + 1}`)
       log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${stages.length}`)
-      return
     }
-    if (selection.pending === 0) return
+    return
   }
   for (const decision of selection.decisions) {
     if (decision.waiting !== undefined) ctx.waiting.push(decision.waiting)
@@ -1139,7 +1104,6 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     if (startGoal(ctx, spec)) {
       // B300: remember a goal that brings construction robots (its build jobs go first).
       if (snapshot.specs[decision.index].buildsRobots === true) f.goals[f.goals.length - 1].robots = true
-      if (spec.ahead === true) f.goals[f.goals.length - 1].ahead = true
       // D92/D94 (Codex review): an urgent goal upstream of a restoration holds the one-at-a-time urgent turn too.
       if (snapshot.specs[decision.index].restoresSupply === true) f.goals[f.goals.length - 1].restores = true
       return
