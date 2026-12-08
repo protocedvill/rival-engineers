@@ -126,6 +126,8 @@ export interface FactoryGoal {
   placed: number
   /** M7c: the last tick `placed` went up (or the goal was planned): a building goal with none for `stall-ticks` is stalled. */
   progressTick?: number
+  /** B373: the plan build's clear and pre-placed pole jobs done at the last look (finishing more is progress too). */
+  prepDone?: number
   rounds: number
   lastRound?: number
   /** Clear jobs for trees/rocks found under leftover ghosts, by obstacle position. */
@@ -2573,6 +2575,14 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
     relocateGoal(ctx, g, entry, `build blocked: ${b.hard}`)
     return
   }
+  // B373 (`b371` seed 3333, 9.17 h): finished clear jobs and the replacement poles placed before them (D71 b) are progress
+  // too, as for an upgrade (D82 a). A plan that evicted 63 poles and a smelter site counted as stalled after 15 minutes of
+  // clearing; a repair then rerouted routes it still had to stamp (B180 holds nothing for a stalled goal), and its stamp
+  // met the repair's ghost and gave up its location (1052 built entities).
+  let prep = 0
+  for (const id of [...b.clearJobs, ...(b.poleJobs ?? [])]) if (getJob(ctx.faction.board, id)?.status === "done") prep++
+  if (prep > (g.prepDone ?? 0)) g.progressTick = ctx.tick
+  g.prepDone = prep
   // Progress: place jobs done since the last look.
   let done = 0
   for (const id of b.placeJobs) if (getJob(ctx.faction.board, id)?.status === "done") done++
