@@ -1276,3 +1276,17 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   `stock:roboport` row makes. n89's advanced-circuit assemblers were short of *electronic circuits* (their shared
   belt carried plastic along its whole length), so the real limit is the electronic-circuit supply (n90, itself short of
   iron plate: B348). The reconciler's "buffer chest takes 0.467/s" reading is to be checked.
+- **P71, finding the next ore patch before the last one runs dry (proposed, agent, 2026-12-08):** `b372s44` seed 44444
+  (B372 build, resumed at 6 h): both copper mines feeding red retired dry at about 8 h; science fell to 0/min of every
+  colour by 8.7 h and stayed there (10.7 h and on). Goal g170 found "no free copper-ore patch within 480 tiles or on
+  explored ground" and D62 radar outposts went out N, E, S, W (about 50 game-min each; none found copper by 10.6 h).
+  A probe that generated the map around the base: within 480 tiles only 316k copper (the used-up starting patch); the
+  nearest real patch is 754k at about 490 tiles (-1114,433), inside the mine search square but in chunks the base
+  radar had not scanned yet (its last, 14th ring: the full square takes ~7.7 h at one chunk per 33 s); the next ones
+  are 850-900 tiles away. The rules worked as written; the search was just too late and too slow. Options:
+  **(a)** explore ahead: start the D62 search for an ore while its built mines still have some horizon of ore left
+  (the retirement code already computes "29.6 min of copper-ore left"), so the search overlaps the last mine's life;
+  **(b)** crew scouting: a crew member walks out and the ground within some distance of its path counts as known, as
+  for a player exploring on foot (a new fairness rule beside D62's radars);
+  **(c)** radar outposts aimed at the nearest unscanned ground in the search square first, not the fixed N, E, S, W
+  order. Agent recommendation: (a) first (no new rule, only earlier use of D62), then (c).
