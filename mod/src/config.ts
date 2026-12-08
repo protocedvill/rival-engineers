@@ -249,6 +249,8 @@ export interface Config {
   factoryPowerFuelMinutes: number
   /** D67: any other factory mine with less than this many minutes of ore left starts retiring (D76; 0 = never). */
   factoryMineLeadMinutes: number
+  /** P71 (a): explore for an ore when its built mines and the free ore on known ground last less than this (0 = off). */
+  factoryExploreAheadMinutes: number
   factorySiteRetryMinutes: number
   /**
    * B272: game minutes a production stage may run once its packs are all automated before the factory moves to the next

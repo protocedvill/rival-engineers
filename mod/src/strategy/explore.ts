@@ -180,6 +180,15 @@ export function exploreFor(ctx: ExploreCtx, g: FactoryGoal, ore: string): boolea
   const f = ctx.f
   const ex = f.explore
   const need = searchNeed(ctx, ore)
+  // P71 (a): a goal now fails for want of an ore while a search started ahead runs: the search becomes this goal's,
+  // keeping the outposts it has built (and the one it is building or scanning).
+  if (ex !== undefined && ex.ahead === true) {
+    ex.ahead = undefined
+    ex.resource = ore
+    ex.kind = g.kind
+    ex.need = need
+    log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62) since tick ${ex.since} (${need}): goal ${g.id} (${g.kind}) found no free ${ore} patch; the search started ahead (P71) is now its search (${ex.outposts} outposts, phase ${ex.phase})`)
+  }
   if (ex === undefined) {
     f.explore = { resource: ore, kind: g.kind, since: ctx.tick, phase: "outpost", outposts: 0, need }
     log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62) since tick ${ctx.tick} (${need}): goal ${g.id} (${g.kind}) found no free ${ore} patch within ${mineRadius(ctx)} tiles or on explored ground; radar outposts N, E, S, W in turn`)
@@ -205,6 +214,88 @@ export function exploreFor(ctx: ExploreCtx, g: FactoryGoal, ore: string): boolea
   return true
 }
 
+/** P71 (a): explore-ahead check interval (ticks; 5 game-min). */
+const AHEAD_CHECK_TICKS = 18000
+
+/**
+ * P71 (a) (user, in-session 2026-12-08: "Explore ahead"): `b372s44` seed 44444 ran its last copper mines dry at ~8 h and
+ * only then searched; the nearest patch lay in chunks the base radar had not scanned yet, and science stayed at 0 from
+ * 8.7 h. Every 5 game-min, per ore: the ore under the built mines (not retiring) plus the free ore on the ground a mine
+ * may use (`mineRadius`, outposts, strips, scanned chunks; outside every built mine), at the mines' planned draw. When
+ * that lasts less than `factory-explore-ahead-minutes`, the D62 radar search starts now. It holds no goal (`ahead`), a
+ * goal that then fails for the ore takes it over (`exploreFor`), and it ends once an outpost finds the ore.
+ */
+export function exploreAhead(ctx: ExploreCtx): void {
+  const f = ctx.f
+  const lead = ctx.config.factoryExploreAheadMinutes
+  if (lead <= 0 || f.explore !== undefined || f.oreLeft === undefined || ctx.tick < (f.aheadNext ?? 0)) return
+  f.aheadNext = ctx.tick + AHEAD_CHECK_TICKS
+  const amount: Record<string, number> = {}
+  const draw: Record<string, number> = {}
+  const ores: string[] = []
+  const mines: Rect[] = []
+  for (const id of f.graph.nodeOrder) {
+    const n = f.graph.nodes[id]
+    if (n === undefined || n.lifecycle !== "built" || (n.kind !== "outpost" && n.kind !== "module")) continue
+    const m = findModule(f.layout, id)
+    const resource = m?.def.anchor?.resource
+    if (m === undefined || resource === undefined) continue
+    mines.push(m.rect)
+    // `checkMineOre` lists the ore left under each mine that is not retiring (fluid wells have no entry).
+    const left = f.oreLeft[n.role]
+    if (left === undefined) continue
+    if (amount[resource] === undefined) ores.push(resource)
+    amount[resource] = (amount[resource] ?? 0) + left.amount
+    let rate = 0
+    for (const e of LG.edgesFrom(f.graph, id)) if (e.kind === "belt") rate += e.plannedRate
+    if (rate <= 0) rate = LG.rateIn(n.capacity.outputs, n.item ?? resource)
+    draw[resource] = (draw[resource] ?? 0) + rate
+  }
+  ores.sort()
+  for (const ore of ores) {
+    const rate = draw[ore]
+    if (rate <= 0 || amount[ore] / rate / 60 >= lead) continue
+    const free = freeKnownOre(ctx, ore, mines)
+    if (free === undefined) {
+      // The mine search ground is still generating: count it on the next check.
+      f.aheadNext = ctx.tick + 600
+      return
+    }
+    const minutes = (amount[ore] + free) / rate / 60
+    if (minutes >= lead) continue
+    f.explore = { resource: ore, kind: "production", since: ctx.tick, phase: "outpost", outposts: 0, need: searchNeed(ctx, ore), ahead: true }
+    log(string.format("[rival-engineers] faction %s: EXPLORING AHEAD (P71) since tick %d: %s lasts %.0f min at %.2f/s (%.0f under the built mines, %.0f free on known ground; ahead at %d min); radar outposts N, E, S, W in turn", ctx.faction.name, ctx.tick, ore, minutes, rate, amount[ore], free, lead))
+    return
+  }
+}
+
+/** P71 (a): `ore` on the ground a mine may use, outside every built mine; undefined while that ground still generates. */
+function freeKnownOre(ctx: ExploreCtx, ore: string, mines: Rect[]): number | undefined {
+  const f = ctx.f
+  const home = Arms.homeRect(f.center, mineRadius(ctx))
+  for (let cy = math.floor(home.y / 32); cy <= math.floor((home.y + home.h - 1) / 32); cy++) {
+    for (let cx = math.floor(home.x / 32); cx <= math.floor((home.x + home.w - 1) / 32); cx++) {
+      if (ctx.surface.is_chunk_generated({ x: cx, y: cy })) continue
+      ctx.surface.request_to_generate_chunks(f.center, math.ceil(mineRadius(ctx) / 32))
+      return undefined
+    }
+  }
+  const reach = radarReach(ctx).sector
+  let region = home
+  for (const o of f.arms?.outposts ?? []) region = Arms.rectUnion(region, { x: o.x - reach, y: o.y - reach, w: 2 * reach, h: 2 * reach })
+  for (const s of f.arms?.strips ?? []) region = Arms.rectUnion(region, s)
+  const known: Arms.KnownGround = { home, explored: [...(f.arms?.strips ?? [])], scanned: f.radarChunks }
+  let free = 0
+  for (const e of ctx.surface.find_entities_filtered({ area: [[region.x, region.y], [region.x + region.w, region.y + region.h]], name: ore, type: "resource" })) {
+    const p = e.position
+    if (!Arms.chunkKnown(math.floor(p.x / 32), math.floor(p.y / 32), known, (x, y) => ctx.force.is_chunk_charted(ctx.surface, { x, y }))) continue
+    let mined = false
+    for (const r of mines) if (p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h) mined = true
+    if (!mined) free += e.amount
+  }
+  return free
+}
+
 /** D70: whether the faction already makes `what` (a built node or bootstrap site): if so the search is extra capacity. */
 function searchNeed(ctx: ExploreCtx, what: string): ExploreNeed {
   const producers: Producer[] = []
@@ -227,7 +318,8 @@ export function exploreDone(ctx: ExploreCtx, g: FactoryGoal): void {
 /** D62: goals of this kind wait while the search builds or scans an outpost (a reason for the waiting list). */
 export function exploreHolds(ctx: ExploreCtx, kind: string, nodes?: readonly SourceNode[]): string | undefined {
   const ex = ctx.f.explore
-  if (ex === undefined || kind !== ex.kind || ex.phase === "retry") return undefined
+  // P71 (a): a search started ahead holds nothing: no goal has failed for want of the ore yet.
+  if (ex === undefined || ex.ahead === true || kind !== ex.kind || ex.phase === "retry") return undefined
   // B317: a search for extra capacity holds only the goals that need a new source of what it looks for.
   // B322 (b321br3333, seed 3333 8.6-10.3 h): a required one too. It held the iron mine replacing the steel row's dry
   // supplier, while the outpost it was building waited for medium poles made of that steel.
@@ -283,6 +375,12 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
           return
         }
       }
+    }
+    // P71 (a): a search started ahead is over once an outpost's square holds the ore: no goal waits to plan again.
+    if (ex.ahead === true) {
+      log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORE AHEAD (P71) over: outpost radar at ${pos.x},${pos.y} ${powered ? `found ${ex.resource}` : "gave up waiting"} after ${ex.outposts} outposts, ${math.floor((ctx.tick - ex.since) / 3600)} game-min`)
+      f.explore = undefined
+      return
     }
     log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62): outpost radar at ${pos.x},${pos.y} ${powered ? "powered: its nearby square is explored" : radar === undefined ? "not found (gave up waiting)" : "still unpowered (gave up waiting)"}; ${ex.kind} goals plan again`)
     ex.phase = "retry"

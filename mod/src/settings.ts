@@ -1047,6 +1047,15 @@ data.extend([
   },
   {
     type: "int-setting",
+    name: Settings.factoryExploreAheadMinutes,
+    setting_type: "runtime-global",
+    default_value: 120,
+    minimum_value: 0,
+    maximum_value: 1200,
+    order: "j-bgaa",
+  },
+  {
+    type: "int-setting",
     name: Settings.factoryStageMaxMinutes,
     setting_type: "runtime-global",
     default_value: 120,

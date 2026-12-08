@@ -278,7 +278,9 @@ export interface FactoryState extends LatePoleState {
    * D62: a search for ore past the home zone. `kind` goals wait while an outpost is built (`outpost`) and its radar's
    * nearby square is charted (`scan`), then plan again (`retry`); a plan of that kind ends the search.
    */
-  explore?: { resource: string; kind: GoalKind; since: number; phase: "outpost" | "scan" | "retry"; goal?: string; radar?: Vec; scanUntil?: number; outposts: number; need?: "required" | "extra capacity"; generating?: boolean }
+  explore?: { resource: string; kind: GoalKind; since: number; phase: "outpost" | "scan" | "retry"; goal?: string; radar?: Vec; scanUntil?: number; outposts: number; need?: "required" | "extra capacity"; generating?: boolean; ahead?: boolean }
+  /** P71 (a): the tick of the next explore-ahead check. */
+  aheadNext?: number
   /**
    * D62: the next arm (N, E, S, W round robin; D89: then NE, SE, SW, NW), the outposts built per arm, and their explored strips. M7c.8: `cut`
    * marks arms whose outpost found no pole path from the base (skipped from then on).
@@ -485,6 +487,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
     },
     footprint: () => makeModule("roboport", { roboport: ctx.entities.roboport ?? "roboport", chests: 0 }).footprint,
   })
+  EX.exploreAhead(ctx)
   EX.exploreStep(ctx, hooks)
   advanceGoals(ctx, d)
   LF.research(ctx, d)

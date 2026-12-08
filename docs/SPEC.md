@@ -1276,7 +1276,7 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   `stock:roboport` row makes. n89's advanced-circuit assemblers were short of *electronic circuits* (their shared
   belt carried plastic along its whole length), so the real limit is the electronic-circuit supply (n90, itself short of
   iron plate: B348). The reconciler's "buffer chest takes 0.467/s" reading is to be checked.
-- **P71, finding the next ore patch before the last one runs dry (proposed, agent, 2026-12-08):** `b372s44` seed 44444
+- **P71, finding the next ore patch before the last one runs dry (decided: (a), user in-session 2026-12-08, "Explore ahead"; implemented as `factory-explore-ahead-minutes`, default 120, value proposed):** `b372s44` seed 44444
   (B372 build, resumed at 6 h): both copper mines feeding red retired dry at about 8 h; science fell to 0/min of every
   colour by 8.7 h and stayed there (10.7 h and on). Goal g170 found "no free copper-ore patch within 480 tiles or on
   explored ground" and D62 radar outposts went out N, E, S, W (about 50 game-min each; none found copper by 10.6 h).

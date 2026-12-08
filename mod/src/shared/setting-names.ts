@@ -117,6 +117,7 @@ export const Settings = {
   buildStuckRounds: "rival-engineers-build-stuck-rounds",
   factoryPowerFuelMinutes: "rival-engineers-factory-power-fuel-minutes",
   factoryMineLeadMinutes: "rival-engineers-factory-mine-lead-minutes",
+  factoryExploreAheadMinutes: "rival-engineers-factory-explore-ahead-minutes",
   factorySiteRetryMinutes: "rival-engineers-factory-site-retry-minutes",
   factoryStageMaxMinutes: "rival-engineers-factory-stage-max-minutes",
   factoryPowerBuildPriority: "rival-engineers-factory-power-build-priority",
