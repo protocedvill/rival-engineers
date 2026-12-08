@@ -1290,3 +1290,16 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   for a player exploring on foot (a new fairness rule beside D62's radars);
   **(c)** radar outposts aimed at the nearest unscanned ground in the search square first, not the fixed N, E, S, W
   order. Agent recommendation: (a) first (no new rule, only earlier use of D62), then (c).
+- **P72, later clusters' production vs. growth turns (proposed, agent, 2026-12-08; ordering, so the user decides):**
+  `b376s33` seed 3333 (12-13 h): science peaked at ~27/min each on stored blue packs, then fell to ~3/min; blue was made
+  at 1-7/min. The blue chain's built blocks were sized for the stage-2 plan (packs 0.275/s at most 0.25/s of capacity,
+  advanced circuits planned 0.069/s, the electronic-circuit block flat out and its one growth blocked at 9.57 h, the
+  copper smelter feeding it owed 7.8/s for 2.5/s from 8.5 h on). The stage-3 design has 16 nodes still unbuilt. A probe
+  of goal selection every 5 game-min (12.1-12.7 h): 13 production goals and 13 growths pending; in 6 of 8 samples a
+  growth was active, and `goal-selection.ts` holds every production goal of a cluster above 1 while any growth is
+  active (B52: a growth reroutes around its module). With a growth queue that never empties, the blue cluster's
+  production got no turn. Options: **(a)** a later cluster's production waits for an active growth only when the growth
+  reroutes something its plan touches (a conflict check, as B52 does for growths against building goals); **(b)** turns:
+  after `stall-ticks` of waiting, later clusters' production gets the next slot even with growths pending (the mirror of
+  B288, which gives starved growths a turn against production); **(c)** keep the order. Agent recommendation: (a), with
+  (b) as a backstop if (a)'s conflict check is not precise enough.
