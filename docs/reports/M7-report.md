@@ -2243,3 +2243,25 @@ grows one bottleneck at a time (coal, then plastic, then circuits), each step ta
 **Decided (user, in-session 2026-12-07): labs' draw above plan is not demand (B366).** Labs take every pack that
 arrives, so M7c's measured draw and B350's residual kept adding red and green rows (8 green rows for a 33/min target on
 seed 44444) while blue waited for the crew. The user approved excluding labs from the draw rules ("yes make that fix").
+
+### Soak status 2026-12-08 (B366) and two decisions
+
+| Run | Build | Seed | Ended at | Best window (red / green / blue) | Notes |
+|---|---|---|---|---|---|
+| `b366full` | B366 | 44444 | 16.0 h | 12.2 / 12.3 / 12.3 at 12.1 h | first blue 9.7 h (11.6 h on B365); green 8 rows -> 3 |
+| `b366pair` | B366 | 11 | 16.0 h | 19.2 / 18.9 / 19.1 at 14.3 h | green 7 rows -> 3; crude search 244 game-min (20 radar outposts) |
+| `b366pair` | B366 | 3333 | 16.0 h | 62.6 / 59.9 / 9.7 at 9.1 h | green 5 rows -> 6: the reconciler path (B367) |
+
+**Decided (user, in-session 2026-12-08): B367.** B366 left a second path: the reconciler's trace read labs as short of
+red and green (they take every pack that arrives) and grew those rows (B331). The user approved the fix ("Yes, go
+ahead"): an elastic consumer fed its planned rate is not short. No new numbers.
+
+**Decided (user, in-session 2026-12-08, D100): the next stage's new raw resources are found and tapped ahead.** Blue
+waited for crude on every seed: the search started only once the blue stage began (72, 128 and 244 game-min), and blue
+research waited with it (`oil-processing` fires when crude is first mined), so the labs ran the debug filler research for
+1.3-4.8 h. Asked whether to start the search when green starts or also build a pumpjack field early, the user chose
+"Pumpjack early too". `strategy/ahead.ts`: each raw-resource provider of the next stage's design whose item nothing
+produces yet becomes an "ahead" goal of the current stage, placed before its production goals and never holding the
+stage. It is the next stage's own node (role and need), so no new numbers: the field is the one the next stage would pick.
+Planning order was otherwise not changed (the user asked where reordering would gain: at most ~1.6 h of the 7 h on seed
+44444, the rest being the crude search and research waiting for it).

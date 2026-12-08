@@ -2491,6 +2491,8 @@ export interface GoalSpec {
   phase?: string
   /** Internal build-order key (`power`, `labs#1`, `production#1@metals`, ...). */
   key?: string
+  /** D100: a raw provider of the next stage, built during this one (`ahead.ts`); it never holds the stage. */
+  ahead?: boolean
   nodes: DesignNode[]
   edges: DesignEdge[]
   growth?: Growth
