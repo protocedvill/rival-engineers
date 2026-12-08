@@ -13,7 +13,7 @@
 // - a remedy acts on a root cause at most `maxRemedies` times, `cooldownTicks` apart; only confirmed statuses lead to
 //   remedies; edges are judged from a fresh flow probe (older than `probeMaxAge`: measure first, act later).
 
-import { edgesFrom, edgesInto, LogicalEdge, LogicalGraph, LogicalNode, NodeStatus, rateIn, RootCause, StateShares } from "../planner/logical"
+import { edgesFrom, edgesInto, elasticFed, LogicalEdge, LogicalGraph, LogicalNode, NodeStatus, rateIn, RootCause, StateShares } from "../planner/logical"
 
 export interface ReconcileParams {
   /** Ticks after a node (and its direct feeders) was built before it is classified. */
@@ -339,6 +339,13 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       continue
     }
     const edges = edgesInto(t.g, n.id).filter((e) => e.kind === "belt" && e.item === item)
+    // B367 (`b366pair` seed 3333, 3-16 h): labs take every pack that arrives, so they read "starved" of red and green
+    // while blue holds them back. The trace then found each red/green row "flat out" and grew it (B331): upgrades and
+    // parallel rows to 2-3x the stage target. Fed what its feeds were planned for, an elastic consumer is not short.
+    if (elasticFed(t.g, n, item, (e) => edgeVerdict(e, t.input.tick, p) !== "stale", 1 - p.shortfall)) {
+      passive ??= { kind: "node", id: n.id, what: "fed", why: `${label(n)} gets the ${item} its feeds were planned for (it takes whatever arrives)` }
+      continue
+    }
     if (edges.length === 0) {
       external = external ?? { kind: "external", what: "no producer", why: `${label(n)} lacks ${item}, which no graph node produces (crew-supplied)` }
       continue

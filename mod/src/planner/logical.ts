@@ -355,7 +355,31 @@ export function edgeDraw(e: LogicalEdge, g?: LogicalGraph): number {
  * planned for.
  */
 export function elasticConsumer(g: LogicalGraph, e: LogicalEdge): boolean {
-  return g.nodes[e.to]?.kind === "labs"
+  return elasticNode(g.nodes[e.to])
+}
+
+/** B366/B367: a consumer that takes whatever arrives (labs): its demand is its plan, not what it could take. */
+export function elasticNode(n: LogicalNode | undefined): boolean {
+  return n?.kind === "labs"
+}
+
+/**
+ * B367 (`b366pair` seed 3333): whether an elastic consumer's belt feeds of `item` bring at least what they were planned
+ * for (`share` of it), every feed freshly measured (`fresh`). Such a consumer still reads "starved" (labs take every
+ * pack that arrives), but nothing upstream is short. Per-edge readings are each feed's share of its port (B186), so they
+ * add up to the port's flow.
+ */
+export function elasticFed(g: LogicalGraph, n: LogicalNode, item: string, fresh: (this: void, e: LogicalEdge) => boolean, share: number): boolean {
+  if (!elasticNode(n)) return false
+  let planned = 0
+  let arrived = 0
+  for (const e of edgesInto(g, n.id)) {
+    if (e.kind !== "belt" || e.item !== item) continue
+    if (!fresh(e)) return false
+    planned += e.plannedRate
+    arrived += e.measuredRate ?? 0
+  }
+  return planned > 0 && arrived >= planned * share
 }
 
 /**

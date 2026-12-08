@@ -3,7 +3,7 @@ import { ModuleDef, Port } from "../src/modules/types"
 import { rateOf } from "../src/modules/rates"
 import { moduleId } from "../src/shared/ids"
 import { beltTiers } from "../src/planner/capacity"
-import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, newGraph, spareCapacity } from "../src/planner/logical"
+import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, elasticFed, newGraph, spareCapacity } from "../src/planner/logical"
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
 import { shortSplit, BUILD_STOCK_MIN, buildMaterials, crewSourced, buildStock, Design, checkEdges, design, DesignContext, DesignEdge, DesignNode, diffDesign, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor } from "../src/strategy/design"
@@ -1080,6 +1080,25 @@ test("B366: labs take what arrives, so their draw above the plan is not demand (
   addEdge(g, { id: "e", role: `${RED}>labs=>labs.in-${RED}`, kind: "belt", item: RED, from: moduleId("m"), to: moduleId("l"), plannedRate: 0.5, physical: [] })
   g.edges["e"].measuredRate = 0.9
   near(spareCapacity(g, "m"), 0.5, 1e-9, "1 - planned 0.5, not the 0.9 the labs took")
+})
+
+test("B367: labs fed what their feeds were planned for are not short, though they read starved (proposed)", () => {
+  const g = newGraph()
+  addNode(g, { id: moduleId("m"), role: `${RED}>labs`, kind: "module", item: RED, capacity: { inputs: [], outputs: [{ item: RED, perSecond: 1 }] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 })
+  addNode(g, { id: moduleId("m2"), role: `${RED}>labs~2`, kind: "module", item: RED, capacity: { inputs: [], outputs: [{ item: RED, perSecond: 1 }] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 })
+  addNode(g, { id: moduleId("l"), role: "labs", kind: "labs", item: "research-unit", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 })
+  addEdge(g, { id: "a", role: "a", kind: "belt", item: RED, from: moduleId("m"), to: moduleId("l"), toPort: "in", plannedRate: 0.3, physical: [] })
+  addEdge(g, { id: "b", role: "b", kind: "belt", item: RED, from: moduleId("m2"), to: moduleId("l"), toPort: "in", plannedRate: 0.25, physical: [] })
+  const fresh = (e: { measuredRate?: number }): boolean => e.measuredRate !== undefined
+  const labs = g.nodes[moduleId("l")]
+  g.edges["a"].measuredRate = 0.3
+  eq(elasticFed(g, labs, RED, fresh, 0.9), false, "an unmeasured feed: no verdict")
+  g.edges["b"].measuredRate = 0.24
+  eq(elasticFed(g, labs, RED, fresh, 0.9), true, "0.54 of 0.55 planned arrives: fed")
+  g.edges["b"].measuredRate = 0.1
+  eq(elasticFed(g, labs, RED, fresh, 0.9), false, "0.4 of 0.55: really short")
+  g.edges["b"].measuredRate = 0.24
+  eq(elasticFed(g, g.nodes[moduleId("m2")], RED, fresh, 0.9), false, "only elastic consumers (labs)")
 })
 
 test("M7c: a kept consumer measured drawing more than planned sizes its provider for that draw (seed 11 iron columns)", () => {
