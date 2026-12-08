@@ -260,16 +260,47 @@ const PATCH_JOIN = 2
  */
 function buildPatches(s: PlacementSearch, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy): number {
   const resource = s.req.def.anchor?.resource
-  const region = s.req.region
   s.patches = []
   s.patchIdx = 0
   if (resource === undefined) return 1
+  let need = 0
+  for (const a of s.req.def.anchor?.miningAreas ?? []) need += math.ceil(policy.minOreCoverage * a.w * a.h)
+  // Mines of this resource already in the layout: a patch on or next to one is not a fresh field.
+  const mines: Rect[] = []
+  for (const m of state.modules) if (m.id !== s.req.id && isMining(m.canonical) && m.canonical.anchor?.resource === resource) mines.push(inflate(m.rect, PATCH_JOIN + 1))
+  const newField = policy.placement.newField ?? 0
+  const c = s.req.center
+  const found = freeOrePatches(state, terrain, policy, resource, s.req.region, s.req.id)
+  for (const p of found.patches) {
+    if (p.keys.length < need) continue
+    let near = math.huge
+    for (const k of p.keys) {
+      const x = keyX(k)
+      const y = keyY(k)
+      near = math.min(near, math.sqrt((x - c.x) * (x - c.x) + (y - c.y) * (y - c.y)))
+    }
+    const { x1, y1, x2, y2 } = p
+    const box = { x: x1, y: y1, w: x2 - x1 + 1, h: y2 - y1 + 1 }
+    let fresh = true
+    for (const r of mines) if (r.x < box.x + box.w && box.x < r.x + r.w && r.y < box.y + box.h && box.y < r.y + r.h) fresh = false
+    s.patches.push({ key: patchKey(resource, { x1, y1, x2, y2 }), tiles: p.keys.length, x1, y1, x2, y2, rank: near + (fresh ? newField : 0), fresh })
+  }
+  s.patches.sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.x1 !== b.x1 ? a.x1 - b.x1 : a.y1 - b.y1))
+  return 1 + found.tiles / 8
+}
+
+/**
+ * D57 (a, b) / P71 (a): the connected patches of free ore of `resource` in `region`: ore not under a structure, route,
+ * reservation or another mine's claim (`owner`'s own claim is free; trees and rocks as the policy clears them). Tiles
+ * closer than PATCH_JOIN belong to one patch. `tiles`: the ore tiles read (the search's work).
+ */
+export function freeOrePatches(state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, resource: string, region: Rect, owner?: string): { patches: { keys: number[]; x1: number; y1: number; x2: number; y2: number }[]; tiles: number } {
   const treeHard = policy.obstacles.trees !== "clear"
   const rockHard = policy.obstacles.rocks !== "clear"
   const free = (x: number, y: number, k: number): boolean => {
     const b = terrain.block(x, y)
     if (b >= OWN || b === WATER || (b === TREE && treeHard) || (b === ROCK && rockHard)) return false
-    return placementClaimConflict(state, k, s.req.id) === undefined
+    return placementClaimConflict(state, k, owner) === undefined
   }
   const keys: number[] = []
   if (terrain.oreTiles !== undefined) {
@@ -279,34 +310,26 @@ function buildPatches(s: PlacementSearch, state: LayoutState, terrain: TerrainVi
   }
   const isFree: Record<number, boolean> = {}
   for (const k of keys) if (free(keyX(k), keyY(k), k)) isFree[k] = true
-  let need = 0
-  for (const a of s.req.def.anchor?.miningAreas ?? []) need += math.ceil(policy.minOreCoverage * a.w * a.h)
-  // Mines of this resource already in the layout: a patch on or next to one is not a fresh field.
-  const mines: Rect[] = []
-  for (const m of state.modules) if (m.id !== s.req.id && isMining(m.canonical) && m.canonical.anchor?.resource === resource) mines.push(inflate(m.rect, PATCH_JOIN + 1))
-  const newField = policy.placement.newField ?? 0
+  const patches: { keys: number[]; x1: number; y1: number; x2: number; y2: number }[] = []
   const seen: Record<number, boolean> = {}
-  const c = s.req.center
   for (const k0 of keys) {
     if (!isFree[k0] || seen[k0]) continue
     seen[k0] = true
     const stack = [k0]
-    let n = 0
+    const members: number[] = []
     let x1 = keyX(k0)
     let y1 = keyY(k0)
     let x2 = x1
     let y2 = y1
-    let near = math.huge
     while (stack.length > 0) {
       const k = stack.pop()!
       const x = keyX(k)
       const y = keyY(k)
-      n++
+      members.push(k)
       x1 = math.min(x1, x)
       y1 = math.min(y1, y)
       x2 = math.max(x2, x)
       y2 = math.max(y2, y)
-      near = math.min(near, math.sqrt((x - c.x) * (x - c.x) + (y - c.y) * (y - c.y)))
       for (let dx = -PATCH_JOIN; dx <= PATCH_JOIN; dx++) {
         for (let dy = -PATCH_JOIN; dy <= PATCH_JOIN; dy++) {
           const j = tkey(x + dx, y + dy)
@@ -317,14 +340,9 @@ function buildPatches(s: PlacementSearch, state: LayoutState, terrain: TerrainVi
         }
       }
     }
-    if (n < need) continue
-    const box = { x: x1, y: y1, w: x2 - x1 + 1, h: y2 - y1 + 1 }
-    let fresh = true
-    for (const r of mines) if (r.x < box.x + box.w && box.x < r.x + r.w && r.y < box.y + box.h && box.y < r.y + r.h) fresh = false
-    s.patches.push({ key: patchKey(resource, { x1, y1, x2, y2 }), tiles: n, x1, y1, x2, y2, rank: near + (fresh ? newField : 0), fresh })
+    patches.push({ keys: members, x1, y1, x2, y2 })
   }
-  s.patches.sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.x1 !== b.x1 ? a.x1 - b.x1 : a.y1 - b.y1))
-  return 1 + keys.length / 8
+  return { patches, tiles: keys.length }
 }
 
 /** The window rect a patch is searched over (for its terrain stamp). */

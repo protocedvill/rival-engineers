@@ -4,7 +4,10 @@
 import { LuaEntity, LuaForce, LuaSurface, OnSectorScannedEvent } from "factorio:runtime"
 import { Config } from "../config"
 import { prototypeFacts } from "../modules/prototype-facts"
-import { Rect, tkey, Vec } from "../planner/grid"
+import { keyX, keyY, Rect, tkey, Vec } from "../planner/grid"
+import { freeOrePatches } from "../planner/placement"
+import * as RT from "../planner/runtime"
+import { scanChunk, terrainView } from "../planner/terrain"
 import { findModule } from "../planner/layout"
 import * as LG from "../planner/logical"
 import * as Arms from "./arms"
@@ -233,14 +236,12 @@ export function exploreAhead(ctx: ExploreCtx): void {
   const amount: Record<string, number> = {}
   const draw: Record<string, number> = {}
   const ores: string[] = []
-  const mines: Rect[] = []
   for (const id of f.graph.nodeOrder) {
     const n = f.graph.nodes[id]
     if (n === undefined || n.lifecycle !== "built" || (n.kind !== "outpost" && n.kind !== "module")) continue
     const m = findModule(f.layout, id)
     const resource = m?.def.anchor?.resource
     if (m === undefined || resource === undefined) continue
-    mines.push(m.rect)
     // `checkMineOre` lists the ore left under each mine that is not retiring (fluid wells have no entry).
     const left = f.oreLeft[n.role]
     if (left === undefined) continue
@@ -249,29 +250,46 @@ export function exploreAhead(ctx: ExploreCtx): void {
     let rate = 0
     for (const e of LG.edgesFrom(f.graph, id)) if (e.kind === "belt") rate += e.plannedRate
     if (rate <= 0) rate = LG.rateIn(n.capacity.outputs, n.item ?? resource)
+    // Measured on `b372s44` seed 44444 at 8 h: the copper mines' belts were planned for 1.57/s and the mines made 2.67/s.
+    // Ore goes at what the mine makes.
+    rate = math.max(rate, LG.rateIn(n.measured?.outputs ?? [], n.item ?? resource))
     draw[resource] = (draw[resource] ?? 0) + rate
   }
   ores.sort()
   for (const ore of ores) {
     const rate = draw[ore]
     if (rate <= 0 || amount[ore] / rate / 60 >= lead) continue
-    const free = freeKnownOre(ctx, ore, mines)
+    const free = freeKnownOre(ctx, ore, mineNeed(ctx, ore))
     if (free === undefined) {
-      // The mine search ground is still generating: count it on the next check.
-      f.aheadNext = ctx.tick + 600
+      // The mine search ground is still generating or being scanned: count it on the next pass.
+      f.aheadNext = ctx.tick + 60
       return
     }
     const minutes = (amount[ore] + free) / rate / 60
-    if (minutes >= lead) continue
+    if (minutes >= lead) {
+      log(string.format("[rival-engineers] faction %s: explore ahead (P71): %s lasts %.0f min at %.2f/s (%.0f under the built mines, %.0f in free patches on known ground): no search yet", ctx.faction.name, ore, minutes, rate, amount[ore], free))
+      continue
+    }
     f.explore = { resource: ore, kind: "production", since: ctx.tick, phase: "outpost", outposts: 0, need: searchNeed(ctx, ore), ahead: true }
     log(string.format("[rival-engineers] faction %s: EXPLORING AHEAD (P71) since tick %d: %s lasts %.0f min at %.2f/s (%.0f under the built mines, %.0f free on known ground; ahead at %d min); radar outposts N, E, S, W in turn", ctx.faction.name, ctx.tick, ore, minutes, rate, amount[ore], free, lead))
     return
   }
 }
 
-/** P71 (a): `ore` on the ground a mine may use, outside every built mine; undefined while that ground still generates. */
-function freeKnownOre(ctx: ExploreCtx, ore: string, mines: Rect[]): number | undefined {
+/** P71 (a): known chunks the explore-ahead check scans into the faction's terrain per pass (the rest wait 1 s). */
+const AHEAD_SCAN_CHUNKS = 40
+
+/**
+ * P71 (a): the ore of `ore` a new mine could use on the ground a mine may plan on: free patches by the mine planner's own
+ * rule (`freeOrePatches`: no structure, route, reservation or mine claim; at least `need` tiles). Measured on `b372s44`
+ * seed 44444 at 8 h: 257k copper lay outside every drill, all of it inside the built base, and the planner found "no
+ * free copper-ore patch"; counting raw ore read hours of supply and the search never started. Undefined while that ground
+ * is still generating or being scanned.
+ */
+function freeKnownOre(ctx: ExploreCtx, ore: string, need: number): number | undefined {
   const f = ctx.f
+  const t = storage.terrains?.[f.terrain]
+  if (t === undefined) return undefined
   const home = Arms.homeRect(f.center, mineRadius(ctx))
   for (let cy = math.floor(home.y / 32); cy <= math.floor((home.y + home.h - 1) / 32); cy++) {
     for (let cx = math.floor(home.x / 32); cx <= math.floor((home.x + home.w - 1) / 32); cx++) {
@@ -285,15 +303,47 @@ function freeKnownOre(ctx: ExploreCtx, ore: string, mines: Rect[]): number | und
   for (const o of f.arms?.outposts ?? []) region = Arms.rectUnion(region, { x: o.x - reach, y: o.y - reach, w: 2 * reach, h: 2 * reach })
   for (const s of f.arms?.strips ?? []) region = Arms.rectUnion(region, s)
   const known: Arms.KnownGround = { home, explored: [...(f.arms?.strips ?? [])], scanned: f.radarChunks }
+  const charted = (x: number, y: number): boolean => ctx.force.is_chunk_charted(ctx.surface, { x, y })
+  let scanned = 0
+  for (let cy = math.floor(region.y / 32); cy <= math.floor((region.y + region.h - 1) / 32); cy++) {
+    for (let cx = math.floor(region.x / 32); cx <= math.floor((region.x + region.w - 1) / 32); cx++) {
+      if (t.chunks[tkey(cx, cy)] !== undefined || !Arms.chunkKnown(cx, cy, known, charted) || !ctx.surface.is_chunk_generated({ x: cx, y: cy })) continue
+      if (scanned >= AHEAD_SCAN_CHUNKS) return undefined
+      scanChunk(t, ctx.surface, cx, cy)
+      scanned++
+    }
+  }
+  if (scanned > 0) return undefined
+  const policy = RT.entryPolicy({ request: { modules: [], connections: [], center: { x: 0, y: 0 }, region: { x: 0, y: 0, w: 0, h: 0 } }, policy: ctx.config.layoutPolicy } as never)
+  const view = RT.claimView(ctx.faction.name, ctx.surface.name, terrainView(t), false)
+  const usable: Record<number, boolean> = {}
+  let any = false
+  for (const p of freeOrePatches(f.layout, view, policy, ore, region).patches) {
+    if (p.keys.length < need) continue
+    for (const k of p.keys) if (Arms.chunkKnown(math.floor(keyX(k) / 32), math.floor(keyY(k) / 32), known, charted)) {
+      usable[k] = true
+      any = true
+    }
+  }
+  if (!any) return 0
   let free = 0
   for (const e of ctx.surface.find_entities_filtered({ area: [[region.x, region.y], [region.x + region.w, region.y + region.h]], name: ore, type: "resource" })) {
-    const p = e.position
-    if (!Arms.chunkKnown(math.floor(p.x / 32), math.floor(p.y / 32), known, (x, y) => ctx.force.is_chunk_charted(ctx.surface, { x, y }))) continue
-    let mined = false
-    for (const r of mines) if (p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h) mined = true
-    if (!mined) free += e.amount
+    if (usable[tkey(math.floor(e.position.x), math.floor(e.position.y))] === true) free += e.amount
   }
   return free
+}
+
+/** P71 (a): the fewest free ore tiles a patch needs for the smallest built mine of `ore` (the planner's `need`). */
+function mineNeed(ctx: ExploreCtx, ore: string): number {
+  const policy = RT.entryPolicy({ request: { modules: [], connections: [], center: { x: 0, y: 0 }, region: { x: 0, y: 0, w: 0, h: 0 } }, policy: ctx.config.layoutPolicy } as never)
+  let best = math.huge
+  for (const m of ctx.f.layout.modules) {
+    if (m.def.anchor?.resource !== ore) continue
+    let need = 0
+    for (const a of m.def.anchor.miningAreas ?? []) need += math.ceil(policy.minOreCoverage * a.w * a.h)
+    if (need > 0) best = math.min(best, need)
+  }
+  return best === math.huge ? 1 : best
 }
 
 /** D70: whether the faction already makes `what` (a built node or bootstrap site): if so the search is extra capacity. */
