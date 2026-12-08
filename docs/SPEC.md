@@ -1290,6 +1290,15 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   for a player exploring on foot (a new fairness rule beside D62's radars);
   **(c)** radar outposts aimed at the nearest unscanned ground in the search square first, not the fixed N, E, S, W
   order. Agent recommendation: (a) first (no new rule, only earlier use of D62), then (c).
+  **Correction (agent, 2026-12-08, from the run's own data):** the premise above was wrong. In `b372s44` the copper
+  mines did not run dry before science stopped: at 8 h their drills still held 41k copper (n11 38.6k mining 1.17/s, n67
+  2.5k at 1.5/s), and only n67 retired (D67 at 8.38 h, dry at 9.13 h). Science stopped because every lab group lacked
+  blue packs: the blue block (n103) was starved, behind the copper smelter n10 (flat out at 1.23/s of 2.08/s planned)
+  that also feeds the blue chain's circuits. n10 could not grow ("reserved at -651,633", failure 3 at 7.98 h), the
+  design planned a parallel copper smelter, and its mine found no free copper patch within 480 tiles (g170, 9.15 h):
+  the D62 search began there. So more copper was needed, not a replacement for exhausted ore; (a) as implemented
+  (depletion lookahead) would not have fired on this seed. The search's own pace (outposts N, E, S, W: 8, 48, 106
+  game-min; the nearest patch ~560 tiles west of the base) is what (c) addresses.
 - **P72, later clusters' production vs. growth turns (proposed, agent, 2026-12-08; ordering, so the user decides):**
   `b376s33` seed 3333 (12-13 h): science peaked at ~27/min each on stored blue packs, then fell to ~3/min; blue was made
   at 1-7/min. The blue chain's built blocks were sized for the stage-2 plan (packs 0.275/s at most 0.25/s of capacity,
