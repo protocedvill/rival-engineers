@@ -1725,7 +1725,11 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
   // ground: the radius ladder only exists to bound the expensive scan, and spending attempts to widen it three times
   // before looking at a patch that was already known just costs plans (1376111: "1 of 1 patches tried", four times).
   const mine = modules.some((m) => m.def.site === "resource-patch" || m.def.generator === "pumpjack-field")
-  const r = mine ? EX.mineRadius(ctx) : math.min(g.radius, EX.homeRadius(ctx))
+  // B369 (`b368` seed 11): a shore is a fixed site too. The spawn check finds water within `spawn-water-radius` of the
+  // spawn, but plans centre on the hub (the starting patches' middle, 70 tiles away there): the lake lay 141 tiles from
+  // it, outside the 112-tile region, and every steam block and water pump failed "no shore site" until fail-fast.
+  const shore = modules.some((m) => m.def.site === "shore")
+  const r = mine ? EX.mineRadius(ctx) : shore ? EX.homeRadius(ctx) : math.min(g.radius, EX.homeRadius(ctx))
   let region = EX.planRegion(ctx, g, r)
   // M7d.5: a roboport stays near its grid point, or the network's logistic areas stop touching.
   if (g.anchor !== undefined) region = { x: math.floor(g.anchor.x - g.anchor.window), y: math.floor(g.anchor.y - g.anchor.window), w: 2 * g.anchor.window, h: 2 * g.anchor.window }
