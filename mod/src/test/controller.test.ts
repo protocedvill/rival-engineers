@@ -623,4 +623,74 @@ describe("character controller", () => {
       })
     })
   })
+
+  // User request 2026-12-08: the crew drives on long trips (character/drive.ts).
+  function carryCar(character: LuaEntity): void {
+    character.get_main_inventory()!.insert({ name: "car", count: 1 })
+    character.get_main_inventory()!.insert({ name: "coal", count: 20 })
+  }
+
+  /** Courses for the drive tests: wall lines (x, y0, y1) the route must wind around. */
+  const COURSES: [number, number, number][][] = [
+    [[-40, -100, 60], [30, -60, 100]],
+    [[-60, -20, 120], [0, -120, 20], [60, -20, 120]],
+    [[-20, -90, 90]],
+    [[-70, -120, 40], [-10, -40, 120], [50, -120, 40]],
+    [[-80, -10, 120], [-50, -120, 10], [-20, -10, 120], [10, -120, 10], [40, -10, 120], [70, -120, 10]],
+    [[-30, -5, 5], [0, -30, -10], [0, 10, 30], [30, -5, 5]],
+    [[-60, -120, -3], [-60, 3, 120], [20, -120, -3], [20, 3, 120]],
+    [[-90, -50, 50], [-45, -120, 0], [-45, 30, 120], [15, -60, 60], [65, -120, 20], [65, 40, 120]],
+  ]
+  function driveCourse(k: number): void {
+    test(`drives a long walk around walls and puts the car away (course ${k})`, () => {
+      const lab = createLab(128)
+      for (const [x, y0, y1] of COURSES[k]) wall(lab, x, y0, y1)
+      const character = spawnEngineer(lab, -110, 0)
+      carryCar(character)
+      const goal = at(lab, 110, 0)
+      const id = enqueue(createController(character), { kind: "walk", goal })
+      awaitAction(id, 8000, (a) => {
+        const ticks = a.finishedTick! - a.startedTick!
+        log(`[drive] course ${k}: ${a.status} in ${ticks} ticks, drove ${string.format("%.0f", a.stats.driveTiles ?? 0)} route tiles in ${a.stats.driveTicks} ticks, walked ${a.stats.walkTicks} ticks`)
+        assert(a.status === "succeeded", describeAction(a))
+        assert(distance(character.position, goal) <= 1, "at the goal")
+        assert((a.stats.drives ?? 0) === 1, `drove ${a.stats.drives} times`)
+        assert(character.vehicle === undefined, "out of the car")
+        assert(itemCount(character, "car") === 1, "the car is back in the inventory")
+        assert(lab.surface.count_entities_filtered({ name: "car" }) === 0, "no car left on the ground")
+      })
+    })
+  }
+  for (let k = 0; k < COURSES.length; k++) driveCourse(k)
+
+  test("walks a trip shorter than crew-drive-min-tiles", () => {
+    const lab = createLab(64)
+    const character = spawnEngineer(lab, -30, 0)
+    carryCar(character)
+    const goal = at(lab, 30, 0)
+    const id = enqueue(createController(character), { kind: "walk", goal })
+    awaitAction(id, 1500, (a) => {
+      assert(a.status === "succeeded", describeAction(a))
+      assert((a.stats.drives ?? 0) === 0, "did not drive")
+      assert(itemCount(character, "car") === 1, "kept the car")
+    })
+  })
+
+  test("a cancelled drive gets out and picks the car up", () => {
+    const lab = createLab(128)
+    const character = spawnEngineer(lab, -110, 0)
+    carryCar(character)
+    const id = enqueue(createController(character), { kind: "walk", goal: at(lab, 110, 0) })
+    async(2000)
+    on_tick(() => {
+      if (character.vehicle === undefined) return
+      cancel(id)
+      assert(character.vehicle === undefined, "out of the car")
+      assert(itemCount(character, "car") === 1, "the car is back in the inventory")
+      assert(lab.surface.count_entities_filtered({ name: "car" }) === 0, "no car left on the ground")
+      done()
+      return false
+    })
+  })
 })
+

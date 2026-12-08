@@ -2289,3 +2289,36 @@ Each of these stopped or collapsed one seed's soak; each fix is a general rule, 
 | crew-job-aging-tiles-per-minute (B374) | `settings.ts`, `jobs/board.ts` `better` | 20 tiles per game-minute | Agent guess (proposed): among equal priorities a job made N minutes earlier wins up to 20·N tiles of extra distance; a character walks ~9 tiles/s, so 10 minutes of waiting buys a ~22 s detour. 0 restores nearest-first. | yes |
 
 B369-B373 add no numbers.
+
+### D101: the crew drives cars on long trips (user request 2026-12-08)
+
+The user asked in-session for the crew to use cars while exploring. A `proto/cars` engine test showed a player-less
+character can enter a car (`set_driver`), drive with `riding_state`, build and reach from the seat, and get out.
+`character/drive.ts` drives any walk at least `crew-drive-min-tiles` long when the member carries its car and fuel; the
+car is picked up again at the end, so nothing is left parked in the base.
+
+Evidence (T2, `test/car-proto.test.ts`, `test/controller.test.ts`):
+
+- 8 wall courses (`drives a long walk around walls`, ~215-385 route tiles): all driven and arrived, none stuck after the
+  turn-anticipation and route-clearance change (before it, 2 of 4 courses got stuck on a wall corner and walked on).
+- Generated terrain, 6 trips of ~320 tiles from the origin on each of seeds 3333, 11 and 44444, one member walking and
+  one driving: walking 41,884 ticks in all, driving 24,371 (-42%). 17 of 18 trips drove; one (seed 44444, south) found
+  no route a car fits and was walked in normal time.
+
+Not measured yet: how much exploring time this saves in a soak (radar outposts are 400-1,600 tiles from the base; crew
+walking is 19-27% of crew time in b376p71 and b375s11 overall, not split by trip), and whether cars get made early
+enough (a car needs 8 engine units, made only in an assembler; the equip jobs run at priority 30).
+
+| Magic number | Where | Value | Why | Setting? |
+|---|---|---|---|---|
+| `crew-drive-min-tiles` (D101) | `settings.ts` | 100 tiles | Agent guess: placing and picking up the car costs a few seconds; below ~100 tiles the car saves little | yes |
+| `crew-vehicle-fuel-count` (D101) | `settings.ts` | 20 coal | Agent guess: a car burns 150 kW, so 20 coal (80 MJ) is ~9 min of driving | yes |
+| `VEHICLE_FUEL_REFILL` (D101) | `strategy/loadout.ts` | 0.5 | Agent guess: top up when under half the share | no |
+| `ROUTE_HALF` (D101) | `character/drive.ts` | 2 tiles | Route planned for a 4x4 square: the car (1.4x2) plus room for cut corners; 1.2 got stuck on 2 of 4 wall courses | no |
+| `DRIVE_ARRIVE_TILES` (D101) | `character/drive.ts` | 8 tiles | Drive ends this close to the goal; the member walks the rest | no |
+| `LOOKAHEAD_TILES`, `ANTICIPATE_TILES` (D101) | `character/drive.ts` | 5, 10 tiles | Steering aim point and how far ahead it brakes for a turn | no |
+| `TURN_SPEED`, `STRAIGHT_TURNS`, `SHARP_TURNS` (D101) | `character/drive.ts` | 0.1 tiles/tick, 0.02 and 0.08 turns | Speed for sharp turns (turn radius grows with speed), dead band and sharp-turn threshold | no |
+| `STOPPED_TICKS`, `REVERSE_TICKS`, `MAX_REVERSES` (D101) | `character/drive.ts` | 60, 40, 4 | Stuck recovery: back up after a second stopped, then give up and walk | no |
+| `MAX_TICKS_PER_TILE` (D101) | `character/drive.ts` | 12 | A drive slower than this per route tile has failed (walking is ~6.7) | no |
+| `PLACE_SEARCH_TILES` (D101) | `character/drive.ts` | 6 tiles | Where the car may be placed around the member (inside build reach) | no |
+

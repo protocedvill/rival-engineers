@@ -110,6 +110,27 @@ export interface WalkState {
   standIn?: MapPosition
   /** B257: stand-in spots tried so far. */
   standTries?: number
+  /** User request 2026-12-08: the drive in progress (`drive.ts`). */
+  drive?: DriveState
+  /** This walk has driven (or tried to): the rest of it is on foot. */
+  drove?: boolean
+}
+
+/** A drive on a long walk (`drive.ts`). */
+export interface DriveState {
+  phase: "pending" | "follow"
+  requestId?: number
+  /** Where the vehicle is placed (the route's start). */
+  spot: MapPosition
+  waypoints?: MapPosition[]
+  index: number
+  since?: number
+  /** The route's length (tiles). */
+  length?: number
+  /** Ticks stopped in a row; reverse ticks left; reverses so far. */
+  stopped: number
+  reverse: number
+  reverses: number
 }
 
 /** Counters reported with the result, for telemetry and tests. */
@@ -121,6 +142,10 @@ export interface ActionStats {
   walkTicks: number
   /** Items mined, crafted, inserted or taken. */
   items: number
+  /** Drives started, their route tiles and the ticks spent driving (`drive.ts`). */
+  drives?: number
+  driveTiles?: number
+  driveTicks?: number
 }
 
 export interface ActionRecord {

@@ -1,4 +1,4 @@
-import { carryAllowance, nextEquip, parseLoadout, LoadoutFacts, Worn } from "../src/strategy/loadout"
+import { carryAllowance, nextEquip, parseLoadout, LoadoutFacts, nextVehicleItem, vehicleCarry, Worn } from "../src/strategy/loadout"
 import { eq, run, test } from "./harness"
 
 // T1: M7d (D82 b, proposed): the crew's armour and equipment, item by item.
@@ -67,6 +67,26 @@ test("D82 b: robots are carried once the personal roboport is worn, and kept fro
   w.carried!["construction-robot"] = 10
   eq(nextEquip(lo, w, all) ?? "none", "battery-equipment", "then the battery")
   eq(lo.filter((e) => e.carry !== undefined).length, 1, "one carry entry")
+})
+
+// User request 2026-12-08: each member fetches its vehicle, then keeps fuel for it.
+test("vehicle: nothing without a vehicle setting or before its recipe", () => {
+  eq(nextVehicleItem("", "coal", 20, true, 0, 0), undefined)
+  eq(nextVehicleItem("car", "coal", 20, false, 0, 0), undefined)
+})
+test("vehicle: the vehicle first, then fuel below half the share", () => {
+  const show = (n: { item: string; count: number } | undefined): string => (n === undefined ? "none" : `${n.item}x${n.count}`)
+  eq(show(nextVehicleItem("car", "coal", 20, true, 0, 0)), "carx1", "the car first")
+  eq(show(nextVehicleItem("car", "coal", 20, true, 1, 0)), "coalx20", "then a full share of fuel")
+  eq(show(nextVehicleItem("car", "coal", 20, true, 1, 9)), "coalx11", "topped up below half")
+  eq(show(nextVehicleItem("car", "coal", 20, true, 1, 10)), "none", "half a share is enough")
+})
+test("vehicle: carried items stay in the pocket", () => {
+  const c = vehicleCarry("car", "coal", 20, true)
+  eq(c.car, 1, "the car")
+  eq(c.coal, 20, "its fuel")
+  eq(next(vehicleCarry("", "coal", 20, true))[0], undefined, "nothing without a vehicle setting")
+  eq(next(vehicleCarry("car", "coal", 20, false))[0], undefined, "no fuel kept without the car")
 })
 
 run("loadout")

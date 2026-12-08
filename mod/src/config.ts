@@ -294,6 +294,14 @@ export interface Config {
   crewEquipment: string
   /** B36 (proposed): smelter modules' furnace outputs are supply points too (may starve the module's belt). */
   supplyModuleFurnaces: boolean
+  /** User request 2026-12-08: the vehicle each crew member carries for long trips (empty: none). */
+  crewVehicle: string
+  /** The fuel a member carries for its vehicle. */
+  crewVehicleFuel: string
+  /** How much of that fuel it carries. */
+  crewVehicleFuelCount: number
+  /** A walk at least this long (straight line, tiles) is driven when the member has its vehicle and fuel. */
+  crewDriveMinTiles: number
 }
 
 export type ConfigKey = keyof Config

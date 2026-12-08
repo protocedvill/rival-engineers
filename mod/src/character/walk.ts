@@ -5,6 +5,7 @@ import { directionTowards, distance, newProgressTracker, nextWaypointIndex, path
 import { ActionStats, FailureReason, ReachGoal, WalkState } from "./types"
 import { findEntities } from "../work"
 import { FILL_REACH_MARGIN } from "./cliffs"
+import { shouldDrive, startDrive, stepDrive } from "./drive"
 
 // Walking as a resumable state machine: request a path, wait for the async result, then steer along
 // the waypoints by setting walking_state every tick. Stuck → re-path, with bounded retries.
@@ -215,6 +216,8 @@ function teleportAlong(character: LuaEntity, waypoints: MapPosition[], index: nu
 }
 
 export function stepWalk(character: LuaEntity, walk: WalkState, stats: ActionStats, config: Config, tick: number): StepResult {
+  // A drive first: it ends out of the vehicle (picked up again), and the walk goes on on foot.
+  if (walk.drive !== undefined) return stepDrive(character, walk, stats, config, tick)
   if (arrived(character, walk)) {
     stopWalking(character)
     if (walk.requestId !== undefined) forgetPathRequest(walk.requestId)
@@ -241,6 +244,10 @@ export function stepWalk(character: LuaEntity, walk: WalkState, stats: ActionSta
 
   if (walk.phase === "request") {
     stopWalking(character)
+    if (shouldDrive(character, walk, config)) {
+      startDrive(character, walk, config)
+      if (walk.drive !== undefined) return "running"
+    }
     walk.requestId = walk.standIn !== undefined ? requestCharacterPath(character, walk.standIn, STAND_RADIUS) : requestCharacterPath(character, walk.goal, pathRadiusFor(character, walk.reach, walk.radius))
     walk.phase = "pending"
     return "running"

@@ -4,6 +4,7 @@ import { Config, getConfig } from "../config"
 import { distance } from "./steering"
 import { ActionRecord, ActionSpec, ActionStatus, ControllerState, FailureReason, ReachGoal } from "./types"
 import { newWalk, reachSatisfied, stepWalk, StepResult, stopWalking } from "./walk"
+import { leaveVehicle } from "./drive"
 import { findEntities } from "../work"
 import { noteTaken } from "../modules/buffers"
 import { markDirty } from "../planner/terrain"
@@ -202,6 +203,7 @@ function applyReachMultiplier(ctrl: ControllerState, multiplier: number): void {
 }
 
 function stopCharacter(character: LuaEntity): void {
+  leaveVehicle(character, getConfig())
   stopWalking(character)
   character.mining_state = { mining: false }
 }

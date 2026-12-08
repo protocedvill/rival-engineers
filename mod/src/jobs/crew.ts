@@ -44,7 +44,7 @@ import { badSpotRects, recordBadSpot } from "./bad-spots"
 import { crewInsertable, orderRemoval, sweepOrders } from "./robot-orders"
 import { countEntities, countWork, findEntities } from "../work"
 import { tkey } from "../planner/grid"
-import { carryAllowance, parseLoadout } from "../strategy/loadout"
+import { carryAllowance, parseLoadout, vehicleCarry } from "../strategy/loadout"
 import { wornBy } from "../character/equipment"
 import * as TR from "./take-rank"
 
@@ -1346,6 +1346,9 @@ function deposit(faction: FactionState, member: CrewMember, held: Record<string,
   // M7d (D82 b): what the loadout has a member carry (robots for its personal roboport) stays in its pocket.
   const loadout = parseLoadout(getConfig().crewEquipment)
   const allowance = carryAllowance(loadout, wornBy(member.character, loadout))
+  const c = getConfig()
+  const vc = vehicleCarry(c.crewVehicle, c.crewVehicleFuel, c.crewVehicleFuelCount, (held[c.crewVehicle] ?? 0) > 0 || member.character.vehicle?.name === c.crewVehicle)
+  for (const item in vc) allowance[item] = (allowance[item] ?? 0) + vc[item]
   held = { ...held }
   for (const item in allowance) if (held[item] !== undefined) held[item] = math.max(0, held[item] - allowance[item])
   for (const item in held) if (held[item] > 0 && !keep[item] && !KEEP_TYPES[prototypes.item[item]?.type ?? ""]) names.push(item)

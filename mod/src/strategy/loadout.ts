@@ -91,3 +91,31 @@ export function nextEquip(loadout: LoadoutEntry[], worn: Worn, facts: LoadoutFac
   }
   return undefined
 }
+
+/**
+ * User request 2026-12-08: what a member carries for its vehicle (`drive.ts`): the vehicle and its fuel. Empty when the
+ * member has no vehicle (in its pocket or under it). Like the loadout's carry items, these stay in the member's pocket.
+ */
+export function vehicleCarry(vehicle: string, fuel: string, fuelCount: number, hasVehicle: boolean): Record<string, number> {
+  const out: Record<string, number> = {}
+  // Without its vehicle a member keeps no fuel for it: its coal is everyone's stock.
+  if (vehicle === "" || !hasVehicle) return out
+  out[vehicle] = 1
+  out[fuel] = (out[fuel] ?? 0) + fuelCount
+  return out
+}
+
+/** A member refuels its pocket when it carries less than this share of `crew-vehicle-fuel-count`. */
+export const VEHICLE_FUEL_REFILL = 0.5
+
+/**
+ * The vehicle item a member should fetch next and how many, or undefined: first the vehicle (once `vehicleEnabled`),
+ * then fuel whenever it carries less than VEHICLE_FUEL_REFILL of its share. `vehicles` and `fuel` count what the member
+ * has, in its pocket and in the vehicle it sits in.
+ */
+export function nextVehicleItem(vehicle: string, fuel: string, fuelCount: number, vehicleEnabled: boolean, vehicles: number, fuelHeld: number): { item: string; count: number } | undefined {
+  if (vehicle === "" || !vehicleEnabled) return undefined
+  if (vehicles < 1) return { item: vehicle, count: 1 }
+  if (fuelHeld < fuelCount * VEHICLE_FUEL_REFILL) return { item: fuel, count: fuelCount - fuelHeld }
+  return undefined
+}

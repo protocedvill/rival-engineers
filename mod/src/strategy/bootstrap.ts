@@ -292,6 +292,7 @@ function think(faction: FactionState, brain: BrainState, config: Config, tick: n
  * and puts it on.
  */
 function equipCrew(ctx: Ctx): void {
+  vehicleCrew(ctx)
   const loadout = LD.parseLoadout(ctx.config.crewEquipment)
   if (loadout.length === 0) return
   const facts: LD.LoadoutFacts = {
@@ -332,6 +333,40 @@ function equipCrew(ctx: Ctx): void {
       payload: { kind: "equip", item, member: member.id, fillers },
     })
     addDemand(ctx, item, count)
+  }
+}
+
+/**
+ * User request 2026-12-08: each crew member fetches the `crew-vehicle` once its recipe is enabled, and fuel for it, as
+ * an equip job (the item stays in its pocket; `character/drive.ts` drives it on long trips). The material is the demand,
+ * so the economy makes the vehicle like any equipment.
+ */
+function vehicleCrew(ctx: Ctx): void {
+  const c = ctx.config
+  if (c.crewVehicle === "" || prototypes.item[c.crewVehicle] === undefined || prototypes.item[c.crewVehicleFuel] === undefined) return
+  const hr = handRecipe(ctx.force, c.crewVehicle)
+  const enabled = hr !== undefined ? hr.enabled : ctx.force.recipes[c.crewVehicle]?.enabled === true
+  for (const id of ctx.faction.crew) {
+    const member = storage.crew[id]
+    const ch = member?.character
+    if (member === undefined || member.dead || ch === undefined || !ch.valid) continue
+    const key = `vehicle:${member.id}`
+    if (keyActive(ctx, key)) continue
+    const main = ch.get_main_inventory()
+    if (main === undefined) continue
+    const car = ch.vehicle !== undefined && ch.vehicle.valid && ch.vehicle.name === c.crewVehicle ? ch.vehicle : undefined
+    const vehicles = main.get_item_count(c.crewVehicle) + (car !== undefined ? 1 : 0)
+    const fuel = main.get_item_count(c.crewVehicleFuel) + (car?.get_fuel_inventory()?.get_item_count(c.crewVehicleFuel) ?? 0)
+    const next = LD.nextVehicleItem(c.crewVehicle, c.crewVehicleFuel, c.crewVehicleFuelCount, enabled, vehicles, fuel)
+    if (next === undefined) continue
+    addKeyed(ctx, key, {
+      kind: "equip",
+      pos: ch.position,
+      materials: [{ item: next.item, count: next.count }],
+      priority: PRIORITY.equip,
+      payload: { kind: "equip", item: next.item, member: member.id, fillers: [] },
+    })
+    addDemand(ctx, next.item, next.count)
   }
 }
 
@@ -1061,6 +1096,8 @@ function countStock(ctx: Ctx): void {
     addInv(own, m.character.get_main_inventory() ?? undefined)
     // Review fix (D82 b): what a member carries for itself (robots for its roboport) is no one else's stock.
     const carried = LD.carryAllowance(loadout, wornBy(m.character, loadout))
+    const vc = LD.vehicleCarry(ctx.config.crewVehicle, ctx.config.crewVehicleFuel, ctx.config.crewVehicleFuelCount, (own[ctx.config.crewVehicle] ?? 0) > 0 || m.character.vehicle?.name === ctx.config.crewVehicle)
+    for (const item in vc) carried[item] = (carried[item] ?? 0) + vc[item]
     for (const item in carried) if (own[item] !== undefined) own[item] = math.max(0, own[item] - carried[item])
     if (ctx.depot) {
       for (const item in own) ctx.stock[item] = (ctx.stock[item] ?? 0) + own[item]

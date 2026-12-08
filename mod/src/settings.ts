@@ -1208,4 +1208,38 @@ data.extend([
     default_value: false,
     order: "m-j",
   },
+  // User request 2026-12-08: the crew drives cars on long trips (exploring).
+  {
+    type: "string-setting",
+    name: Settings.crewVehicle,
+    setting_type: "runtime-global",
+    default_value: "car",
+    allow_blank: true,
+    order: "m-ka",
+  },
+  {
+    type: "string-setting",
+    name: Settings.crewVehicleFuel,
+    setting_type: "runtime-global",
+    default_value: "coal",
+    order: "m-kb",
+  },
+  {
+    type: "int-setting",
+    name: Settings.crewVehicleFuelCount,
+    setting_type: "runtime-global",
+    default_value: 20,
+    minimum_value: 1,
+    maximum_value: 200,
+    order: "m-kc",
+  },
+  {
+    type: "int-setting",
+    name: Settings.crewDriveMinTiles,
+    setting_type: "runtime-global",
+    default_value: 100,
+    minimum_value: 10,
+    maximum_value: 10000,
+    order: "m-kd",
+  },
 ])
