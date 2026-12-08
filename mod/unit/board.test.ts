@@ -48,6 +48,24 @@ test("selectJob: nearest among equal priority, ties broken by id", () => {
   eq(selectJob(c, { x: 0, y: 0 }, 0)!.id, first, "equal distance: lower id")
 })
 
+test("selectJob B374: a far job beats near ones of its priority made long enough after it (aging)", () => {
+  // b373s33 seed 3333, 10 h: a repair's clear jobs 200 tiles from the crew waited a game-hour while nearer jobs of the
+  // same priority, made later, kept being taken; red science's only ore feed waited on them. Every job ages at the same
+  // rate, so what counts is how much earlier a job was made: 20 tiles per minute.
+  const aging = 20 / 3600
+  const b = newBoard()
+  addJob(b, { kind: "place", pos: { x: 200, y: 0 }, priority: 0, payload: undefined }, 0)
+  const soon = addJob(b, { kind: "place", pos: { x: 5, y: 0 }, priority: 0, payload: undefined }, 6000).id
+  eq(selectJob(b, { x: 0, y: 0 }, 50000, undefined, 0)!.id, soon, "no aging: nearest")
+  eq(selectJob(b, { x: 0, y: 0 }, 50000, undefined, aging)!.id, soon, "made 100 s after the far job (33 tiles): the near one")
+  const c = newBoard()
+  const far2 = addJob(c, { kind: "place", pos: { x: 200, y: 0 }, priority: 0, payload: undefined }, 0).id
+  addJob(c, { kind: "place", pos: { x: 5, y: 0 }, priority: 0, payload: undefined }, 40000)
+  eq(selectJob(c, { x: 0, y: 0 }, 50000, undefined, aging)!.id, far2, "made 11 min after it (222 tiles): the far job")
+  const hi = addJob(c, { kind: "place", pos: { x: 300, y: 0 }, priority: 5, payload: undefined }, 50000).id
+  eq(selectJob(c, { x: 0, y: 0 }, 50000, undefined, aging)!.id, hi, "priority still first")
+})
+
 test("selectJob: accept filter vetoes candidates", () => {
   const b = newBoard()
   const a = place(b, 1, 0)

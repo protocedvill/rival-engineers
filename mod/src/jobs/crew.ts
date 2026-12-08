@@ -990,7 +990,8 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
     if (robots !== undefined && robots(job)) { rejected[job.id] = "robots"; return false }
     return true
   }
-  let anchor = forced !== undefined && isReady(board, forced, tick) && accept(forced) ? forced : selectJob(board, pos, tick, accept)
+  // B374: the anchor ages (a far job waiting long enough beats nearer, newer ones); the batch then gathers around it.
+  let anchor = forced !== undefined && isReady(board, forced, tick) && accept(forced) ? forced : selectJob(board, pos, tick, accept, config.crewJobAgingTilesPerMinute / 3600)
   if (!anchor) {
     let claimed = 0
     let waiting = 0

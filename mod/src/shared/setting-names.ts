@@ -129,6 +129,7 @@ export const Settings = {
   factoryNetworkRobots: "rival-engineers-factory-network-robots",
   factoryRobotFirstSeconds: "rival-engineers-factory-robot-first-seconds",
   preemptFuelSeconds: "rival-engineers-preempt-fuel-seconds",
+  crewJobAgingTilesPerMinute: "rival-engineers-crew-job-aging-tiles-per-minute",
   supplyRadius: "rival-engineers-supply-radius",
   supplyMinTake: "rival-engineers-supply-min-take",
   depotFreeStacks: "rival-engineers-depot-free-stacks",

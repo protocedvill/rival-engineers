@@ -275,6 +275,8 @@ export interface Config {
   factoryRobotFirstSeconds: number
   /** B31: a refuel preempts a busy member's batch only when its running target has less than this many seconds of fuel (0 = never). */
   preemptFuelSeconds: number
+  /** B374: a waiting job counts as this many tiles nearer per game-minute it has waited, so far jobs are not starved (0 = nearest only; proposed). */
+  crewJobAgingTilesPerMinute: number
   /** B32: supply points (furnace outputs, chests, buffers, the mall) farther than this from the hub are not taken from (0 = any distance). */
   supplyRadius: number
   /** B32: a supply point holding fewer of an item than this is not worth the walk (stockpiles always count). */

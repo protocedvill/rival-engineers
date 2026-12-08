@@ -1134,6 +1134,16 @@ data.extend([
     maximum_value: 3600,
     order: "m-g",
   },
+  // B374: job aging, so a far job of the same priority is not starved by a stream of nearer ones.
+  {
+    type: "double-setting",
+    name: Settings.crewJobAgingTilesPerMinute,
+    setting_type: "runtime-global",
+    default_value: 20,
+    minimum_value: 0,
+    maximum_value: 1000,
+    order: "m-ga",
+  },
   // B32: where the crew takes a job's materials from besides the depot.
   {
     type: "int-setting",
