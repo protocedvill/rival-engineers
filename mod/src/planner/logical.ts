@@ -348,7 +348,20 @@ export function connectModule(g: LogicalGraph, id: string, inLayout: (this: void
  */
 export function edgeDraw(e: LogicalEdge, g?: LogicalGraph): number {
   if (g !== undefined && elasticConsumer(g, e)) return e.plannedRate
-  return math.max(e.plannedRate, e.measuredRate ?? 0)
+  let measured = e.measuredRate ?? 0
+  // B376 (b375s33 seed 3333, 12.4 h): a consumer never takes more than its machines use at full speed. A plastic row
+  // whose coal port can use 0.45/s was counted at a 12/s reading (coal passing its port on the way to a power block's
+  // tap further down the belt), the rewire planned a 12/s feed for it, and the reconciler chased the 12/s for hours.
+  const full = g !== undefined ? inputCapacity(g.nodes[e.to], e.item) : undefined
+  if (full !== undefined && measured > full) measured = full
+  return math.max(e.plannedRate, measured)
+}
+
+/** B376: what `n`'s machines take of `item` at full speed, when its capacity lists that input. */
+export function inputCapacity(n: LogicalNode | undefined, item: string | undefined): number | undefined {
+  if (n === undefined || item === undefined) return undefined
+  for (const r of n.capacity?.inputs ?? []) if (r.item === item && r.perSecond > 0) return r.perSecond
+  return undefined
 }
 
 /**
