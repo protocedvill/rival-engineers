@@ -54,7 +54,6 @@ import type { GoalStatus } from "./goal-lifecycle"
 import * as REL from "./relocation"
 import * as AR from "./adoption-runtime"
 import * as EX from "./explore"
-import * as AH from "./ahead"
 import * as GH from "./goal-holds"
 import type { LatePoleState } from "./late-pole"
 export type { GoalStatus } from "./goal-lifecycle"
@@ -787,7 +786,7 @@ function designNow(ctx: Ctx): Design | undefined {
     }
     for (const role in f.coPlan) if (built[role]) delete f.coPlan[role]
   }
-  const goals = DS.goalsFrom(diff, researched, waitsOnTrigger, splitProduction, materials, f.coPlan ?? {})
+  let goals = DS.goalsFrom(diff, researched, waitsOnTrigger, splitProduction, materials, f.coPlan ?? {})
   for (const tech of [f.needUndergrounds, f.needSplitters]) {
     if (tech === undefined || researched[tech]) continue
     if (d.techs.indexOf(tech) < 0) d.techs = [...d.techs, tech]
@@ -799,19 +798,29 @@ function designNow(ctx: Ctx): Design | undefined {
     const nextItems = stages[stageIndex + 1].map((t) => ({ item: t.item, perSecond: (t.perMinute / 60) * margin }))
     // The next design's raw providers change with the stage, the technologies and the known patches, not with every
     // graph change: one extra design per such change.
-    const raw = AH.cachedAhead(ctx.faction.name, `${f.stage}|${researchedCount}|${ctx.faction.brain!.patches.length}`, () => DS.design(designContext(ctx, stageIndex + 1), { item: nextItems[0].item, perSecond: nextItems[0].perSecond, also: nextItems.slice(1), mall, stock }).nodes)
+    const raw = DS.cachedAhead(ctx.faction.name, `${f.stage}|${researchedCount}|${ctx.faction.brain!.patches.length}`, () => DS.design(designContext(ctx, stageIndex + 1), { item: nextItems[0].item, perSecond: nextItems[0].perSecond, also: nextItems.slice(1), mall, stock }).nodes)
     const sites = ctx.faction.brain!.sites
-    const ahead = AH.aheadSources(raw, (item) => LG.nodesOf(f.graph).some((n) => n.item === item) || sites.some((st) => st.resource === item), (role) => LG.nodeByRole(f.graph, role) !== undefined)
+    const ahead = DS.aheadSources(raw, (item) => LG.nodesOf(f.graph).some((n) => n.item === item) || sites.some((st) => st.resource === item), (role) => LG.nodeByRole(f.graph, role) !== undefined)
     if (ahead.length > 0) {
       // Before the stage's own production goals (after power and labs), so the search starts with the stage; a goal that
       // finds no site defers and the others go on (`exploreHolds` holds only goals needing that resource).
-      let at = goals.findIndex((g) => g.kind === "production")
-      if (at < 0) at = goals.length
-      for (const spec of DS.goalsFrom({ missing: ahead, grow: [], missingEdges: [] }, researched, waitsOnTrigger, true)) {
+      // Plain loops: `findIndex`/`splice` would add TSTL helper locals to this file's main chunk (near Lua's limit).
+      const early = DS.goalsFrom({ missing: ahead, grow: [], missingEdges: [] }, researched, waitsOnTrigger, true)
+      for (const spec of early) {
         spec.ahead = true
         spec.key = `${spec.key ?? spec.kind}~ahead`
-        goals.splice(at++, 0, spec)
       }
+      const ordered: GoalSpec[] = []
+      let placed = false
+      for (const spec of goals) {
+        if (!placed && spec.kind === "production") {
+          for (const e of early) ordered.push(e)
+          placed = true
+        }
+        ordered.push(spec)
+      }
+      if (!placed) for (const e of early) ordered.push(e)
+      goals = ordered
     }
   }
   ;(d as Design & { goals?: GoalSpec[] }).goals = goals
