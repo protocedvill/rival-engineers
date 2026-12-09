@@ -49,6 +49,10 @@ appropriate guide and pinned by the cheapest useful regression test.
   remain explicitly proposed in §11.
 - Surface every new tuning number to the user in the milestone report’s “Magic numbers for the user” table. Values
   derived from game prototypes or mechanics are exempt.
+- **Evidence before proposals** (user, 2026-12-08: "make sure to validate your finding based on actual data, since you
+  keep doing this, making proposals, I ask for evidence, and you can't provide any"). Trace the cause in run data
+  (replays, probes, logs) and quote the numbers before proposing a fix or a decision. Label estimates as estimates and
+  withdraw a claim plainly when the data does not back it.
 - **No band-aid fixes** (user, 2026-11-18: "REMEMBER no bandaid fixes. limiting goal would be exactly a bandaid
   fix"). Fix the root cause. A throttle, cap, limit or reordering that only hides a symptom is not a fix. Provision
   ahead instead of reacting once something is already full ("always have sufficient space not just when it's full

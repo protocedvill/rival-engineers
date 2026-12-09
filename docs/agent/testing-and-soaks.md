@@ -40,7 +40,8 @@ Run `npm run doctor` first. `npx factorio-test run` does **not** rebuild; use `n
   makes 8 or 10 items per window; a flat 3% tolerance never passed and both engine tests ran to the 60-minute cap.
 - Concurrent Factorio instances distort wall time and AI ms/tick. Quote performance only from `-j 1`; deterministic
   work counters are the concurrency-independent comparison.
-- **Check free memory before starting another game** (`free -m`). A soak game takes ~1.5-2.5 GB late in a run; an
+- **Check free memory before starting another game** (`free -m`). A soak game takes ~1.7-5 GB late in a run (keep the
+  total under ~9 GB; sometimes only two games fit); an
   out-of-memory kill on the dev laptop (11 GB) once took down background runs (user, 2026-11-28: "be mindful"). Another
   instance is fine when the RAM is there (user, 2026-11-29), CPU slowdown aside.
 - A scorecard written while seeds remain is partial. Check `run.json` and do not treat absent seeds as passes.
@@ -138,3 +139,12 @@ then walked again for its power poles). "Distance can be a real killer": walking
 
 The complete observed Factorio and TSTL behaviours remain in `CLAUDE.md`; read the relevant section before writing an
 engine-facing test, because apparently reasonable setups can test a different entity or surface than intended.
+
+## Files and disk
+
+- **Delete literal paths only**: never `rm -rf $VAR/*` or a glob built from a variable; list what will go, then delete
+  those paths.
+- **`/home` fills with soak output** (soak.py refuses to start under 1 GiB free). The user lets agents prune superseded
+  soak data by judgement (2026-12-09): whole `.factorio-test/soak/<run>` dirs of older builds and the `seed-*` dirs of
+  `out/soak/<run>` (keep each run's scorecard and run.json); never a run whose saves are still in use. btrfs compresses,
+  so freed space is roughly a tenth of what `du` reports.
