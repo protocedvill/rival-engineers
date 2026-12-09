@@ -59,7 +59,65 @@ function carried(character: LuaEntity, item: string): number {
   return character.get_main_inventory()?.get_item_count(item) ?? 0
 }
 
-/** Whether this walk should be driven: long enough, the member carries its vehicle and fuel, and it has not driven yet. */
+/** Path tiles between open-ground checks along the walking path. */
+const OPEN_SAMPLE_TILES = 4
+/** How far along each end of the walking path the open stretch may start or end (walked on foot to and from it). */
+const OPEN_SEARCH_TILES = 80
+
+let carLayers: string[] | undefined
+
+/** Whether the vehicle's route square fits at `p` (no entity or tile it collides with): open ground, as a player sees it. */
+function openGround(character: LuaEntity, p: MapPosition, config: Config): boolean {
+  if (carLayers === undefined) {
+    carLayers = []
+    for (const [layer] of pairs(prototypes.entity[config.crewVehicle].collision_mask.layers)) carLayers.push(layer as string)
+  }
+  const area: [[number, number], [number, number]] = [[p.x - ROUTE_HALF, p.y - ROUTE_HALF], [p.x + ROUTE_HALF, p.y + ROUTE_HALF]]
+  const s = character.surface
+  for (const e of s.find_entities_filtered({ area, collision_mask: carLayers as never })) if (e !== character && e.type !== "character") return false
+  return s.count_tiles_filtered({ area, collision_mask: carLayers as never, limit: 1 }) === 0
+}
+
+/**
+ * Plans the drive of a long walk on its walking path, as a player does: walk out of the built area to the first open
+ * ground, drive to the last open ground before the goal, walk the rest. The stretch is searched within
+ * OPEN_SEARCH_TILES of each end of the path and must be at least `crew-drive-min-tiles` along it; otherwise the whole
+ * walk is on foot. Sets `walk.driveAt` (the waypoint where the drive starts) and `walk.driveTo`.
+ */
+export function planDrive(character: LuaEntity, walk: WalkState, waypoints: MapPosition[], config: Config): void {
+  walk.driveAt = undefined
+  if (!shouldDrive(character, walk, config)) return
+  const along: number[] = [0]
+  for (let i = 1; i < waypoints.length; i++) along.push(along[i - 1] + distance(waypoints[i - 1], waypoints[i]))
+  const total = along[waypoints.length - 1] ?? 0
+  if (total < config.crewDriveMinTiles) return
+  let from: number | undefined
+  let next = 0
+  for (let i = 0; i < waypoints.length && along[i] <= OPEN_SEARCH_TILES; i++) {
+    if (along[i] < next) continue
+    next = along[i] + OPEN_SAMPLE_TILES
+    if (openGround(character, waypoints[i], config)) {
+      from = i
+      break
+    }
+  }
+  if (from === undefined) return
+  let to: number | undefined
+  next = total
+  for (let i = waypoints.length - 1; i > from && total - along[i] <= OPEN_SEARCH_TILES; i--) {
+    if (along[i] > next) continue
+    next = along[i] - OPEN_SAMPLE_TILES
+    if (openGround(character, waypoints[i], config)) {
+      to = i
+      break
+    }
+  }
+  if (to === undefined || along[to] - along[from] < config.crewDriveMinTiles) return
+  walk.driveAt = from
+  walk.driveTo = { x: waypoints[to].x, y: waypoints[to].y }
+}
+
+/** Whether this walk may be driven: long enough, the member carries its vehicle and fuel, and it has not driven yet. */
 export function shouldDrive(character: LuaEntity, walk: WalkState, config: Config): boolean {
   // Benchmark walking teleports along the path (parity off): driving would only slow it.
   if (config.crewVehicle === "" || config.benchmarkWalkTiles > 0 || walk.drove === true || character.vehicle !== undefined) return false
@@ -70,6 +128,8 @@ export function shouldDrive(character: LuaEntity, walk: WalkState, config: Confi
 
 /** Starts a drive: finds a spot for the vehicle and asks for a route from there. */
 export function startDrive(character: LuaEntity, walk: WalkState, config: Config): void {
+  const target = walk.driveTo!
+  walk.driveAt = undefined
   walk.drove = true
   const surface = character.surface
   const spot = surface.find_non_colliding_position(config.crewVehicle, character.position, PLACE_SEARCH_TILES, 0.5)
@@ -80,7 +140,7 @@ export function startDrive(character: LuaEntity, walk: WalkState, config: Config
     bounding_box: [[-ROUTE_HALF, -ROUTE_HALF], [ROUTE_HALF, ROUTE_HALF]],
     collision_mask: vehicle.collision_mask,
     start: spot,
-    goal: walk.standIn ?? walk.goal,
+    goal: target,
     // As for walking (pathing.ts): neutral, so trees, rocks and every building block the route.
     force: "neutral",
     radius: DRIVE_ARRIVE_TILES,
@@ -88,7 +148,7 @@ export function startDrive(character: LuaEntity, walk: WalkState, config: Config
     pathfind_flags: { cache: false, prefer_straight_paths: true },
   })
   storage.pathRequests[id] = { status: "pending" }
-  walk.drive = { phase: "pending", requestId: id, spot: { x: spot.x, y: spot.y }, index: 0, stopped: 0, reverse: 0, reverses: 0 }
+  walk.drive = { phase: "pending", asked: game.tick, target, requestId: id, spot: { x: spot.x, y: spot.y }, index: 0, stopped: 0, reverse: 0, reverses: 0 }
 }
 
 /** The signed heading error toward `target`, in turns (-0.5..0.5, positive = clockwise). */
@@ -101,7 +161,7 @@ function headingError(car: LuaEntity, target: MapPosition): number {
 }
 
 function end(character: LuaEntity, walk: WalkState, config: Config, why?: string): "running" {
-  if (why !== undefined) log(string.format("[rival-engineers] drive: %s at %.1f,%.1f; walking on to %.1f,%.1f", why, character.position.x, character.position.y, walk.goal.x, walk.goal.y))
+  if (why !== undefined) log(string.format("[rival-engineers] drive: %s at %.1f,%.1f after %d ticks; walking on to %.1f,%.1f", why, character.position.x, character.position.y, game.tick - (walk.drive?.asked ?? game.tick), walk.goal.x, walk.goal.y))
   leaveVehicle(character, config)
   const d = walk.drive
   if (d?.requestId !== undefined) forgetPathRequest(d.requestId)
@@ -142,6 +202,7 @@ export function stepDrive(character: LuaEntity, walk: WalkState, stats: ActionSt
     }
     car.orientation = (math.atan2(d.waypoints[math.min(LOOKAHEAD_TILES, d.waypoints.length - 1)].x - d.spot.x, -(d.waypoints[math.min(LOOKAHEAD_TILES, d.waypoints.length - 1)].y - d.spot.y)) / (2 * math.pi) + 1) % 1
     d.phase = "follow"
+    log(string.format("[rival-engineers] drive: from %.1f,%.1f to %.1f,%.1f, %.0f route tiles (%.0f straight), route after %d ticks", d.spot.x, d.spot.y, d.target.x, d.target.y, d.length, distance(d.spot, d.target), tick - d.asked!))
     stats.drives = (stats.drives ?? 0) + 1
     stats.driveTiles = (stats.driveTiles ?? 0) + d.length
     return "running"
@@ -154,9 +215,11 @@ export function stepDrive(character: LuaEntity, walk: WalkState, stats: ActionSt
   const p = car.position
   while (d.index < wps.length - 1 && distance(wps[d.index], p) <= LOOKAHEAD_TILES) d.index++
   const speed = car.speed ?? 0
-  if (distance(p, walk.goal) <= DRIVE_ARRIVE_TILES || (d.index >= wps.length - 1 && distance(p, wps[wps.length - 1]) <= 3)) {
+  if (distance(p, d.target) <= DRIVE_ARRIVE_TILES || (d.index >= wps.length - 1 && distance(p, wps[wps.length - 1]) <= 3)) {
     car.riding_state = { acceleration: defines.riding.acceleration.braking, direction: defines.riding.direction.straight }
-    return math.abs(speed) < 0.01 ? end(character, walk, config) : "running"
+    if (math.abs(speed) >= 0.01) return "running"
+    log(string.format("[rival-engineers] drive: arrived at %.1f,%.1f: %.0f route tiles in %d ticks (walking ~%d)", p.x, p.y, d.length!, tick - d.since!, math.floor(d.length! / 0.15)))
+    return end(character, walk, config)
   }
   if (tick - d.since! > (d.length! + 20) * MAX_TICKS_PER_TILE) return end(character, walk, config, "drive too slow")
   const err = headingError(car, wps[d.index])

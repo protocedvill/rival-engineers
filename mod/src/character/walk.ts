@@ -5,7 +5,7 @@ import { directionTowards, distance, newProgressTracker, nextWaypointIndex, path
 import { ActionStats, FailureReason, ReachGoal, WalkState } from "./types"
 import { findEntities } from "../work"
 import { FILL_REACH_MARGIN } from "./cliffs"
-import { shouldDrive, startDrive, stepDrive } from "./drive"
+import { planDrive, startDrive, stepDrive } from "./drive"
 
 // Walking as a resumable state machine: request a path, wait for the async result, then steer along
 // the waypoints by setting walking_state every tick. Stuck → re-path, with bounded retries.
@@ -244,10 +244,7 @@ export function stepWalk(character: LuaEntity, walk: WalkState, stats: ActionSta
 
   if (walk.phase === "request") {
     stopWalking(character)
-    if (shouldDrive(character, walk, config)) {
-      startDrive(character, walk, config)
-      if (walk.drive !== undefined) return "running"
-    }
+    walk.driveAt = undefined // planned again on the new path
     walk.requestId = walk.standIn !== undefined ? requestCharacterPath(character, walk.standIn, STAND_RADIUS) : requestCharacterPath(character, walk.goal, pathRadiusFor(character, walk.reach, walk.radius))
     walk.phase = "pending"
     return "running"
@@ -301,6 +298,7 @@ export function stepWalk(character: LuaEntity, walk: WalkState, stats: ActionSta
     walk.tracker = newProgressTracker(tick)
     walk.phase = "follow"
     stats.pathTiles += pathLength(character.position, waypoints)
+    planDrive(character, walk, waypoints, config)
   }
 
   // phase === "follow"
@@ -312,6 +310,12 @@ export function stepWalk(character: LuaEntity, walk: WalkState, stats: ActionSta
       stats.walkTicks++
       return "running"
     }
+  }
+  // The planned drive starts once the walk reaches open ground.
+  if (walk.driveAt !== undefined && walk.index >= walk.driveAt) {
+    stopWalking(character)
+    startDrive(character, walk, config)
+    if (walk.drive !== undefined) return "running"
   }
   const pos = character.position
   walk.index = nextWaypointIndex(pos, waypoints, walk.index, WAYPOINT_TOLERANCE, Math.min(WAYPOINT_TOLERANCE, walk.radius / 2))

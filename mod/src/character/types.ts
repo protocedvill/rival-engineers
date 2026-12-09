@@ -114,11 +114,18 @@ export interface WalkState {
   drive?: DriveState
   /** This walk has driven (or tried to): the rest of it is on foot. */
   drove?: boolean
+  /** The planned drive (`drive.ts` planDrive): it starts at this waypoint of the walking path and ends at `driveTo`. */
+  driveAt?: number
+  driveTo?: MapPosition
 }
 
 /** A drive on a long walk (`drive.ts`). */
 export interface DriveState {
   phase: "pending" | "follow"
+  /** When the route was asked for. */
+  asked?: number
+  /** Where the drive ends (the last open ground on the walking path). */
+  target: MapPosition
   requestId?: number
   /** Where the vehicle is placed (the route's start). */
   spot: MapPosition
