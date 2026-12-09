@@ -8,7 +8,8 @@ import { FactionState } from "../jobs/types"
 import * as LIB from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { ModuleDef } from "../modules/types"
-import { BuildParts, EntitySpec, partEntities, partTiles, tierSwaps } from "../planner/build-list"
+import type { BuildParts, EntitySpec } from "../planner/build-list"
+import * as BL from "../planner/build-list"
 import * as GROW from "../planner/grow"
 import { destroyEntity, markDirty, newTerrain, scanChunk, terrainView } from "../planner/terrain"
 import * as LIFT from "./lifted"
@@ -2323,7 +2324,7 @@ function contested(ctx: Ctx, entry: NonNullable<ReturnType<typeof RT.getPlannerE
   for (const m of job.layout.modules) if (!job.baseModules[m.id]) parts.modules.push(m.id)
   for (const id of job.layout.routeOrder) if (!job.baseRoutes[id]) parts.routes.push(id)
   for (const id of job.poleJob?.added ?? []) parts.poles.push(id)
-  const keys = partTiles(job.layout, parts)
+  const keys = BL.partTiles(job.layout, parts)
   const claims: Record<string, number> = {}
   let n = 0
   for (const k of keys) {
@@ -2495,7 +2496,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   AR.advance(intent, "world")
   // The bootstrap keeps its sites and hand-mining off the planned tiles.
   const reserved = ctx.faction.brain!.reserved
-  for (const k of partTiles(layout, parts)) reserved[k] = true
+  for (const k of BL.partTiles(layout, parts)) reserved[k] = true
   for (const id of parts.modules) {
     const m = LO.findModule(layout, id)!
     for (let x = m.rect.x - 1; x <= m.rect.x + m.rect.w; x++) for (let y = m.rect.y - 1; y <= m.rect.y + m.rect.h; y++) reserved[tkey(x, y)] = true
@@ -2556,13 +2557,15 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     // eff1 seed 11: a tier upgrade swaps each piece in place (fast-replace) so the line keeps running; only what is not
     // a like-for-like swap is picked up first. A failed swap leaves the old piece, which the stale-piece check before
     // stamping picks up (`stepBuild`), as before.
-    const t = tierSwaps(rw.remove, rw.add, (name) => prototypes.entity[name]?.type)
+    const t = BL.tierSwaps(rw.remove, rw.add, (name) => prototypes.entity[name]?.type)
     let swapped = 0
     for (const sw of t.swaps) {
+      // Pre-soak review: a resumed adoption queued its swaps already (their new pieces are in `extraAdd`).
+      if (alreadyAdded[`${sw.to.name}@${sw.to.x},${sw.to.y}`]) continue
       for (const e of findEntities(ctx.surface, { name: sw.from.name, position: { x: sw.from.x, y: sw.from.y }, force: ctx.faction.force, limit: 1 })) {
         if (e.unit_number !== undefined && queued[e.unit_number]) continue
         if (e.unit_number !== undefined) queued[e.unit_number] = true
-        const id = JF.addUpgradeJob(ctx.faction, e, sw.to.name, ctx.config.factoryBuildPriority)
+        const id = BL.swapMatches(e, sw.from) ? JF.addUpgradeJob(ctx.faction, e, sw.to.name, ctx.config.factoryBuildPriority) : undefined
         if (id !== undefined) {
           b.clearJobs.push(id)
           swapped++
@@ -2891,7 +2894,7 @@ export function reroute(ctx: Ctx, g: FactoryGoal, entry: Entry, routes: IDS.Rout
   for (const rid of plan.routes) if (kept.indexOf(rid) < 0) kept.push(rid)
   b.parts!.routes = kept
   const reserved = ctx.faction.brain!.reserved
-  for (const k of partTiles(plan.layout, { modules: [], routes: plan.routes, poles: [] })) reserved[k] = true
+  for (const k of BL.partTiles(plan.layout, { modules: [], routes: plan.routes, poles: [] })) reserved[k] = true
   resyncReserved(ctx.faction, plan.layout)
   // Graph edges: their physical routes.
   for (const id of f.graph.edgeOrder) {
@@ -3536,7 +3539,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       }
       if (restored > 0) log(`[rival-engineers] faction ${ctx.faction.name}: B278 reroute also re-places ${restored} lost piece(s) of its routes (first ${lost[0].name} at ${lost[0].x},${lost[0].y})`)
       const reserved = ctx.faction.brain!.reserved
-      for (const k of partTiles(plan.layout, { modules: [], routes: plan.routes, poles: [] })) reserved[k] = true
+      for (const k of BL.partTiles(plan.layout, { modules: [], routes: plan.routes, poles: [] })) reserved[k] = true
       resyncReserved(ctx.faction, plan.layout)
       for (const id of f.graph.edgeOrder) {
         const e = f.graph.edges[id]
@@ -4039,7 +4042,7 @@ function retireTemp(ctx: Ctx, n: LogicalNode): void {
   if (m !== undefined) {
     // Exact specs matter when a permanent whole-patch mine overlaps this disposable cell: clearing the rectangle
     // would also destroy the mine's waiting belt ghosts, making the build look complete with a gap in its collector.
-    const own = partEntities(f.layout, { modules: [m.id], routes: [], poles: [] }).filter((e) => prototypeFacts.entity(e.name)?.type !== "electric-pole")
+    const own = BL.partEntities(f.layout, { modules: [m.id], routes: [], poles: [] }).filter((e) => prototypeFacts.entity(e.name)?.type !== "electric-pole")
     jobs = applyDiff(ctx.surface, ctx.faction, own, [], { priority: ctx.config.factoryBuildPriority }, f.layout).clearJobs.length
   }
   LG.removeNode(f.graph, n.id)

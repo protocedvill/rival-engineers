@@ -568,7 +568,9 @@ describe("job board", () => {
       const left = s.count_entities_filtered({ area: [{ x: x0 - 1, y: y - 2 }, { x: x0 + 10, y: y + 2 }], force, name: ["transport-belt", "underground-belt", "splitter"] })
       assert(left === 0, `no yellow piece left (${left})`)
       const fast = s.find_entities_filtered({ area: [{ x: x0 - 1, y: y - 2 }, { x: x0 + 10, y: y + 2 }], force, name: "fast-underground-belt" })
-      assert(fast.length === 2 && fast[0].neighbours !== undefined, `the fast underground ends are a pair (${fast.length})`)
+      const input = fast.find((u) => u.belt_to_ground_type === "input")
+      const output = fast.find((u) => u.belt_to_ground_type === "output")
+      assert(input !== undefined && output !== undefined && (input.neighbours as LuaEntity | undefined) === output, `the fast underground ends are a pair (${fast.length})`)
       // A swap may hand items on the replaced piece to the crew member, as a player's fast-replace does: none are lost.
       const carried = itemCount(storage.crew[faction.crew[0]].character, "iron-plate")
       assert(items() + carried === before, `no item lost (${items()} on the line, ${carried} carried, of ${before})`)

@@ -66,6 +66,14 @@ export function tierSwaps(remove: EntitySpec[], add: EntitySpec[], typeOf: (this
   return { swaps, remove: rest, add: add.filter((_, i) => paired[i] !== true) }
 }
 
+/**
+ * Pre-soak review: a swap keeps the standing piece's own direction and underground end, so only a piece that already
+ * matches the planned one (`from`) may be swapped; a misdirected piece (B52) is picked up and placed as planned.
+ */
+export function swapMatches(standing: { direction: number; type: string; belt_to_ground_type?: string }, from: EntitySpec): boolean {
+  return standing.direction === from.dir && (standing.type !== "underground-belt" || standing.belt_to_ground_type === from.ioType)
+}
+
 /** What a rebuild from `before` to `after` picks up and builds (an entity in both, unchanged, stays). */
 export function entityDiff(before: EntitySpec[], after: EntitySpec[]): { remove: EntitySpec[]; add: EntitySpec[] } {
   const had: Record<string, boolean> = {}

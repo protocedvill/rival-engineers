@@ -1,4 +1,4 @@
-import { EntitySpec, tierSwaps } from "../src/planner/build-list"
+import { EntitySpec, swapMatches, tierSwaps } from "../src/planner/build-list"
 import { eq, run, test } from "./harness"
 
 // T1: a reworked route's tier upgrade is an in-place swap (fast-replace), not a pick-up and a later build.
@@ -52,6 +52,13 @@ test("one new piece pairs with one old piece; a same-name piece is not a swap", 
   eq(r.remove.length, 1, "the duplicate old piece is picked up")
   const same = tierSwaps([spec("transport-belt", 1.5, 1.5)], [spec("transport-belt", 1.5, 1.5)], typeOf)
   eq(same.swaps.length, 0, "same name: no swap")
+})
+
+test("only a standing piece that faces and ends as planned is swapped (B52 misdirected pieces are rebuilt)", () => {
+  eq(swapMatches({ direction: 4, type: "transport-belt" }, spec("transport-belt", 1.5, 1.5, 4)), true, "same direction")
+  eq(swapMatches({ direction: 8, type: "transport-belt" }, spec("transport-belt", 1.5, 1.5, 4)), false, "another direction")
+  eq(swapMatches({ direction: 4, type: "underground-belt", belt_to_ground_type: "input" }, spec("underground-belt", 1.5, 1.5, 4, { ioType: "input" })), true, "same end")
+  eq(swapMatches({ direction: 4, type: "underground-belt", belt_to_ground_type: "output" }, spec("underground-belt", 1.5, 1.5, 4, { ioType: "input" })), false, "the other end")
 })
 
 run("tier-swap")
