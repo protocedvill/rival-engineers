@@ -3,7 +3,7 @@ import { Config } from "../config"
 import { FactionState } from "../jobs/types"
 import { abandonParts, applyDiff } from "../planner/conflicts"
 import { entityDiff, partEntities, routeEntities } from "../planner/build-list"
-import { dependentRoutes, findModule, growthDef, routesLand } from "../planner/layout"
+import { dependentRoutes, findModule, growthDef, ripRoute, routesLand } from "../planner/layout"
 import { dropOrphans, rerootInputs, rerootOutputs } from "../planner/orphans"
 import type { LayoutState } from "../planner/layout"
 import type { Rect } from "../planner/grid"
@@ -430,6 +430,10 @@ function rebuildCutoverProblem(ctx: FuelCtx, old: LogicalNode, heir: LogicalNode
   const renamed = rerootOutputs(trial, old.id, heir.id)
   const touching = trial.routeOrder.filter((rid) => trial.routes[rid].from?.module === old.id || trial.routes[rid].to.module === old.id)
   const removed = dependentRoutes(trial, touching)
+  // Pre-soak review (DeepSeek V4.1 Flash): take the removed routes off the trial too, as `relocate` will. Filtering only
+  // the routes a check starts from let `routesLand` follow a join or merge into a removed route still on the trial and
+  // approve a cutover that leaves a consumer without a route.
+  for (const rid of removed) if (trial.routes[rid] !== undefined) ripRoute(trial, rid)
   const survives = (id: string): boolean => trial.routes[id] !== undefined && removed.indexOf(trial.routes[id].id) < 0
   for (const eid of f.graph.edgeOrder) {
     const e = f.graph.edges[eid]
