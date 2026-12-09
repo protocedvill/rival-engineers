@@ -1,3 +1,4 @@
+import { positionKey } from "../modules/geometry"
 // What a layout builds: module entities at their origins plus route entities (belts, underground pairs, splitters,
 // side-load blockers), as world entity specs. A splitter tap replaces the tapped route's belt on its first tile.
 // Pure: no Factorio globals.
@@ -28,8 +29,8 @@ export interface EntitySpec {
 }
 
 /** Diff key: an entity stands unchanged only with the same name, place, direction, underground end and carried item. */
-function diffKey(e: EntitySpec): string {
-  return string.format("%s@%g,%g:%g:%s:%s", e.name, e.x, e.y, e.dir, e.ioType ?? "", e.carries ?? "")
+export function diffKey(e: EntitySpec): string {
+  return string.format("%s@%s:%d:%s:%s", e.name, positionKey(e.x, e.y), e.dir, e.ioType ?? "", e.carries ?? "")
 }
 
 /** What a rebuild from `before` to `after` picks up and builds (an entity in both, unchanged, stays). */

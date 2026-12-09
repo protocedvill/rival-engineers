@@ -8,6 +8,7 @@
 import { expandModule } from "./build"
 import { ProtoFacts } from "./facts"
 import { generate, GeneratorName, GENERATORS } from "./generators"
+import { positionKey } from "./geometry"
 import { ModuleDef, ModuleEntity, Port } from "./types"
 
 /** Generator params that name an entity (`CommonParams` and the generators' own). */
@@ -30,10 +31,6 @@ export function upgradePairs(def: ModuleDef, facts: ProtoFacts, canMake: (this: 
     if (next !== undefined && facts.entity(next) !== undefined && canMake(next)) out[e.name] = next
   }
   return out
-}
-
-function positionKey(x: number, y: number): string {
-  return string.format("%.17g,%.17g", x, y)
 }
 
 /**
@@ -131,16 +128,18 @@ function encode(value: UpgradeInput): string {
 }
 
 function upgradeKey(def: ModuleDef, params: Record<string, number | string>, pairs: Record<string, string>): string {
-  const parts = [def.source, def.id, def.generator, def.footprint.w, def.footprint.h, def.recipe, def.recipes.length, ...def.recipes].map((v) => encode(v))
+  const parts = [encode(def.source), encode(def.id), encode(def.generator), encode(def.footprint.w),
+    encode(def.footprint.h), encode(def.recipe), encode(def.recipes.length), ...def.recipes.map((recipe) => encode(recipe))]
   for (const k of Object.keys(params).sort()) parts.push(encode(k), encode(params[k]))
   parts.push("|")
   for (const k of Object.keys(pairs).sort()) parts.push(encode(k), encode(pairs[k]))
   parts.push("|")
   for (const e of def.entities) {
-    parts.push([e.name, e.x, e.y, e.dir, e.recipe, e.ioType, e.mines, e.perSecond, e.buffer].map((v) => encode(v)).join(""))
+    parts.push([encode(e.name), encode(e.x), encode(e.y), encode(e.dir), encode(e.recipe),
+      encode(e.ioType), encode(e.mines), encode(e.perSecond), encode(e.buffer)].join(""))
   }
   parts.push("|")
-  for (const p of def.ports) parts.push([p.id, p.kind, p.pos.x, p.pos.y, p.dir, p.item, p.side].map((v) => encode(v)).join(""))
+  for (const p of def.ports) parts.push([encode(p.id), encode(p.kind), encode(p.pos.x), encode(p.pos.y), encode(p.dir), encode(p.item), encode(p.side)].join(""))
   return parts.join("")
 }
 

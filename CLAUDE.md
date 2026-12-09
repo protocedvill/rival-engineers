@@ -77,6 +77,9 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
 - **`${x?.y}` in a template literal crashes when it is nil**: TSTL compiles templates to `..` and wraps only values it
   cannot prove are strings in `tostring`; an optional string field goes in raw, and `..` on nil is a Lua error that kills
   the game (soak `vps-b68` seed 3891760, `goal grew ${node?.role}` after the node was removed). Give it a `??` fallback.
+- **Arrays of optional values become sparse Lua tables.** TSTL's array helpers use Lua's length operator, which
+  can stop before later fields. Encode optional fields before building a key array. Pinned by the D82 cache test in
+  `mod/unit/upgrade.test.ts`.
 - T1 unit tests (`mod/unit`) can only import modules that touch no Factorio globals (`game`, `defines`,
   `settings`...). Keep pure logic in such modules (e.g. `character/steering.ts`). Avoid `Math.atan2`: it becomes
   `math.atan2`, which Lua 5.3+ lacks.
@@ -180,8 +183,9 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
   medium 9). Pinned by the engine test "B206 finding".
 - Plans on top of a faction's base (`newPlanJob(..., base)`) copy the layout; existing modules are `fixed` and existing
   routes `Route.fixed` (never ripped). A finished plan's layout *becomes* the faction's (`strategy/factory.ts`).
-- Lua 5.3+ (T1) prints `43` and `43.0` differently: keys built from coordinates that went through arithmetic (module
-  expansion) must use `%g`, or equal positions compare unequal (planner/grow.ts).
+- Lua 5.3+ (T1) prints `43` and `43.0` differently. Use the shared `positionKey` for numeric positions. Its
+  `%.17g` format preserves equality between integers and floats and keeps adjacent world positions distinct even
+  far from the origin. Default `%g` rounds to six significant digits. Pinned by the distant growth and D82 swap tests.
 - Soak graph dumps go to `script-output/rival-engineers/graphs/<faction>/`, not `frames/`: soak.py renders every
   `frames/*/*.json` as an entity dump.
 
@@ -234,8 +238,12 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
   network builds ghosts from a storage chest and removes trees marked for deconstruction, and a player-less character's
   personal roboport (modular armour grid) builds from its main inventory. Pinned by two engine-capabilities tests ("M7d").
 - **A 2.0 fluid segment longer than the pipeline extent carries nothing** (utility constant `default_pipeline_extent`,
-  320 tiles; a fluid box may override it). Pipe-to-ground pairs count their whole span. A pump starts a new segment
-  (~1040-1140/s through 2200 tiles with a pump every 220); within the extent a line carries ~1000-1170/s. Pinned by the
+  320 tiles per axis of the bounding rectangle; a fluid box may override it). Bends and branches take the union of
+  their bounds. The engine exposes collision-box coordinates (12 vanilla pipes in an L measured 7.578125 × 4.578125,
+  covering 8 columns × 5 rows in the planner). Pipe-to-ground pairs contribute their endpoints, so the bounding
+  rectangle covers the intervening span. Pinned by the engine-capabilities test "review2 plumbing".
+  A pump occupies neither segment and separates its inlet from its outlet (B362). A pumped line carries
+  ~1040-1140/s through 2200 tiles with a pump every 220. Within the extent a line carries ~1000-1170/s. Pinned by the
   engine-capabilities test "M7b finding". Measure fluids with a pushing source (an offshore pump): an `infinity-pipe`
   sets its whole segment's contents and fakes any flow; read amounts with `get_fluid_contents()` (TSTL shifts
   `fluidbox[1]`). An offshore pump's output is on the side opposite its facing (`west` → connects east).

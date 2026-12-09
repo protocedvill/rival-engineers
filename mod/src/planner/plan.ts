@@ -9,11 +9,11 @@ import type { PlanFailure } from "../shared/plan-failure"
 import { ProtoFacts } from "../modules/facts"
 import { BeltTier, tierByBelt } from "./capacity"
 import { claimPoleTile, releaseLaneReservation, reserveFreeTile } from "./claims"
-import { dirIndex, DX, DY, FREE, keyX, keyY, manhattan, Rect, isWet, TerrainView, tkey, UNKNOWN, Vec } from "./grid"
+import { dirIndex, DX, DY, FREE, keyX, keyY, manhattan, Rect, isWet, opposite, TerrainView, tkey, UNKNOWN, Vec } from "./grid"
 import { mergeGoals } from "./merge"
 import { tunnelRoute, tunnelSite } from "./tunnel"
 import type { MergeGoal } from "./merge"
-import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, PlacedModule, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, RouteStep, tapTree, unmarkModule } from "./layout"
+import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, RouteStep, tapTree, unmarkModule } from "./layout"
 import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch"
 import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
 import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicFront, organicPolicy } from "./policy"
@@ -23,8 +23,9 @@ import { newPipeSearch, pipeFailureNotes, provePipeSeal, proveStartEnclosed, ste
 import type { PipeCallbacks, PipeSearch, PipeStep } from "./pipe-router"
 import type { RouteFailure } from "./route-failure"
 import { planTrace, traceEvent, traceRouteFailure } from "./trace"
-import { ModuleDef, Port } from "../modules/types"
-import { DEFAULT_PIPELINE_EXTENT, defPortSegment, PipeRimContact } from "./fluids"
+import { ModuleDef } from "../modules/types"
+import * as FL from "./fluids"
+import type { FluidBounds, FluidSegmentRim } from "./fluids"
 import { moduleId, poleId, routeId } from "../shared/ids"
 import type { ConnectionId, PoleId, RouteId } from "../shared/ids"
 
@@ -674,14 +675,14 @@ function newPipeJob(job: PlanJob, policy: LayoutPolicy, c: ConnectionRequest, fa
   // B120: a line of this fluid already leaves the source port (a second consumer of one pumpjack field): tap it. The
   // route starts beside any plain pipe of that line (a pipe joins every neighbouring pipe), not at the port.
   const trunk: Record<number, string> = {}
-  const starts: { x: number; y: number; dir: number; run: number }[] = []
+  const starts: { x: number; y: number; dir: number; bounds?: FluidBounds }[] = []
   if (fromRef !== undefined) {
     const lines = sameSource(job, fromRef, c.id).filter((rid) => job.layout.routes[rid].fluid?.name === f.name)
     for (const rid of lines) for (const k of job.layout.routes[rid].tiles) trunk[k] = rid
     // B335: every line of the fluid, joined through shared ports (another trunk into the same consumer counts too).
     const skip: Record<string, boolean> = {}
     for (const rid of tapTree(job.layout, [routeId(`route:${c.id}`)])) skip[rid] = true
-    const seg = lines.length > 0 ? fluidSegments(job.layout, f.name, skip) : {}
+    const seg = lines.length > 0 ? fluidBounds(job.layout, f.name, skip) : {}
     for (const rid of lines) {
       const route = job.layout.routes[rid]
       // M7c.8: a tap joins the trunk's segment there: it starts with that whole segment's length counted (seed 11: a
@@ -691,7 +692,8 @@ function newPipeJob(job: PlanJob, policy: LayoutPolicy, c: ConnectionRequest, fa
         if (st.kind !== "pipe") continue
         for (let d = 0; d < 4; d++) {
           const k = tkey(st.x + DX[d], st.y + DY[d])
-          if (trunk[k] === undefined) starts.push({ x: st.x + DX[d], y: st.y + DY[d], dir: d, run: seg[rid][i] })
+          const bounds = seg[rid]?.[i]
+          if (trunk[k] === undefined) starts.push({ x: st.x + DX[d], y: st.y + DY[d], dir: d, bounds: bounds || undefined })
         }
       }
     }
@@ -706,15 +708,9 @@ function newPipeJob(job: PlanJob, policy: LayoutPolicy, c: ConnectionRequest, fa
     // its tiles does (found while tracing `acc10b` seed 44444 g109, whose water line filled with crude).
     if (r.fluid.name === f.name) continue
     for (const st of r.steps) {
-      const opens: Vec[] = []
-      if (st.kind === "pipe-ug-in") opens.push({ x: st.x - DX[st.dir], y: st.y - DY[st.dir] })
-      else if (st.kind === "pipe-ug-out") opens.push({ x: st.x + DX[st.dir], y: st.y + DY[st.dir] })
-      else if (st.kind === "pump") {
-        opens.push({ x: st.x - DX[st.dir], y: st.y - DY[st.dir] })
-        opens.push({ x: st.x + 2 * DX[st.dir], y: st.y + 2 * DY[st.dir] })
-      }
-      for (const o of opens) {
-        const k = tkey(o.x, o.y)
+      if (st.kind === "pipe") continue
+      for (const face of FL.routePipeFaces(st)) {
+        const k = tkey(face.x + DX[face.dir], face.y + DY[face.dir])
         if (trunk[k] === undefined) fluids[k] = true
       }
     }
@@ -746,16 +742,9 @@ function newPipeJob(job: PlanJob, policy: LayoutPolicy, c: ConnectionRequest, fa
   // pipe joins every neighbour: a crude line laid along an oil complex's top edge joined its water manifold, the crude
   // flowed down the new water line, and its last pipe could never be placed (Factorio refuses to mix fluids).
   for (const m of job.layout.modules) {
-    const own: Record<number, boolean> = {}
-    if (m.id === fm.id) for (const [k] of pairs(portSegment(m, fp).tiles)) own[k] = true
-    if (m.id === tm.id) for (const [k] of pairs(portSegment(m, tp).tiles)) own[k] = true
-    const { w: mw, h: mh } = m.def.footprint
-    for (const e of m.def.entities) {
-      if (e.name !== "pipe" && string.find(e.name, "pipe-to-ground", 1, true)[0] === undefined) continue
-      const lx = math.floor(e.x)
-      const ly = math.floor(e.y)
-      if ((lx > 0 && ly > 0 && lx < mw - 1 && ly < mh - 1) || own[tkey(lx, ly)]) continue
-      fluids[tkey(m.origin.x + lx, m.origin.y + ly)] = true
+    const own = m.id === fm.id ? FL.defPortSegment(m.def, fp).tiles : m.id === tm.id ? FL.defPortSegment(m.def, tp).tiles : {}
+    for (const face of FL.modulePipeRim(m.def)) {
+      if (!own[face.inside]) fluids[tkey(m.origin.x + keyX(face.inside), m.origin.y + keyY(face.inside))] = true
     }
   }
   // B217 (m7-b215 seed 11 g62): and every machine fluid connection that opens outside its module (a steam-engine
@@ -788,24 +777,20 @@ function newPipeJob(job: PlanJob, policy: LayoutPolicy, c: ConnectionRequest, fa
   // B149 (seed 11 g198): a line of this fluid from another provider already feeds the target port and holds its outside
   // tile: the route ends beside one of its plain pipes instead (the nearest free tile to the start), and joins it there.
   let goalAt = { x: goal.x, y: goal.y, dir: math.floor(tp.dir / 4) }
-  let goalRun = moduleFluidRun(tm, tp)
+  let goalBounds = FL.worldPortBounds(tm, tp)
   let joins: string | undefined
   const fed = feedingLines(job, toRef, f.name, id)
   if (fed.length > 0) {
-    let best: { x: number; y: number; dir: number; run: number; line: string; d: number } | undefined
-    // B190 (seed 44444 g65): the nearest spot sat on a segment already at the pump-free extent (312/312), so every
-    // arrival there was refused and the search spent its whole budget. A spot whose segment has room comes first.
-    const extent = f.extent - PIPE_EXTENT_MARGIN
-    const better = (run: number, dist: number): boolean => {
+    let best: { x: number; y: number; dir: number; bounds?: FluidBounds; room: boolean; line: string; d: number } | undefined
+    // B190: prefer arrivals where a plain pipe fits on the joined segment. A full segment needs a pump arrival.
+    const better = (room: boolean, dist: number): boolean => {
       if (best === undefined) return true
-      const room = run < extent
-      const bestRoom = best.run < extent
-      if (room !== bestRoom) return room
+      if (room !== best.room) return room
       return dist < best.d
     }
     const ownTree: Record<string, boolean> = {}
     for (const rid of tapTree(job.layout, [routeId(id)])) ownTree[rid] = true
-    const joined = fluidSegments(job.layout, f.name, ownTree)
+    const joined = fluidBounds(job.layout, f.name, ownTree)
     for (const rid of fed) {
       // Codex review: a line of this route's own tap tree is ripped when the route is replaced: never join it.
       if (ownTree[rid]) continue
@@ -813,7 +798,7 @@ function newPipeJob(job: PlanJob, policy: LayoutPolicy, c: ConnectionRequest, fa
       const tiles: Record<number, boolean> = {}
       for (const k of route.tiles) tiles[k] = true
       // B335: the joined segment (its taps and other lines into this port count), not this route alone.
-      const seg = joined[rid] ?? segmentLengths(route.steps, route.from !== undefined ? fluidRunOf(job, route.from) : 0)
+      const seg = joined[rid]
       for (let i = 0; i < route.steps.length; i++) {
         const st = route.steps[i]
         if (st.kind !== "pipe") continue
@@ -824,16 +809,18 @@ function newPipeJob(job: PlanJob, policy: LayoutPolicy, c: ConnectionRequest, fa
           if (tiles[k] || fluids[k] || trunk[k] !== undefined || job.layout.occ[k] !== undefined || job.layout.routeOcc[k] !== undefined) continue
           // Its other neighbours must not be another fluid's (the arrival allows only the joined pipe).
           let clear = true
-          for (let e = 0; e < 4 && clear; e++) if (e !== opposite4(d) && fluids[tkey(x + DX[e], y + DY[e])]) clear = false
+          for (let e = 0; e < 4 && clear; e++) if (e !== opposite(d) && fluids[tkey(x + DX[e], y + DY[e])]) clear = false
           if (!clear) continue
           const dist = math.abs(x - start.x) + math.abs(y - start.y)
-          if (better(seg[i], dist)) best = { x, y, dir: opposite4(d), run: seg[i], line: rid, d: dist }
+          const bounds = seg[i] || undefined
+          const room = FL.fluidExtent(FL.unionFluidBounds(bounds, FL.fluidTile(x, y))) <= f.extent
+          if (better(room, dist)) best = { x, y, dir: opposite(d), bounds, room, line: rid, d: dist }
         }
       }
     }
     if (best !== undefined) {
       goalAt = { x: best.x, y: best.y, dir: best.dir }
-      goalRun = best.run
+      goalBounds = best.bounds
       joins = best.line
     }
   }
@@ -843,9 +830,10 @@ function newPipeJob(job: PlanJob, policy: LayoutPolicy, c: ConnectionRequest, fa
     starts: starts.length > 0 ? starts : undefined,
     goal: goalAt,
     maxUnderground: f.maxUnderground,
-    extent: f.extent - PIPE_EXTENT_MARGIN,
-    startRun: starts.length > 0 ? 0 : moduleFluidRun(fm, fp),
-    goalRun,
+    extent: f.extent,
+    geometry: true,
+    startBounds: starts.length > 0 ? undefined : FL.worldPortBounds(fm, fp),
+    goalBounds,
     minCost: minTileCost(policy),
     ugCost: w.pipeUnderground ?? 2,
     pumpCost: w.pump ?? 10,
@@ -868,149 +856,17 @@ function feedingLines(job: PlanJob, to: PortRef, fluid: string, id: string): str
   return out
 }
 
-/** The in-module run of a route's source port (0 when the module or port is gone). */
-function fluidRunOf(job: PlanJob, from: PortRef): number {
-  return layoutPortRun(job.layout, from)
+function fluidBounds(layout: LayoutState, fluid: string, skip: Record<string, boolean> = {}, roots?: Record<string, string[]>, rim?: FluidSegmentRim): Record<string, (FluidBounds | false)[]> {
+  const lines = layout.routeOrder.filter((id) => !skip[id] && layout.routes[id]?.fluid?.name === fluid)
+  return FL.joinedFluidBounds(layout, lines, roots, rim)
 }
 
-/** The in-module run of a port of `layout` (0 when the module or port is gone). */
-function layoutPortRun(layout: LayoutState, ref: PortRef): number {
-  const m = findModule(layout, ref.module)
-  const p = m !== undefined ? findPort(m, ref.port) : undefined
-  return m !== undefined && p !== undefined ? moduleFluidRun(m, p) : 0
-}
-
-/**
- * B335: the joined segment lengths of every route of `fluid` in `layout` (but `skip`), lines meeting through shared
- * ports counted together (`joinedSegmentLengths` with port runs).
- */
+/** The largest axis of each route piece's connected segment, including attached routes and manifolds. */
 export function fluidSegments(layout: LayoutState, fluid: string, skip: Record<string, boolean> = {}, roots?: Record<string, string[]>, rim?: FluidSegmentRim): Record<string, number[]> {
-  const lines: string[] = []
-  for (const id of layout.routeOrder) if (!skip[id] && layout.routes[id]?.fluid?.name === fluid) lines.push(id)
-  return joinedSegmentLengths(layout.routes, lines, 0, (ref) => layoutPortRun(layout, ref), roots, rim)
-}
-
-interface FluidSegmentRim {
-  contacts: PipeRimContact[]
-  /** Filled with the joined segment roots that touch the rim. */
-  roots: Record<string, boolean>
-}
-
-/**
- * M7c.8: for each step of a fluid route, the length of the segment (between pumps) it belongs to, the first segment
- * starting with `first` tiles inside the source module; a pipe-to-ground pair counts its span.
- */
-/**
- * B248 (bench8 seed 44444): the length of the fluid segment each step of `lines` (routes of one fluid from one source)
- * is in, counting every line joined to it. `segmentLengths` counted one route only: three taps joined the trunk's last
- * segment one by one, each within the extent on its own, and together they made a ~470-tile segment that carried
- * nothing (both oil complexes starved, "nothing missing"). Segments of different lines join where a plain pipe of one is
- * beside a pipe of the other (the tap start); a pipe-to-ground end beside a plain pipe counts as joined too (an upper
- * bound: it only ever asks for an earlier pump). The source line's first segment counts the source module's run.
- */
-export function joinedSegmentLengths(routes: Record<string, { steps: RouteStep[]; tapOf?: string; from?: PortRef; to?: PortRef; joins?: string }>, lines: string[], first: number, portRun?: (this: void, ref: PortRef) => number, roots?: Record<string, string[]>, rim?: FluidSegmentRim): Record<string, number[]> {
-  const parent: Record<string, string> = {}
-  const len: Record<string, number> = {}
-  const segOf: Record<string, number[]> = {}
-  const at: Record<number, string> = {}
-  // Sides each step joins its neighbours on: a plain pipe all four, a pipe-to-ground end only its open side (an input
-  // end behind its flow, an output end ahead of it); Codex review: a closed side beside a pipe joins nothing.
-  const open: Record<number, number> = {}
-  const find = (a: string): string => {
-    let r = a
-    while (parent[r] !== r) r = parent[r]
-    parent[a] = r
-    return r
-  }
-  for (const rid of lines) {
-    const steps = routes[rid].steps
-    const own = segmentLengths(steps, 0)
-    const idx: number[] = []
-    let seg = 0
-    for (let i = 0; i < steps.length; i++) {
-      const st = steps[i]
-      if (st.kind === "pump") {
-        seg++
-        idx.push(-1)
-        continue
-      }
-      idx.push(seg)
-      const key = `${rid}|${seg}`
-      if (parent[key] === undefined) {
-        parent[key] = key
-        len[key] = own[i]
-      }
-      if (st.kind === "pipe" || st.kind === "pipe-ug-in" || st.kind === "pipe-ug-out") {
-        at[tkey(st.x, st.y)] = key
-        open[tkey(st.x, st.y)] = st.kind === "pipe" ? -1 : st.kind === "pipe-ug-in" ? opposite4(st.dir) : st.dir
-      }
-    }
-    segOf[rid] = idx
-  }
-  const union = (a: string, b: string): void => {
-    const ra = find(a)
-    const rb = find(b)
-    if (ra === rb) return
-    parent[rb] = ra
-    len[ra] += len[rb]
-  }
-  // B335 (d93f seed 44444): lines meet inside a module too. Every line into one `pipe-in` port joins that port's
-  // module pipes (two crude trunks fed one sulfur chain; with one's tap to an oil complex they made a 336-tile segment
-  // and no consumer got crude for 3 game-hours), and every line from one source port joins the source's pipes. With
-  // `portRun`, each port's module run is counted once per joined segment instead of `first` per line.
-  const portNode = (side: string, ref: PortRef): string => {
-    const key = `${side}|${ref.module}|${ref.port}`
-    if (parent[key] === undefined) {
-      parent[key] = key
-      len[key] = portRun!(ref)
-    }
-    return key
-  }
-  for (const rid of lines) {
-    const r = routes[rid]
-    const segs = segOf[rid]
-    if (portRun === undefined) {
-      // A line from the source port itself (not a tap) starts at the source module's own pipes.
-      if (r.tapOf === undefined && parent[`${rid}|0`] !== undefined) len[`${rid}|0`] += first
-      continue
-    }
-    let last = -1
-    for (const sg of segs) if (sg > last) last = sg
-    if (last < 0) continue
-    // A line starting with a pump has no segment at its source port.
-    if (r.tapOf === undefined && r.from !== undefined && parent[`${rid}|0`] !== undefined) union(portNode("from", r.from), `${rid}|0`)
-    // Codex review: a B149 line ends beside the line it joins (maybe before that line's pump), not at the port; where
-    // its pipes touch is joined below.
-    if (r.to !== undefined && r.joins === undefined && parent[`${rid}|${last}`] !== undefined) union(portNode("to", r.to), `${rid}|${last}`)
-  }
-  for (const rid of lines) {
-    for (const st of routes[rid].steps) {
-      const k = tkey(st.x, st.y)
-      const a = at[k]
-      if (a === undefined) continue
-      for (let d = 0; d < 4; d++) {
-        const nk = tkey(st.x + DX[d], st.y + DY[d])
-        const b = at[nk]
-        const oa = open[k]
-        const ob = open[nk]
-        if (b === undefined || (oa !== -1 && oa !== d) || (ob !== -1 && ob !== opposite4(d))) continue
-        union(a, b)
-      }
-    }
-  }
-  if (rim !== undefined) {
-    const touching: string[] = []
-    for (const q of rim.contacts) {
-      const seg: string | undefined = at[q.tile]
-      if (seg === undefined || (open[q.tile] !== -1 && open[q.tile] !== q.dir)) continue
-      union(portNode(q.side, q.port), seg)
-      touching.push(seg)
-    }
-    for (const seg of touching) rim.roots[find(seg)] = true
-  }
   const out: Record<string, number[]> = {}
-  for (const rid of lines) out[rid] = segOf[rid].map((s) => (s < 0 ? 0 : len[find(`${rid}|${s}`)]))
-  if (roots !== undefined) for (const rid of lines) roots[rid] = segOf[rid].map((s) => (s < 0 ? "" : find(`${rid}|${s}`)))
+  for (const [id, bounds] of pairs(fluidBounds(layout, fluid, skip, roots, rim))) {
+    out[id] = bounds.map((box) => FL.fluidExtent(box || undefined))
+  }
   return out
 }
 
@@ -1035,8 +891,8 @@ export function overlongTaps(layout: LayoutState, rids: string[]): RouteId[] {
     for (const id of layout.routeOrder) {
       const r = layout.routes[id]
       if (r?.fluid?.name !== fluid) continue
-      const alone = joinedSegmentLengths(layout.routes, [id], 0, (ref) => layoutPortRun(layout, ref))[id]
-      if (alone.some((n) => n > (r.fluid!.extent ?? DEFAULT_PIPELINE_EXTENT))) tooLong[id] = true
+      const alone = FL.joinedFluidBounds(layout, [id])[id]
+      if (alone.some((box) => FL.fluidExtent(box || undefined) > (r.fluid!.extent ?? FL.DEFAULT_PIPELINE_EXTENT))) tooLong[id] = true
     }
     const roots: Record<string, string[]> = {}
     const seg = fluidSegments(layout, fluid, tooLong, roots)
@@ -1048,13 +904,13 @@ export function overlongTaps(layout: LayoutState, rids: string[]): RouteId[] {
     // Codex review: only segments the edge's own routes are in (the caller checked those pieces stand).
     const mine: Record<string, boolean> = {}
     for (const id of rids) {
-      const ext = layout.routes[id]?.fluid?.extent ?? DEFAULT_PIPELINE_EXTENT
+      const ext = layout.routes[id]?.fluid?.extent ?? FL.DEFAULT_PIPELINE_EXTENT
       if (seg[id] !== undefined) for (let i = 0; i < seg[id].length; i++) if (seg[id][i] > ext) mine[roots[id][i]] = true
     }
     for (const id of layout.routeOrder) {
       const r = layout.routes[id]
       if (r?.fluid?.name !== fluid || seg[id] === undefined) continue
-      const extent = r.fluid.extent ?? DEFAULT_PIPELINE_EXTENT
+      const extent = r.fluid.extent ?? FL.DEFAULT_PIPELINE_EXTENT
       let hit = false
       for (let i = 0; i < seg[id].length; i++) if (seg[id][i] > extent && mine[roots[id][i]] === true) hit = true
       if (!hit) continue
@@ -1064,48 +920,6 @@ export function overlongTaps(layout: LayoutState, rids: string[]): RouteId[] {
   return out
 }
 
-function segmentLengths(steps: RouteStep[], first: number): number[] {
-  const segOf: number[] = []
-  const len: number[] = [first]
-  let seg = 0
-  for (let i = 0; i < steps.length; i++) {
-    const st = steps[i]
-    if (st.kind === "pump") {
-      seg++
-      len[seg] = 0
-      segOf.push(-1)
-      continue
-    }
-    segOf.push(seg)
-    const prev = steps[i - 1]
-    len[seg] += st.kind === "pipe-ug-out" && prev !== undefined ? math.abs(st.x - prev.x) + math.abs(st.y - prev.y) : 1
-  }
-  return segOf.map((s) => (s < 0 ? 0 : len[s]))
-}
-
-/**
- * M7c.8: an upper bound on the path a module's fluid takes inside it toward port `p`: the module's pipe tiles that
- * join the port's tile (pipe-to-ground pairs count their span, as the engine does). B146 (seed 11 g154): this counted
- * every pipe of the module, so an oil complex's water port read 221 tiles (crude, gas, oil and lube lines with it) and
- * left 91 of the 312-tile extent for its water line, which no route from the lake could keep. A 2.0 segment is pipes
- * only (a machine's fluid box starts its own), so a port on a machine reads 0. A pipe-to-ground end joins on its
- * open side (its direction) and through its partner (the nearest end behind it facing the other way).
- */
-export function moduleFluidRun(m: PlacedModule, p: Port): number {
-  return portSegment(m, p).run
-}
-
-/** The pipes of module `m` in port `p`'s segment (module-local tile keys) and their run (see `moduleFluidRun`). */
-function portSegment(m: PlacedModule, p: Port): { run: number; tiles: Record<number, boolean> } {
-  return defPortSegment(m.def, p)
-}
-
-
-function opposite4(d: number): number {
-  return (d + 2) % 4
-}
-
-/** Steps the running fluid connection (`job.pipe`); commits its route or records the failure when the search ends. */
 function pipeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, budget: number): number {
   const pj = job.pipe!
   const s = pj.search
@@ -1255,13 +1069,6 @@ export function pumpPoleSpot(
   }
   return best
 }
-
-/**
- * M7c.8: tiles kept free of each fluid segment's extent. Seed 11: a segment the router made 320 tiles long (pump to
- * pump) carried nothing; the engine counts a little more than the router's path (the pumps' own tiles at least). 8: an
- * agent guess, at most one extra pump on a long line.
- */
-const PIPE_EXTENT_MARGIN = 8
 
 /** Expansions one fluid route may take (agent guess; a 600-tile line needs a few thousand). */
 const PIPE_BUDGET = 200000

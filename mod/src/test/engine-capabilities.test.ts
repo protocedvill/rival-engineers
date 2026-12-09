@@ -1,7 +1,8 @@
 import { LuaEntity, LuaForce, LuaSurface, MapPosition } from "factorio:runtime"
 import { PathfinderWaypoint } from "factorio:runtime"
 import { forgetPathRequest, getPathRequest, requestCharacterPath, spotInPocket } from "../character/pathing"
-import { tkey } from "../planner/grid"
+import { FREE, tkey } from "../planner/grid"
+import { growthClaimView } from "../planner/runtime"
 import { chunkKnown } from "../strategy/arms"
 import { onSectorScanned } from "../strategy/explore"
 import { encodeWells } from "../modules/generators"
@@ -612,6 +613,28 @@ describe("fluids", () => {
       }
       return true
     })
+  })
+
+  test("review2 plumbing: a bent segment has an axis extent and live pipe faces are directional", () => {
+    const lab = createLab(32)
+    const surface = lab.surface
+    const pipe = surface.create_entity({ name: "pipe", position: at(lab, 0.5, 0.5), force: "player" })!
+    for (let x = 1; x < 8; x++) surface.create_entity({ name: "pipe", position: at(lab, x + 0.5, 0.5), force: "player" })
+    for (let y = 1; y < 5; y++) surface.create_entity({ name: "pipe", position: at(lab, 7.5, y + 0.5), force: "player" })
+    const box = pipe.fluidbox.get_fluid_segment_extent_bounding_box(1)!
+    // The engine exposes collision-box coordinates. Round up to occupied columns and rows for these tile-sized pipes.
+    assert(math.ceil(box.right_bottom.x - box.left_top.x) === 8 && math.ceil(box.right_bottom.y - box.left_top.y) === 5,
+      `12 pipes span ${box.right_bottom.x - box.left_top.x} by ${box.right_bottom.y - box.left_top.y} tiles`)
+    const view = growthClaimView("review2", surface, { block: () => FREE, ore: () => undefined })
+    const { x, y } = lab.origin
+    assert(view.untrackedFluidAt?.(x, y, 0), "plain pipe has an exposed north face")
+    surface.create_entity({ name: "pipe-to-ground", position: at(lab, 10.5, 0.5), direction: defines.direction.north, force: "player" })
+    assert(view.untrackedFluidAt?.(x + 10, y, 0), "underground endpoint has an open north face")
+    assert(!view.untrackedFluidAt?.(x + 10, y, 2), "the buried south face cannot connect")
+    surface.create_entity({ name: "pump", position: at(lab, 14, 0.5), direction: defines.direction.east, force: "player" })
+    assert(view.untrackedFluidAt?.(x + 13, y, 3), "pump inlet opens west")
+    assert(view.untrackedFluidAt?.(x + 14, y, 1), "pump outlet opens east")
+    assert(!view.untrackedFluidAt?.(x + 14, y, 0), "pump side is closed")
   })
 
   test("M7b finding: fluid flow through a long pipe-to-ground pipeline (pumps, tank at the end)", () => {

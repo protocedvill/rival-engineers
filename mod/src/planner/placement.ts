@@ -19,7 +19,7 @@ import { laneClaimConflict, moduleGrowthClaimConflict, placementClaimConflict } 
 import { laneTag } from "./claim-tags"
 import { rateOf } from "../modules/rates"
 import { EgressGround, EgressJob, newEgress, stepEgress } from "./egress"
-import { defPipeFluids, fluidConflicts, fluidRouteMap, plainRoutePipes } from "./fluids"
+import { defPipeFluids, fluidConflicts, fluidRouteMap, modulePipeRim, pipeFaceKey, routePipeFluids } from "./fluids"
 import { CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, manhattan, OWN, Rect, rectContains, ROCK, isWet, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
 import { commitModule, findModule, isPoleTag, Route, growthEnd, growthStrip, LayoutState, layoutMargins, lineKey, markModule, PlacedModule, pipeLine, portApproach, portOutside, portTag, portTile, spanConflicts, unmarkModule } from "./layout"
 import { CandidateFeatures, LayoutPolicy, packingScorer, placementTerms } from "./policy"
@@ -66,8 +66,8 @@ interface TDef {
   def: ModuleDef
   /** Belt and pipe ports: local outside tile, outward normal, port id, whether it is a pipe port (and its fluid). */
   ports: { id: string; ox: number; oy: number; nx: number; ny: number; pipe: boolean; item?: string }[]
-  /** B295: local tiles just outside the footprint that a plain pipe on the module's edge joins. */
-  pipeRim?: { ox: number; oy: number; fluid?: string }[]
+  /** B295: local tiles and faces a module pipe can join from outside the footprint. */
+  pipeRim?: { ox: number; oy: number; dir: number; fluid?: string }[]
 }
 
 export interface PlacementSearch {
@@ -121,8 +121,9 @@ export interface PlacementSearch {
   egressOk?: string
   /** M7d.5 g198: the fluid carried by each base/planned fluid route tile (a pipe port may not stand beside another). */
   fluidRoutes?: Record<number, string>
-  /** B295: the fluid of each base/planned route's plain pipe, by tile. */
+  /** Legacy placement cache, superseded by the directional map. */
   fluidPipes?: Record<number, string>
+  fluidFaces?: Record<number, string>
   /** B157 phase 3: per fluid item, the tiles a pipe of it may not take (other routes and other pipe ports' moats). */
   fluidConflicts?: Record<string, Record<number, boolean>>
   /** Candidates scored (work counters, SPEC §9). */
@@ -190,28 +191,9 @@ function tdefOf(def: ModuleDef, t: Transform): TDef {
     const sign = p.kind === "belt-in" || p.kind === "pipe-in" ? -1 : 1
     ports.push({ id: p.id, ox: math.floor(p.pos.x) + sign * dx, oy: math.floor(p.pos.y) + sign * dy, nx: sign * dx, ny: sign * dy, pipe: p.kind === "pipe-in" || p.kind === "pipe-out", item: p.item })
   }
-  // B295 (`acc10b` seed 44444 g109): a plain pipe on the edge joins every neighbour, outside ones too. Oil complex #2 was
-  // placed with its water riser beside a built crude line's pipe; the crude filled its water network and a pump of the
-  // water line could never be placed. Port outside tiles are left out: routes join there on purpose.
-  const pipeRim: TDef["pipeRim"] = []
-  const portOut: Record<number, boolean> = {}
-  for (const p of ports) portOut[tkey(p.ox, p.oy)] = true
-  const W = d.footprint.w
-  const H = d.footprint.h
-  let carries: Record<number, string> | undefined
-  for (const e of d.entities) {
-    if (e.name !== "pipe" && e.name !== d.params?.pipe) continue
-    const lx = math.floor(e.x)
-    const ly = math.floor(e.y)
-    if (lx > 0 && ly > 0 && lx < W - 1 && ly < H - 1) continue
-    carries ??= defPipeFluids(d)
-    for (let k = 0; k < 4; k++) {
-      const ox = lx + DX[k]
-      const oy = ly + DY[k]
-      if (ox >= 0 && oy >= 0 && ox < W && oy < H) continue
-      if (!portOut[tkey(ox, oy)]) pipeRim.push({ ox, oy, fluid: carries[tkey(lx, ly)] })
-    }
-  }
+  const faces = modulePipeRim(d)
+  const carries = faces.length > 0 ? defPipeFluids(d) : {}
+  const pipeRim = faces.map((f) => ({ ox: f.x, oy: f.y, dir: f.dir, fluid: carries[f.inside] }))
   return { t, def: d, ports, pipeRim }
 }
 
@@ -226,25 +208,28 @@ function portFluidConflict(p: TDef["ports"][number], x: number, y: number, route
   return false
 }
 
-function rimFluidConflict(td: TDef, x: number, y: number, pipes: Record<number, string>): boolean {
+function rimFluidConflict(td: TDef, x: number, y: number, pipes: Record<number, string>, terrain?: TerrainView): boolean {
   for (const q of td.pipeRim ?? []) {
-    const fluid = pipes[tkey(x + q.ox, y + q.oy)]
+    const nx = x + q.ox
+    const ny = y + q.oy
+    const fluid = pipes[pipeFaceKey(nx, ny, q.dir)]
     if (fluid !== undefined && fluid !== q.fluid) return true
+    // Untracked live plumbing has neither a planned fluid nor a known segment extent.
+    if (fluid === undefined && terrain?.untrackedFluidAt?.(nx, ny, q.dir) === true) return true
   }
   return false
 }
 
 /** The fluid-port and rim checks for a module at its proposed position, against the routes that remain. */
-export function moduleFluidBlocker(state: LayoutState, def: ModuleDef, origin: Vec): string | undefined {
-  if (state.routeOrder.length === 0) return undefined
-  if (!def.ports.some((p) => p.kind === "pipe-in" || p.kind === "pipe-out") &&
-      !def.entities.some((e) => e.name === "pipe" || e.name === def.params?.pipe)) return undefined
+export function moduleFluidBlocker(state: LayoutState, def: ModuleDef, origin: Vec, terrain?: TerrainView): string | undefined {
+  if (state.routeOrder.length === 0 && terrain?.untrackedFluidAt === undefined) return undefined
+  if (!def.ports.some((p) => p.kind === "pipe-in" || p.kind === "pipe-out") && modulePipeRim(def).length === 0) return undefined
   const td = tdefOf(def, IDENTITY)
   const routes = fluidRouteMap(state)
   for (const p of td.ports) {
     if (p.pipe && portFluidConflict(p, origin.x + p.ox, origin.y + p.oy, routes)) return `port-fluid: ${p.id} beside another fluid`
   }
-  if (rimFluidConflict(td, origin.x, origin.y, plainRoutePipes(state))) return "rim-fluid: module pipe beside another fluid"
+  if (rimFluidConflict(td, origin.x, origin.y, routePipeFluids(state), terrain)) return "rim-fluid: module pipe beside incompatible or untracked plumbing"
   return undefined
 }
 
@@ -1006,8 +991,6 @@ function startWindow(s: PlacementSearch, state: LayoutState, policy: LayoutPolic
   // tile beside that tile seals the port (a built crude line beside a new oil complex's water port), so record which
   // fluid each existing fluid route carries once per placement, not per candidate.
   s.fluidRoutes ??= fluidRouteMap(state)
-  // B295: plain pipes only (they join every neighbour; underground ends and pumps join along their axis).
-  s.fluidPipes ??= plainRoutePipes(state)
   const R = radii(s, policy)[s.radiusIdx]
   // B26: an expandable module's own scored growth band (and its corridor ring) must fit in the window.
   const M = windowMargin(s, policy)
@@ -1332,7 +1315,7 @@ function evaluate(s: PlacementSearch, policy: LayoutPolicy, td: TDef, ox: number
     if (p.nx * (t.x - x) + p.ny * (t.y - y) < 0) facingAway++
   }
   // B295: no other fluid route beside a plain pipe on the module's edge (it would join that line).
-  if (s.fluidPipes !== undefined && rimFluidConflict(td, ox, oy, s.fluidPipes)) return reject(s, "rim-fluid", ox, oy)
+  if (s.fluidFaces !== undefined && rimFluidConflict(td, ox, oy, s.fluidFaces)) return reject(s, "rim-fluid", ox, oy)
   // B45: nor wall in another module's unconnected port lane (its margin ring reads as own ground to later plans).
   const escape = policy.placement.portEscape ?? 0
   if (escape > 0 && sealsPortLane(s, state, inflate(rect, 1), escape, candidateMoats(td.ports, ox, oy))) {
@@ -1387,6 +1370,13 @@ function ringPoint(c: Vec, r: number, i: number): Vec {
 
 /** Advances a placement search by about `budget` work units. Returns the work used. */
 export function stepPlacement(s: PlacementSearch, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, budget: number): number {
+  if (s.fluidFaces === undefined) {
+    s.fluidFaces = routePipeFluids(state)
+    if (s.fluidPipes !== undefined || s.tdefs.some((td) => td.pipeRim?.some((q) => q.dir === undefined) === true)) {
+      s.tdefs = s.tdefs.map((td) => tdefOf(s.req.def, td.t))
+      s.fluidPipes = undefined
+    }
+  }
   let used = 0
   while (used < budget && (s.phase === "site" || s.phase === "sat" || s.phase === "scan")) {
     if (s.phase === "site" && isMining(s.req.def)) {
@@ -2021,7 +2011,7 @@ export function tryExpand(state: LayoutState, terrain: TerrainView, facts: Proto
   const g = grownGeometry(m, k, end, facts)
   if (typeof g === "string") return refused(g)
   const why = newGroundBlocker(state, terrain, policy, m, g.rect) ?? growthOreBlocker(terrain, facts, m, g, k, end) ??
-    growthRingBlocker(state, m, g.rect, policy.corridor.min) ?? grownPortBlocker(state, terrain, m, g) ?? moduleFluidBlocker(state, g.placed, g.origin)
+    growthRingBlocker(state, m, g.rect, policy.corridor.min) ?? grownPortBlocker(state, terrain, m, g) ?? moduleFluidBlocker(state, g.placed, g.origin, terrain)
   if (why !== undefined) return refused(why)
   const before: Record<string, Vec> = {}
   for (const p of m.def.ports) before[p.id] = portTile(m, p)

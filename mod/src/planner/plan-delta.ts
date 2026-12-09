@@ -1,6 +1,9 @@
 // Pure boundary between a completed planner job and the runtime adapter that adopts it.
 
 import { BuildParts, entityDiff, EntitySpec, partEntities, partTiles } from "./build-list"
+import type { ProtoFacts } from "../modules/facts"
+import { adoptLegacyCellGrowth } from "./grow"
+import { cloneLayout } from "./plan"
 import { checkClaimOwners } from "./claims"
 import { checkLayoutIndexes, layoutRevision } from "./layout"
 import type { LayoutState } from "./layout"
@@ -9,6 +12,8 @@ import type { ModuleId, PoleId, RouteId } from "../shared/ids"
 /** The planner fields needed to prepare adoption. Kept narrow so fixtures need not construct a whole running job. */
 export interface PlanDeltaInput {
   sourceRevision?: number
+  /** Runtime prototype facts for completing legacy definitions in saved plans. */
+  facts?: ProtoFacts
   layout: LayoutState
   baseModules: Record<string, boolean>
   baseRoutes: Record<string, boolean>
@@ -105,6 +110,14 @@ export function preparePlanDelta(input: PlanDeltaInput, current: LayoutState): P
   }
   const claimProblems = checkClaimOwners(input.layout)
   if (claimProblems.length > 0) return { status: "rejected", code: "invalid-layout-claims", problems: claimProblems, detail: claimProblems.join("; ") }
+
+  // A saved plan can finish after the resumed factory has already initialized its design cache.
+  if (input.facts !== undefined && input.layout.modules.some((m) => m.canonical.expand === undefined &&
+      (m.canonical.generator === "engine-cell" || m.canonical.generator === "chem-row"))) {
+    const layout = cloneLayout(input.layout)
+    adoptLegacyCellGrowth(layout, input.facts)
+    if (layoutRevision(layout) !== layoutRevision(input.layout)) input = { ...input, layout }
+  }
 
   const addModules: ModuleId[] = []
   for (const m of input.layout.modules) if (!input.baseModules[m.id]) addModules.push(m.id)

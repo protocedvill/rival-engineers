@@ -215,3 +215,8 @@ function dirVec(d: Dir): Vec {
   if (d === 8) return { x: 0, y: 1 }
   return { x: -1, y: 0 }
 }
+
+/** Round-trip precision for positions, with the same key for Lua's integers and equal floats. */
+export function positionKey(x: number, y: number): string {
+  return string.format("%.17g,%.17g", x === 0 ? 0 : x, y === 0 ? 0 : y)
+}

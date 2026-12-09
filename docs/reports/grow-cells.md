@@ -36,3 +36,40 @@ The T1 regressions were also run against the clean base in a temporary source tr
 | Name | Location | Value | Rationale | Setting |
 | --- | --- | --- | --- | --- |
 | None added | | | Layout coordinates implement the belt and pipe geometry. The 320-tile default pipeline extent is the existing Factorio mechanic for legacy routes. | |
+
+## Follow-up review of 30a0d84
+
+The review regressions ran against the clean combined-branch tip `e46814b3df28` and the fixes ran on the uncommitted tree based on that tip.
+
+| Finding | Baseline evidence and correction |
+| --- | --- |
+| Growth diff and swaps | At `(100000, 20)`, the lubricant growth diff missed the pipe at `(100004.5, 20.5)`. A distant plastic row produced two swaps for one upgradable inserter. Growth, diffing, and D82 now share the lossless position key. T1 applies the growth diff to the old pieces and compares the result with the adopted layout. |
+| Pipeline extent | The old check refused the heavy-oil segment at `321/320`, although it fit in 319 columns. The shared fluid geometry measures the maximum axis of each connected segment. T1 covers both the 319-column pass and an adjoining segment that grows to 321 columns and is refused. The search also accepts a 15-pipe bend within an eight-tile extent. [Factorio pipeline mechanics](https://wiki.factorio.com/Fluid_system#Pipelines) |
+| Fluid contacts | A north-facing underground exit and an unindexed live neighbor at `(335, 29)` each let growth queue a heavy-oil pipe against another fluid. T1 covers facing and closed underground and pump sides, plus live unindexed plumbing. The runtime checks normal live fluid connections at the rim, where the layout alone cannot establish their fluid or extent. |
+| Terminal pump | A 309-pipe upstream run inherited the destination manifold across the pump and growth refused it at `323/320`. The segment graph now connects only open faces and excludes both pump tiles. T1 keeps the upstream extent at 309 while the downstream manifold grows. |
+| Legacy plan adoption | The first design check ran with an empty layout, then adoption installed a saved chem row with no expansion. Adoption now restores matching definitions and their soft reserves before publishing the candidate layout. T1 reproduces that ordering and checks the candidate revision and preserved geometry. |
+| D82 cache | Looking up an engine cell with one changed assembler recipe first caused the valid cell to receive its cached miss. Every field is now encoded before it enters an array. T1 checks the two definitions in both lookup orders. |
+
+### Magic numbers for the user
+
+| Name | Location | Value | Rationale | Setting |
+| --- | --- | --- | --- | --- |
+| None added | | | Routing uses the pipeline extent directly. The former eight-tile margin belonged to the path-length calculation. | |
+
+### Follow-up validation
+
+The standalone arena matched the clean baseline on every deterministic score field. The B364 replay still places n188 at `(170, 56)` with the existing petroleum lane open.
+
+| Arena score | Clean e46814b | Working tree |
+| --- | ---: | ---: |
+| Fresh modules above minimum | 0 | 0 |
+| Fresh minimum modules | 120 | 120 |
+| Fresh module entities | 25,234 | 25,234 |
+| Fresh routes | 376 | 376 |
+| SIM placed entities | 5,799 | 5,799 |
+| SIM final modules / minimum / errors | 26 / 26 / 0 | 26 / 26 / 0 |
+
+- The full `npm run test:unit` run passed all 73 files, including the captured planner replays. The focused review regressions failed on the clean baseline and passed on the fixed tree.
+- The single targeted Factorio test, `npm test -- -j 1 "review2 plumbing"`, passed. The 12-pipe bend occupied 8 columns by 5 rows when rounded from the engine's collision-box bounds. The live probe confirmed normal connection directions for a plain pipe, an underground endpoint, and both pump faces.
+- Typecheck passed. The Factorio build counted 183 main-chunk locals in `factory.lua` and 179 in `plan.lua`. The factory's goal order and persisted field names stayed the same.
+- The pre-existing temporary Node preload restored subprocess output capture for this sandbox. T2 ran one shard at a time. Full T2 and soak results are outside this validation.

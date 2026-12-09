@@ -1416,7 +1416,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     const ore = GROW.maxExpandable(f.layout, RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t), false), prototypeFacts, policy, gr.node)
     if (ore >= 1 && ore < gr.units) gr.units = ore
   }
-  const plan = GROW.planGrowth(f.layout, RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t), false), prototypeFacts, policy, tier, gr.node, gr.units, ctx.entities.pole ?? "small-electric-pole", `poles:g${f.nextGoal}:`, gr.reclaim === true, true, ctx.config.factoryGrowMaxPickup)
+  const plan = GROW.planGrowth(f.layout, RT.growthClaimView(ctx.faction.name, ctx.surface, terrainView(t)), prototypeFacts, policy, tier, gr.node, gr.units, ctx.entities.pole ?? "small-electric-pole", `poles:g${f.nextGoal}:`, gr.reclaim === true, true, ctx.config.factoryGrowMaxPickup)
   if (!plan.ok) {
     f.growthDiagnostics ??= {}
     // B293: the same failure as its last try (the same blocking tile) means nothing around it changed: the growth is
@@ -2243,6 +2243,7 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
   }
   const prepared = preparePlanDelta({
     sourceRevision: entry.job!.sourceRevision,
+    facts: prototypeFacts,
     layout: entry.job!.layout,
     baseModules: entry.job!.baseModules,
     baseRoutes: entry.job!.baseRoutes,
@@ -2396,6 +2397,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   // With frame dumps on (soaks), every adopted plan's input too (before its layout becomes the base): plan-replay
   // fixtures for planner changes (D36 / B2).
   if (ctx.config.frameDumpIntervalTicks > 0) RT.exportPlanInput(entry, `rival-engineers/plans/${ctx.faction.name}/${g.id}-a${g.attempts}-t${ctx.tick}.input.lua`, 3000)
+  job.layout = layout
   f.layout = layout
   const parts = delta.add
   for (const n of g.nodes) {

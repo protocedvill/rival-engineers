@@ -1,7 +1,8 @@
 import { eq, ok, run, test } from "./harness"
 import { asciiTerrain, DX, DY, FREE, OWN, tkey, UNKNOWN } from "../src/planner/grid"
-import { joinedSegmentLengths, overlongTaps } from "../src/planner/plan"
-import { RouteStep } from "../src/planner/layout"
+import { fluidExtent, fluidTile, joinedFluidBounds } from "../src/planner/fluids"
+import { fluidSegments, overlongTaps } from "../src/planner/plan"
+import { LayoutState, RouteStep } from "../src/planner/layout"
 import { newPipeSearch, PipeRequest, PipeResult, PipeStep, provePipeSeal, routePipe, stepPipeSearch } from "../src/planner/pipe-router"
 
 // T1: M7b pipe router. One fluid from a pipe-out port to a pipe-in port, preferring pipe-to-ground pairs, never letting
@@ -348,92 +349,84 @@ test("pipe router: B217 an underground exit never hands the next piece onto anot
 })
 
 
-test("B248: a tap's segment counts every other line already joined to it", () => {
-  // Trunk: 10 pipes from the source (x 0..9, y 0), a pump, then 100 pipes (x 12..111). Tap A leaves pipe (50,0) north
-  // with 60 pipes; tap B leaves pipe (80,0) south with 70 pipes. The trunk's last segment joins both: 100 + 60 + 70.
-  const pipes = (x0: number, x1: number, y: number) => {
-    const out: { kind: string; x: number; y: number; dir: number }[] = []
-    for (let x = x0; x <= x1; x++) out.push({ kind: "pipe", x, y, dir: 0 })
-    return out
-  }
-  const column = (x: number, y0: number, step: number, n: number) => {
-    const out: { kind: string; x: number; y: number; dir: number }[] = []
-    for (let i = 0; i < n; i++) out.push({ kind: "pipe", x, y: y0 + i * step, dir: 0 })
-    return out
-  }
-  const routes = {
-    trunk: { steps: [...pipes(0, 9, 0), { kind: "pump", x: 10, y: 0, dir: 0 }, ...pipes(12, 111, 0)] },
-    a: { steps: column(50, -1, -1, 60), tapOf: "trunk" },
-    b: { steps: column(80, 1, 1, 70), tapOf: "trunk" },
-  } as unknown as Record<string, { steps: RouteStep[]; tapOf?: string }>
-  const seg = joinedSegmentLengths(routes, ["trunk", "a", "b"], 5)
-  eq(seg.trunk[0], 15, "first segment: the source's own run and 10 pipes")
-  eq(seg.trunk[20], 230, "last segment: the trunk's 100 pipes and both taps")
-  eq(seg.a[0], 230, "tap A is in the same segment")
-  eq(seg.b[69], 230, "tap B too")
-  // A pipe-to-ground pair beside the trunk at (30,1)-(30,5) going south: the input end's open side is north (behind its
-  // flow), so it joins the trunk pipe at (30,0); turned so its closed side faces the trunk, it joins nothing.
-  const pair = (dir: number) => [
-    { kind: "pipe-ug-in", x: 30, y: 1, dir },
-    { kind: "pipe-ug-out", x: 30, y: 5, dir },
+test("pipeline extent routing accepts a bend inside both axes without a pump", () => {
+  const rows = [
+    "........",
+    "???????.",
+    "???????.",
+    "???????.",
+    "???????.",
+    "???????.",
+    "???????.",
+    "???????.",
   ]
-  const joined = joinedSegmentLengths({ ...routes, c: { steps: pair(2), tapOf: "trunk" } } as unknown as Record<string, { steps: RouteStep[]; tapOf?: string }>, ["trunk", "a", "b", "c"], 5)
-  eq(joined.c[0], 235, "open side toward the trunk: joined (230 + its input end and 4-tile span)")
-  const apart = joinedSegmentLengths({ ...routes, c: { steps: pair(0), tapOf: "trunk" } } as unknown as Record<string, { steps: RouteStep[]; tapOf?: string }>, ["trunk", "a", "b", "c"], 5)
-  eq(apart.trunk[20], 230, "closed side toward the trunk: not joined")
+  const from = { x: 0, y: 0, dir: 1 }
+  const to = { x: 7, y: 7, dir: 2 }
+  const req = request(rows, from, to, { geometry: true, extent: 8, maxUnderground: 1, pole: () => false })
+  const result = routePipe(req)
+  ok(result !== undefined, "both axes fit")
+  eq(result!.steps.length, 15, "the bend takes more pipes than the extent")
+  const source = request(rows, from, to, { ...req, startBounds: fluidTile(-1, 0) })
+  eq(routePipe(source), undefined, "the source pushes the horizontal axis past the extent")
+  const sink = request(rows, from, to, { ...req, goalBounds: fluidTile(7, 8) })
+  eq(routePipe(sink), undefined, "the destination pushes the vertical axis past the extent")
 })
 
-test("B335 (d93f seed 44444): two lines into one port join through the consumer's pipes, with one's tap", () => {
-  const column = (x: number, y0: number, n: number) => {
-    const out: { kind: string; x: number; y: number; dir: number }[] = []
-    for (let i = 0; i < n; i++) out.push({ kind: "pipe", x, y: y0 + i, dir: 0 })
-    return out
+function column(x: number, y: number, count: number): RouteStep[] {
+  const out: RouteStep[] = []
+  for (let i = 0; i < count; i++) out.push({ kind: "pipe", x, y: y + i, dir: 2 })
+  return out
+}
+
+test("B248: joined extent includes taps and facing underground ends, with pumps splitting segments", () => {
+  const trunk: RouteStep[] = [...column(0, 0, 10), { kind: "pump", x: 0, y: 10, dir: 2 }, ...column(0, 12, 100)]
+  const to = { module: "other", port: "in" }
+  const branches = { trunk: { steps: trunk, to }, a: { steps: column(1, 20, 130), tapOf: "trunk", to } }
+  for (const dir of [0, 2]) {
+    const pair: RouteStep[] = [{ kind: "pipe-ug-in", x: 0, y: 112, dir }, { kind: "pipe-ug-out", x: 0, y: 155, dir }]
+    const layout = { modules: [], routes: { ...branches, b: { steps: pair, tapOf: "trunk", to } } } as unknown as LayoutState
+    const boxes = joinedFluidBounds(layout, ["trunk", "a", "b"])
+    eq(fluidExtent(boxes.trunk[0] || undefined), 10, "the inlet side is separate")
+    eq(boxes.trunk[10], false, "pump occupies neither segment")
+    eq(fluidExtent(boxes.a[0] || undefined), dir === 2 ? 144 : 138, "only a facing underground extends the trunk")
+    eq(fluidExtent(boxes.b[0] || undefined), dir === 2 ? 144 : 44, "underground span includes both ends")
   }
-  // Trunk A from field 1 (150 pipes after a pump), trunk B from field 2 (40 pipes), both into the sulfur chain's crude
-  // port; B's tap runs 140 tiles on to an oil complex. Apart from the port, A and B never touch.
-  const routes = {
-    a: { steps: [{ kind: "pump", x: 0, y: -1, dir: 0 }, ...column(0, 0, 150)], from: { module: "f1", port: "out" }, to: { module: "s", port: "in" } },
-    b: { steps: column(20, 110, 40), from: { module: "f2", port: "out" }, to: { module: "s", port: "in" } },
-    t: { steps: column(21, 120, 140), tapOf: "b", from: { module: "f2", port: "out" }, to: { module: "oc", port: "in" } },
-  } as unknown as Record<string, { steps: RouteStep[]; tapOf?: string; from?: { module: string; port: string }; to?: { module: string; port: string } }>
-  const run = (ref: { module: string; port: string }): number => (ref.module === "s" ? 6 : 0)
-  const old = joinedSegmentLengths(routes, ["a", "b", "t"], 0)
-  ok(old.a[1] <= 320 && old.t[0] <= 320, `apart (B248): ${old.a[1]}, ${old.t[0]}`)
-  const seg = joinedSegmentLengths(routes, ["a", "b", "t"], 0, run)
-  eq(seg.a[1], 150 + 6 + 40 + 140, "A's last segment, the port's 6 pipes, B and its tap: one segment")
-  eq(seg.t[0], seg.a[1], "the tap is in it")
 })
 
-test("B335: the repair picks the lines of a segment joined through a port, not a line too long on its own", () => {
-  const column = (x: number, y0: number, n: number) => {
-    const out: { kind: string; x: number; y: number; dir: number }[] = []
-    for (let i = 0; i < n; i++) out.push({ kind: "pipe", x, y: y0 + i, dir: 0 })
-    return out
-  }
+test("B335: opposite routes can share a manifold through two ports", () => {
+  const from = { module: "s", port: "out" }
+  const to = { module: "s", port: "in" }
+  const def = { footprint: { w: 1, h: 5 }, entities: column(0, 0, 5).map((s) => ({ name: "pipe", x: s.x + 0.5, y: s.y + 0.5 })),
+    ports: [{ id: "in", kind: "pipe-in", item: "water", pos: { x: 0.5, y: 0.5 }, dir: 8 },
+      { id: "out", kind: "pipe-out", item: "water", pos: { x: 0.5, y: 4.5 }, dir: 8 }] }
+  const fluid = { name: "water", extent: 320 }
+  const layout = { modules: [{ id: "s", def, origin: { x: 0, y: 160 } }], routeOrder: ["a", "b"],
+    routes: { a: { steps: column(0, 0, 160), to, fluid },
+      b: { steps: column(0, 165, 160), from, to: { module: "other", port: "in" }, fluid } } } as unknown as LayoutState
+  const extents = fluidSegments(layout, "water")
+  eq(extents.a[0], 325, "both routes reach the same manifold")
+  eq(extents.b[0], 325, "the two directions share one bounding extent")
+})
+
+test("B335: the repair targets overlong joined branches and skips a line too long on its own", () => {
   const fluid = { name: "crude-oil", extent: 320 }
-  const layout = (aLen: number) => ({
+  const to = { module: "s", port: "in" }
+  const layout = (aLen: number, bStart: number) => ({
     modules: [],
-    routeOrder: ["a", "b", "t"],
+    routeOrder: ["a", "b", "t", "x", "y"],
     routes: {
-      a: { steps: [{ kind: "pump", x: 0, y: -1, dir: 0 }, ...column(0, 0, aLen)], fluid, from: { module: "f1", port: "out" }, to: { module: "s", port: "in" } },
-      b: { steps: column(20, 110, 40), fluid, from: { module: "f2", port: "out" }, to: { module: "s", port: "in" } },
-      t: { steps: column(21, 120, 140), fluid, tapOf: "b", from: { module: "f2", port: "out" }, to: { module: "oc", port: "in" } },
+      a: { steps: column(0, 0, aLen), to, fluid },
+      b: { steps: column(1, bStart, 200), to, joins: "a", fluid },
+      t: { steps: column(2, bStart + 1, 100), to: { module: "other", port: "in" }, tapOf: "b", fluid },
+      x: { steps: column(500, 0, 180), to: { module: "s2", port: "in" }, fluid },
+      y: { steps: column(501, 170, 180), to: { module: "s2", port: "in" }, joins: "x", fluid },
     },
-  })
-  eq(overlongTaps(layout(150) as never, ["t"]).join(","), "a,b,t", "two feeds of one port and the tap: all rerouted with pumps")
-  eq(overlongTaps(layout(100) as never, ["t"]).join(","), "", "within the extent together: nothing")
-  eq(overlongTaps(layout(400) as never, ["t"]).join(","), "", "trunk A too long on its own: the others are not picked")
-  // Codex review: only the segments the edge's own routes are in. A second, unrelated overlong group elsewhere.
-  const two = layout(150) as unknown as { routeOrder: string[]; routes: Record<string, unknown> }
-  two.routes.x = { steps: column(500, 0, 200), fluid, from: { module: "f3", port: "out" }, to: { module: "s2", port: "in" } }
-  two.routes.y = { steps: column(520, 0, 200), fluid, from: { module: "f4", port: "out" }, to: { module: "s2", port: "in" } }
-  two.routeOrder.push("x", "y")
-  eq(overlongTaps(two as never, ["t"]).join(","), "a,b,t", "the other group is not this edge's")
-  eq(overlongTaps(two as never, ["x"]).join(","), "x,y", "and is picked for its own edge")
-  // Codex review: a B149 line ends beside the line it joins, not at the port: no join through the port.
-  const b149 = layout(150) as unknown as { routes: Record<string, { joins?: string }> }
-  b149.routes.b.joins = "a"
-  eq(overlongTaps(b149 as never, ["t"]).join(","), "", "B and its tap do not touch A: two segments, each within the extent")
+  } as unknown as LayoutState)
+  eq(overlongTaps(layout(150, 130), ["t"]).join(","), "a,b,t", "pick the two joined feeds and their tap")
+  eq(overlongTaps(layout(150, 100), ["t"]).join(","), "", "fits together")
+  eq(overlongTaps(layout(400, 130), ["t"]).join(","), "", "trunk A is too long on its own")
+  eq(overlongTaps(layout(150, 130), ["x"]).join(","), "x,y", "other segments are independent")
+  eq(overlongTaps(layout(150, 155), ["t"]).join(","), "", "a logical B149 link with no physical contact does not join")
 })
 
 run("pipe-router")

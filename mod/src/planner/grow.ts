@@ -6,14 +6,14 @@
 
 import { expandMoves } from "../modules/build"
 import { laneCapacity } from "../modules/generators"
-import { transformModule } from "../modules/geometry"
+import { positionKey, transformModule } from "../modules/geometry"
 import { ModuleDef, Rate } from "../modules/types"
 import { cachedUpgrade, inPlaceSwaps, upgradePairs, withLegacyCellGrowth } from "../modules/upgrade"
 import type { ModuleId, PoleId, RouteId } from "../shared/ids"
 import { ProtoFacts } from "../modules/facts"
 import { beltTiers, BeltTier } from "./capacity"
-import { BuildParts, bystanderDiff, entityDiff, EntitySpec, partEntities, routeEntitiesById } from "./build-list"
-import { DEFAULT_PIPELINE_EXTENT, pipeRimContacts } from "./fluids"
+import { BuildParts, bystanderDiff, diffKey, entityDiff, EntitySpec, partEntities, routeEntitiesById } from "./build-list"
+import { DEFAULT_PIPELINE_EXTENT } from "./fluids"
 import { FREE, isWet, OWN, TerrainView, tkey } from "./grid"
 import { bumpLayout, claimModuleGrowth, dependentRoutes, findModule, growthEnd, LayoutState, markModule, PlacedModule, portOutside, ripRoute, unmarkModule } from "./layout"
 import { cloneLayout, ConnectionRequest, fluidSegments, newRoutingJob, PlanJob, runJob } from "./plan"
@@ -42,10 +42,6 @@ export interface GrowthPlan {
   keptWhy?: string
   /** B250: a partial rip refused because this kept route's port moves. */
   movedRoute?: RouteId
-}
-
-function key(e: EntitySpec): string {
-  return string.format("%s@%g,%g:%g:%s", e.name, e.x, e.y, e.dir, e.ioType ?? "")
 }
 
 /** `group` with `root` first (a tap is routed onto its root). */
@@ -248,6 +244,8 @@ function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts,
   const portTiles = keptPortTiles(layout, m)
   let expanding = true
   const view: TerrainView = {
+    untrackedFluidAt: terrain.untrackedFluidAt === undefined ? undefined : (x, y, dir) =>
+      !routeTiles[tkey(x, y)] && terrain.untrackedFluidAt?.(x, y, dir) === true,
     wet: (x, y) => isWet(terrain, x, y),
     block: (x, y) => {
       if (x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h) return FREE
@@ -327,6 +325,8 @@ function growKeepingRoutes(base: LayoutState, terrain: TerrainView, facts: Proto
   const portTiles = keptPortTiles(layout, m)
   let expanding = true
   const view: TerrainView = {
+    untrackedFluidAt: terrain.untrackedFluidAt === undefined ? undefined : (x, y, dir) =>
+      terrain.untrackedFluidAt?.(x, y, dir) === true,
     wet: (x, y) => isWet(terrain, x, y),
     block: (x, y) => {
       if (x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h) return FREE
@@ -360,34 +360,33 @@ function growKeepingRoutes(base: LayoutState, terrain: TerrainView, facts: Proto
 
 /** Recheck every joined pipe segment affected by the changed manifold or a rerouted connection. */
 function growthExtentBlocker(layout: LayoutState, module: string, rerouted: RouteId[]): string | undefined {
-  const rim = pipeRimContacts(findModule(layout, module)!)
   const fluids: Record<string, boolean> = {}
+  for (const p of findModule(layout, module)!.def.ports) {
+    if ((p.kind === "pipe-in" || p.kind === "pipe-out") && p.item !== undefined) fluids[p.item] = true
+  }
   const changed: Record<string, boolean> = {}
   for (const rid of rerouted) changed[rid] = true
   for (const rid of layout.routeOrder) {
     const r = layout.routes[rid]
-    if (r.fluid !== undefined && (rim[r.fluid.name] !== undefined || changed[rid] || r.from?.module === module || r.to.module === module)) {
+    if (r.fluid !== undefined && changed[rid]) {
       fluids[r.fluid.name] = true
     }
   }
   for (const fluid of Object.keys(fluids).sort()) {
     const roots: Record<string, string[]> = {}
     const affected: Record<string, boolean> = {}
-    const lengths = fluidSegments(layout, fluid, {}, roots, { contacts: rim[fluid] ?? [], roots: affected })
+    const lengths = fluidSegments(layout, fluid, {}, roots, { module, roots: affected })
     for (const rid of layout.routeOrder) {
       const segments: string[] | undefined = roots[rid]
       if (segments === undefined || segments.length === 0) continue
-      const r = layout.routes[rid]
       if (changed[rid]) for (const root of segments) affected[root] = true
-      if (r.from?.module === module && r.tapOf === undefined) affected[segments[0]] = true
-      if (r.to.module === module && r.joins === undefined) affected[segments[segments.length - 1]] = true
     }
     for (const rid of layout.routeOrder) {
       const lengthsOnRoute: number[] | undefined = lengths[rid]
       if (lengthsOnRoute === undefined) continue
       const extent = layout.routes[rid].fluid?.extent ?? DEFAULT_PIPELINE_EXTENT
       for (const [i, length] of lengthsOnRoute.entries()) {
-        if (length > extent && affected[roots[rid][i]]) return `pipeline extent: ${fluid} route ${rid} would reach ${length}/${extent}`
+        if (length > extent && affected[roots[rid][i]]) return string.format("pipeline extent: %s route %s would reach %g/%g", fluid, rid, length, extent)
       }
     }
   }
@@ -401,7 +400,7 @@ function growthExtentBlocker(layout: LayoutState, module: string, rerouted: Rout
 function finishGrowth(base: LayoutState, layout: LayoutState, view: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, id: string, before: EntitySpec[], routes: RouteId[], ripped: RouteId[], rerouted: string[], pole: string, polePrefix: string, job?: PlanJob): GrowthPlan {
   if (job !== undefined) {
     const grown = findModule(layout, id)!
-    const why = moduleFluidBlocker(layout, grown.def, grown.origin) ?? growthExtentBlocker(layout, id, routes)
+    const why = moduleFluidBlocker(layout, grown.def, grown.origin, view) ?? growthExtentBlocker(layout, id, routes)
     if (why !== undefined) return failedGrowth(base, why)
   }
   // B37: pole lines the growth or its reroutes took are gone (`evictPoleLines`): pick their poles up and join what
@@ -434,14 +433,14 @@ function finishGrowth(base: LayoutState, layout: LayoutState, view: TerrainView,
   let add = [...d.add, ...by.add]
   // An evicted pole the new lines place again where it stands stays (neither picked up nor rebuilt).
   const added: Record<string, boolean> = {}
-  for (const e of add) added[key(e)] = true
+  for (const e of add) added[diffKey(e)] = true
   const kept: Record<string, boolean> = {}
   for (const p of evicted) {
     const e: EntitySpec = { name: p.name, x: p.x + 0.5, y: p.y + 0.5, dir: 0, owner: p.line }
-    if (added[key(e)]) kept[key(e)] = true
+    if (added[diffKey(e)]) kept[diffKey(e)] = true
     else remove.push(e)
   }
-  add = add.filter((e) => !kept[key(e)])
+  add = add.filter((e) => !kept[diffKey(e)])
   return { ok: true, layout, remove, add, rerouted, job }
 }
 
@@ -612,11 +611,11 @@ export function planUpgrade(base: LayoutState, id: string, facts: ProtoFacts, ca
   const before = partEntities(layout, { modules: [id], routes: [], poles: [] })
   setModuleDef(layout, id, up, facts, corridor)
   const after: Record<string, EntitySpec> = {}
-  for (const e of partEntities(layout, { modules: [id], routes: [], poles: [] })) after[string.format("%g,%g", e.x, e.y)] = e
+  for (const e of partEntities(layout, { modules: [id], routes: [], poles: [] })) after[positionKey(e.x, e.y)] = e
   const swaps: UpgradeSwap[] = []
   const remove: EntitySpec[] = []
   for (const e of before) {
-    const now = after[string.format("%g,%g", e.x, e.y)]
+    const now = after[positionKey(e.x, e.y)]
     if (now === undefined) remove.push(e)
     else if (now.name !== e.name) swaps.push({ x: e.x, y: e.y, dir: e.dir ?? 0, from: e.name, to: now.name })
   }

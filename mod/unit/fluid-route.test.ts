@@ -4,7 +4,8 @@ import { routeEntities } from "../src/planner/build-list"
 import { asciiTerrain, DX, DY, tkey } from "../src/planner/grid"
 import { checkLayout, commitModule, dependentRoutes, findModule, fluidJoinIndex, LayoutState, newLayout, PlacedModule, portTag, routesLand } from "../src/planner/layout"
 import { laneLeadsOut, layoutLaneGround, portLaneEnd, sealedInputs } from "../src/planner/placement"
-import { ConnectionRequest, moduleFluidRun, newPlanJob, newRoutingJob, PlanRequest, pumpPoleSpot, runJob } from "../src/planner/plan"
+import { defPortSegment, fluidExtent } from "../src/planner/fluids"
+import { ConnectionRequest, newPlanJob, newRoutingJob, PlanRequest, pumpPoleSpot, runJob } from "../src/planner/plan"
 import { selectPolicy } from "../src/planner/policy"
 import { planReroute } from "../src/planner/reroute"
 import { rerootInputs } from "../src/planner/orphans"
@@ -475,13 +476,12 @@ test("B146 (seed 11 g154): a port's run inside its module counts its own fluid's
   // tiles, plus risers); its gas, oil and lube manifolds and their pipe-to-ground risers are other segments. Counting
   // every pipe read 221 and left the water line 91 tiles of the extent.
   const def = oilComplex(F, { refineries: 1, lubePlants: 1 })
-  const m = { def } as PlacedModule
   const port = (id: string): Port => def.ports.find((q) => q.id === id)!
-  const water = moduleFluidRun(m, port("in-water"))
-  ok(water >= 63 && water <= 80, `water run ${water}`)
+  const water = fluidExtent(defPortSegment(def, port("in-water")).bounds)
+  ok(water >= 25 && water <= 30, `water extent ${water}`)
   const all = def.entities.filter((e) => e.name === "pipe").length
   for (const id of ["in-crude-oil", "out-petroleum-gas", "out-lubricant"]) {
-    const r = moduleFluidRun(m, port(id))
+    const r = fluidExtent(defPortSegment(def, port(id)).bounds)
     ok(r < all / 2, `${id} run ${r} of ${all} pipes`)
   }
 })

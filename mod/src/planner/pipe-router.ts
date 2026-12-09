@@ -7,7 +7,7 @@
 // Two fluids must never touch. Underground ends and pumps connect only along their axis, so only a plain pipe can join
 // a neighbour by accident: it may not stand next to a tile where another fluid box connects (`fluidNear`), except the
 // route's own previous and next tiles. A 2.0 fluid segment longer than the pipeline extent carries nothing (CLAUDE.md,
-// M7b.1): the path between pumps (or from the source) never exceeds `extent` tiles.
+// M7b.1): neither axis of the bounding rectangle between pumps can exceed `extent` tiles.
 //
 // M7 performance: the search is resumable (`newPipeSearch` / `stepPipeSearch`, plain data, so a plan job holding it can
 // sit in `storage`) and runs under the planner's per-tick budget like the belt router; a single remote crude line used
@@ -20,6 +20,8 @@
 // Pure: no Factorio globals; terrain, claims and other fluids come in as callbacks (T1: mod/unit/pipe-router.test.ts).
 
 import { DX, DY, keyX, keyY, opposite, tkey } from "./grid"
+import { fluidExtent, fluidTile, unionFluidBounds } from "./fluids"
+import type { FluidBounds } from "./fluids"
 import { proveSealFromGoal, SealOutcome, SealProof } from "./route-seal"
 
 /** M7 B120: weighted A* keeps remote oil routes bounded when many near-equivalent pipe layouts exist. */
@@ -52,18 +54,17 @@ export interface PipeParams {
    * pipe placed there joins the line).
    */
   /** M7c.8: `run` is the length of the existing segment a tap joins (the joined segment's tiles count toward its extent). */
-  starts?: { x: number; y: number; dir: number; run?: number }[]
+  starts?: { x: number; y: number; dir: number; run?: number; bounds?: FluidBounds }[]
   /** Tile outside the `pipe-in` port, and the direction from it into the machine. */
   goal: { x: number; y: number; dir: number }
   /** Farthest a pipe-to-ground exit may be from its entrance (`max_underground_distance`). */
   maxUnderground: number
-  /** Most tiles of path in one fluid segment (`default_pipeline_extent`); a pump starts a new one. */
+  /** Maximum axis of a fluid segment (`default_pipeline_extent`); a pump starts a new one. */
   extent: number
-  /**
-   * M7c.8: tiles of the first segment already used inside the source module (its collector pipes), and of the last
-   * one inside the consumer. Seed 11: a crude line's first pump stood 321 tiles from the field's port; with the field's
-   * own pipes the segment passed the extent and carried nothing.
-   */
+  /** New searches seed with world bounds. Older serialized searches can finish with their scalar runs. */
+  geometry?: boolean
+  startBounds?: FluidBounds
+  goalBounds?: FluidBounds
   startRun?: number
   goalRun?: number
   /** The cheapest a tile can cost (keeps the heuristic honest). */
@@ -134,6 +135,11 @@ export interface PipeSearch {
   nd: number[]
   ng: number[]
   nrun: number[]
+  /** Sparse bounds by tile-search node. Access by node index only. */
+  nBounds?: Record<number, FluidBounds>
+  /** Non-dominated nodes per tile/heading and marks for superseded heap entries. */
+  fronts?: Record<number, number[]>
+  superseded?: Record<number, boolean>
   npar: number[]
   nmv: number[]
   /** Heap of node indices by f (`hn`: its size, `heapSize`). */
@@ -232,7 +238,7 @@ function heapPop(s: Heap): number {
   return top
 }
 
-function startsOf(p: PipeParams): { x: number; y: number; dir: number; run?: number }[] {
+function startsOf(p: PipeParams): { x: number; y: number; dir: number; run?: number; bounds?: FluidBounds }[] {
   return p.starts ?? [p.start]
 }
 
@@ -557,7 +563,12 @@ function tilesToGoal(s: PipeSearch, x: number, y: number, cells: number | undefi
   return cells === undefined ? m : math.max(m, cellSize(s) * (cells - 1))
 }
 
-function visit(s: PipeSearch, x: number, y: number, d: number, g: number, run: number, par: number, mv: number): void {
+function containsBounds(outer: FluidBounds | undefined, inner: FluidBounds | undefined): boolean {
+  return inner === undefined || (outer !== undefined && outer.minX <= inner.minX && outer.maxX >= inner.maxX &&
+    outer.minY <= inner.minY && outer.maxY >= inner.maxY)
+}
+
+function visit(s: PipeSearch, x: number, y: number, d: number, g: number, run: number, par: number, mv: number, bounds?: FluidBounds): void {
   if (s.corridor !== undefined && s.corridor[cellKeyOf(s, x, y)] !== true) return
   let cells: number | undefined
   if (s.cd !== undefined) {
@@ -567,15 +578,27 @@ function visit(s: PipeSearch, x: number, y: number, d: number, g: number, run: n
     if (cells === undefined) return
   }
   const key = tkey(x, y) * 4 + d
-  const b = s.best[key]
-  // Searches saved before B146 have no run record: start one.
-  if (s.bestRun === undefined) s.bestRun = {}
-  const br = s.bestRun[key]
-  if (b !== undefined && b <= g && br !== undefined && br <= run) return
-  if (b === undefined || g < b) s.best[key] = g
-  if (br === undefined || run < br) s.bestRun[key] = run
-  // Perf: one length, then plain stores (each `push` takes a `#`, ~1 µs on a big table in Factorio's Lua).
   const i = s.nx.length
+  if (s.fronts !== undefined && s.nBounds !== undefined && s.superseded !== undefined) {
+    // A shorter extent alone does not dominate: both axes must leave at least as much room in every direction.
+    const front = (s.fronts[key] ??= [])
+    for (const other of front) if (s.ng[other] <= g && containsBounds(bounds, s.nBounds[other])) return
+    let kept = 0
+    for (const other of front) {
+      if (g <= s.ng[other] && containsBounds(s.nBounds[other], bounds)) s.superseded[other] = true
+      else front[kept++] = other
+    }
+    while (front.length > kept) front.pop()
+    front.push(i)
+    if (bounds !== undefined) s.nBounds[i] = bounds
+  } else {
+    const b = s.best[key]
+    const bestRun = (s.bestRun ??= {})
+    const br = bestRun[key]
+    if (b !== undefined && b <= g && br !== undefined && br <= run) return
+    if (b === undefined || g < b) s.best[key] = g
+    if (br === undefined || run < br) bestRun[key] = run
+  }
   s.nx[i] = x
   s.ny[i] = y
   s.nd[i] = d
@@ -599,7 +622,16 @@ function seedTiles(s: PipeSearch): void {
   s.hf = []
   s.best = {}
   s.bestRun = {}
-  for (const st of startsOf(s.p)) visit(s, st.x, st.y, st.dir, 0, st.run ?? s.p.startRun ?? 0, -1, MV_START)
+  if (s.p.geometry === true) {
+    s.nBounds = {}
+    s.fronts = {}
+    s.superseded = {}
+  }
+  for (const st of startsOf(s.p)) {
+    const bounds = st.bounds ?? s.p.startBounds
+    const run = s.p.geometry === true ? fluidExtent(bounds) : st.run ?? s.p.startRun ?? 0
+    visit(s, st.x, st.y, st.dir, 0, run, -1, MV_START, bounds)
+  }
 }
 
 /** The steps from the start to node `i` (each move placed something on or from its parent's tile). */
@@ -692,6 +724,11 @@ function expand(s: PipeSearch, cb: PipeCallbacks, i: number): void {
   const d0 = s.nd[i]
   const g0 = s.ng[i]
   const run = s.nrun[i]
+  const geometry = p.geometry === true
+  const withPipe = geometry ? unionFluidBounds(s.nBounds?.[i], fluidTile(x, y)) : undefined
+  const pipeRun = geometry ? fluidExtent(withPipe) : run + 1
+  const goalExtent = (box: FluidBounds | undefined, count: number): number =>
+    geometry ? fluidExtent(unionFluidBounds(box, p.goalBounds)) : count + (p.goalRun ?? 0)
   const back = tkey(x - DX[d0], y - DY[d0])
   const c = cachedCost(s, cb, x, y)
   if (c < 0) return
@@ -699,27 +736,29 @@ function expand(s: PipeSearch, cb: PipeCallbacks, i: number): void {
   const heldBy = (k: number): boolean => pipeHeld[k] === held
   // This node's piece goes on its own tile: not on one the path already took.
   // Arrived: a plain pipe on the goal tile joins the port.
-  if (x === goal.x && y === goal.y && run + 1 + (p.goalRun ?? 0) <= p.extent && pipeClear(cb, x, y, back, tkey(x + DX[goal.dir], y + DY[goal.dir]))) {
+  if (x === goal.x && y === goal.y && goalExtent(withPipe, pipeRun) <= p.extent && pipeClear(cb, x, y, back, tkey(x + DX[goal.dir], y + DY[goal.dir]))) {
     if (found(s, i, [{ kind: "pipe", x, y, dir: d0 }], g0 + c)) return
   }
   // B362 (d99r44 seed 44444): arrived through a pump whose output end is the goal tile. A pump belongs to no fluid
   // segment (engine test "B362 finding"), so a joined stretch already at the extent gains nothing: the pump on this
   // tile and the goal tile pushes into the joined pipe. A plain arrival there was refused ("goal segment full").
   // Only when a plain arrival from here would pass the extent: a plain pipe is the cheaper, simpler end.
-  if (run > 0 && run + 2 + (p.goalRun ?? 0) > p.extent && d0 === goal.dir && x + DX[d0] === goal.x && y + DY[d0] === goal.y) {
+  if (run > 0 && d0 === goal.dir && x + DX[d0] === goal.x && y + DY[d0] === goal.y &&
+      goalExtent(unionFluidBounds(withPipe, fluidTile(goal.x, goal.y)), pipeRun + 1) > p.extent &&
+      (!geometry || fluidExtent(p.goalBounds) <= p.extent)) {
     const cg = cachedCost(s, cb, goal.x, goal.y)
     if (cg >= 0 && !heldBy(tkey(goal.x, goal.y)) && (cb.pole === undefined || cb.pole(goal.x, goal.y, d0))) {
       if (found(s, i, [{ kind: "pump", x, y, dir: d0 }], g0 + c + cg + p.pumpCost)) return
     }
   }
   // A plain pipe here, turning any way but back.
-  if (run + 1 <= p.extent) {
+  if (pipeRun <= p.extent) {
     for (let d = 0; d < 4; d++) {
       if (d === opposite(d0)) continue
       const nx = x + DX[d]
       const ny = y + DY[d]
       if (cb.fluidNear(nx, ny) || !pipeClear(cb, x, y, back, tkey(nx, ny)) || heldBy(tkey(nx, ny))) continue
-      visit(s, nx, ny, d, g0 + c, run + 1, i, MV_PIPE)
+      visit(s, nx, ny, d, g0 + c, pipeRun, i, MV_PIPE, withPipe)
     }
   }
   // A pipe-to-ground pair along the heading.
@@ -728,12 +767,14 @@ function expand(s: PipeSearch, cb: PipeCallbacks, i: number): void {
     const ex = x + DX[d0] * k
     const ey = y + DY[d0] * k
     if (!cachedUnder(s, cb, ex - DX[d0], ey - DY[d0], axis)) break
-    if (run + k + 1 > p.extent) break
+    const withExit = geometry ? unionFluidBounds(withPipe, fluidTile(ex, ey)) : undefined
+    const ugRun = geometry ? fluidExtent(withExit) : run + k + 1
+    if (ugRun > p.extent) break
     const ce = cachedCost(s, cb, ex, ey)
     if (ce < 0) continue
     const g = g0 + c + ce + p.ugCost
     // The exit on the goal tile, facing into the port, arrives too.
-    if (ex === goal.x && ey === goal.y && d0 === goal.dir && run + k + 1 + (p.goalRun ?? 0) <= p.extent) {
+    if (ex === goal.x && ey === goal.y && d0 === goal.dir && goalExtent(withExit, ugRun) <= p.extent) {
       if (
         found(s, i, [
           { kind: "ug-in", x, y, dir: d0 },
@@ -746,7 +787,7 @@ function expand(s: PipeSearch, cb: PipeCallbacks, i: number): void {
     // B217: the tile after the exit takes the next piece, like a plain pipe's next tile: never another fluid's tile
     // (seed 11 g62: an exit, then a pipe on a steam engine's connection, joined the water route to the steam).
     if (cb.fluidNear(ex + DX[d0], ey + DY[d0])) continue
-    visit(s, ex + DX[d0], ey + DY[d0], d0, g, run + k + 1, i, MV_UG)
+    visit(s, ex + DX[d0], ey + DY[d0], d0, g, ugRun, i, MV_UG, withExit)
   }
   // A pump along the heading: a new segment starts behind it.
   const px = x + DX[d0]
@@ -777,9 +818,11 @@ export function stepPipeSearch(s: PipeSearch, cb: PipeCallbacks, budget: number)
     const bx = g.x - DX[g.dir]
     const by = g.y - DY[g.dir]
     const pumpIn = cb.cost(bx, by) >= 0 && cb.cost(g.x, g.y) >= 0 && (cb.pole === undefined || cb.pole(g.x, g.y, g.dir))
-    if ((s.p.goalRun ?? 0) + 1 > s.p.extent && !pumpIn) {
+    const goalRun = s.p.geometry === true ? fluidExtent(s.p.goalBounds) : s.p.goalRun ?? 0
+    const arrival = s.p.geometry === true ? fluidExtent(unionFluidBounds(s.p.goalBounds, fluidTile(g.x, g.y))) : goalRun + 1
+    if (goalRun > s.p.extent || (arrival > s.p.extent && !pumpIn)) {
       s.status = "failed"
-      s.reason = `goal segment full (${s.p.goalRun}/${s.p.extent})`
+      s.reason = `goal segment full (${goalRun}/${s.p.extent})`
       return 0
     }
     used += newCoarse(s, cb)
@@ -818,7 +861,9 @@ export function stepPipeSearch(s: PipeSearch, cb: PipeCallbacks, budget: number)
     }
     const i = heapPop(s)
     const key = tkey(s.nx[i], s.ny[i]) * 4 + s.nd[i]
-    if (s.best[key] < s.ng[i] && (s.bestRun?.[key] ?? -1) < s.nrun[i]) continue
+    if (s.p.geometry === true) {
+      if (s.superseded?.[i]) continue
+    } else if (s.best[key] < s.ng[i] && (s.bestRun?.[key] ?? -1) < s.nrun[i]) continue
     used++
     expand(s, cb, i)
   }
@@ -846,7 +891,7 @@ export function pipeFailureNotes(s: PipeSearch, cb: PipeCallbacks): string {
   }
   // M7d.5 g198: a goal reached but not accepted is usually the segment extent (the port's own run plus the approach):
   // show both numbers beside the nearest node so the next failure does not have to be re-instrumented.
-  const runs = `run ${nearRun}+${s.p.goalRun ?? 0}/${s.p.extent}`
+  const runs = s.p.geometry === true ? `extent ${nearRun} approaching goal ${fluidExtent(s.p.goalBounds)}/${s.p.extent}` : `run ${nearRun}+${s.p.goalRun ?? 0}/${s.p.extent}`
   // Rows north to south: `.` a pipe can go, `f` another fluid connects there, `#` no entity can go, `G` the goal.
   let open = 0
   const rows: string[] = []

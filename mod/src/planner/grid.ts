@@ -23,6 +23,8 @@ export interface TerrainView {
   block(x: number, y: number): number
   /** The resource under a tile, if any. */
   ore(x: number, y: number): string | undefined
+  /** Live neighbor with a fluid connection in this direction. Used when growth touches plumbing absent from its layout. */
+  untrackedFluidAt?(x: number, y: number, dir: number): boolean
   /**
    * M7d (D83): extra cost to clear the obstacle on a tile beyond its class's (a cliff seen as a rock costs an explosive).
    * On a WATER tile, a positive cost means routes and poles may fill it (landfill) at that cost. Absent: none.

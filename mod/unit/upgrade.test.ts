@@ -1,6 +1,6 @@
 import { expandModule } from "../src/modules/build"
 import { generate } from "../src/modules/generators"
-import { inPlaceSwaps, upgradedDef } from "../src/modules/upgrade"
+import { cachedUpgrade, inPlaceSwaps, upgradedDef } from "../src/modules/upgrade"
 import { planUpgrade, upgradeFor } from "../src/planner/grow"
 import { commitModule, newLayout } from "../src/planner/layout"
 import { moduleId } from "../src/shared/ids"
@@ -96,6 +96,33 @@ test("D82 caches grown chem-row upgrades by their regeneration inputs in either 
       eq(plan.swaps.every((e) => e.from === "inserter" && e.to === "fast-inserter"), true, `${belt}: only inserters swap`)
     }
   }
+})
+
+test("review2 D82 keys keep optional entity recipes and later fields in both lookup orders", () => {
+  const def = generate(F, "engine-cell", { count: 2 })
+  const index = def.entities.findIndex((e) => e.recipe === "pipe")
+  const bad = { ...def, entities: def.entities.map((e, i) => i === index ? { ...e, recipe: "iron-gear-wheel" } : e) }
+  eq(upgradedDef(def, F, all) !== undefined, true, "valid cell upgrades")
+  eq(upgradedDef(bad, F, all), undefined, "modified cell cannot be regenerated in place")
+  for (const order of [[bad, def], [def, bad]]) {
+    const facts = { ...F }
+    for (const candidate of order) {
+      eq(cachedUpgrade(candidate, facts, all) !== undefined, candidate === def, "cache result matches the requested geometry")
+    }
+  }
+})
+
+test("review2 distant D82 swap generation keeps adjacent entities distinct", () => {
+  const layout = newLayout()
+  const def = generate(F, "chem-row", { recipe: "plastic-bar", chemPlants: 1 })
+  const origin = { x: 100000, y: 20 }
+  commitModule(layout, { id: moduleId("distant"), canonical: def, def, transform: { rot: 0, mirror: false }, origin,
+    rect: { ...origin, ...def.footprint }, fixed: true }, F, 2)
+  const plan = planUpgrade(layout, "distant", F, (e) => e === "fast-inserter", 2)
+  eq(plan.ok, true, "upgrade is valid")
+  eq(plan.remove.length, 0, "no removals")
+  eq(plan.swaps.length, def.entities.filter((e) => e.name === "inserter").length, "one swap per inserter")
+  for (const swap of plan.swaps) eq(swap.from + ">" + swap.to, "inserter>fast-inserter", "the swap stays on its own tile")
 })
 
 run("upgrade")

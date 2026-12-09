@@ -23,7 +23,7 @@ import { allParts, BuildParts, EntitySpec, layoutTiles, partEntities, partTiles,
 import { beltTiers, BeltTier, tierByBelt } from "./capacity"
 import { buildGraph, FactoryGraph } from "./graph"
 import { claimed, otherClaims, otherOreFields } from "../world/claims"
-import { CLIFF, FOREIGN, FREE, inflate, keyX, keyY, OWN, Rect, ROCK, isWet, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
+import { CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, OWN, Rect, ROCK, isWet, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
 import { findModule, isPoleTag, LayoutState } from "./layout"
 import { newPlanJob, PlanJob, PlanRequest, stepPlan } from "./plan"
 import { LayoutPolicy, selectPolicy } from "./policy"
@@ -280,6 +280,27 @@ export function blastSourced(faction: FactionState, force: LuaForce): boolean {
 /** Entity types `faction`'s builds clear off their tiles first (`character/cliffs.ts` `obstacleTypes`). */
 export function obstacleTypesOf(faction: FactionState): string[] {
   return obstacleTypes(game.forces[faction.force])
+}
+
+/** Read live normal connections beside a proposed growth, including pipes absent from the terrain scan or layout. */
+export function growthClaimView(name: string, surface: LuaSurface, base: TerrainView): TerrainView {
+  const view = claimView(name, surface.name, base, false)
+  view.untrackedFluidAt = (x, y, dir) => {
+    const targetX = x + DX[dir]
+    const targetY = y + DY[dir]
+    for (const e of findEntities(surface, { position: { x: x + 0.5, y: y + 0.5 } })) {
+      if (!e.valid || e.type === "entity-ghost") continue
+      const boxes = e.fluidbox
+      for (let i = 1; i <= boxes.length; i++) {
+        for (const c of boxes.get_pipe_connections(i)) {
+          if (c.connection_type === "normal" && math.floor(c.position.x) === x && math.floor(c.position.y) === y &&
+              math.floor(c.target_position.x) === targetX && math.floor(c.target_position.y) === targetY) return true
+        }
+      }
+    }
+    return false
+  }
+  return view
 }
 
 /** `factionView` for faction `name` on `surface`; with `ownReserved` false, only other factions' claims. */

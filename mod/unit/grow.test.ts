@@ -4,12 +4,13 @@ import { connectionId, moduleId, routeId } from "../src/shared/ids"
 import { beltTiers } from "../src/planner/capacity"
 import { checkClaimOwners } from "../src/planner/claims"
 import { entityDiff, EntitySpec, factoryReserveTiles, partEntities, routeEntities } from "../src/planner/build-list"
-import { FOREIGN, FREE, keyX, keyY, OWN, TerrainView, tkey, UNKNOWN, WATER } from "../src/planner/grid"
+import { DX, DY, FOREIGN, FREE, keyX, keyY, OWN, TerrainView, tkey, UNKNOWN, WATER } from "../src/planner/grid"
 import { adoptLegacyCellGrowth, interruptingPickups, limitUnderground, maxExpandable, planGrowth } from "../src/planner/grow"
 import { checkLayout, checkLayoutIndexes, commitModule, commitRoute, findModule, growthUnitRects, LayoutState, layoutRevision, newLayout, PlacedModule, portFeedsRoute, portOutside, portRate, PortRef, ripRoute, RouteStep, routesLand, sealedGoalPorts, tapTree } from "../src/planner/layout"
 import { tryExpand } from "../src/planner/placement"
 import { planReroute } from "../src/planner/reroute"
 import { ConnectionRequest, fluidSegments, newRoutingJob, runJob } from "../src/planner/plan"
+import { preparePlanDelta } from "../src/planner/plan-delta"
 import { selectPolicy } from "../src/planner/policy"
 import { EAST, ModuleDef } from "../src/modules/types"
 import { eq, ok, run, test } from "./harness"
@@ -735,12 +736,13 @@ function crossingGrowth(pipe: boolean): void {
   print(`    [growth crossing] ${pipe ? "pipe" : "belt"}: ${old.length} → ${next.length} route pieces; ${g.remove.length} pickups, ${g.add.length} additions`)
 }
 
-function pipeLineForGrowth(layout: LayoutState, id: string, fluid: string, x: number, y: number, count: number, to: PortRef): void {
+function pipeLineForGrowth(layout: LayoutState, id: string, fluid: string, x: number, y: number, count: number, to: PortRef, extra: RouteStep[] = []): void {
   const steps: RouteStep[] = []
   for (let i = 0; i < count; i++) steps.push({ kind: "pipe", x: x + i, y, dir: 1 })
+  steps.push(...extra)
   commitRoute(layout, {
     id: routeId(id), conn: connectionId(id), item: fluid, to, external: true, steps, spans: [],
-    tiles: steps.map((s) => tkey(s.x, s.y)), belt: "", underground: "", splitter: "",
+    tiles: steps.flatMap((s) => s.kind === "pump" ? [tkey(s.x, s.y), tkey(s.x + DX[s.dir], s.y + DY[s.dir])] : [tkey(s.x, s.y)]), belt: "", underground: "", splitter: "",
     length: steps.length, undergrounds: 0, cost: steps.length, ripped: 0, fixed: true,
     fluid: { name: fluid, pipe: "pipe", underground: "pipe-to-ground", pump: "pump", extent: 320, maxUnderground: 10 },
   })
@@ -777,14 +779,14 @@ test("fluid growth recomputes the extent of kept routes with the grown manifold"
     pipeLineForGrowth(layout, "oil", "heavy-oil", out.x - count + 1, out.y, count, { module: m.id, port: port.id })
     const old = fluidSegments(layout, "heavy-oil").oil[0]
     const g = planGrowth(layout, view, F, POLICY, TIER, m.id, 1)
-    eq(old, count + 6, "one-plant manifold length")
+    eq(old, count + 5, "one-plant manifold width")
     if (count === 308) {
       ok(g.ok, g.reason ?? "within extent after extension")
-      eq(fluidSegments(g.layout, "heavy-oil").oil[0], 318, "the manifold adds four to the kept run")
+      eq(fluidSegments(g.layout, "heavy-oil").oil[0], 316, "the manifold adds three columns to the kept segment")
       eq(g.rerouted.length, 0, "the route stays")
     } else {
-      eq(g.ok, false, "the kept 319-tile segment would grow to 323")
-      ok(g.reason?.includes("323/320") === true, g.reason ?? "missing extent failure")
+      eq(g.ok, false, "the kept 318-column segment would grow to 321")
+      ok(g.reason?.includes("321/320") === true, g.reason ?? "missing extent failure")
       eq(g.layout, layout, "base layout returned")
       eq(g.job, undefined, "no routing job returned")
       eq(g.add.length + g.remove.length, 0, "no physical changes")
@@ -797,10 +799,10 @@ test("fluid growth counts a kept route that joins the same fluid through the new
   const view = free(720, 70)
   const m = place(layout, "lube", chemRow(F, { recipe: "lubricant", chemPlants: 1 }), 330, 20)
   const port = m.def.ports.find((p) => p.kind === "pipe-in")!
-  pipeLineForGrowth(layout, "oil", "heavy-oil", m.rect.x + m.rect.w, m.rect.y + math.floor(port.pos.y) + 1, 313, { module: "other", port: "in" })
+  pipeLineForGrowth(layout, "oil", "heavy-oil", m.rect.x + m.rect.w, m.rect.y + math.floor(port.pos.y) + 1, 320, { module: "other", port: "in" })
   const g = planGrowth(layout, view, F, POLICY, TIER, m.id, 1)
-  eq(g.ok, false, "a 313-tile line joined to the ten-tile grown manifold exceeds extent")
-  ok(g.reason?.includes("323/320") === true, g.reason ?? "missing extent failure")
+  eq(g.ok, false, "a 320-tile line joined to the grown manifold exceeds extent")
+  ok(g.reason?.includes("pipeline extent") === true, g.reason ?? "missing extent failure")
   eq(g.layout, layout, "base layout returned")
   eq(g.job, undefined, "no routing job returned")
 })
@@ -848,6 +850,98 @@ test("legacy engine cells and chem rows regain growth only when their stored geo
   adoptLegacyCellGrowth(layout, F)
   eq(layoutRevision(layout), before + 1, "compatibility is idempotent")
   eq(checkLayoutIndexes(layout).problems.length, 0, "layout indexes are intact")
+})
+
+test("review2 lossless growth diff produces the adopted manifold at distant coordinates", () => {
+  const layout = newLayout()
+  const m = place(layout, "lube", chemRow(F, { recipe: "lubricant", chemPlants: 1 }), 100000, 20)
+  const g = planGrowth(layout, free(100100, 80), F, POLICY, TIER, m.id, 1)
+  ok(g.ok, g.reason ?? "growth succeeds")
+  const modules = { modules: [m.id], routes: [], poles: [] }
+  const key = (e: EntitySpec): string => string.format("%s:%.17g:%.17g:%d:%s", e.name, e.x, e.y, e.dir, e.ioType ?? "")
+  const actual: Record<string, boolean> = {}
+  for (const e of partEntities(layout, modules)) actual[key(e)] = true
+  for (const e of g.remove) delete actual[key(e)]
+  for (const e of g.add) actual[key(e)] = true
+  const expected = partEntities(g.layout, modules).map((e) => key(e)).sort()
+  const missing = expected.filter((k) => !actual[k])
+  eq(missing.join(","), "", "every adopted entity has a build piece")
+  eq(Object.keys(actual).sort().join(","), expected.join(","), "no stale pieces")
+})
+
+test("review2 growth accepts 319 columns even with 321 pipes", () => {
+  const layout = newLayout()
+  const m = place(layout, "lube", chemRow(F, { recipe: "lubricant", chemPlants: 1 }), 330, 20)
+  const port = m.def.ports.find((p) => p.kind === "pipe-in")!
+  const out = portOutside(m, port)
+  pipeLineForGrowth(layout, "oil", "heavy-oil", out.x - 310, out.y, 311, { module: m.id, port: port.id })
+  const g = planGrowth(layout, free(420, 80), F, POLICY, TIER, m.id, 1)
+  ok(g.ok, g.reason ?? "the width fits the extent")
+  eq(g.rerouted.length, 0, "the feed stays")
+})
+
+test("review2 growth checks facing underground and pump connections on its rim", () => {
+  const cases: { step: RouteStep; touches: boolean }[] = [
+    { step: { kind: "pipe-ug-out", x: 335, y: 29, dir: 0 }, touches: true },
+    { step: { kind: "pipe-ug-out", x: 335, y: 29, dir: 2 }, touches: false },
+    { step: { kind: "pump", x: 335, y: 30, dir: 0 }, touches: true },
+    { step: { kind: "pump", x: 335, y: 29, dir: 2 }, touches: true },
+    { step: { kind: "pump", x: 335, y: 29, dir: 1 }, touches: false },
+  ]
+  for (const { step, touches } of cases) {
+    const layout = newLayout()
+    const m = place(layout, "lube", chemRow(F, { recipe: "lubricant", chemPlants: 1 }), 330, 20)
+    pipeLineForGrowth(layout, "water", "water", 335, 29, 0, { module: "other", port: "in" }, [step])
+    const g = planGrowth(layout, free(420, 80), F, POLICY, TIER, m.id, 1)
+    eq(g.ok, !touches, g.reason ?? `${step.kind} dir ${step.dir} opens onto the heavy-oil rim`)
+    if (!g.ok) eq(g.add.length, 0, "refusal queues no pieces")
+  }
+})
+
+test("review2 growth detects a live unindexed fluid connection on its rim", () => {
+  const layout = newLayout()
+  const m = place(layout, "lube", chemRow(F, { recipe: "lubricant", chemPlants: 1 }), 330, 20)
+  const view: TerrainView & { untrackedFluidAt(x: number, y: number, dir: number): boolean } = {
+    ...free(420, 80),
+    block: (x: number, y: number) => x === 335 && y === 29 ? OWN : FREE,
+    untrackedFluidAt: (x: number, y: number, dir: number) => x === 335 && y === 29 && dir === 0,
+  }
+  const g = planGrowth(layout, view, F, POLICY, TIER, m.id, 1)
+  eq(g.ok, false, "the new heavy-oil rim touches live unindexed plumbing")
+  eq(g.add.length + g.remove.length, 0, "refusal queues no work")
+})
+
+test("review2 a terminal pump keeps the upstream feed separate from the grown rim", () => {
+  const layout = newLayout()
+  const m = place(layout, "lube", chemRow(F, { recipe: "lubricant", chemPlants: 1 }), 330, 20)
+  const port = m.def.ports.find((p) => p.kind === "pipe-in")!
+  const out = portOutside(m, port)
+  pipeLineForGrowth(layout, "oil", "heavy-oil", out.x - 310, out.y, 309, { module: m.id, port: port.id },
+    [{ kind: "pump", x: out.x - 1, y: out.y, dir: 1 }])
+  pipeLineForGrowth(layout, "rim", "heavy-oil", 335, 29, 4, { module: "other", port: "in" })
+  const g = planGrowth(layout, free(420, 80), F, POLICY, TIER, m.id, 1)
+  ok(g.ok, g.reason ?? "the pump isolates the two segments")
+  eq(fluidSegments(g.layout, "heavy-oil").oil[0], 309, "no destination pipes belong to the upstream segment")
+  eq(g.rerouted.length, 0, "keep both lines")
+})
+
+test("review2 saved plan adoption restores legacy growth after the current layout has been checked", () => {
+  const current = newLayout()
+  eq(adoptLegacyCellGrowth(current, F).length, 0, "first design runs before the saved chem plan completes")
+  const candidate = newLayout()
+  const def = chemRow(F, { recipe: "plastic-bar", chemPlants: 1, headFed: false })
+  def.expand = undefined
+  const m = place(candidate, "legacy", def, 30, 30)
+  const input = { layout: candidate, sourceRevision: layoutRevision(current), baseModules: {}, baseRoutes: {}, facts: F }
+  const prepared = preparePlanDelta(input, current)
+  ok(prepared.status === "ready", "the saved plan can adopt")
+  if (prepared.status !== "ready") return
+  const adopted = findModule(prepared.delta.layout, m.id)!
+  ok(adopted.canonical.expand !== undefined, "growth is restored at adoption")
+  eq(adopted.def.entities, def.entities, "the saved geometry is kept")
+  const strip = growthUnitRects(adopted, 1)[0]
+  eq(prepared.delta.layout.soft?.[tkey(strip.x, strip.y)], m.id, "growth reserve restored")
+  eq(prepared.delta.candidateRevision, layoutRevision(candidate) + 1, "recovery advances the candidate revision")
 })
 
 run("grow")
