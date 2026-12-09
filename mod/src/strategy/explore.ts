@@ -77,6 +77,11 @@ function radarReach(ctx: ExploreCtx): { nearby: number; sector: number } {
   return { nearby: p?.get_max_distance_of_nearby_sector_revealed() ?? 3, sector: ((p?.get_max_distance_of_sector_revealed() ?? 14) + 1) * 32 }
 }
 
+/** D102: the radar's sector range in chunks around its own chunk (game data; 14 for the vanilla radar). */
+function radarSectorChunks(ctx: ExploreCtx): number {
+  return prototypes.entity[ctx.entities.radar ?? "radar"]?.get_max_distance_of_sector_revealed() ?? 14
+}
+
 function radarRecipe(ctx: ExploreCtx): boolean {
   const radar = ctx.entities.radar ?? "radar"
   return ctx.force.recipes[prototypeFacts.recipeForItem(radar) ?? radar]?.enabled === true
@@ -450,11 +455,11 @@ function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undef
   const len = math.sqrt(dx * dx + dy * dy)
   const old = prep.target
   const next = { x: math.floor(prep.target.x - (dx / len) * PREP_RETREAT), y: math.floor(prep.target.y - (dy / len) * PREP_RETREAT) }
-  // An outpost moves back only while its radar's nearby square still reaches past the home zone (a radar that sees only
+  // An outpost moves back only while its radar's range (D102) still reaches past the home zone (a radar that sees only
   // home ground explores nothing). abarm2: a floor at the home edge itself stopped every first outpost (400 tiles out,
   // home 384) from moving at all, though abarm's SW1, moved to 367, was built and scanned new ground.
-  const nearbyTiles = (radarReach(ctx).nearby + 0.5) * 32
-  if (Arms.armReach(f.center, arm, next) + nearbyTiles <= homeRadius(ctx)) {
+  const rangeTiles = (radarSectorChunks(ctx) + 0.5) * 32
+  if (Arms.armReach(f.center, arm, next) + rangeTiles <= homeRadius(ctx)) {
     log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73): outpost ${Arms.ARM_NAMES[arm]}${step + 1} has no walking path and moving back would leave its radar only home ground; planned at ${old.x},${old.y} anyway`)
     prep.phase = "ready"
     return prep.target
@@ -566,7 +571,7 @@ export function exploreHolds(ctx: ExploreCtx, kind: string, nodes?: readonly Sou
 
 /**
  * D62 (user, 2026-10-21): the exploration search. Builds one radar outpost (a radar and a pole line from the base, on
- * the next arm), waits for its nearby square to be charted, then lets the blocked goal kind plan again.
+ * the next arm), waits for its range (D102) to be generated, then lets the blocked goal kind plan again.
  */
 export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
   const f = ctx.f
@@ -584,33 +589,37 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
     }
     if (powered) {
       f.radarChunks ??= {}
-      const square = Arms.chunksAround(radar!.position, radarReach(ctx).nearby)
-      for (const c of square) f.radarChunks[tkey(c.x, c.y)] = true
+      // D102 (user, in-session 2026-12-09: "have the radar generate the entire large range"): the radar's whole sector
+      // range (game data: 14 chunks around its own, 29x29 chunks), not only its nearby square, is generated and becomes
+      // explored ground at once. A player's radar charts that range over time; a player-less force's charts nothing.
+      const square = Arms.chunksAround(radar!.position, radarSectorChunks(ctx))
       // B297 (`acc11` seed 11, 3.2-5.2 h): the blocked goal kind plans again only when no other goal is active, which
       // took up to 30 game-min after an outpost (a growth, then a power plant came first): 10 outposts took 114 game-min
       // and the run hit the 120-min fail-fast. The square is generated here (a plan would generate it anyway) and,
       // when it holds none of the resource, the next outpost is built at once.
-      let ungenerated = false
-      for (const c of square) if (!ctx.surface.is_chunk_generated(c)) ungenerated = true
-      if (ungenerated && ctx.tick < ex.scanUntil! + Arms.ARM_SCAN_WAIT) {
+      let ungenerated = 0
+      for (const c of square) if (!ctx.surface.is_chunk_generated(c)) ungenerated++
+      if (ungenerated > 0 && ctx.tick < ex.scanUntil! + Arms.ARM_SCAN_WAIT) {
         if (ex.generating !== true) {
           ex.generating = true
-          ctx.surface.request_to_generate_chunks(radar!.position, radarReach(ctx).nearby)
+          ctx.surface.request_to_generate_chunks(radar!.position, radarSectorChunks(ctx))
         }
-        ctx.waiting.push(`exploring for ${ex.resource} (D62): generating the outpost radar's square at ${pos.x},${pos.y}`)
+        ctx.waiting.push(`exploring for ${ex.resource} (D62): generating the outpost radar's range at ${pos.x},${pos.y} (${ungenerated} chunks left)`)
         return
       }
       ex.generating = undefined
-      if (!ungenerated) {
-        const c0 = square[0]
-        const c1 = square[square.length - 1]
-        const found = ctx.surface.count_entities_filtered({ area: [[c0.x * 32, c0.y * 32], [(c1.x + 1) * 32, (c1.y + 1) * 32]], name: ex.resource, limit: 1 })
-        if (found === 0) {
-          log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62): outpost radar at ${pos.x},${pos.y} powered: no ${ex.resource} in its nearby square after ${ex.outposts} outposts (${math.floor((ctx.tick - ex.since) / 3600)} game-min); next outpost (B297)`)
-          ex.phase = "outpost"
-          ex.goal = undefined
-          return
-        }
+      // Only generated ground is known (a chunk still generating when the wait ran out stays unknown).
+      let found = 0
+      for (const c of square) {
+        if (!ctx.surface.is_chunk_generated(c)) continue
+        f.radarChunks[tkey(c.x, c.y)] = true
+        if (found === 0) found = ctx.surface.count_entities_filtered({ area: [[c.x * 32, c.y * 32], [(c.x + 1) * 32, (c.y + 1) * 32]], name: ex.resource, limit: 1 })
+      }
+      if (found === 0) {
+        log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62): outpost radar at ${pos.x},${pos.y} powered: no ${ex.resource} in its range (${square.length - ungenerated}/${square.length} chunks generated) after ${ex.outposts} outposts (${math.floor((ctx.tick - ex.since) / 3600)} game-min); next outpost (B297)`)
+        ex.phase = "outpost"
+        ex.goal = undefined
+        return
       }
     }
     // P71 (a): a search started ahead is over once an outpost's square holds the ore: no goal waits to plan again.
@@ -619,7 +628,7 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
       f.explore = undefined
       return
     }
-    log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62): outpost radar at ${pos.x},${pos.y} ${powered ? "powered: its nearby square is explored" : radar === undefined ? "not found (gave up waiting)" : "still unpowered (gave up waiting)"}; ${ex.kind} goals plan again`)
+    log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62): outpost radar at ${pos.x},${pos.y} ${powered ? "powered: its range is explored" : radar === undefined ? "not found (gave up waiting)" : "still unpowered (gave up waiting)"}; ${ex.kind} goals plan again`)
     ex.phase = "retry"
     return
   }
