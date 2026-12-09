@@ -73,10 +73,13 @@ const KINDS: Kind[] = [
   { name: "circuit-block buffered", make: (n) => circuitBlock(F, { units: 1 + n, buffer: "wooden-chest" }) },
   { name: "engine-cell", make: (n) => engineCell(F, { count: 2 + 2 * n }) },
   { name: "engine-cell buffered", make: (n) => engineCell(F, { count: 2 + 2 * n, buffer: "iron-chest" }) },
+  { name: "engine-cell tail-fed", make: (n) => engineCell(F, { count: 2 + 2 * n, headFed: false }) },
   { name: "chem-row plastic (solid + fluid)", make: (n) => chemRow(F, { recipe: "plastic-bar", chemPlants: 1 + n }) },
   { name: "chem-row plastic buffered", make: (n) => chemRow(F, { recipe: "plastic-bar", chemPlants: 1 + n, buffer: "iron-chest" }) },
   { name: "chem-row sulfur (two fluids)", make: (n) => chemRow(F, { recipe: "sulfur", chemPlants: 1 + n }) },
   { name: "chem-row lubricant (fluid out)", make: (n) => chemRow(F, { recipe: "lubricant", chemPlants: 1 + n }) },
+  { name: "chem-row sulfuric acid (two solids and fluid out)", make: (n) => chemRow(F, { recipe: "sulfuric-acid", chemPlants: 1 + n }) },
+  { name: "chem-row plastic tail-fed", make: (n) => chemRow(F, { recipe: "plastic-bar", chemPlants: 1 + n, headFed: false }) },
   { name: "lab-array red", make: (n) => labArray(F, { labs: 2 + 2 * n, packs: ["automation-science-pack"] }) },
   { name: "lab-array red+green", make: (n) => labArray(F, { labs: 4 + 2 * n, packs: ["automation-science-pack", "logistic-science-pack"] }) },
 ]

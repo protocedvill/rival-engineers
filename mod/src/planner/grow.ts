@@ -8,15 +8,16 @@ import { expandMoves } from "../modules/build"
 import { laneCapacity } from "../modules/generators"
 import { transformModule } from "../modules/geometry"
 import { ModuleDef, Rate } from "../modules/types"
-import { upgradedDef, upgradePairs } from "../modules/upgrade"
-import type { PoleId, RouteId } from "../shared/ids"
+import { cachedUpgrade, inPlaceSwaps, upgradePairs, withLegacyCellGrowth } from "../modules/upgrade"
+import type { ModuleId, PoleId, RouteId } from "../shared/ids"
 import { ProtoFacts } from "../modules/facts"
 import { beltTiers, BeltTier } from "./capacity"
 import { BuildParts, bystanderDiff, entityDiff, EntitySpec, partEntities, routeEntitiesById } from "./build-list"
+import { DEFAULT_PIPELINE_EXTENT, pipeRimContacts } from "./fluids"
 import { FREE, isWet, OWN, TerrainView, tkey } from "./grid"
-import { dependentRoutes, findModule, growthEnd, LayoutState, markModule, PlacedModule, portOutside, ripRoute, unmarkModule } from "./layout"
-import { cloneLayout, ConnectionRequest, newRoutingJob, PlanJob, runJob } from "./plan"
-import { growthRouteBlockers, HEAD_GROWTH_OPENS_BELT, tryExpand } from "./placement"
+import { bumpLayout, claimModuleGrowth, dependentRoutes, findModule, growthEnd, LayoutState, markModule, PlacedModule, portOutside, ripRoute, unmarkModule } from "./layout"
+import { cloneLayout, ConnectionRequest, fluidSegments, newRoutingJob, PlanJob, runJob } from "./plan"
+import { growthRouteBlockers, HEAD_GROWTH_OPENS_BELT, moduleFluidBlocker, tryExpand } from "./placement"
 import { LayoutPolicy } from "./policy"
 import { polesNow, unpoweredModules } from "./power"
 import { pumpPoles, rerouteConnection } from "./reroute"
@@ -351,8 +352,46 @@ function growKeepingRoutes(base: LayoutState, terrain: TerrainView, facts: Proto
     if (rr.from?.module === id && r.movedPorts.indexOf(rr.from.port) >= 0) return `port ${rr.from.port} moves`
     if (rr.to.module === id && r.movedPorts.indexOf(rr.to.port) >= 0) return `port ${rr.to.port} moves`
   }
+  const why = growthExtentBlocker(layout, id, [])
+  if (why !== undefined) return failedGrowth(base, why)
   const plan = finishGrowth(base, layout, view, facts, policy, id, before, [], [], [], pole, polePrefix)
   return plan.ok ? plan : plan.reason ?? "finish failed"
+}
+
+/** Recheck every joined pipe segment affected by the changed manifold or a rerouted connection. */
+function growthExtentBlocker(layout: LayoutState, module: string, rerouted: RouteId[]): string | undefined {
+  const rim = pipeRimContacts(findModule(layout, module)!)
+  const fluids: Record<string, boolean> = {}
+  const changed: Record<string, boolean> = {}
+  for (const rid of rerouted) changed[rid] = true
+  for (const rid of layout.routeOrder) {
+    const r = layout.routes[rid]
+    if (r.fluid !== undefined && (rim[r.fluid.name] !== undefined || changed[rid] || r.from?.module === module || r.to.module === module)) {
+      fluids[r.fluid.name] = true
+    }
+  }
+  for (const fluid of Object.keys(fluids).sort()) {
+    const roots: Record<string, string[]> = {}
+    const affected: Record<string, boolean> = {}
+    const lengths = fluidSegments(layout, fluid, {}, roots, { contacts: rim[fluid] ?? [], roots: affected })
+    for (const rid of layout.routeOrder) {
+      const segments: string[] | undefined = roots[rid]
+      if (segments === undefined || segments.length === 0) continue
+      const r = layout.routes[rid]
+      if (changed[rid]) for (const root of segments) affected[root] = true
+      if (r.from?.module === module && r.tapOf === undefined) affected[segments[0]] = true
+      if (r.to.module === module && r.joins === undefined) affected[segments[segments.length - 1]] = true
+    }
+    for (const rid of layout.routeOrder) {
+      const lengthsOnRoute: number[] | undefined = lengths[rid]
+      if (lengthsOnRoute === undefined) continue
+      const extent = layout.routes[rid].fluid?.extent ?? DEFAULT_PIPELINE_EXTENT
+      for (const [i, length] of lengthsOnRoute.entries()) {
+        if (length > extent && affected[roots[rid][i]]) return `pipeline extent: ${fluid} route ${rid} would reach ${length}/${extent}`
+      }
+    }
+  }
+  return undefined
 }
 
 /**
@@ -360,6 +399,11 @@ function growKeepingRoutes(base: LayoutState, terrain: TerrainView, facts: Proto
  * the build is the diff of the module, the rerouted `routes` and the new poles against `before`.
  */
 function finishGrowth(base: LayoutState, layout: LayoutState, view: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, id: string, before: EntitySpec[], routes: RouteId[], ripped: RouteId[], rerouted: string[], pole: string, polePrefix: string, job?: PlanJob): GrowthPlan {
+  if (job !== undefined) {
+    const grown = findModule(layout, id)!
+    const why = moduleFluidBlocker(layout, grown.def, grown.origin) ?? growthExtentBlocker(layout, id, routes)
+    if (why !== undefined) return failedGrowth(base, why)
+  }
   // B37: pole lines the growth or its reroutes took are gone (`evictPoleLines`): pick their poles up and join what
   // they powered again with new lines. A module that was powered and can't be joined again fails the growth.
   const evicted = (layout.evictedPoles ?? []).slice(base.evictedPoles?.length ?? 0)
@@ -489,12 +533,22 @@ export interface UpgradePlan {
   prev?: ModuleDef
 }
 
-/**
- * Upgrades by module id and the upgrades the faction can make (`upgradedDef` is a pure function of both, so a cache
- * local to the load is deterministic). The design asks for every short module on each pass; each answer runs its
- * generator a few times.
- */
-const upgradeCache: Record<string, ModuleDef | false> = {}
+/** Restore growth for pre-expansion cells in an adopted layout, in placement order. No entities or routes move. */
+export function adoptLegacyCellGrowth(layout: LayoutState, facts: ProtoFacts): ModuleId[] {
+  const growable: ModuleId[] = []
+  let changed = false
+  for (const m of layout.modules) {
+    const def = withLegacyCellGrowth(m.canonical, facts)
+    if (def === undefined) continue
+    m.def = m.def === m.canonical ? def : { ...m.def, params: def.params }
+    m.canonical = def
+    claimModuleGrowth(layout, m)
+    if ((def.expand?.maxUnits ?? 0) > 0) growable.push(m.id)
+    changed = true
+  }
+  if (changed) bumpLayout(layout)
+  return growable
+}
 
 /**
  * D82 a: `up` (the upgrade of built module `m`) with its rates scaled down to what the belts already feeding it carry:
@@ -537,25 +591,8 @@ function rateOf(rs: Rate[], item: string): number {
 export function upgradeFor(layout: LayoutState, id: string, facts: ProtoFacts, canMake: (this: void, entity: string) => boolean): ModuleDef | undefined {
   const m = findModule(layout, id)
   if (m === undefined || m.minePlan !== undefined) return undefined
-  const makeable: string[] = []
-  for (const [, to] of pairs(upgradePairs(m.canonical, facts, canMake))) makeable.push(to)
-  if (makeable.length === 0) return undefined
-  makeable.sort()
-  // B332 (Codex review): module ids leave out the pole type, and the upgrade regenerates with the module's own pole
-  // (`upgradedDef`): a block with medium poles must not reuse the result cached for the same block with small ones.
-  let pole = ""
-  for (const e of m.canonical.entities) {
-    if (facts.entity(e.name)?.type !== "electric-pole") continue
-    pole = e.name
-    break
-  }
-  const k = `${m.canonical.id}|${pole}|${makeable.join(",")}`
-  let hit = upgradeCache[k]
-  if (hit === undefined) {
-    hit = upgradedDef(m.canonical, facts, canMake)?.def ?? false
-    upgradeCache[k] = hit
-  }
-  return hit === false ? undefined : routeCapped(layout, id, m.canonical, hit, facts)
+  const up = cachedUpgrade(m.canonical, facts, canMake)
+  return up === undefined ? undefined : routeCapped(layout, id, m.canonical, up.def, facts)
 }
 
 /**
@@ -570,6 +607,8 @@ export function planUpgrade(base: LayoutState, id: string, facts: ProtoFacts, ca
   const up = upgradeFor(layout, id, facts, canMake)
   if (up === undefined) return { ok: false, reason: "no upgrade", layout: base, swaps: [], remove: [] }
   const prev = m.canonical
+  const count = inPlaceSwaps(prev, up, upgradePairs(prev, facts, canMake))
+  if (count === undefined || count === 0) return { ok: false, reason: "upgrade changes layout", layout: base, swaps: [], remove: [] }
   const before = partEntities(layout, { modules: [id], routes: [], poles: [] })
   setModuleDef(layout, id, up, facts, corridor)
   const after: Record<string, EntitySpec> = {}
@@ -591,8 +630,10 @@ export function planUpgrade(base: LayoutState, id: string, facts: ProtoFacts, ca
 export function setModuleDef(layout: LayoutState, id: string, def: ModuleDef, facts: ProtoFacts, corridor: number): void {
   const m = findModule(layout, id)
   if (m === undefined) return
+  // An upgrade begun in an old save can roll back to a stored pre-expansion definition after the resume pass.
+  const canonical = withLegacyCellGrowth(def, facts) ?? def
   unmarkModule(layout, m, facts)
-  m.canonical = def
-  m.def = m.transform.rot === 0 && !m.transform.mirror ? def : transformModule(def, m.transform)
+  m.canonical = canonical
+  m.def = m.transform.rot === 0 && !m.transform.mirror ? canonical : transformModule(canonical, m.transform)
   markModule(layout, m, facts, corridor)
 }

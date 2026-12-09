@@ -664,6 +664,15 @@ function designNow(ctx: Ctx): Design | undefined {
   const margin = ctx.config.factoryDesignMargin
   const items = stage.map((t) => ({ item: t.item, perSecond: (t.perMinute / 60) * margin }))
   const targetKey = items.map((t) => `${t.item}=${string.format("%.6g", t.perSecond)}`).join(",")
+  // Ordinary save resumes rebuild this cache too. Recheck a short mark made while a legacy cell had no expansion.
+  if (designCache[ctx.faction.name] === undefined) {
+    for (const id of GROW.adoptLegacyCellGrowth(f.layout, prototypeFacts)) {
+      const role = f.graph.nodes[id]?.role
+      if (role === undefined || CS.has(f.constraints, "sealedShort", role) || CS.has(f.constraints, "noTap", role) ||
+          (CS.value(f.constraints, "growFails", role) ?? 0) > 0) continue
+      CS.remove(f.constraints, "providerShort", role)
+    }
+  }
   // The design is a pure function of the target, the force's tech and the graph: recompute it only when they change
   // (a session cache: rebuilt after load, same result, so it is deterministic).
   // B262: modules a sealed input caps are short providers too (Codex review: before this design and its key, so a

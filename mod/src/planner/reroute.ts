@@ -8,6 +8,7 @@ import type { PoleId, RouteId } from "../shared/ids"
 import { BuildParts, bystanderDiff, entityDiff, EntitySpec, partEntities, routeEntitiesById } from "./build-list"
 import { BeltTier } from "./capacity"
 import { isPoleTag } from "./claim-tags"
+import { DEFAULT_PIPELINE_EXTENT } from "./fluids"
 import { FOREIGN, FREE, OWN, Rect, isWet, TerrainView, tkey } from "./grid"
 import { dependentRoutes, LayoutState, pumpPoleLine, ripRoute, Route } from "./layout"
 import { cloneLayout, ConnectionRequest, newRoutingJob, runJob } from "./plan"
@@ -31,9 +32,6 @@ export function pumpPoles(layout: LayoutState, rid: string): PoleId[] {
   for (const p of layout.poles ?? []) if (p.line === line) out.push(p.id)
   return out
 }
-
-/** Engine default of a 2.0 pipeline's extent (utility constant `default_pipeline_extent`), for routes stored before B147. */
-const DEFAULT_PIPELINE_EXTENT = 320
 
 /** A fluid route's connection spec for routing it again (routes stored before B147 take their limits from the facts). */
 function rerouteFluid(f: Route["fluid"], facts: ProtoFacts): ConnectionRequest["fluid"] {
