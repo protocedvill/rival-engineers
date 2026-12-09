@@ -429,4 +429,12 @@ test("B335: the repair targets overlong joined branches and skips a line too lon
   eq(overlongTaps(layout(150, 155), ["t"]).join(","), "", "a logical B149 link with no physical contact does not join")
 })
 
+test("pre-soak review: joined fluid bounds of no lines is empty (no nil index)", () => {
+  const layout = { modules: [], routes: {} } as unknown as LayoutState
+  const boxes = joinedFluidBounds(layout, [])
+  let n = 0
+  for (const [_k] of pairs(boxes)) n++
+  eq(n, 0, "no segments")
+})
+
 run("pipe-router")

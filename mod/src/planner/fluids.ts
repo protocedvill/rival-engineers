@@ -212,6 +212,10 @@ export interface FluidSegmentRim {
 
 /** Component bounds for each route step. A pump separates its inlet and outlet and belongs to neither. */
 export function joinedFluidBounds(layout: LayoutState, lines: string[], roots?: Record<string, string[]>, rim?: FluidSegmentRim): Record<string, (FluidBounds | false)[]> {
+  // Pre-soak review (DeepSeek): no lines (every route of the fluid skipped as over-long on its own, or a pipe port with no
+  // route yet) has no segments. Said explicitly: `lines[0]` below reads `layout.routes[nil]`, which is nil in Lua (a
+  // read, not the "table index is nil" write error the review expected), so this was safe but implicit.
+  if (lines.length === 0) return {}
   const parent: Record<string, string> = {}
   const bounds: Record<string, FluidBounds | undefined> = {}
   const segmentOf: Record<string, string[]> = {}
