@@ -6,11 +6,13 @@ import { createFaction, destroyFaction } from "../jobs/faction"
 import { FactionState } from "../jobs/types"
 import { generatedModule } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
+import { EAST, ModuleDef } from "../modules/types"
 import { allParts, partEntities } from "../planner/build-list"
 import { beltTiers } from "../planner/capacity"
 import { abandonParts, applyDiff, checkBuild, cloggedBelts, ghostBlockerKind, hardGhostFailure, mergeBranchOutlet, mergeTrunkSide, routeCheck, staleUnderRoutes, tuneMergeSplitters } from "../planner/conflicts"
 import { FOREIGN, keyX, keyY, tkey, Vec } from "../planner/grid"
-import { commitModule, findModule, LayoutState, newLayout, PlacedModule } from "../planner/layout"
+import { commitModule, findModule, growthUnitRects, LayoutState, newLayout, PlacedModule } from "../planner/layout"
+import { addEdge, addNode } from "../planner/logical"
 import { newRoutingJob, runJob } from "../planner/plan"
 import { selectPolicy } from "../planner/policy"
 import { planReroute } from "../planner/reroute"
@@ -21,7 +23,7 @@ import { claimOreField } from "../world/claims"
 import { at, createLab, Lab } from "./lab"
 import { followRoute } from "./route-lab"
 import { getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBelts } from "../planner/runtime"
-import { FactoryGoal, growNode, reroute, upgradeUnfinished } from "../strategy/factory"
+import { FactoryGoal, growNode, growNow, reroute, startFactory, upgradeUnfinished } from "../strategy/factory"
 import { getConfig } from "../config"
 import { goalId } from "../shared/ids"
 import { addPlaceJob, addStockpile } from "../jobs/faction"
@@ -336,6 +338,53 @@ describe("faction conflicts", () => {
     assert(goals.length === 1 && goals[0].growBuild?.upgrade !== undefined, `an upgrade goal is started: ${said.join("; ")} / ${(ctx as { waiting: string[] }).waiting.join("; ")}`)
     assert(said[0].indexOf("upgrades it in place") >= 0, said[0])
     assert(goals[0].growBuild!.clearJobs.length === 4, `4 furnace swaps (${goals[0].growBuild!.clearJobs.length})`)
+  })
+
+  test("crossing route growth stages the detour while the old line still connects", () => {
+    const lab = createLab(64)
+    const a = faction(lab, "growth-crossing", 40, 0)
+    const f = startFactory(a)
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const m = place(f.layout, "grow", "smelter-column", { recipe: "iron-plate", furnaces: 4, headFed: 1 }, { x: ox - 5, y: oy - 12 })
+    const strip = growthUnitRects(m, 1)[0]
+    const producer = moduleId("producer")
+    const consumer = moduleId("consumer")
+    for (const id of [producer, consumer]) {
+      const output = id === producer
+      const def: ModuleDef = {
+        id, source: "generated", footprint: { w: 1, h: 1 }, recipes: [], machines: [], rates: { inputs: [], outputs: [] },
+        entities: [{ name: "transport-belt", x: 0.5, y: 0.5, dir: EAST }],
+        ports: [{ id: "port", kind: output ? "belt-out" : "belt-in", pos: { x: 0.5, y: 0.5 }, dir: EAST, item: "iron-plate" }],
+        requiresTech: [], rotatable: true, mirrorable: true,
+      }
+      const x = output ? strip.x - 12 : strip.x + strip.w + 12
+      const origin = { x, y: strip.y }
+      commitModule(f.layout, { id, def, canonical: def, origin, rect: { ...origin, w: 1, h: 1 }, transform: { rot: 0, mirror: false }, fixed: true }, prototypeFacts, 2)
+    }
+    const conn = connectionId("crossing")
+    const rid = routeId("route:crossing")
+    const region = { x: ox - 48, y: oy - 48, w: 96, h: 96 }
+    const ground = terrainView(scan(lab, f.terrain, a.force))
+    const job = runJob(newRoutingJob({ modules: [], connections: [{ id: conn, from: { module: producer, port: "port" }, to: { module: consumer, port: "port" } }], center: m.origin, region }, { ...beltTiers(prototypeFacts)[0], maxUnderground: 1 }, f.layout),
+      { ...ground, block: (x, y) => y === strip.y ? ground.block(x, y) : FOREIGN }, prototypeFacts, selectPolicy("early-compact", {}))
+    assert(job.phase === "done", "the crossing route is planned")
+    const route = job.layout.routes[rid]
+    route.fixed = true
+    const stamp = stampParts(lab.surface, a.force, job.layout, allParts(job.layout), false)
+    assert(stamp.failed.length === 0, stamp.failed.join("; "))
+    assert(followRoute(lab.surface, job.layout, route) === undefined, "old route connects before growth")
+    scan(lab, f.terrain, a.force)
+    const capacity = m.canonical.rates
+    addNode(f.graph, { id: m.id, role: "grow", kind: "module", item: "iron-plate", capacity, planned: capacity, powerW: 0, lifecycle: "built", status: "ok", createdTick: game.tick })
+    addEdge(f.graph, { id: "edge", role: conn, kind: "belt", from: producer, fromPort: "port", to: consumer, toPort: "port", item: "iron-plate", plannedRate: 2, physical: [rid] })
+    const started = growNow(a, f, { node: m.id, role: "grow", units: 1, have: 1, need: 2 })
+    assert(started === true, f.waiting.join("; "))
+    const b = f.goals[0].growBuild!
+    assert(b.phase === "poles" && (b.poleJobs?.length ?? 0) > 0, "replacement pieces stage before cutover")
+    assert((b.breakAfter?.length ?? 0) > 0 && b.clearJobs.length === 0, "old route pickups wait")
+    assert(followRoute(lab.surface, job.layout, route) === undefined, "the built line still connects with replacement ghosts present")
+    assert(f.graph.edges.edge.plannedRate === 2 && f.graph.edges.edge.physical[0] === rid, "the logical edge keeps its planned rate and physical route")
   })
 
   test("B365: a mine whose growth area is blocked (ore left) counts failed growths and gets a parallel provider", () => {

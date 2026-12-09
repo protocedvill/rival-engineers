@@ -4,14 +4,14 @@ import { connectionId, moduleId, routeId } from "../src/shared/ids"
 import { beltTiers } from "../src/planner/capacity"
 import { checkClaimOwners } from "../src/planner/claims"
 import { entityDiff, EntitySpec, factoryReserveTiles, partEntities, routeEntities } from "../src/planner/build-list"
-import { FREE, keyX, keyY, TerrainView, tkey, UNKNOWN } from "../src/planner/grid"
+import { FOREIGN, FREE, keyX, keyY, OWN, TerrainView, tkey, UNKNOWN, WATER } from "../src/planner/grid"
 import { interruptingPickups, limitUnderground, planGrowth } from "../src/planner/grow"
-import { checkLayout, checkLayoutIndexes, commitModule, findModule, LayoutState, newLayout, PlacedModule, portFeedsRoute, ripRoute, routesLand, sealedGoalPorts, tapTree } from "../src/planner/layout"
+import { checkLayout, checkLayoutIndexes, commitModule, findModule, growthUnitRects, LayoutState, newLayout, PlacedModule, portFeedsRoute, portOutside, portRate, ripRoute, routesLand, sealedGoalPorts, tapTree } from "../src/planner/layout"
 import { tryExpand } from "../src/planner/placement"
 import { planReroute } from "../src/planner/reroute"
 import { ConnectionRequest, newRoutingJob, runJob } from "../src/planner/plan"
 import { selectPolicy } from "../src/planner/policy"
-import { ModuleDef } from "../src/modules/types"
+import { EAST, ModuleDef } from "../src/modules/types"
 import { eq, ok, run, test } from "./harness"
 import { vanillaFacts as F } from "./vanilla-facts"
 
@@ -669,5 +669,68 @@ test("B100: a belt that carries another item after a rebuild is picked up and pl
   ok(es.some((e) => e.owner === "smelt" && e.carries === "module:smelt"), "module entities carry their module")
   ok(es.some((e) => e.owner !== "smelt" && e.carries === "iron-ore"), "route entities carry the route's item")
 })
+
+for (const pipe of [false, true]) {
+  test(`growth crossing: a built foreign ${pipe ? "pipe" : "underground belt"} can be rerouted`, () => crossingGrowth(pipe))
+}
+
+function crossingGrowth(pipe: boolean): void {
+  const layout = newLayout()
+  const smelter = smelterColumn(F, { recipe: "iron-plate", furnaces: 4, headFed: true })
+  const m = place(layout, "grow", smelter, 25, 16)
+  const strip = growthUnitRects(m, 1)[0]
+  const row = strip.y
+  const item = pipe ? "water" : "iron-ore"
+  for (const output of [true, false]) {
+    const id = output ? "source" : "sink"
+    const rates = [{ item, perSecond: 2, kind: pipe ? "fluid" as const : "item" as const }]
+    const def: ModuleDef = {
+      id, source: "generated", footprint: { w: 1, h: 1 }, entities: [], recipes: [], machines: [],
+      rates: { inputs: output ? [] : rates, outputs: output ? rates : [] },
+      ports: [{ id: "port", kind: pipe ? (output ? "pipe-out" : "pipe-in") : (output ? "belt-out" : "belt-in"), pos: { x: 0.5, y: 0.5 }, dir: EAST, item }],
+      requiresTech: [], rotatable: true, mirrorable: true,
+    }
+    place(layout, id, def, output ? strip.x - 10 : strip.x + strip.w + 10, row)
+  }
+  const c: ConnectionRequest = {
+    id: connectionId("crossing"), from: { module: "source", port: "port" }, to: { module: "sink", port: "port" },
+    fluid: pipe ? { name: item, pipe: "pipe", underground: "pipe-to-ground", pump: "pump", maxUnderground: 10, extent: 320 } : undefined,
+  }
+  const ground = free(70, 70)
+  const narrow: TerrainView = { ...ground, block: (x, y) => y !== row || (!pipe && x === strip.x + 1) ? WATER : ground.block(x, y) }
+  const job = runJob(newRoutingJob({ modules: [], connections: [c], center: m.origin, region: { x: 0, y: 0, w: 70, h: 70 } }, TIER, layout), narrow, F, POLICY)
+  eq(job.phase, "done", "crossing routed")
+  const rid = job.layout.routeOrder[0]
+  const old = job.layout.routes[rid]
+  old.fixed = true
+  ok(old.steps.some((s) => s.y === row && s.x >= strip.x && s.x < strip.x + strip.w && (pipe || s.kind === "ug-in" || s.kind === "ug-out")), "a built route piece stands on the growth strip")
+  const built: TerrainView = { ...ground, block: (x, y) => job.layout.routeOcc[tkey(x, y)] !== undefined ? OWN : ground.block(x, y) }
+  const g = planGrowth(job.layout, built, F, POLICY, TIER, m.id, 1)
+  ok(g.ok, g.reason ?? "grown")
+  eq(g.rerouted.join(","), c.id, "rerouted the foreign connection")
+  const next = g.layout.routes[rid]
+  ok(routesLand(g.layout, [rid], c.to), "route still lands at its consumer")
+  ok(portFeedsRoute(g.layout, c.from!), "route still starts at its producer")
+  eq(portRate(g.layout, c.from!, true), 2, "producer rate")
+  eq(portRate(g.layout, c.to, false), 2, "consumer rate")
+  eq(next.belt, old.belt, "belt tier preserved")
+  eq(next.fluid?.name, old.fluid?.name, "fluid preserved")
+  ok(g.remove.some((e) => e.owner === rid), "old pieces are picked up")
+  ok(g.add.some((e) => e.owner === rid), "replacement pieces are built")
+  const problems = checkLayout(g.layout, ground, () => pipe ? 10 : TIER.maxUnderground).problems
+  eq(problems.length, 0, problems.join("; "))
+  eq(claimProblems(g.layout).length, 0, "all claims have an owner")
+
+  const sink = findModule(job.layout, "sink")!
+  const exit = portOutside(sink, sink.def.ports[0])
+  // Foreign terrain at a ripped route's old endpoint must stay blocked. The growth strip itself is still usable.
+  const sealed: TerrainView = { ...built, block: (x, y) => x === exit.x && y === exit.y ? FOREIGN : built.block(x, y) }
+  const refused = planGrowth(job.layout, sealed, F, POLICY, TIER, m.id, 1)
+  ok(!refused.ok && refused.reason?.indexOf("reroute failed:") === 0, refused.reason ?? "expected reroute to fail")
+  eq(refused.layout, job.layout, "the base layout is returned on reroute failure")
+  eq(refused.layout.routes[rid], old, "the old route is intact")
+  eq(refused.add.length + refused.remove.length, 0, "no partial build")
+  print(`    [growth crossing] ${pipe ? "pipe" : "belt"}: ${old.length} → ${next.length} route pieces; ${g.remove.length} pickups, ${g.add.length} additions`)
+}
 
 run("grow")

@@ -99,7 +99,7 @@ export interface Route {
   mergeSplitter?: { x: number; y: number; dir: number; x2: number; y2: number }
   /** Times ripped up. */
   ripped: number
-  /** Built already (part of the faction's base): never ripped up. */
+  /** Part of the built base. Ordinary routing keeps it fixed. Growth and repair can explicitly replace it. */
   fixed?: boolean
   /**
    * Tunnel crossings (`planner/tunnel.ts`, user request 2026-11-03): tiles where another route crosses this one, each

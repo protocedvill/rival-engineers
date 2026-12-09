@@ -7,7 +7,7 @@
 // candidates (every transform × origin within the radius) in O(1) each. Radii grow (policy.searchRadii) until one
 // candidate is feasible. Pure: no Factorio globals.
 
-import { moduleId } from "../shared/ids"
+import { moduleId, RouteId } from "../shared/ids"
 import { planFailure } from "../shared/plan-failure"
 import type { PlanFailure } from "../shared/plan-failure"
 
@@ -2022,6 +2022,54 @@ export function tryExpand(state: LayoutState, terrain: TerrainView, facts: Proto
   return { ok: true, movedPorts, moved }
 }
 
+/** Routes on ground this particular expansion needs. The module-spacing ring alone may carry routes. */
+export function growthRouteBlockers(state: LayoutState, m: PlacedModule, k: number, end: "auto" | "head" | "tail", facts: ProtoFacts): Record<string, boolean> {
+  const hits: Record<string, boolean> = {}
+  const hit = (rid: RouteId | undefined): void => { if (rid !== undefined) hits[rid] = true }
+  if (m.minePlan !== undefined) {
+    for (const tile of m.minePlan.claim) hit(state.routeOcc[tile])
+    return hits
+  }
+  const spec = m.canonical.expand
+  if (spec === undefined || k < 1 || k > spec.maxUnits) return hits
+  const g = grownGeometry(m, k, end, facts)
+  if (typeof g === "string") return hits
+  for (let x = g.rect.x; x < g.rect.x + g.rect.w; x++) {
+    for (let y = g.rect.y; y < g.rect.y + g.rect.h; y++) {
+      if (!rectContains(m.rect, x, y)) hit(state.routeOcc[tkey(x, y)])
+    }
+  }
+  const grown: PlacedModule = { ...m, def: g.placed, origin: g.origin, rect: g.rect }
+  for (const p of grown.def.ports) {
+    if (!routePort(p)) continue
+    const o = portOutside(grown, p)
+    const rid = state.routeOcc[tkey(o.x, o.y)]
+    if (rid !== undefined && !routeAtPort(state.routes[rid], m, p, o)) hit(rid)
+    if (!portStays(m, p, o)) {
+      const a = portApproach(grown, p)
+      hit(state.routeOcc[tkey(a.x, a.y)])
+    }
+  }
+  return hits
+}
+
+function routePort(p: Port): boolean {
+  return p.kind === "belt-in" || p.kind === "belt-out" || p.kind === "pipe-in" || p.kind === "pipe-out"
+}
+
+function portStays(m: PlacedModule, p: Port, outside: Vec): boolean {
+  const old = m.def.ports.find((q) => q.id === p.id)
+  if (old === undefined || p.dir !== old.dir) return false
+  const was = portOutside(m, old)
+  return was.x === outside.x && was.y === outside.y
+}
+
+/** A route can keep a port tile only when the port remains at that tile and the route serves it. */
+function routeAtPort(route: Route | undefined, m: PlacedModule, p: Port, outside: Vec): boolean {
+  return route !== undefined && portStays(m, p, outside) &&
+    ((route.from?.module === m.id && route.from.port === p.id) || (route.to.module === m.id && route.to.port === p.id))
+}
+
 function refused(reason: string): ExpansionResult {
   return { ok: false, reason, movedPorts: [], moved: [] }
 }
@@ -2209,12 +2257,23 @@ function growthRingBlocker(state: LayoutState, m: PlacedModule, rect: Rect, corr
 function grownPortBlocker(state: LayoutState, terrain: TerrainView, m: PlacedModule, g: GrownGeometry): string | undefined {
   const grownPlaced: PlacedModule = { ...m, canonical: g.grown, def: g.placed, origin: g.origin, rect: g.rect }
   for (const p of g.placed.ports) {
-    if (p.kind !== "belt-in" && p.kind !== "belt-out") continue
+    if (!routePort(p)) continue
     const o = portOutside(grownPlaced, p)
-    const occ = state.occ[tkey(o.x, o.y)]
-    if (occ !== undefined && occ !== `m:${m.id}` && occ !== `x:${m.id}` && !isPoleTag(occ)) return `port ${p.id} outside tile occupied`
+    const stays = portStays(m, p, o)
+    const claim = moduleGrowthClaimConflict(state, tkey(o.x, o.y), m.id)
+    if (claim?.code === "routed") {
+      if (!routeAtPort(state.routes[claim.claim.owner], m, p, o)) return `port ${p.id} outside tile routed`
+    } else if (claim !== undefined && (!stays || claim.code === "occupied")) return `port ${p.id} outside tile ${claim.code}`
     const b = terrain.block(o.x, o.y)
     if (b === WATER || b === CLIFF || b === UNKNOWN || b === OWN || b === FOREIGN) return `port ${p.id} outside tile ${o.x},${o.y} blocked (terrain ${b})`
+    if (!stays) {
+      // A moved port needs the same two-tile lane as a newly placed port (D34).
+      const a = portApproach(grownPlaced, p)
+      const approach = moduleGrowthClaimConflict(state, tkey(a.x, a.y), m.id)
+      if (approach !== undefined) return `port ${p.id} approach tile ${approach.code}`
+      const ab = terrain.block(a.x, a.y)
+      if (ab === WATER || ab === CLIFF || ab === UNKNOWN || ab === OWN || ab === FOREIGN) return `port ${p.id} approach tile ${a.x},${a.y} blocked (terrain ${ab})`
+    }
   }
   return undefined
 }

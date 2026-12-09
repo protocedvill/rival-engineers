@@ -25,7 +25,7 @@ export interface ReroutePlan {
 }
 
 /** The pole ids of a fluid route's pump poles (`pumpPoleLine`). */
-function pumpPoles(layout: LayoutState, rid: string): PoleId[] {
+export function pumpPoles(layout: LayoutState, rid: string): PoleId[] {
   const line = pumpPoleLine(rid)
   const out: PoleId[] = []
   for (const p of layout.poles ?? []) if (p.line === line) out.push(p.id)
@@ -47,6 +47,11 @@ function rerouteFluid(f: Route["fluid"], facts: ProtoFacts): ConnectionRequest["
     extent: f.extent ?? DEFAULT_PIPELINE_EXTENT,
     pole: f.pole,
   }
+}
+
+/** Reconstructs the routing request without changing the connection's endpoints or transport. */
+export function rerouteConnection(r: Route, facts: ProtoFacts): ConnectionRequest {
+  return { id: r.conn, from: r.from, to: r.to, belt: r.belt, merge: r.merge !== undefined || r.mergeSplitter !== undefined || undefined, fluid: rerouteFluid(r.fluid, facts) }
 }
 
 /**
@@ -82,7 +87,7 @@ export function planReroute(base: LayoutState, terrain: TerrainView, facts: Prot
       // belt into the port that the trunk then blocks (vps-b72 4410923: the steam block never grew).
       // B147 (seed 11 g154): a fluid route is routed again with pipes. Without its fluid the routing job took it for a
       // belt ("no belt-in port"), and a stuck pipe line made its goal give up a 5000-entity site instead.
-      conns.push({ id: r.conn, from: r.from, to: r.to, belt: r.belt, merge: r.merge !== undefined || r.mergeSplitter !== undefined || undefined, fluid: rerouteFluid(r.fluid, facts) })
+      conns.push(rerouteConnection(r, facts))
     }
     for (const rid of group) ripRoute(layout, rid)
   }
