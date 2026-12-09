@@ -324,6 +324,8 @@ function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undef
     // The ground the crew walks to the outpost is ground it sees: scan it, so a pole line may follow the walk (the
     // planner refuses UNKNOWN chunks; b376p71 seed 3333's SE1 was walkable by a detour around a lake that no strip covered).
     const t = storage.terrains?.[f.terrain]
+    // No terrain to fill (a faction without one): nothing to scan.
+    if (t === undefined) prep.walkChunks = undefined
     let scanned = 0
     while (t !== undefined && prep.walkChunks !== undefined && prep.walkChunks.length > 0 && scanned < AHEAD_SCAN_CHUNKS) {
       const [cx, cy] = prep.walkChunks.pop()!.split(",").map((v) => tonumber(v)!)

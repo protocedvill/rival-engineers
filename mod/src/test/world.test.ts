@@ -231,14 +231,26 @@ describe("oil fields", () => {
     let next: string | undefined = undefined
     const roles: string[] = []
     const hooks: ExploreHooks = { busy: () => undefined, startRadar: (role) => { roles.push(role); return next } }
-    exploreStep(ctx(), hooks)
-    exploreStep(ctx(), hooks)
-    assert(f.explore!.outposts === 0 && f.explore!.goal === undefined, `declined: no outpost counted (${f.explore!.outposts})`)
-    assert(roles[0] === roles[1], `declined: the same outpost is tried again (${roles.join(",")})`)
-    next = "g7"
-    exploreStep(ctx(), hooks)
-    assert(f.explore!.outposts === 1 && f.explore!.goal === "g7", `started: one outpost, its own goal (${f.explore!.outposts}, ${f.explore!.goal})`)
-    assert(f.arms!.steps[0] === 1, `started: arm N advanced once (${f.arms!.steps.join(",")})`)
-    game.merge_forces("b309", "neutral")
+    // P73: an outpost's ground is generated and its walk checked (over ticks) before the goal is offered; step until it is.
+    async(36000)
+    let checked = false
+    on_tick(() => {
+      if (roles.length < 2) {
+        exploreStep(ctx(), hooks)
+        return
+      }
+      if (!checked) {
+        checked = true
+        assert(f.explore!.outposts === 0 && f.explore!.goal === undefined, `declined: no outpost counted (${f.explore!.outposts})`)
+        assert(roles[0] === roles[1], `declined: the same outpost is tried again (${roles.join(",")})`)
+        next = "g7"
+        exploreStep(ctx(), hooks)
+        assert(f.explore!.outposts === 1 && f.explore!.goal === "g7", `started: one outpost, its own goal (${f.explore!.outposts}, ${f.explore!.goal})`)
+        assert(f.arms!.steps[0] === 1, `started: arm N advanced once (${f.arms!.steps.join(",")})`)
+        game.merge_forces("b309", "neutral")
+        done()
+        return false
+      }
+    })
   })
 })
