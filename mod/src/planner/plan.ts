@@ -1850,6 +1850,21 @@ function startConnection(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, 
     if (installed) {
       const promotion = promoteConnectedBelts(job, c)
       if (isPlanFailure(promotion)) fail(job, id, promotion)
+      else {
+        // Pre-soak review (DeepSeek V4.1 Flash): an upgrade is done only when every installed route of the connection
+        // carries the requested tier. Reported done without it, the design asked for the same upgrade on every pass.
+        const want = job.tiers !== undefined && c.belt !== undefined ? tierByBelt(job.tiers, c.belt) : undefined
+        if (want !== undefined) {
+          for (const rid of job.layout.routeOrder) {
+            const r = job.layout.routes[rid]
+            const have = r.conn === c.id && r.fluid === undefined ? tierByBelt(job.tiers!, r.belt) : undefined
+            if (r.conn === c.id && r.fluid === undefined && (have === undefined || have.laneCapacity + 1e-9 < want.laneCapacity)) {
+              fail(job, id, planFailure("belt-tier", `connection ${c.id} stays ${r.belt} after its upgrade to ${c.belt}`))
+              break
+            }
+          }
+        }
+      }
       return 1
     }
   }
