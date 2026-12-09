@@ -294,6 +294,12 @@ export interface OutpostPrep {
   phase: "generate" | "path" | "walk" | "ready"
   /** Chunks the found walking path crosses (and their neighbours), scanned before planning ("cx,cy"). */
   walkChunks?: string[]
+  /** Chunks the found walk itself crosses ("cx,cy"); one not generated yet means the path ran over ground that does not exist. */
+  walkCore?: string[]
+  /** Chunks the walk crossed before they were generated: generated and scanned before the walk is asked again. */
+  extra?: string[]
+  /** How often the walk was asked again after crossing ungenerated ground. */
+  redos?: number
   tries: number
   requestId?: number
 }
@@ -331,11 +337,30 @@ function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undef
       return undefined
     }
     prep.walkChunks = undefined
+    // se1probe (seed 3333, 5.6 h): SE1's 772-waypoint walk ran out to x 1385, through chunks that were not generated; the
+    // pathfinder crossed them, the planner saw them as UNKNOWN, and the pole search failed 55 tiles short. A walk over
+    // ground that does not exist proves nothing: generate that ground and ask again.
+    const missing = (prep.walkCore ?? []).filter((k) => {
+      const [cx, cy] = k.split(",").map((v) => tonumber(v)!)
+      return !ctx.surface.is_chunk_generated({ x: cx, y: cy })
+    })
+    prep.walkCore = undefined
+    if (missing.length > 0 && (prep.redos ?? 0) < PREP_TRIES) {
+      prep.redos = (prep.redos ?? 0) + 1
+      prep.extra = [...(prep.extra ?? []), ...missing]
+      log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73 proto): the walk to outpost ${Arms.ARM_NAMES[arm]}${step + 1} crossed ${missing.length} ungenerated chunks; generating them and checking the walk again`)
+      prep.phase = "generate"
+      return undefined
+    }
     prep.phase = "ready"
     return prep.target
   }
   if (prep.phase === "generate") {
     const rects = [...Arms.armStrips(f.center, arm, homeRadius(ctx), prep.target), { x: prep.target.x - PREP_MARGIN, y: prep.target.y - PREP_MARGIN, w: 2 * PREP_MARGIN, h: 2 * PREP_MARGIN }]
+    for (const k of prep.extra ?? []) {
+      const [cx, cy] = k.split(",").map((v) => tonumber(v)!)
+      rects.push({ x: cx * 32, y: cy * 32, w: 32, h: 32 })
+    }
     const t = storage.terrains?.[f.terrain]
     let missing = 0
     let scanned = 0
@@ -396,6 +421,15 @@ function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undef
       }
     }
     prep.walkChunks = chunks
+    const core: Record<string, boolean> = {}
+    prep.walkCore = []
+    for (const wp of req.path!) {
+      const k = `${math.floor(wp.position.x / 32)},${math.floor(wp.position.y / 32)}`
+      if (core[k] !== true) {
+        core[k] = true
+        prep.walkCore.push(k)
+      }
+    }
     prep.phase = "walk"
     return undefined
   }
