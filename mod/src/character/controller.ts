@@ -635,7 +635,9 @@ function stepUpgrade(character: LuaEntity, action: ActionRecord, spec: Extract<A
   }
   const main = character.get_main_inventory()!
   if (main.get_item_count(spec.item) < 1) return fail("missing-item", spec.item)
-  const made = character.surface.create_entity({ name: spec.name, position: target.position, direction: target.direction, force: character.force, fast_replace: true, character, raise_built: true } as never)
+  // eff1 seed 11: an underground end is replaced only as the same end (`type`); without it the swap failed cannot-place.
+  const ioType = target.type === "underground-belt" ? target.belt_to_ground_type : undefined
+  const made = character.surface.create_entity({ name: spec.name, position: target.position, direction: target.direction, force: character.force, fast_replace: true, character, raise_built: true, type: ioType } as never)
   if (made === undefined) return fail("cannot-place", `${spec.name} over ${target.name}`)
   main.remove({ name: spec.item, count: 1 })
   action.placed = made

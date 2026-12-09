@@ -8,7 +8,7 @@ import { FactionState } from "../jobs/types"
 import * as LIB from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { ModuleDef } from "../modules/types"
-import { BuildParts, EntitySpec, partEntities, partTiles } from "../planner/build-list"
+import { BuildParts, EntitySpec, partEntities, partTiles, tierSwaps } from "../planner/build-list"
 import * as GROW from "../planner/grow"
 import { destroyEntity, markDirty, newTerrain, scanChunk, terrainView } from "../planner/terrain"
 import * as LIFT from "./lifted"
@@ -2553,7 +2553,23 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   // ghosted with the plan's own parts (`extraAdd`), so the crossing belt and the pair go up together.
   for (const rw of delta.reworked) {
     let cleared = 0
-    for (const s of rw.remove) {
+    // eff1 seed 11: a tier upgrade swaps each piece in place (fast-replace) so the line keeps running; only what is not
+    // a like-for-like swap is picked up first. A failed swap leaves the old piece, which the stale-piece check before
+    // stamping picks up (`stepBuild`), as before.
+    const t = tierSwaps(rw.remove, rw.add, (name) => prototypes.entity[name]?.type)
+    let swapped = 0
+    for (const sw of t.swaps) {
+      for (const e of findEntities(ctx.surface, { name: sw.from.name, position: { x: sw.from.x, y: sw.from.y }, force: ctx.faction.force, limit: 1 })) {
+        if (e.unit_number !== undefined && queued[e.unit_number]) continue
+        if (e.unit_number !== undefined) queued[e.unit_number] = true
+        const id = JF.addUpgradeJob(ctx.faction, e, sw.to.name, ctx.config.factoryBuildPriority)
+        if (id !== undefined) {
+          b.clearJobs.push(id)
+          swapped++
+        } else AR.queueClear(ctx.faction, b, e, ctx.config.factoryBuildPriority)
+      }
+    }
+    for (const s of t.remove) {
       for (const e of findEntities(ctx.surface, { name: s.name, position: { x: s.x, y: s.y }, force: ctx.faction.force, limit: 1 })) {
         if (e.unit_number !== undefined && queued[e.unit_number]) continue
         if (e.unit_number !== undefined) queued[e.unit_number] = true
@@ -2564,7 +2580,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     const add = rw.add.filter((s) => !alreadyAdded[`${s.name}@${s.x},${s.y}`])
     for (const s of add) alreadyAdded[`${s.name}@${s.x},${s.y}`] = true
     b.extraAdd = [...(b.extraAdd ?? []), ...add]
-    log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} reworks ${rw.route}: ${cleared} pieces to pick up, ${add.length} to build`)
+    log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} reworks ${rw.route}: ${swapped} pieces swapped in place, ${cleared} to pick up, ${add.length - swapped} to build`)
   }
   transitionGoal(g, "building")
   f.adoptions = (f.adoptions ?? 0) + 1

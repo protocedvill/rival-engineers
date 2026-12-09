@@ -33,6 +33,39 @@ export function diffKey(e: EntitySpec): string {
   return string.format("%s@%s:%d:%s:%s", e.name, positionKey(e.x, e.y), e.dir, e.ioType ?? "", e.carries ?? "")
 }
 
+/**
+ * eff1 seed 11 (9.3-9.7 h): a reworked route's tier upgrade picked up every old belt and placed the new one later, so
+ * the line carried nothing until the crew got back to it; science fell to 0 for 25+ game-min while 450 pieces waited.
+ * A removed and an added piece that differ only in name (same place, direction, underground end, carried item and entity
+ * type, by `typeOf`) are one in-place swap, done like a player's fast-replace: the line keeps running. The rest stays a
+ * pick-up and a build.
+ */
+export function tierSwaps(remove: EntitySpec[], add: EntitySpec[], typeOf: (this: void, name: string) => string | undefined): { swaps: { from: EntitySpec; to: EntitySpec }[]; remove: EntitySpec[]; add: EntitySpec[] } {
+  const slot = (e: EntitySpec): string | undefined => {
+    const t = typeOf(e.name)
+    return t === undefined ? undefined : string.format("%s@%s:%d:%s:%s", t, positionKey(e.x, e.y), e.dir, e.ioType ?? "", e.carries ?? "")
+  }
+  const wanted: Record<string, number> = {}
+  for (const [i, e] of add.entries()) {
+    const k = slot(e)
+    if (k !== undefined && wanted[k] === undefined) wanted[k] = i
+  }
+  const swaps: { from: EntitySpec; to: EntitySpec }[] = []
+  const paired: Record<number, boolean> = {}
+  const rest: EntitySpec[] = []
+  for (const e of remove) {
+    const k = slot(e)
+    const i = k !== undefined ? wanted[k] : undefined
+    if (i === undefined || paired[i] || add[i].name === e.name) {
+      rest.push(e)
+      continue
+    }
+    paired[i] = true
+    swaps.push({ from: e, to: add[i] })
+  }
+  return { swaps, remove: rest, add: add.filter((_, i) => paired[i] !== true) }
+}
+
 /** What a rebuild from `before` to `after` picks up and builds (an entity in both, unchanged, stays). */
 export function entityDiff(before: EntitySpec[], after: EntitySpec[]): { remove: EntitySpec[]; add: EntitySpec[] } {
   const had: Record<string, boolean> = {}

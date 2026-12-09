@@ -1083,7 +1083,8 @@ export function stepBuild(entry: PlannerEntry): void {
     // tap's live splitter read as a stale piece under the plan's belt and was picked up: coal stopped reaching the steel
     // row and the robot line, and every repair failed after. The plan's belts on those tiles are left to the tap.
     const tapped = newerSplitterTiles(entry, layout, built)
-    const own = partEntities(layout, built).filter((e) => tapped[tkey(math.floor(e.x), math.floor(e.y))] !== true || prototypes.entity[e.name]?.type !== "transport-belt")
+    // eff1 seed 11: a reworked route's pieces (`extraAdd`) too: a tier swap that failed left the old piece there.
+    const own = [...partEntities(layout, built), ...(b.extraAdd ?? [])].filter((e) => tapped[tkey(math.floor(e.x), math.floor(e.y))] !== true || prototypes.entity[e.name]?.type !== "transport-belt")
     let staleQueued = false
     for (const e of staleUnderSpecs(surface, entry.force, own)) {
       const open = clearJobFor(faction, e) as JobId | undefined

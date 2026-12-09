@@ -535,6 +535,46 @@ describe("job board", () => {
     })
   })
 
+  test("eff1 seed 11: upgrade jobs swap a yellow line's belts, underground pair and splitter in place, keeping its items", () => {
+    const lab = createLab(32)
+    const faction = createFaction(newFactionName("tier-swap"), { position: at(lab, -10, 8), crew: 1 })
+    stockpile(lab, faction, -8, 10, { "fast-transport-belt": 4, "fast-underground-belt": 2, "fast-splitter": 1 })
+    const s = lab.surface
+    const force = faction.force
+    const y = at(lab, 0, -6).y
+    const x0 = math.floor(at(lab, 0, 0).x) + 0.5
+    const east = defines.direction.east
+    const olds: LuaEntity[] = []
+    for (const dx of [0, 1]) olds.push(s.create_entity({ name: "transport-belt", position: { x: x0 + dx, y }, direction: east, force })!)
+    olds.push(s.create_entity({ name: "underground-belt", type: "input", position: { x: x0 + 2, y }, direction: east, force })!)
+    olds.push(s.create_entity({ name: "underground-belt", type: "output", position: { x: x0 + 5, y }, direction: east, force })!)
+    for (const dx of [6, 7]) olds.push(s.create_entity({ name: "transport-belt", position: { x: x0 + dx, y }, direction: east, force })!)
+    olds.push(s.create_entity({ name: "splitter", position: { x: x0 + 8, y: y + 0.5 }, direction: east, force })!)
+    for (const e of olds) assert(e !== undefined && e.valid, "the yellow line stands")
+    olds[0].get_transport_line(1).insert_at_back("iron-plate")
+    olds[4].get_transport_line(1).insert_at_back("iron-plate")
+    const items = (): number => {
+      let n = 0
+      for (const e of s.find_entities_filtered({ area: [{ x: x0 - 1, y: y - 2 }, { x: x0 + 10, y: y + 2 }], force, type: ["transport-belt", "underground-belt", "splitter"] })) {
+        for (let i = 1; i <= e.get_max_transport_line_index(); i++) n += e.get_transport_line(i).get_item_count()
+      }
+      return n
+    }
+    const before = items()
+    const to: Record<string, string> = { "transport-belt": "fast-transport-belt", "underground-belt": "fast-underground-belt", splitter: "fast-splitter" }
+    const ids = olds.map((e) => addUpgradeJob(faction, e, to[e.name])!)
+    awaitBoard(faction, 3600 * 2, () => {
+      for (const id of ids) assert(faction.board.jobs[id].status === "done", `upgrade job: ${faction.board.jobs[id].status} (${faction.board.jobs[id].reason}); ${describeBoard(faction)}`)
+      const left = s.count_entities_filtered({ area: [{ x: x0 - 1, y: y - 2 }, { x: x0 + 10, y: y + 2 }], force, name: ["transport-belt", "underground-belt", "splitter"] })
+      assert(left === 0, `no yellow piece left (${left})`)
+      const fast = s.find_entities_filtered({ area: [{ x: x0 - 1, y: y - 2 }, { x: x0 + 10, y: y + 2 }], force, name: "fast-underground-belt" })
+      assert(fast.length === 2 && fast[0].neighbours !== undefined, `the fast underground ends are a pair (${fast.length})`)
+      // A swap may hand items on the replaced piece to the crew member, as a player's fast-replace does: none are lost.
+      const carried = itemCount(storage.crew[faction.crew[0]].character, "iron-plate")
+      assert(items() + carried === before, `no item lost (${items()} on the line, ${carried} carried, of ${before})`)
+    })
+  })
+
   // M7d (D83, proposed): a clear job on a cliff, for a faction that can make cliff explosives, is a blast: the crew
   // fetches one explosive from the depot, walks within throwing range and destroys the cliff.
   test("D83: a cliff's clear job is blasted with one cliff explosive from the depot", () => {
