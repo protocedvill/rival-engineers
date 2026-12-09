@@ -2321,4 +2321,9 @@ enough (a car needs 8 engine units, made only in an assembler; the equip jobs ru
 | `STOPPED_TICKS`, `REVERSE_TICKS`, `MAX_REVERSES` (D101) | `character/drive.ts` | 60, 40, 4 | Stuck recovery: back up after a second stopped, then give up and walk | no |
 | `MAX_TICKS_PER_TILE` (D101) | `character/drive.ts` | 12 | A drive slower than this per route tile has failed (walking is ~6.7) | no |
 | `PLACE_SEARCH_TILES` (D101) | `character/drive.ts` | 6 tiles | Where the car may be placed around the member (inside build reach) | no |
+| `OPEN_SAMPLE_TILES` (D101) | `character/drive.ts` | 4 tiles | A walking waypoint counts as open ground (where a drive may start or end) when a 4x4 square around it has no car-blocking entity or tile | no |
+| `OPEN_SEARCH_TILES` (D101) | `character/drive.ts` | 80 path tiles | How far along the walking path from each end to look for open ground; a trip with no open stretch is walked | no |
+| `PREP_MARGIN` (P73) | `strategy/explore.ts` | 96 tiles | Ground generated and scanned around an outpost target before planning: room for the radar, its poles and a detour | no |
+| `PREP_RETREAT`, `PREP_TRIES` (P73) | `strategy/explore.ts` | 48 tiles, 4 | An unreachable target moves this far back toward the hub, at most this often, then is planned anyway | no |
+| `PREP_REACH` (P73) | `strategy/explore.ts` | 12 tiles | Walking-path check radius around the target | no |
 

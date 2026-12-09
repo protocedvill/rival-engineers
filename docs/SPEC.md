@@ -1314,7 +1314,7 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   B288, which gives starved growths a turn against production); **(c)** keep the order. Agent recommendation: (a), with
   (b) as a backstop if (a)'s conflict check is not precise enough.
 
-- **P73, radar outposts on ground that does not exist yet (proposed, agent, 2026-12-09; changes D62, so the user decides):**
+- **P73, radar outposts on ground that does not exist yet (user chose option (c) in-session on 2026-12-09; the prototype's numbers are agent proposals):**
   traced on b376p71 seed 3333 (faithful replays from its 4 h and 8 h saves). Of the four outposts that failed, three
   failed planning with "no pole path" because the target, or the only land route to it, lies in chunks that were never
   generated (radars chart nothing for a player-less force, so the map does not grow): E3 and NE2 targets sit in
@@ -1327,4 +1327,7 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   unscanned ground assumed mainland) reads as mainland. Options: (a) generate the arm strip and the target's
   surroundings (plus a margin) before planning an outpost, the ground a player walking the arm would see; (b) before
   planning, check the target with a real walking-path request from the base and move it along the arm to reachable land
-  if there is none; (c) both. The agent recommends (c).
+  if there is none; (c) both. The agent recommended (c); the user chose (c) in-session on 2026-12-09. Prototype on
+  `proto/arm-ground` (c7eed62): generate and scan the arm strips plus a 96-tile margin around the target, request a
+  walking path from the hub, and move an unreachable target 48 tiles toward the hub, up to 4 times, then plan anyway.
+  A/B replays (seed 3333, 4 h to 10 h) are running to measure it.
