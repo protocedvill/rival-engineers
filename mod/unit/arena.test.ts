@@ -82,6 +82,8 @@ function fresh(c: Capture): DesignContext {
   const out: Record<string, unknown> = {}
   for (const [k, v] of pairs(ctx as unknown as Record<string, unknown>)) out[k as string] = v
   for (const k of BASE_KEYS) out[k] = undefined
+  // Sharing is a planning capability. A new map has no retained connections or spare built capacity.
+  if (ctx.sharing !== undefined) out.sharing = { keep: {}, spare: {} }
   return out as unknown as DesignContext
 }
 
@@ -240,7 +242,10 @@ test("arena summary", () => {
   if (sim !== undefined) {
     lines.push("")
     lines.push(`SIM (fresh map, technology of ${simBase}): step stage clusters modules dup added grown dropped placed errors event`)
-    for (const st of sim.steps) lines.push(string.format("  %d %d %d %d %d %d %d %d %d %d %s", st.step, st.stage, st.clusters, st.modules, st.duplicates, st.added, st.grown, st.dropped, st.placed, st.errors, st.event ?? ""))
+    for (const st of sim.steps) {
+      const short = st.short.length > 0 ? ` INVALID (science short: ${st.short.join(", ")})` : ""
+      lines.push(string.format("  %d %d %d %d %d %d %d %d %d %d %s%s", st.step, st.stage, st.clusters, st.modules, st.duplicates, st.added, st.grown, st.dropped, st.placed, st.errors, st.event ?? "", short))
+    }
     const t = sim.totals
     lines.push(string.format("SIM TOTAL: placed %d, added %d, grown %d, dropped %d, max clusters %d, final modules %d, final duplicates %d, errors %d", t.placed, t.added, t.grown, t.dropped, t.maxClusters, t.finalModules, t.finalDuplicates, t.errors))
   }

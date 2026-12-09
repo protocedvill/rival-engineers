@@ -133,6 +133,19 @@ test("M7d.5: from the first blue stage on, a furnace stack is planned at its max
   eq(d.nodes.filter((n) => n.generator === "smelter-column").length, 2, "one iron and one copper stack")
 })
 
+test("a researched faster belt lets one smelter column feed more than a yellow ore lane", () => {
+  const common = { enabled: { ...ELECTRIC, splitter: true }, researchUnitTime: 1, maxSmelters: true }
+  const target = { item: "iron-plate", perSecond: 10 }
+  const slow = design(ctx(common), target)
+  const fast = design(ctx({ ...common, researched: { "logistics-2": true } }), target)
+  eq(slow.nodes.filter((n) => n.item === "iron-plate").length, 2, "yellow-lane capacity needs two columns")
+  const plates = fast.nodes.filter((n) => n.item === "iron-plate")
+  eq(plates.length, 1, "one column on the faster lane")
+  eq(plates[0].params.belt, "fast-transport-belt", "the internal ore lane uses the researched belt")
+  ok(plates[0].capacity >= target.perSecond, "its throughput covers the demand")
+  near(fast.edges.filter((e) => e.item === "iron-ore")[0].rate, 10, 1e-9, "ore follows the full demand")
+})
+
 test("B175 (user, 2026-11-09): the maximum stack size is for ore smelters only; steel is sized to its need", () => {
   const enabled = { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true }
   const base = { enabled, resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"], assemblers: ["assembling-machine-1", "assembling-machine-2"], rowInputs: 4, packs: [RED, "logistic-science-pack", "chemical-science-pack"] }
@@ -300,6 +313,22 @@ test("B66: steam blocks that cannot grow keep their capacity and the excess goes
   ok(capped.need <= 1e5 + 1e-6, "power#2 is not asked to grow")
   near(1e5 + capped.need + third.need, second.need + 1e5, 1, "the blocks together carry the same excess")
   ok(two.edges.some((e) => e.to === "power#3" && e.item === "coal"), "the third block gets coal")
+})
+
+test("a power load above one steam block adds power capacity to the same production cluster", () => {
+  const c = ctx({ enabled: { ...ELECTRIC, splitter: true }, researchUnitTime: 120 })
+  const d = design(c, { item: RED, perSecond: 5 })
+  eq(d.errors.length, 0, d.errors.join("; "))
+  eq(d.clusters, 1, "the electrical load does not split production")
+  const blocks = d.nodes.filter((n) => n.kind === "power")
+  ok(blocks.length > 1, "more than one steam block")
+  let capacity = 0
+  for (const n of blocks) {
+    capacity += n.capacity
+    ok(n.need <= n.capacity + 1e-6, `${n.role} covers its demand`)
+    ok(d.edges.some((e) => e.to === n.role && e.item === "coal"), `${n.role} gets fuel`)
+  }
+  ok(capacity >= d.electricW, "the pool covers the full load including its coal mines")
 })
 
 test("B286: per-cluster steam blocks that cannot grow keep their capacity and a new block takes the rest", () => {
@@ -773,6 +802,21 @@ test("M6: green science comes from the curated line (its chain has no generator 
   eq(producerFor(c, "iron-plate"), "smelter-column", "plates: generators")
 })
 
+test("a capped producer with merge routing adds capacity for its own item", () => {
+  const c = greenCtx({ sharing: { keep: {}, spare: {} }, minTopUp: 0.05 })
+  const d = design(c, { item: RED, perSecond: 0.2, also: [{ item: GREEN, perSecond: 0.3 }] })
+  eq(d.errors.length, 0, d.errors.join("; "))
+  eq(d.clusters, 1, "the red chain and labs stay together")
+  eq(d.nodes.filter((n) => n.item === RED).length, 1, "one red line")
+  const green = d.nodes.filter((n) => n.item === GREEN)
+  eq(green.length, 2, "only green needs a parallel science producer")
+  for (const n of green) ok(n.need <= n.capacity + 1e-9, n.role)
+  const feeds = d.edges.filter((e) => e.item === GREEN && e.to === "labs")
+  eq(feeds.length, 2, "two feeds to the same port")
+  near(feeds[0].rate + feeds[1].rate, 0.3, 1e-9, "full target, including the small planned residual")
+  eq(feeds[1].merge, true, "the residual joins the first feed")
+})
+
 test("M6: 30 + 30/min (+10%) splits into two clusters around one steam block; cluster 1 keeps the stage-1 roles", () => {
   const d = design(greenCtx(), STAGE2)
   eq(d.errors.length, 0, d.errors.join("; "))
@@ -828,7 +872,7 @@ function keepOf(d: ReturnType<typeof design>): Record<string, string> {
   return keep
 }
 
-test("B19: shared providers: new smelters share one coal outpost per cluster; stage-1 smelters keep theirs", () => {
+test("B19: new smelters share a coal outpost; stage-1 smelters keep theirs", () => {
   const s1 = design(greenCtx({ researchUnitTime: 15 }), { item: RED, perSecond: 10 / 60 })
   const d = design(greenCtx({ sharing: { keep: keepOf(s1), spare: {} } }), STAGE2)
   eq(d.errors.length, 0, d.errors.join("; "))
@@ -838,8 +882,9 @@ test("B19: shared providers: new smelters share one coal outpost per cluster; st
   ok(byRole(d.nodes, "coal>power") !== undefined, "power keeps its own")
   let shared = 0
   for (const n of coal) if (string.find(n.role, "coal*>", 1, true)[0] === 1) shared++
-  eq(shared, 2, `one shared coal producer per cluster: ${roles.join(" | ")}`)
-  eq(coal.length, 5, "2 kept + power + 2 shared")
+  eq(d.clusters, 1, "the second green line fits in the existing cluster")
+  eq(shared, 1, `one shared coal producer for the new smelters: ${roles.join(" | ")}`)
+  eq(coal.length, 4, "2 kept + power + 1 shared")
   const p2p = design(greenCtx(), STAGE2)
   ok(p2p.nodes.filter((n) => n.item === "coal").length >= 9, "point-to-point: one per smelter")
 })
@@ -860,7 +905,7 @@ test("B19: one coal outpost feeds both smelter columns and the power block (powe
   eq(coal[0].role, "coal>power", "the steam block's")
   const fed = d.edges.filter((e) => e.from === "coal>power").map((e) => e.to).sort()
   eq(fed.join(","), [SMELT_CU, SMELT_FE, "power"].sort().join(","), "feeds both smelters and the steam block")
-  near(coal[0].need, used + d.edges.filter((e) => e.from === "coal>power" && e.to !== "power").reduce((a, e) => a + e.rate, 0), 1e-9, "sized for all three")
+  near(coal[0].need, d.edges.filter((e) => e.from === "coal>power").reduce((a, e) => a + e.rate, 0), 1e-9, "sized for all three after accounting for mining power")
   // Without room the smelters share one new outpost: 2 mines instead of 3.
   const tight = design(ctx({ enabled: ELECTRIC, sharing: { keep, spare: {} } }), { item: RED, perSecond: 10 / 60 })
   eq(tight.nodes.filter((n) => n.item === "coal").length, 2, "power's own + one shared")
@@ -896,7 +941,7 @@ test("M7d.5: a spare provider whose old consumer is not in this walk still takes
   ok(d.edges.filter((e) => e.from === "coal>power").length >= 3, "it feeds the power block and the smelters")
 })
 
-test("P36 (b): when a new coal outpost can't be placed, new consumers in every cluster tap the nearest built one, which grows", () => {
+test("P36 (b): when a new coal outpost can't be placed, new consumers tap the nearest built one, which grows", () => {
   const s1 = design(greenCtx({ researchUnitTime: 15 }), { item: RED, perSecond: 10 / 60 })
   const keep = keepOf(s1)
   const d = design(greenCtx({ sharing: { keep, spare: {}, fallback: { coal: ["coal>power", `coal>${SMELT_FE}`] } } }), STAGE2)
@@ -907,17 +952,15 @@ test("P36 (b): when a new coal outpost can't be placed, new consumers in every c
   eq(coal.length, 3, `only the built ones: ${roles.join(" | ")}`)
   let seen = 0
   for (const n of d.nodes) if (n.role === "coal>power") seen++
-  eq(seen, 1, "the tapped producer appears once (its per-cluster copies merged)")
+  eq(seen, 1, "the tapped producer appears once")
   let fed = 0
   let into = 0
-  let cluster2 = 0
   for (const e of d.edges) {
     if (e.from !== "coal>power") continue
     fed += e.rate
     into++
-    if (string.find(e.to, "#2", 1, true)[0] !== undefined) cluster2++
   }
-  ok(into >= 3 && cluster2 >= 1, `the steam block's outpost feeds the new consumers of both clusters (${into} edges, ${cluster2} in cluster 2)`)
+  ok(into >= 3, `the steam block's outpost feeds the new consumers (${into} edges)`)
   near(byRole(d.nodes, "coal>power")!.need, fed, 1e-6, "its need is every edge it feeds (the diff grows it)")
   // Unchanged without a fallback: new shared producers.
   const plain = design(greenCtx({ sharing: { keep, spare: {} } }), STAGE2)

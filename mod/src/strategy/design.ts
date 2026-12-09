@@ -14,8 +14,8 @@
 //    is then mined (electric drills add power: iterate to a fixed point).
 // 5. Capacity (D24/D25): every flow is checked against the usable capacity of the belt it would ride. Remedies in the
 //    policy's order: a faster researched tier for that edge; otherwise the whole target is split into n production
-//    clusters (parallel routes need parallel port pairs, i.e. module copies). A module that cannot grow big enough
-//    splits the target the same way.
+//    clusters (parallel routes need parallel port pairs, i.e. module copies). A short producer gets parallel copies
+//    for its own item where the layout can merge feeds.
 
 import { ProtoFacts, RecipeFacts } from "../modules/facts"
 import { encodeWells } from "../modules/generators"
@@ -667,7 +667,7 @@ const OIL_COMPLEX_MAX_LUBE = 6
 const NOMINAL_WELL = 10
 
 /** Candidate parameter sets for a generator, smallest first. */
-function sizes(ctx: DesignContext, gen: GeneratorName, item: string): Record<string, unknown>[] {
+function sizes(ctx: DesignContext, gen: GeneratorName, item: string, need: number): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = []
   if (gen === "mining-outpost") {
     const resource = resourceFor(ctx, item)!
@@ -682,13 +682,27 @@ function sizes(ctx: DesignContext, gen: GeneratorName, item: string): Record<str
     }
   } else if (gen === "smelter-column") {
     const recipe = ctx.facts.recipeForItem(item)!
-    const max = smelterMaxFurnaces(ctx.facts, recipe, ctx.furnace)
+    const facts = ctx.facts.recipe(recipe)
+    const product = facts?.products.find((p) => p.name === item)
+    const perFurnace = facts !== undefined && product !== undefined
+      ? (ctx.facts.entity(ctx.furnace)?.craftingSpeed ?? 1) * product.amount / facts.energy
+      : 0
+    let belt = ctx.tiers[0]?.belt ?? "transport-belt"
+    let max = smelterMaxFurnaces(ctx.facts, recipe, ctx.furnace, belt)
+    // Keep the least expensive belt that can feed a column large enough for its assigned demand.
+    for (const tier of availableTiers(ctx.tiers, ctx.researched)) {
+      if (max * perFurnace + EPS >= need) break
+      const fit = smelterMaxFurnaces(ctx.facts, recipe, ctx.furnace, tier.belt)
+      if (fit <= max) continue
+      belt = tier.belt
+      max = fit
+    }
     // M7d.5 (user, 2026-11-07): from the first blue stage on, a furnace stack is always planned at its maximum feasible
     // size. The stage target still decides how many stacks exist; it no longer decides how tall each one is.
     // B175 (user, 2026-11-09): only a stack fed by ore (the size is the ore lane's); steel from plates is sized to need.
-    const fromOre = (ctx.facts.recipe(recipe)?.ingredients ?? []).some((i) => resourceFor(ctx, i.name) !== undefined)
-    if (ctx.maxSmelters === true && fromOre) out.push({ recipe, furnaces: max, furnace: ctx.furnace, fuel: ctx.fuel, buffer: ctx.buffer ?? "" })
-    else for (let n = 4; n <= max; n += 4) out.push({ recipe, furnaces: n, furnace: ctx.furnace, fuel: ctx.fuel, buffer: ctx.buffer ?? "" })
+    const fromOre = (facts?.ingredients ?? []).some((i) => resourceFor(ctx, i.name) !== undefined)
+    const first = ctx.maxSmelters === true && fromOre ? max : 4
+    for (let n = first; n <= max; n += 4) out.push({ recipe, furnaces: n, furnace: ctx.furnace, belt, fuel: ctx.fuel, buffer: ctx.buffer ?? "" })
   } else if (gen === "red-line") {
     for (let u = 1; u <= 12; u++) out.push({ recipe: ctx.facts.recipeForItem(item), units: u, machine: ctx.assembler })
   } else if (gen === "circuit-block") {
@@ -777,11 +791,11 @@ function sizeModule(ctx: DesignContext, gen: ModuleKind, item: string, need: num
     if (!ok) return undefined
     const d = def as ModuleDef
     const capacity = outputRate(d, item)
-    // Not expandable: one size (a bigger need splits the target into production clusters, D24).
+    // A curated module has one size and cannot grow.
     return { params: { id }, def: d, capacity, short: capacity + EPS < need }
   }
   let last: Sized | undefined
-  for (const base of sizes(ctx, gen, item)) {
+  for (const base of sizes(ctx, gen, item, need)) {
     const params = extra !== undefined ? { ...base, ...extra } : base
     const [ok, def] = pcall(ctx.make, gen, params)
     if (!ok) break
@@ -1059,11 +1073,17 @@ function parallelRole(w: Walk, role: string, avoidBuilt = false, spent = false):
   }
 }
 
+function canMergeFeeds(ctx: DesignContext): boolean {
+  const splitter = ctx.tiers[0]?.splitter
+  return ctx.sharing !== undefined || ctx.policy.topology === "splitter-tap" ||
+    (splitter !== undefined && ctx.enabled[ctx.facts.recipeForItem(splitter) ?? splitter] === true)
+}
+
 /**
  * Add one provider node. `fixedCapacity` is set when the node is the existing, unexpandable half of a provider group:
  * its design capacity is the real capacity, so the diff does not ask this provider to grow again.
  */
-function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], shared = false, sharedRole?: string, fixedCapacity?: number, mergePorts?: Record<string, boolean>, newSite = false): void {
+function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], shared = false, sharedRole?: string, fixedCapacity?: number, mergePorts?: Record<string, boolean>, newSite = false, plannedParallel = false): void {
   const ctx = w.ctx
   let gen = producerFor(ctx, item)
   // M7d.4: a fluid chain already in the factory stays one under its role after the switch to pipe-fed rows.
@@ -1132,9 +1152,11 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   }
   // M7 (C, user request in-session 2026-11-03): a top-up into a belt that still feeds its consumer (a merge edge) below
   // `factory-min-top-up` items/s gets no provider: seed 11 g111 planned a coal mine and a 550-tile belt for 0.004/s.
+  // A lab feed is the stage target itself. A residual there must survive even when an existing belt carries most of it.
   const minTopUp = ctx.minTopUp ?? 0
-  if (fixedCapacity === undefined && minTopUp > 0 && mergePorts !== undefined) {
-    const kept = consumers.filter((c) => !(mergePorts![`${c.to}.${c.toPort}`] === true && c.rate < minTopUp - EPS))
+  if (fixedCapacity === undefined && !plannedParallel && minTopUp > 0 && mergePorts !== undefined) {
+    const kept = consumers.filter((c) => mergePorts![`${c.to}.${c.toPort}`] !== true || c.rate >= minTopUp - EPS ||
+      w.nodes.some((n) => n.role === c.to && n.kind === "labs"))
     if (kept.length < consumers.length) {
       for (const c of consumers) if (kept.indexOf(c) < 0) rate -= c.rate
       consumers = kept
@@ -1182,7 +1204,22 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
     w.errors.push(`${gen} for ${item}: no valid size`)
     return
   }
-  if (s.short) w.short = true
+  let residual: Demand[] | undefined
+  let residualMerges: Record<string, boolean> | undefined
+  if (s.short && fixedCapacity === undefined) {
+    if (canMergeFeeds(ctx) && s.capacity > EPS) {
+      const split = splitDemand(consumers, s.capacity)
+      const joins = { ...mergePorts }
+      for (const c of split.keep) joins[`${c.to}.${c.toPort}`] = true
+      if (!split.rest.some((c) => joins[`${c.to}.${c.toPort}`] && ctx.noMerge?.[`${c.to}.${c.toPort}`] === true)) {
+        consumers = split.keep
+        rate = s.capacity
+        residual = split.rest
+        residualMerges = joins
+      }
+    }
+    if (residual === undefined) w.short = true
+  }
   if (ctx.providerCaps?.[role] !== undefined) w.builtUsed[role] = (w.builtUsed[role] ?? 0) + rate
   const util = (fixedCapacity ?? s.capacity) > EPS ? math.min(1, rate / (fixedCapacity ?? s.capacity)) : 1
   const node: DesignNode = {
@@ -1205,6 +1242,11 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   const from = outPort(s.def, item)
   for (const c of consumers) w.edges.push(edge(w, node.role, from, c, mergePorts?.[`${c.to}.${c.toPort}`] === true))
   for (const p of node.inputs) if (p.rate > EPS) addDemand(w, p.item, p.rate, role, p.port)
+  if (residual !== undefined) {
+    let remaining = 0
+    for (const c of residual) remaining += c.rate
+    addProducer(w, item, remaining, residual, shared, parallelRole(w, role, false, true), undefined, residualMerges, newSite, true)
+  }
 }
 
 function edge(w: Walk, from: string, fromPort: string, c: Demand, merge = false): DesignEdge {
@@ -1789,6 +1831,50 @@ export function clusterFraction(ctx: DesignContext, c: number, n: number): numbe
   return c === 1 ? cap : (1 - cap) / (n - 1)
 }
 
+interface LabPart {
+  role: string
+  rate: number
+  labs?: number
+}
+
+/** Existing lab arrays can share a production walk. Keep their ports in use before asking for a larger array. */
+function reuseLabArrays(ctx: DesignContext, rate: number, speed: number): LabPart[] {
+  const counts = ctx.labCounts ?? {}
+  const roles = Object.keys(counts).sort((a, b) => {
+    // The primary array and its local extensions precede arrays from previous production clusters.
+    const clusterA = string.find(a, "#", 1, true)[0] !== undefined ? 1 : 0
+    const clusterB = string.find(b, "#", 1, true)[0] !== undefined ? 1 : 0
+    return clusterA - clusterB || (a < b ? -1 : a > b ? 1 : 0)
+  })
+  if (roles.length < 2) return []
+  let installed = 0
+  for (const role of roles) installed += counts[role] * speed / ctx.researchUnitTime
+  const utilization = installed > EPS ? math.min(1, rate / installed) : 1
+  const parts: LabPart[] = []
+  let left = rate
+  for (const role of roles) {
+    const labs = counts[role]
+    const take = math.min(left, utilization * labs * speed / ctx.researchUnitTime)
+    if (take <= EPS) continue
+    parts.push({ role, rate: take, labs })
+    left -= take
+    if (left <= EPS) return parts
+  }
+  // Fill every built array first, then grow a built array that still has room or add a new local array.
+  for (const part of parts) {
+    if (ctx.providerShort?.[part.role] === true) continue
+    part.rate += left
+    part.labs = undefined
+    return parts
+  }
+  for (let k = 2; ; k++) {
+    const role = `labs/${k}`
+    if (counts[role] !== undefined) continue
+    parts.push({ role, rate: left })
+    return parts
+  }
+}
+
 function designCluster(ctx: DesignContext, target: DesignTarget, order: string[], cluster: number, clusters: number, builtUsed: Record<string, number>): Walk {
   const suffix = clusterSuffix(cluster, clusters)
   const w: Walk = { ctx, cluster, suffix, nodes: [], edges: [], demands: [], errors: [], short: false, builtUsed }
@@ -1805,9 +1891,10 @@ function designCluster(ctx: DesignContext, target: DesignTarget, order: string[]
   // and a parallel lab array takes the rest of the packs: `labs/2`, then `labs/3` if that one is short too. Codex
   // review: `/N`, not `~N` (a pack provider of `labs~2` would be named like a parallel provider of `labs`).
   const base = `labs${suffix}`
-  const parts: { role: string; rate: number; labs?: number }[] = []
+  const parts = clusters === 1 && canMergeFeeds(ctx) ? reuseLabArrays(ctx, rate, speed) : []
   let left = rate
-  for (let k = 1; k <= MAX_LAB_ARRAYS; k++) {
+  const reuse = parts.length > 0
+  for (let k = 1; !reuse && k <= MAX_LAB_ARRAYS; k++) {
     const role = k === 1 ? base : `${base}/${k}`
     const built = ctx.providerShort?.[role] === true ? ctx.labCounts?.[role] : undefined
     const builtRate = built !== undefined ? (built * speed) / ctx.researchUnitTime : undefined
@@ -1922,49 +2009,68 @@ const isPowerRole = rolePower
  * 2026-10-19): until electric drills are enabled now, the steam block has no fuel supply (no burner mine, no belt): the
  * crew hand-feeds its boilers (factory.ts upkeep). Once they are, its coal comes from an electric mine that can grow.
  */
-function designPower(ctx: DesignContext, w: Walk, extraW = 0, report?: { short: boolean }): number {
+function designPower(ctx: DesignContext, w: Walk, extraW = 0, report?: { short: boolean }, pooled = false): number {
   const core = [...w.nodes]
   const coreEdges = [...w.edges]
   const fuelDemands = [...w.demands]
+  const coreUsed = { ...w.builtUsed }
+  const coreErrors = w.errors.length
+  const coreShort = w.short
   let estimate = extraW
   for (const n of core) estimate += n.powerW
   for (let iter = 0; iter < 5; iter++) {
     w.nodes = [...core]
     w.edges = [...coreEdges]
     w.demands = [...fuelDemands]
+    for (const [r] of pairs(w.builtUsed)) w.builtUsed[r as string] = coreUsed[r as string]
+    for (const [r, used] of pairs(coreUsed)) w.builtUsed[r as string] = used
+    w.errors.splice(coreErrors)
+    w.short = coreShort
     if (estimate <= EPS) {
       expandItem(w, ctx.fuel)
       return 0
     }
     // B185: in solar mode the built steam block stays at its capacity (and its fuel); solar fields make the rest.
-    const capped = ctx.solarPower === true && ctx.powerCaps !== undefined ? math.min(estimate, ctx.powerCaps[0].capacity) : estimate
-    const s = sizeModule(ctx, "steam-block", "electricity", capped, steamExtra(ctx, `power${w.suffix}`))
+    const role = `power${w.suffix}`
+    const cap = (pooled || ctx.solarPower === true) ? ctx.powerCaps?.[0]?.capacity ?? (pooled ? ctx.blockedSteam?.[role] : undefined) : undefined
+    const capped = cap !== undefined ? math.min(estimate, cap) : estimate
+    const s = sizeModule(ctx, "steam-block", "electricity", capped, steamExtra(ctx, role))
     if (s === undefined) {
       w.errors.push("steam-block: no valid size")
       return estimate
     }
-    if (s.short && report !== undefined) report.short = true
-    else if (s.short) w.short = true
+    if (s.short && !pooled) {
+      if (report !== undefined) report.short = true
+      else w.short = true
+    }
     const util = s.capacity > EPS ? math.min(1, capped / s.capacity) : 1
     const steam: DesignNode = {
-      role: `power${w.suffix}`,
+      role,
       kind: "power",
       generator: "steam-block",
       params: s.params,
       def: s.def,
       item: "electricity",
       need: estimate,
-      capacity: s.capacity,
+      capacity: pooled ? cap ?? s.capacity : s.capacity,
       inputs: inputPorts(s.def, util),
       powerW: s.capacity,
       cluster: w.cluster,
     }
     w.nodes.push(steam)
-    steamDemands(ctx, w, steam.role, steam.inputs)
+    steamDemands(ctx, w, steam.role, steam.inputs, pooled)
+    if (pooled && estimate > steam.capacity + EPS) {
+      extraSteam(ctx, w, estimate, ctx.powerCaps ?? [{ role, capacity: steam.capacity }], true)
+    }
+    if (pooled) {
+      // Book spare and built capacity against every power consumer together.
+      const items = new Set(w.demands.map((d) => d.item))
+      for (const item of items) expandItem(w, item)
+    }
     let total = extraW
     for (const n of w.nodes) if (n.kind !== "power") total += n.powerW
-    steam.need = total
-    if (total <= s.capacity + EPS || math.abs(total - estimate) < EPS) return total
+    if (!pooled) steam.need = total
+    if ((!pooled && total <= s.capacity + EPS) || math.abs(total - estimate) < EPS) return total
     estimate = total
   }
   return estimate
@@ -1975,7 +2081,7 @@ function designPower(ctx: DesignContext, w: Walk, extraW = 0, report?: { short: 
  * real capacity, so the diff never asks it to grow; the rest goes to the next role, a new block after the last capped
  * one. Before B66 the excess always went to `power#2`, so once it could not grow either nothing planned a third.
  */
-function extraSteam(ctx: DesignContext, w: Walk, electric: number, caps: { role: string; capacity: number }[]): void {
+function extraSteam(ctx: DesignContext, w: Walk, electric: number, caps: { role: string; capacity: number }[], deferInputs = false): void {
   let rest = electric - caps[0].capacity
   // B185: a built steam block is not asked to grow past what it makes (its fuel is what is missing).
   // B200 (`m7-b199` seed 3333, min 117-194): in steam mode too. The capped block kept the whole need while the next
@@ -1984,14 +2090,15 @@ function extraSteam(ctx: DesignContext, w: Walk, electric: number, caps: { role:
   for (const n of w.nodes) if (n.role === caps[0].role) n.need = math.min(n.need, caps[0].capacity)
   for (let i = 1; rest > EPS; i++) {
     const cap = caps[i]
-    const take = cap !== undefined ? math.min(rest, cap.capacity) : rest
-    if (cap === undefined && (ctx.solarPower === true || solarFaster(ctx, w, `power#${i + 1}`, take))) {
-      addSolar(ctx, w, i + 1, take)
+    const role = cap?.role ?? `power#${i + 1}`
+    const limit = cap?.capacity ?? ctx.blockedSteam?.[role]
+    if (limit === undefined && (ctx.solarPower === true || solarFaster(ctx, w, role, rest))) {
+      addSolar(ctx, w, i + 1, rest)
       return
     }
-    addSteam(ctx, w, cap?.role ?? `power#${i + 1}`, take, cap?.capacity)
+    const take = addSteam(ctx, w, role, rest, limit, deferInputs)
+    if (take <= EPS && limit === undefined) return
     rest -= take
-    if (cap === undefined) return
   }
 }
 
@@ -2091,16 +2198,19 @@ function solarFaster(ctx: DesignContext, w: Walk, role: string, need: number): b
 }
 
 /** One steam block after the first, with its own fuel supply; `fixedCapacity` for a built block that can't grow. */
-function addSteam(ctx: DesignContext, w: Walk, role: string, extraW: number, fixedCapacity?: number): void {
-  const s = sizeModule(ctx, "steam-block", "electricity", extraW, steamExtra(ctx, role))
+function addSteam(ctx: DesignContext, w: Walk, role: string, extraW: number, fixedCapacity?: number, deferInputs = false): number {
+  const s = sizeModule(ctx, "steam-block", "electricity", math.min(extraW, fixedCapacity ?? extraW), steamExtra(ctx, role))
   if (s === undefined) {
     w.errors.push(`${role} steam-block: no valid size`)
-    return
+    return 0
   }
-  const util = s.capacity > EPS ? math.min(1, extraW / s.capacity) : 1
   const capacity = fixedCapacity ?? s.capacity
-  w.nodes.push({ role, kind: "power", generator: "steam-block", params: s.params, def: s.def, item: "electricity", need: extraW, capacity, inputs: inputPorts(s.def, util), powerW: capacity, cluster: w.cluster })
-  steamDemands(ctx, w, role, inputPorts(s.def, util))
+  const need = math.min(extraW, capacity)
+  const util = s.capacity > EPS ? math.min(1, need / s.capacity) : 1
+  const inputs = inputPorts(s.def, util)
+  w.nodes.push({ role, kind: "power", generator: "steam-block", params: s.params, def: s.def, item: "electricity", need, capacity, inputs, powerW: capacity, cluster: w.cluster })
+  steamDemands(ctx, w, role, inputs, deferInputs)
+  return need
 }
 
 /** B184: the inland variant's params for a steam-block role that found no shore. */
@@ -2112,7 +2222,7 @@ function steamExtra(ctx: DesignContext, role: string): Record<string, unknown> |
  * A steam block's input demands: its fuel once electric drills mine it (before that the crew feeds it), and an inland
  * block's water (B184) always.
  */
-function steamDemands(ctx: DesignContext, w: Walk, role: string, inputs: DesignPort[]): void {
+function steamDemands(ctx: DesignContext, w: Walk, role: string, inputs: DesignPort[], deferInputs = false): void {
   const drills = electricDrillsNow(ctx)
   let water: string | undefined
   for (const p of inputs) {
@@ -2122,8 +2232,10 @@ function steamDemands(ctx: DesignContext, w: Walk, role: string, inputs: DesignP
     w.demands.push({ item: p.item, rate: p.rate, to: role, toPort: p.port })
     if (fluid) water = p.item
   }
-  expandItem(w, ctx.fuel)
-  if (water !== undefined) expandItem(w, water)
+  if (!deferInputs) {
+    expandItem(w, ctx.fuel)
+    if (water !== undefined) expandItem(w, water)
+  }
 }
 
 export function checkEdges(ctx: DesignContext, w: Walk, overflow: Record<string, string>, sharedPower = false, splitRates: Record<string, number> = {}, prevRates: Record<string, number> = {}): number {
@@ -2283,7 +2395,8 @@ function designOnce(ctx: DesignContext, target: DesignTarget): Design {
   let walks: Walk[] = []
   let electric = 0
   let prevRates: Record<string, number> = {}
-  for (let attempt = 0; attempt < 4; attempt++) {
+  const pooled = canMergeFeeds(ctx)
+  for (let attemptsLeft = 4; attemptsLeft > 0; attemptsLeft--) {
     walks = []
     electric = 0
     let split = clusters
@@ -2294,7 +2407,8 @@ function designOnce(ctx: DesignContext, target: DesignTarget): Design {
     oilBurners(ctx, walks)
     // One steam block (in cluster 1) for every cluster: the other clusters mine their own fuel (their electric coal
     // drills add demand), then cluster 1's power is sized for the whole factory.
-    // If even the largest steam block can't, every cluster gets its own (power#c).
+    // With merge routing available, excess load gets parallel power blocks in the same pool.
+    // Keep the early layout's per-cluster fallback before splitter routing is available.
     const snap = walks.map((w) => ({ nodes: [...w.nodes], edges: [...w.edges], demands: [...w.demands] }))
     const usedSnap = { ...builtUsed }
     let others = 0
@@ -2304,9 +2418,9 @@ function designOnce(ctx: DesignContext, target: DesignTarget): Design {
       for (const n of w.nodes) others += n.powerW
     }
     const probe = { short: false }
-    electric = designPower(ctx, walks[0], others, clusters > 1 ? probe : undefined)
-    if (ctx.powerCaps !== undefined && electric > ctx.powerCaps[0].capacity + EPS) extraSteam(ctx, walks[0], electric, ctx.powerCaps)
-    let shared = clusters > 1
+    electric = designPower(ctx, walks[0], others, clusters > 1 ? probe : undefined, pooled)
+    if (!pooled && ctx.powerCaps !== undefined && electric > ctx.powerCaps[0].capacity + EPS) extraSteam(ctx, walks[0], electric, ctx.powerCaps)
+    let shared = pooled || clusters > 1
     if (probe.short) {
       shared = false
       electric = 0
@@ -2325,7 +2439,7 @@ function designOnce(ctx: DesignContext, target: DesignTarget): Design {
       if (w.short) short = true
     }
     if (short && split === clusters) split = clusters + 1
-    if (split <= clusters) break
+    if (split <= clusters || attemptsLeft === 1) break
     clusters = split
     prevRates = splitRates
   }

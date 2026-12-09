@@ -9,7 +9,7 @@
 // capacity (`providerShort` with a lower cap), and the stage is designed again.
 // What it does not model: placement, routing and terrain (plan-replay covers those), the research order (the base
 // context's technology is used throughout), build time, and the goal queue. Costs are counted in modules and entities.
-import { design, DesignContext, DesignTarget, robotStock } from "../src/strategy/design"
+import { design, DesignContext, DesignTarget, robotStock, targetItems } from "../src/strategy/design"
 
 /** The M7 stage targets (tools/harness/m7.toml `factoryTargets`), per minute. */
 export const M7_STAGES = "automation-science-pack=30;automation-science-pack=30,logistic-science-pack=30;automation-science-pack=30,logistic-science-pack=30,chemical-science-pack=10;automation-science-pack=30,logistic-science-pack=30,chemical-science-pack=30"
@@ -70,6 +70,8 @@ export interface SimStep {
   /** Entities placed this step: new modules whole, grown modules by their entity increase. */
   placed: number
   errors: number
+  /** Science packs whose planned lab feeds miss the stage target. */
+  short: string[]
 }
 
 export interface SimResult {
@@ -133,10 +135,18 @@ export function simulate(base: DesignContext, mall: DesignTarget["mall"], plan: 
       providerCaps: caps,
       providerShort: short,
       retiring,
-      sharing: stageIndex >= 1 ? { keep, spare } : undefined,
     }
+    // A capture with splitters and sharing enabled can use both from the first step of this technology-fixed simulation.
+    ctx.sharing = base.sharing !== undefined || stageIndex >= 1 ? { keep, spare } : undefined
     const d = design(ctx, target)
-    const step: SimStep = { step: i, stage: stageIndex + 1, event: label, clusters: d.clusters, modules: 0, duplicates: 0, added: 0, grown: 0, dropped: 0, placed: 0, errors: d.errors.length }
+    const step: SimStep = { step: i, stage: stageIndex + 1, event: label, clusters: d.clusters, modules: 0, duplicates: 0, added: 0, grown: 0, dropped: 0, placed: 0, errors: d.errors.length, short: [] }
+    for (const pack of targetItems(target)) {
+      let rate = 0
+      for (const edge of d.edges) {
+        if (edge.item === pack.item && d.nodes.some((n) => n.role === edge.to && n.kind === "labs")) rate += edge.rate
+      }
+      if (rate * 60 + 1e-6 < pack.perSecond * 60 * 0.999) step.short.push(string.format("%s %.1f/%.1f", pack.item, rate * 60, pack.perSecond * 60))
+    }
     const seen: Record<string, boolean> = {}
     const perItem: Record<string, number> = {}
     for (const n of d.nodes) {
