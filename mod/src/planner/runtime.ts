@@ -878,6 +878,41 @@ const POLE_ONLY: Record<string, boolean> = { "electric-pole": true }
  */
 export const BEFORE_BREAK_TYPES: Record<string, boolean> = { "electric-pole": true, "transport-belt": true, pipe: true }
 
+/** Unit offsets of the four directions (2.0 `defines.direction`: north 0, east 4, south 8, west 12). */
+const DIR_STEP: Record<number, [number, number]> = { 0: [0, -1], 4: [1, 0], 8: [0, 1], 12: [-1, 0] }
+
+/**
+ * Codex review (B360): whether an early piece would connect to a live entity the moment it is built, changing the working
+ * line before the rest of the reroute exists. A pipe joins every fluid box beside it (two live segments joined can pass
+ * the pipeline extent, or a new branch drains the old one); a belt side-loads the live belt it faces, and a live belt
+ * facing its tile feeds it. Such pieces wait for the break like the rest.
+ */
+function touchesLiveLine(surface: LuaSurface, faction: FactionState, spec: EntitySpec, type: string): boolean {
+  if (type === "pipe") {
+    for (const [, d] of pairs(DIR_STEP)) {
+      const near = findEntities(surface, { position: { x: spec.x + d[0], y: spec.y + d[1] }, force: faction.force, limit: 4 })
+      for (const e of near) if (e.valid && e.fluidbox !== undefined && e.fluidbox.length > 0 && e.type !== "entity-ghost") return true
+    }
+    return false
+  }
+  if (type === "transport-belt") {
+    const out = DIR_STEP[spec.dir] ?? DIR_STEP[0]
+    for (const e of findEntities(surface, { position: { x: spec.x + out[0], y: spec.y + out[1] }, force: faction.force, limit: 4 })) {
+      if (e.valid && BELTISH[e.type] === true) return true
+    }
+    for (const [, d] of pairs(DIR_STEP)) {
+      for (const e of findEntities(surface, { position: { x: spec.x + d[0], y: spec.y + d[1] }, force: faction.force, limit: 4 })) {
+        if (!e.valid || BELTISH[e.type] !== true) continue
+        const f = DIR_STEP[e.direction as number]
+        if (f !== undefined && e.position.x + f[0] === spec.x && e.position.y + f[1] === spec.y) return true
+      }
+    }
+  }
+  return false
+}
+
+const BELTISH: Record<string, boolean> = { "transport-belt": true, "underground-belt": true, splitter: true, loader: true }
+
 /**
  * D71 (b) / B360 make before break: places the specs whose prototype type is in `types` and whose box is clear of
  * `clearJobs`' targets and of `old` (pieces still to be picked up), as ghosts with place jobs. Returns the jobs.
@@ -910,6 +945,7 @@ export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, spe
     const hh = (proto?.tile_height ?? 1) / 2
     if (blocked.some((b) => spec.x + hw > b.x1 && spec.x - hw < b.x2 && spec.y + hh > b.y1 && spec.y - hh < b.y2)) continue
     if (findEntities(surface, { name: spec.name, position: { x: spec.x, y: spec.y }, force: faction.force, limit: 1 }).length > 0) continue
+    if (touchesLiveLine(surface, faction, spec, proto.type)) continue
     const g = createSpec(surface, faction.force, spec, true)
     if (g === undefined) continue
     markDirty(surface.name, g.bounding_box.left_top, g.bounding_box.right_bottom)
