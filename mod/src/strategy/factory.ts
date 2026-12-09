@@ -5,7 +5,7 @@ import { failJob, getJob } from "../jobs/board"
 import { resetMember } from "../jobs/crew"
 import * as JF from "../jobs/faction"
 import { FactionState } from "../jobs/types"
-import { curatedModule, generatedModule } from "../modules/library"
+import * as LIB from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { ModuleDef } from "../modules/types"
 import { BuildParts, EntitySpec, partEntities, partTiles } from "../planner/build-list"
@@ -547,8 +547,8 @@ function researchedTechs(force: LuaForce): Record<string, boolean> {
 }
 
 function makeModule(this: void, gen: ModuleKind, params: Record<string, unknown>): ModuleDef {
-  if (gen === "curated") return curatedModule(params.id as string)
-  return generatedModule(gen, params)
+  if (gen === "curated") return LIB.curatedModule(params.id as string)
+  return LIB.generatedModule(gen, params)
 }
 
 export function designContext(ctx: { faction: FactionState; force: LuaForce; config: Config; entities: Record<string, string> }, stage = 0, forceSharing = false): DesignContext {

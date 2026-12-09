@@ -19,7 +19,8 @@ test("B199: cluster walks share a short built provider's capacity (seed 11, min 
   // Two clusters each walked half the target and both gave their consumers the built engine providers' full capacity:
   // the merged design asked them for twice what they make and planned no third provider. The factory idled.
   const c = load("m7-seed11-design-clusters")
-  const d = design(contextOf(c), c.target)
+  // Keep exercising two walks even when local producer and power capacity make one cluster sufficient.
+  const d = design({ ...contextOf(c), cluster1Max: 0.5 }, c.target)
   ok(d.clusters > 1, "the design has several clusters")
   const over: string[] = []
   for (const n of d.nodes) {
