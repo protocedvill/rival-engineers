@@ -348,13 +348,28 @@ export function connectModule(g: LogicalGraph, id: string, inLayout: (this: void
  */
 export function edgeDraw(e: LogicalEdge, g?: LogicalGraph): number {
   if (g !== undefined && elasticConsumer(g, e)) return e.plannedRate
-  let measured = e.measuredRate ?? 0
+  let measured = currentReading(e)
   // B376 (b375s33 seed 3333, 12.4 h): a consumer never takes more than its machines use at full speed. A plastic row
   // whose coal port can use 0.45/s was counted at a 12/s reading (coal passing its port on the way to a power block's
   // tap further down the belt), the rewire planned a 12/s feed for it, and the reconciler chased the 12/s for hours.
+  // Codex review: the cap holds for all of the consumer's feeds of the item together, each keeping its share.
   const full = g !== undefined ? inputCapacity(g.nodes[e.to], e.item) : undefined
-  if (full !== undefined && measured > full) measured = full
+  if (full !== undefined && g !== undefined && measured > 0) {
+    let total = 0
+    for (const o of edgesInto(g, e.to)) if (o.kind === e.kind && o.item === e.item) total += currentReading(o)
+    if (total > full) measured = (measured * full) / total
+  }
   return math.max(e.plannedRate, measured)
+}
+
+/**
+ * B375 / Codex review: an edge's reading, or 0 when its window began before the edge's routes were last built (it
+ * measured the old belts). The reconciler's `edgeVerdict` rejects such readings as stale; the design must too.
+ */
+function currentReading(e: LogicalEdge): number {
+  if (e.measuredRate === undefined) return 0
+  if (e.builtTick !== undefined && (e.measuredFrom ?? e.measuredTick ?? 0) < e.builtTick) return 0
+  return e.measuredRate
 }
 
 /** B376: what `n`'s machines take of `item` at full speed, when its capacity lists that input. */

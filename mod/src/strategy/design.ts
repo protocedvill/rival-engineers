@@ -1273,6 +1273,11 @@ function shortToSpare(w: Walk, byProducer: Record<string, Demand[]>, producers: 
   return merge
 }
 
+/** `builtUsed` key of what this design already tapped of provider `p`'s spare `item` (prefixed: never a role). */
+function spareKey(item: string, p: string): string {
+  return `spare:${item}:${p}`
+}
+
 /**
  * B19: consumers already fed keep their producer (grouped by it, under its role); new consumers tap a producer of the
  * item with spare capacity, else share one new producer (`item*>first consumer`); a lone new consumer gets its own.
@@ -1328,8 +1333,12 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
   assign.sort()
   // D99: what each provider's spare still holds after the fresh consumers' taps (read by the short providers below).
   const left: Record<string, number> = {}
+  // Codex review (D99): the spare snapshot is shared by every cluster of the design; what earlier clusters tapped of it
+  // is booked in `builtUsed` (which the power redo restores with the rest), so two clusters never claim the same room.
+  const startRoom: Record<string, number> = {}
   for (const p of assign) {
-    let room = spare[p] ?? 0
+    let room = math.max(0, (spare[p] ?? 0) - (w.builtUsed[spareKey(item, p)] ?? 0))
+    startRoom[p] = room
     left[p] = room
     if (room <= EPS) continue
     if (byProducer[p] === undefined) {
@@ -1351,6 +1360,10 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
     left[p] = room
   }
   const shortMerge = shortToSpare(w, byProducer, producers, assign, left, shared)
+  for (const p of assign) {
+    const took = startRoom[p] - (left[p] ?? 0)
+    if (took > EPS) w.builtUsed[spareKey(item, p)] = (w.builtUsed[spareKey(item, p)] ?? 0) + took
+  }
   producers.sort()
   // P36 (b): no room for a new producer of this item: the nearest built one takes the new consumers (and grows),
   // a steam block too (a built producer never makes it wait).

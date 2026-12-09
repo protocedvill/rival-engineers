@@ -193,7 +193,8 @@ describe("oil fields", () => {
     eei.power_production = 1e7
     lab.surface.create_entity({ name: "medium-electric-pole", position: at(lab, -2, 0), force })
     const radar = lab.surface.create_entity({ name: "radar", position: at(lab, 0, 0), force })!
-    const reach = prototypes.entity["radar"].get_max_distance_of_nearby_sector_revealed() ?? 3
+    // D102: the outpost radar explores its whole sector range, so the test clears that range.
+    const reach = prototypes.entity["radar"].get_max_distance_of_sector_revealed() ?? 14
     lab.surface.request_to_generate_chunks(radar.position, reach)
     lab.surface.force_generate_chunk_requests()
     const cx = math.floor(radar.position.x / 32)

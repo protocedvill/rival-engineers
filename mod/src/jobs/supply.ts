@@ -1,3 +1,4 @@
+import * as TR from "./take-rank"
 import { LuaEntity } from "factorio:runtime"
 import { FactionState } from "./types"
 
@@ -104,7 +105,9 @@ export function takeable(faction: FactionState, minTake: number): Holding[] {
       small.push(entry)
       continue
     }
-    has[h.item] = true
+    // D98 (Codex review): only a source the crew takes from before the small one makes it redundant. A production
+    // buffer is the last resort: counting it here dropped a mall buffer holding 4 steel and sent the crew to production.
+    if (!TR.lastResort(h.kind)) has[h.item] = true
     out.push(entry)
   }
   // B311 (b308r seed 11, 13.8 h): the minimum skips walks that are not worth it when another source has the item. The
