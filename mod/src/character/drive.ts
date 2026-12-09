@@ -36,10 +36,13 @@ const MAX_TICKS_PER_TILE = 12
 /** How far from the member the vehicle may be placed (within its build reach). */
 const PLACE_SEARCH_TILES = 6
 
-/** The member's vehicle, when it sits in one this controller placed. */
-function seat(character: LuaEntity, config: Config): LuaEntity | undefined {
+/**
+ * The member's vehicle, whatever it is: crew members sit only in vehicles their drives placed. Codex review (D101): keyed
+ * on the current setting, a car entered before the setting changed was left behind on cancel.
+ */
+function seat(character: LuaEntity, _config: Config): LuaEntity | undefined {
   const v = character.vehicle
-  return v !== undefined && v.valid && v.name === config.crewVehicle ? v : undefined
+  return v !== undefined && v.valid ? v : undefined
 }
 
 /**
@@ -64,13 +67,16 @@ const OPEN_SAMPLE_TILES = 4
 /** How far along each end of the walking path the open stretch may start or end (walked on foot to and from it). */
 const OPEN_SEARCH_TILES = 80
 
-let carLayers: string[] | undefined
+/** Collision layers per vehicle prototype (Codex review: one cache for whichever vehicle came first could desync). */
+const carLayersByName: Record<string, string[]> = {}
 
 /** Whether the vehicle's route square fits at `p` (no entity or tile it collides with): open ground, as a player sees it. */
 function openGround(character: LuaEntity, p: MapPosition, config: Config): boolean {
+  let carLayers = carLayersByName[config.crewVehicle]
   if (carLayers === undefined) {
     carLayers = []
     for (const [layer] of pairs(prototypes.entity[config.crewVehicle].collision_mask.layers)) carLayers.push(layer as string)
+    carLayersByName[config.crewVehicle] = carLayers
   }
   const area: [[number, number], [number, number]] = [[p.x - ROUTE_HALF, p.y - ROUTE_HALF], [p.x + ROUTE_HALF, p.y + ROUTE_HALF]]
   const s = character.surface
@@ -122,8 +128,37 @@ export function shouldDrive(character: LuaEntity, walk: WalkState, config: Confi
   // Benchmark walking teleports along the path (parity off): driving would only slow it.
   if (config.crewVehicle === "" || config.benchmarkWalkTiles > 0 || walk.drove === true || character.vehicle !== undefined) return false
   if (distance(character.position, walk.goal) < config.crewDriveMinTiles) return false
-  if (prototypes.entity[config.crewVehicle] === undefined || prototypes.item[config.crewVehicleFuel] === undefined) return false
-  return carried(character, config.crewVehicle) > 0 && carried(character, config.crewVehicleFuel) > 0
+  if (!drivable(config)) return false
+  return carried(character, config.crewVehicle) > 0 && spareFuel(character, config) > 0
+}
+
+/**
+ * Codex review (D101): the setting may name any item; only a car its item places, burning the fuel setting's item, is
+ * driven (riding_state and set_driver are vehicle APIs).
+ */
+function drivable(config: Config): boolean {
+  const e = prototypes.entity[config.crewVehicle]
+  const item = prototypes.item[config.crewVehicle]
+  const fuel = prototypes.item[config.crewVehicleFuel]
+  if (e === undefined || e.type !== "car" || item?.place_result?.name !== config.crewVehicle || fuel === undefined) return false
+  const cats = e.burner_prototype?.fuel_categories
+  return cats !== undefined && fuel.fuel_category !== undefined && cats[fuel.fuel_category] === true
+}
+
+/**
+ * Fuel the vehicle may burn: at most its allowance, and none of what the member's queued inserts deliver. Codex review
+ * (D101): a member carrying exactly a refuel job's coal drove, the car burned some, and the insert failed missing-item.
+ */
+function spareFuel(character: LuaEntity, config: Config): number {
+  let reserved = 0
+  for (const [, ctrl] of pairs(storage.controllers)) {
+    if (ctrl.character !== character) continue
+    for (const id of ctrl.queue) {
+      const spec = storage.actions[id]?.spec
+      if (spec !== undefined && spec.kind === "insert" && spec.item === config.crewVehicleFuel) reserved += spec.count
+    }
+  }
+  return math.min(config.crewVehicleFuelCount, carried(character, config.crewVehicleFuel) - reserved)
 }
 
 /** Starts a drive: finds a spot for the vehicle and asks for a route from there. */
@@ -187,8 +222,8 @@ export function stepDrive(character: LuaEntity, walk: WalkState, stats: ActionSt
     if (car === undefined) return end(character, walk, config, "vehicle spot taken")
     main.remove({ name: config.crewVehicle, count: 1 })
     const fuel = car.get_fuel_inventory()
-    const have = main.get_item_count(config.crewVehicleFuel)
-    if (fuel !== undefined && have > 0) main.remove({ name: config.crewVehicleFuel, count: fuel.insert({ name: config.crewVehicleFuel, count: have }) })
+    const spare = spareFuel(character, config)
+    if (fuel !== undefined && spare > 0) main.remove({ name: config.crewVehicleFuel, count: fuel.insert({ name: config.crewVehicleFuel, count: spare }) })
     car.set_driver(character)
     d.waypoints = []
     for (const wp of request.path!) d.waypoints.push({ x: wp.position.x, y: wp.position.y })

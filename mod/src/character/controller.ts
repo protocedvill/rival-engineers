@@ -5,6 +5,7 @@ import { distance } from "./steering"
 import { ActionRecord, ActionSpec, ActionStatus, ControllerState, FailureReason, ReachGoal } from "./types"
 import { newWalk, reachSatisfied, stepWalk, StepResult, stopWalking } from "./walk"
 import { leaveVehicle } from "./drive"
+import { forgetPathRequest } from "./pathing"
 import { findEntities } from "../work"
 import { noteTaken } from "../modules/buffers"
 import { markDirty } from "../planner/terrain"
@@ -164,6 +165,9 @@ function finish(ctrl: ControllerState, action: ActionRecord, status: ActionStatu
   action.reason = reason
   action.detail = detail
   action.finishedTick = game.tick
+  // Codex review (D101): a walk dropped mid-request leaves its path request in storage for good.
+  if (action.walk?.requestId !== undefined) forgetPathRequest(action.walk.requestId)
+  if (action.walk?.drive?.requestId !== undefined) forgetPathRequest(action.walk.drive.requestId)
   action.walk = undefined
   action.phase = undefined
   const index = ctrl.queue.indexOf(action.id)

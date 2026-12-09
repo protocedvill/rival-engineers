@@ -315,11 +315,18 @@ export interface OutpostPrep {
  * asked for a walking path from the base to the target, and an unreachable target moves back along the arm. Returns the
  * target once ready, undefined while preparing.
  */
+/** Codex review (P73): a search that ends with an outpost's walk check pending leaves its path request in storage. */
+function releasePrep(f: FactoryState): void {
+  const id = f.explore?.prep?.requestId
+  if (id !== undefined) delete storage.pathRequests[id]
+}
+
 function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undefined {
   const f = ctx.f
   const ex = f.explore!
   let prep = ex.prep
   if (prep === undefined || prep.arm !== arm || prep.step !== step) {
+    if (prep?.requestId !== undefined) delete storage.pathRequests[prep.requestId]
     prep = { arm, step, target: Arms.armTarget(f.center, arm, step), phase: "generate", tries: 0 }
     ex.prep = prep
   }
@@ -554,6 +561,7 @@ export function exploreDone(ctx: ExploreCtx, g: FactoryGoal): void {
   // B322 (b320 seed 11): a required search too; a route-only production goal planned and ended the crude search at 91 min.
   if (!needsNewSource(g.nodes, ex.resource, (role) => LG.nodeByRole(ctx.f.graph, role)?.lifecycle === "built")) return
   log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORE (D62) over: goal ${g.id} (${g.kind}) planned after ${ex.outposts} radar outposts, ${math.floor((ctx.tick - ex.since) / 3600)} game-min exploring for ${ex.resource}`)
+  releasePrep(ctx.f)
   ctx.f.explore = undefined
 }
 
@@ -600,14 +608,17 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
       let ungenerated = 0
       for (const c of square) if (!ctx.surface.is_chunk_generated(c)) ungenerated++
       if (ungenerated > 0 && ctx.tick < ex.scanUntil! + Arms.ARM_SCAN_WAIT) {
-        if (ex.generating !== true) {
+        // Codex review (D102): a save from before D102 has generating set for the 7x7 square only; ask again for more.
+        if (ex.generating !== true || (ex.generatingRadius ?? 0) < radarSectorChunks(ctx)) {
           ex.generating = true
+          ex.generatingRadius = radarSectorChunks(ctx)
           ctx.surface.request_to_generate_chunks(radar!.position, radarSectorChunks(ctx))
         }
         ctx.waiting.push(`exploring for ${ex.resource} (D62): generating the outpost radar's range at ${pos.x},${pos.y} (${ungenerated} chunks left)`)
         return
       }
       ex.generating = undefined
+      ex.generatingRadius = undefined
       // Only generated ground is known (a chunk still generating when the wait ran out stays unknown).
       let found = 0
       for (const c of square) {
@@ -625,6 +636,7 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
     // P71 (a): a search started ahead is over once an outpost's square holds the ore: no goal waits to plan again.
     if (ex.ahead === true) {
       log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORE AHEAD (P71) over: outpost radar at ${pos.x},${pos.y} ${powered ? `found ${ex.resource}` : "gave up waiting"} after ${ex.outposts} outposts, ${math.floor((ctx.tick - ex.since) / 3600)} game-min`)
+      releasePrep(f)
       f.explore = undefined
       return
     }
@@ -688,6 +700,7 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
       f.siteRetry ??= {}
       f.siteRetry[ex.kind] = ctx.tick + ctx.config.factorySiteRetryMinutes * 3600
     }
+    releasePrep(f)
     f.explore = undefined
     return
   }
