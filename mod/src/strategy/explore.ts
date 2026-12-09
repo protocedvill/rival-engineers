@@ -414,10 +414,12 @@ function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undef
   const len = math.sqrt(dx * dx + dy * dy)
   const old = prep.target
   const next = { x: math.floor(prep.target.x - (dx / len) * PREP_RETREAT), y: math.floor(prep.target.y - (dy / len) * PREP_RETREAT) }
-  // abarm replay (seed 3333, 6.1 h): NW1 moved back three times into the home zone, where the diagonal arm has no strip
-  // and planning crashed. An outpost inside the home zone sees no new ground: stop at the arm's start.
-  if (Arms.armReach(f.center, arm, next) < homeRadius(ctx)) {
-    log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73 proto): outpost ${Arms.ARM_NAMES[arm]}${step + 1} has no walking path and cannot move back past the home zone; planned at ${old.x},${old.y} anyway`)
+  // An outpost moves back only while its radar's nearby square still reaches past the home zone (a radar that sees only
+  // home ground explores nothing). abarm2: a floor at the home edge itself stopped every first outpost (400 tiles out,
+  // home 384) from moving at all, though abarm's SW1, moved to 367, was built and scanned new ground.
+  const nearbyTiles = (radarReach(ctx).nearby + 0.5) * 32
+  if (Arms.armReach(f.center, arm, next) + nearbyTiles <= homeRadius(ctx)) {
+    log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73 proto): outpost ${Arms.ARM_NAMES[arm]}${step + 1} has no walking path and moving back would leave its radar only home ground; planned at ${old.x},${old.y} anyway`)
     prep.phase = "ready"
     return prep.target
   }
