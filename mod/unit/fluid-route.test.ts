@@ -1,7 +1,8 @@
+import { rerootOutputs } from "../src/planner/orphans"
 import { ModuleDef, EAST, NORTH, Port, SOUTH } from "../src/modules/types"
 import { routeEntities } from "../src/planner/build-list"
 import { asciiTerrain, DX, DY, tkey } from "../src/planner/grid"
-import { checkLayout, commitModule, dependentRoutes, findModule, LayoutState, newLayout, PlacedModule, portTag, routesLand } from "../src/planner/layout"
+import { checkLayout, commitModule, dependentRoutes, findModule, fluidJoinIndex, LayoutState, newLayout, PlacedModule, portTag, routesLand } from "../src/planner/layout"
 import { laneLeadsOut, layoutLaneGround, portLaneEnd, sealedInputs } from "../src/planner/placement"
 import { ConnectionRequest, moduleFluidRun, newPlanJob, newRoutingJob, PlanRequest, pumpPoleSpot, runJob } from "../src/planner/plan"
 import { selectPolicy } from "../src/planner/policy"
@@ -205,6 +206,21 @@ test("B149 (seed 11 g198): a second provider's line joins the line already feedi
   // B158: the joining line lands through the line it joins; without this the reconciler reads a valid second feed as
   // "does not reach its port" and reroutes it in place forever (2 feeds, 0/s).
   ok(routesLand(job.layout, [routeId("route:crude-b")], { module: "dst-join", port: "in" }), "the joining line lands at the port through the joined one")
+  eq(checkLayout(job.layout, terrain, () => 10).problems.join("; "), "")
+  const trunk = job.layout.routes["route:crude-a"]
+  const joinIndex = fluidJoinIndex(trunk, r)
+  const join = trunk.steps[joinIndex]
+  const directionalJoin = (kind: "pipe-ug-out" | "pump", length: number, dir: number) => ({
+    ...r, steps: [{ kind, x: join.x - length, y: join.y, dir }],
+  })
+  eq(fluidJoinIndex(trunk, directionalJoin("pipe-ug-out", 1, 1)), joinIndex, "D103 follows a pipe-to-ground exit")
+  eq(fluidJoinIndex(trunk, directionalJoin("pump", 2, 1)), joinIndex, "D103 follows a pump outlet")
+  eq(fluidJoinIndex(trunk, { ...trunk, steps: [join] }), -1, "a route never joins itself by proximity")
+  const kept = rerootOutputs(job.layout, "src-a", "src-b")
+  eq(kept["route:crude-a"], "route:crude-b", "D103 transfers the original tail")
+  eq(job.layout.routes["route:crude-a"], undefined)
+  eq(r.joins, undefined)
+  ok(routesLand(job.layout, [r.id], { module: "dst-join", port: "in" }), "the replacement now lands directly")
   eq(checkLayout(job.layout, terrain, () => 10).problems.join("; "), "")
 })
 

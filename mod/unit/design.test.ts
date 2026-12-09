@@ -1748,6 +1748,33 @@ test("review fix: consumers kept by a parallel oil complex (oil-complex~2) are n
   ok(Object.keys(keep).length >= 2, "the first design has oil consumers")
   const again = design(ctx({ ...base, sharing: { keep, spare: {} } }), { item: "chemical-science-pack", perSecond: 10 / 60 })
   eq(again.nodes.filter((n) => n.generator === "oil-complex").map((n) => n.role).join(","), "", "every oil consumer is kept: no new complex")
+  const pet = "petroleum-gas"
+  const target = { item: "chemical-science-pack", perSecond: 10 / 60 }
+  const role = "oil-complex~2"
+  const small = generate(F, "oil-complex", { refineries: 1, lubePlants: 0 })
+  const have = small.rates.outputs.find((r) => r.item === pet)!.perSecond
+  const draw: Record<string, number> = {}
+  for (const key of Object.keys(keep)) if (string.sub(key, 1, pet.length) === pet) draw[key] = have
+  const live = { ...base, sharing: { keep, spare: {}, draw }, providerCaps: { [role]: have },
+    oilCaps: { [role]: { [pet]: have } }, trackOilRebuilds: true }
+  const wanted = design(ctx(live), target).oilRebuilds![role]
+  const need = wanted.reduce((sum, d) => d.item === pet ? sum + d.rate : sum, 0)
+  ok(need > have && wanted.length >= 2, "D103 sees the aggregate draw of existing oil ports")
+  const successor = "oil-complex~3"
+  const replacing = design(ctx({ ...live, retiring: { [role]: true }, rebuilds: [{
+    role: successor, generator: "oil-complex", item: pet, need, demands: wanted,
+  }] }), target)
+  const built = replacing.nodes.filter((n) => n.generator === "oil-complex")
+  eq(built.map((n) => n.role).join(","), successor, "D103 plans one larger successor")
+  ok(built[0].capacity >= need, "the successor is sized for the whole demand")
+  const ports = replacing.edges.filter((e) => e.from === successor && e.item === pet)
+  eq(ports.length, wanted.filter((e) => e.item === pet).length)
+  ok(ports.every((e) => e.merge === true), "the successor joins each existing outlet")
+  ok(replacing.edges.some((e) => e.to === successor && e.item === "crude-oil"), "the successor books fresh crude inputs")
+  const fallback = design(ctx({ ...live, providerShort: { [role]: true } }), target)
+  const topUps = fallback.edges.filter((e) => e.from !== role && e.item === pet)
+  near(topUps.reduce((sum, e) => sum + e.rate, 0), need - have, 1e-6, "B60 parallel supplies only residual oil demand")
+  ok(topUps.every((e) => e.merge === true), "residual routes join a port already supplied by the old complex")
   ok(isOilComplexRole("oil-complex") && isOilComplexRole("oil-complex~2") && isOilComplexRole("oil-complex#2~3"), "family roles")
   ok(!isOilComplexRole("oil-comple"), "not a prefix of the base name")
   // B359: a surplus burner's steam block and fuel row are named after their complex; they are not complexes.

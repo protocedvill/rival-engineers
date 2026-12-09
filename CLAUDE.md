@@ -51,8 +51,8 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
 - Closures created inside `for (let i ...)` loops all share **one** `i` after transpiling. Capture loop values
   by passing them to a helper function. Don't rely on JS per-iteration binding.
 - `foo.test.ts` compiles to `foo_test.lua`. Register test files by their Lua name in `control.ts`.
-- factorio-test `on_tick` handlers keep a test running until they return `false`. Use `everyTickFor` in
-  `mod/src/test/lab.ts`.
+- factorio-test `on_tick` handlers keep a test running until they return `false`. A test started with `async()`
+  also needs `done()` after its assertions. Use `everyTickFor` in `mod/src/test/lab.ts` for fixed-duration handlers.
 - `if (x)` on a value typed as a non-nullable object (e.g. a `Record<number, T>` lookup) draws a TSTL truthiness
   warning. Declare it `T | undefined` and compare with `!== undefined`.
 - `noImplicitSelf` does **not** cover inline arrow functions assigned to a property of a generic options object
@@ -170,6 +170,10 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
 - Revived small-pole ghosts (`ghost.revive`) connect their copper wires to poles in reach, like a player's build: the
   pole network planner only has to put poles within wire reach (T2 "power-up").
 - **A pole ghost's copper wires take the built pole's slots**: `connection_count` on a built pole counts wires to ghosts too (B372: a roboport's pole had 5 wires, all to ghosts of its planned pole line). Read the targets (`connections[i].target.owner`) before calling a pole full.
+- **A same-fluid join can end in a pipe-to-ground exit or a pump.** The B149 target is a free tile beside a plain
+  pipe on the receiving line. The router can put an underground exit there, or put the output half of a pump there
+  when the receiving segment has reached its extent (B362). For D103, follow the endpoint's output direction and
+  keep its orientation when transferring the old pipe tail. Pinned by the B149 test in `mod/unit/fluid-route.test.ts`.
 - **Poles skip redundant copper wires**: a medium-pole assembler row's poles each have up to 5 others within wire reach
   but only 2-3 wires, and a later pole still connects. Counting poles in reach overstates a pole's wires (planner/power.ts
   `wireDegree` is an upper bound). A wire's length is limited by the *shorter* reach of its two poles (small 7.5,

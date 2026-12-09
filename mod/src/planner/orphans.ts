@@ -1,7 +1,7 @@
 // B202 (`m7-b199` seed 44444, min 283-316): what a relocation's dropped graph nodes leave behind. Pure (T1).
 
 import type { RouteId } from "../shared/ids"
-import { LayoutState, mergeJoinIndex, rerootMerge, rerootTap, routeDangles, tapJoinIndex, tapTree } from "./layout"
+import { LayoutState, fluidJoinIndex, mergeJoinIndex, rerootFluidOutput, rerootMerge, rerootTap, routeDangles, tapJoinIndex, tapTree } from "./layout"
 import { tkey } from "./grid"
 import * as LG from "./logical"
 
@@ -91,7 +91,7 @@ export function rerootInputs(layout: LayoutState, mid: string): { renamed: Recor
  * consumers (red science's iron and the mall's) starved, and the mall had no plates to build their new feed for an hour.
  * Returns the re-rooted belts (old route → the merge now carrying it).
  */
-export function rerootOutputs(layout: LayoutState, mid: string): Record<string, RouteId> {
+export function rerootOutputs(layout: LayoutState, mid: string, heir?: string): Record<string, RouteId> {
   const renamed: Record<string, RouteId> = {}
   // Taps first (deepest first): a merge may join a tap that splits off before the trunk's own join, and ripping the
   // trunk rips its taps.
@@ -99,7 +99,7 @@ export function rerootOutputs(layout: LayoutState, mid: string): Record<string, 
   const outs: RouteId[] = []
   for (const rid of layout.routeOrder) {
     const r = layout.routes[rid]
-    if (r === undefined || r.fluid !== undefined || r.from?.module !== mid || r.to.module === mid) continue
+    if (r === undefined || (r.fluid !== undefined && heir === undefined) || r.from?.module !== mid || r.to.module === mid) continue
     let d = 0
     for (let t = r.tapOf; t !== undefined && d < 16; t = layout.routes[t]?.tapOf) d++
     depth[rid] = d
@@ -114,13 +114,18 @@ export function rerootOutputs(layout: LayoutState, mid: string): Record<string, 
     for (const id of layout.routeOrder) {
       const m = layout.routes[id]
       if (m === undefined || id === rid || m.from === undefined || m.from.module === mid) continue
-      const i = mergeJoinIndex(r, m)
+      if (heir !== undefined && m.from.module !== heir) continue
+      const i = r.fluid !== undefined ? fluidJoinIndex(r, m) : mergeJoinIndex(r, m)
       if (i >= 0 && i < bestAt) {
         best = id
         bestAt = i
       }
     }
-    if (best !== undefined && rerootMerge(layout, rid, best) !== undefined) renamed[rid] = best
+    if (best === undefined) continue
+    if (r.fluid !== undefined) {
+      rerootFluidOutput(layout, r, layout.routes[best])
+      renamed[rid] = best
+    } else if (rerootMerge(layout, rid, best) !== undefined) renamed[rid] = best
   }
   return renamed
 }
