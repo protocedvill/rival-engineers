@@ -28,6 +28,10 @@ the milestones, and §9 is the operating model (stacked PRs, `proto/*` branches,
   Rerun T1 with `--no-build -t <test>` after a build instead of recompiling for every run. T1 builds `mod/build-unit`;
   T2, soaks and the game load `mod/build`, and `--no-build` never rebuilds either (run `npm run build` after `mod/src`
   changes).
+- **Codex review before every soak** (user standing instruction). Before a change goes into a soak, run a read-only
+  Codex review of every commit since the last review: `codex exec -s read-only -C <worktree> -o <out.md> "<prompt naming
+  the commit range>"`, in the background. Act on real findings before or alongside the soak, and say in the milestone
+  report which range was reviewed.
 - **Escalate magic numbers to the user.** Every tuning number you introduce (thresholds, distances, counts, timeouts,
   weights, margins...) is listed in the milestone report's "Magic numbers for the user" table: name, where it lives,
   current value, why that value, and whether it is already a setting. The user decides which become settings and their
