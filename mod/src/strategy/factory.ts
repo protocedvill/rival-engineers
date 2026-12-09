@@ -139,7 +139,7 @@ export interface FactoryGoal {
   lifted?: LIFT.LiftedGhost[]
   /** Growth goals: the node and units, and their own build (pick up moved entities, then build the new ones). */
   growth?: { node: string; units: number }
-  /** A growth or repair build: `poles` (D71 b) places the new poles before the old ones in `breakAfter` are picked up. */
+  /** A growth or repair build: `poles` (D71 b) stages compatible replacements before the entities in `breakAfter` are picked up. */
   growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; breakAfter?: LuaEntity[]; priority?: number; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
   /** Conflict repairs (M5a.2): reroutes and relocations so far, and a reroute waiting for its pick-ups. */
   repairs?: number
@@ -1370,9 +1370,17 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   // M6a.2 (seed 222): ore under a mining module's growth may be worked out since the last scan: look again.
   const gm = LO.findModule(f.layout, gr.node)
   if (gm?.canonical.anchor?.resource !== undefined) {
-    const ga = LO.growthArea(gm) ?? gm.rect
-    for (let cx = math.floor(math.min(gm.rect.x, ga.x) / 32); cx <= math.floor((math.max(gm.rect.x + gm.rect.w, ga.x + ga.w) + 2) / 32); cx++) {
-      for (let cy = math.floor(math.min(gm.rect.y, ga.y) / 32); cy <= math.floor((math.max(gm.rect.y + gm.rect.h, ga.y + ga.h) + 2) / 32); cy++) if (ctx.surface.is_chunk_generated({ x: cx, y: cy })) scanChunk(t, ctx.surface, cx, cy)
+    const scan = { ...gm.rect }
+    for (const area of [...LO.growthUnitRects(gm, gr.units, "head"), ...LO.growthUnitRects(gm, gr.units, "tail"), LO.growthArea(gm) ?? gm.rect]) {
+      const right = math.max(scan.x + scan.w, area.x + area.w)
+      const bottom = math.max(scan.y + scan.h, area.y + area.h)
+      scan.x = math.min(scan.x, area.x)
+      scan.y = math.min(scan.y, area.y)
+      scan.w = right - scan.x
+      scan.h = bottom - scan.y
+    }
+    for (let cx = math.floor(scan.x / 32); cx <= math.floor((scan.x + scan.w + 2) / 32); cx++) {
+      for (let cy = math.floor(scan.y / 32); cy <= math.floor((scan.y + scan.h + 2) / 32); cy++) if (ctx.surface.is_chunk_generated({ x: cx, y: cy })) scanChunk(t, ctx.surface, cx, cy)
     }
   }
   const policy = policyFor(ctx.config)
@@ -1467,6 +1475,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     growth: { node: gr.node, units: gr.units },
   }
   f.goals.push(g)
+  const replacesRoutes = plan.remove.some((e) => f.layout.routes[e.owner] !== undefined)
   f.layout = plan.layout
   // B37: the evicted poles are in `plan.remove`; the new lines join the power edges.
   f.layout.evictedPoles = undefined
@@ -1503,18 +1512,11 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     for (let x = x1; x < x1 + w; x++) for (let y = y1; y < y1 + h; y++) taken[tkey(x, y)] = true
   }
   for (const e of evictSites(ctx.faction, ctx.surface, taken, `goal ${g.id} (grow ${gr.role})`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
-  // D71 (b): old poles are picked up once the growth's new poles stand (make before break). B207: one where a new pole
-  // of another kind stands is picked up first: its replacement can't be placed over it.
-  const breakAfter: LuaEntity[] = []
-  const newPoles: Record<string, boolean> = {}
-  for (const e of plan.add) if (prototypes.entity[e.name]?.type === "electric-pole") newPoles[`${e.x},${e.y}`] = true
-  for (const e of plan.remove) {
-    const found = findEntities(ctx.surface, { name: e.name, position: { x: e.x, y: e.y }, force: ctx.faction.force, limit: 1 })[0]
-    if (found !== undefined && found.type === "electric-pole" && !newPoles[`${e.x},${e.y}`]) breakAfter.push(found)
-    else if (found !== undefined) clearJobs.push(JF.addClearJob(ctx.faction, found, ctx.config.factoryBuildPriority))
-    // B37: an evicted pole line may still be a ghost.
-    else for (const gh of findEntities(ctx.surface, { ghost_name: e.name, position: { x: e.x, y: e.y }, force: ctx.faction.force, limit: 1 })) destroyEntity(gh)
-  }
+  const old = oldPieces(ctx.surface, ctx.faction, plan.remove)
+  // Delay route pickups until compatible replacements stand (B360). For pole-only work, keep D71's pole handover.
+  const breakAfter = replacesRoutes ? old : old.filter((e) => e.type === "electric-pole" && !plan.add.some((spec) =>
+    prototypes.entity[spec.name]?.type === "electric-pole" && spec.x === e.position.x && spec.y === e.position.y))
+  if (!replacesRoutes) for (const e of old) if (breakAfter.indexOf(e) < 0) clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
   const reserved = ctx.faction.brain!.reserved
   for (let x = m.rect.x - 1; x <= m.rect.x + m.rect.w; x++) for (let y = m.rect.y - 1; y <= m.rect.y + m.rect.h; y++) reserved[tkey(x, y)] = true
   claimModuleFields(ctx, m)
@@ -1522,7 +1524,10 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   // M6a.2: the tiles the growth gave up (old route tiles, the old footprint's margin) are free again.
   resyncReserved(ctx.faction, f.layout)
   const priority = NF.servesPower(node, gr.role) ? POWER_JOB_PRIORITY : ctx.config.factoryBuildPriority
-  const poleJobs = breakAfter.length > 0 ? RT.placeReplacementPoles(ctx.surface, ctx.faction, plan.add, clearJobs, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority }) : []
+  const buildOpts = { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority }
+  const poleJobs = breakAfter.length === 0 ? [] : replacesRoutes
+    ? RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add.filter((e) => e.owner !== gr.node || prototypes.entity[e.name]?.type === "electric-pole"), clearJobs, old, RT.BEFORE_BREAK_TYPES, buildOpts)
+    : RT.placeReplacementPoles(ctx.surface, ctx.faction, plan.add, clearJobs, buildOpts)
   if (poleJobs.length === 0) for (const e of breakAfter) clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
   g.growBuild = { phase: poleJobs.length > 0 ? "poles" : "clear", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs, breakAfter: poleJobs.length > 0 ? breakAfter : undefined, priority }
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} grows ${gr.role} by ${gr.units} units: ${plan.remove.length} entities to pick up, ${plan.add.length} to build, rerouted ${plan.rerouted.join(", ")}${plan.keptWhy !== undefined ? ` (routes not kept: ${plan.keptWhy})` : ""}`)
