@@ -233,11 +233,12 @@ const AHEAD_CHECK_TICKS = 18000
  * that lasts less than `factory-explore-ahead-minutes`, the D62 radar search starts now. It holds no goal (`ahead`), a
  * goal that then fails for the ore takes it over (`exploreFor`), and it ends once an outpost finds the ore.
  */
-export function exploreAhead(ctx: ExploreCtx): void {
+/**
+ * P71 (a): the ore left under each built mine's ore and the rate the factory draws it at, per ore (mines `checkMineOre`
+ * lists; fluid wells have no entry).
+ */
+function oreReserves(ctx: ExploreCtx): { amount: Record<string, number>; draw: Record<string, number>; ores: string[] } {
   const f = ctx.f
-  const lead = ctx.config.factoryExploreAheadMinutes
-  if (lead <= 0 || f.explore !== undefined || f.oreLeft === undefined || ctx.tick < (f.aheadNext ?? 0)) return
-  f.aheadNext = ctx.tick + AHEAD_CHECK_TICKS
   const amount: Record<string, number> = {}
   const draw: Record<string, number> = {}
   const ores: string[] = []
@@ -248,7 +249,7 @@ export function exploreAhead(ctx: ExploreCtx): void {
     const resource = m?.def.anchor?.resource
     if (m === undefined || resource === undefined) continue
     // `checkMineOre` lists the ore left under each mine that is not retiring (fluid wells have no entry).
-    const left = f.oreLeft[n.role]
+    const left = f.oreLeft?.[n.role]
     if (left === undefined) continue
     if (amount[resource] === undefined) ores.push(resource)
     amount[resource] = (amount[resource] ?? 0) + left.amount
@@ -260,6 +261,15 @@ export function exploreAhead(ctx: ExploreCtx): void {
     rate = math.max(rate, LG.rateIn(n.measured?.outputs ?? [], n.item ?? resource))
     draw[resource] = (draw[resource] ?? 0) + rate
   }
+  return { amount, draw, ores }
+}
+
+export function exploreAhead(ctx: ExploreCtx): void {
+  const f = ctx.f
+  const lead = ctx.config.factoryExploreAheadMinutes
+  if (lead <= 0 || f.explore !== undefined || f.oreLeft === undefined || ctx.tick < (f.aheadNext ?? 0)) return
+  f.aheadNext = ctx.tick + AHEAD_CHECK_TICKS
+  const { amount, draw, ores } = oreReserves(ctx)
   ores.sort()
   for (const ore of ores) {
     const rate = draw[ore]
@@ -633,7 +643,25 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
         return
       }
     }
-    // P71 (a): a search started ahead is over once an outpost's square holds the ore: no goal waits to plan again.
+    // P71 (a): a search started ahead is over once the ore known now (this radar's range included) lasts the lead time,
+    // the same test that started it. Codex review: any ore in the square ended it, even ore under a built mine or in the
+    // home zone, and the next check started the same search again.
+    if (ex.ahead === true && powered) {
+      const free = freeKnownOre(ctx, ex.resource, mineNeed(ctx, ex.resource))
+      if (free === undefined) {
+        ctx.waiting.push(`exploring ahead for ${ex.resource} (P71): scanning the outpost radar's range`)
+        return
+      }
+      const { amount, draw } = oreReserves(ctx)
+      const rate = draw[ex.resource] ?? 0
+      const minutes = rate > 0 ? ((amount[ex.resource] ?? 0) + free) / rate / 60 : math.huge
+      if (minutes < ctx.config.factoryExploreAheadMinutes) {
+        log(string.format("[rival-engineers] faction %s: EXPLORE AHEAD (P71): outpost radar at %d,%d found too little %s (lasts %.0f min with %.0f free on known ground); next outpost", ctx.faction.name, pos.x, pos.y, ex.resource, minutes, free))
+        ex.phase = "outpost"
+        ex.goal = undefined
+        return
+      }
+    }
     if (ex.ahead === true) {
       log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORE AHEAD (P71) over: outpost radar at ${pos.x},${pos.y} ${powered ? `found ${ex.resource}` : "gave up waiting"} after ${ex.outposts} outposts, ${math.floor((ctx.tick - ex.since) / 3600)} game-min`)
       releasePrep(f)
