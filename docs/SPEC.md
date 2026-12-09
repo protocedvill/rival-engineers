@@ -1313,3 +1313,18 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   after `stall-ticks` of waiting, later clusters' production gets the next slot even with growths pending (the mirror of
   B288, which gives starved growths a turn against production); **(c)** keep the order. Agent recommendation: (a), with
   (b) as a backstop if (a)'s conflict check is not precise enough.
+
+- **P73, radar outposts on ground that does not exist yet (proposed, agent, 2026-12-09; changes D62, so the user decides):**
+  traced on b376p71 seed 3333 (faithful replays from its 4 h and 8 h saves). Of the four outposts that failed, three
+  failed planning with "no pole path" because the target, or the only land route to it, lies in chunks that were never
+  generated (radars chart nothing for a player-less force, so the map does not grow): E3 and NE2 targets sit in
+  ungenerated chunks; the SE target (1275, 393) is on land closed by lakes to the west and north and by ungenerated
+  chunks to the east (x >= 1376) and south (y >= 480), and the pole search (625 sources, 570,728 expansions) got no
+  closer than 55 tiles. The planner's view along six lines into it matched the real map exactly. The fourth (g152,
+  radar at 1665, -808) was planned (a pole line wires across a narrow lake channel) but never built: the engine
+  pathfinder finds no walking path from the base to any of its four ghosts or to (1600, -760), while (1540, -780) is
+  reachable. Its land touches only water and ungenerated chunks, which the island check (`ISLAND_MAX_TILES` 256,
+  unscanned ground assumed mainland) reads as mainland. Options: (a) generate the arm strip and the target's
+  surroundings (plus a margin) before planning an outpost, the ground a player walking the arm would see; (b) before
+  planning, check the target with a real walking-path request from the base and move it along the arm to reachable land
+  if there is none; (c) both. The agent recommends (c).
