@@ -2259,6 +2259,10 @@ function grownPortBlocker(state: LayoutState, terrain: TerrainView, m: PlacedMod
   for (const p of g.placed.ports) {
     if (!routePort(p)) continue
     const o = portOutside(grownPlaced, p)
+    // B113 / B161 (Codex review of 04ceda4): a port whose outside tile lands inside the grown footprint can never be
+    // routed (a lubricant chem row grown at its head moved both west pipe ports inward). Those tiles are not claimed yet,
+    // so the claim and terrain checks below pass them.
+    if (rectContains(g.rect, o.x, o.y)) return `port ${p.id} outside tile ${o.x},${o.y} lies inside the grown module`
     const stays = portStays(m, p, o)
     const claim = moduleGrowthClaimConflict(state, tkey(o.x, o.y), m.id)
     if (claim?.code === "routed") {

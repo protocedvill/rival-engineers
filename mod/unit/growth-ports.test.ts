@@ -1,6 +1,6 @@
 import { expandModule, expandMoves } from "../src/modules/build"
 import { portOutsideTile } from "../src/modules/geometry"
-import { assemblerRow, circuitBlock, labArray, miningOutpost, redLine, smelterColumn, steamBlock } from "../src/modules/generators"
+import { assemblerRow, chemRow, circuitBlock, engineCell, labArray, miningOutpost, redLine, smelterColumn, steamBlock } from "../src/modules/generators"
 import { connectionId, moduleId } from "../src/shared/ids"
 import { beltTiers } from "../src/planner/capacity"
 import { FREE, TerrainView, UNKNOWN } from "../src/planner/grid"
@@ -61,6 +61,11 @@ const samples: [string, ModuleDef, boolean][] = [
   ["row electric engines", assemblerRow(F, { recipe: "electric-engine-unit", count: 2, machine: "assembling-machine-2" }), true],
   ["circuit block buffer", circuitBlock(F, { units: 1, buffer: "iron-chest" }), true],
   ["adv circuit block", circuitBlock(F, { units: 1, recipe: "advanced-circuit", machine: "assembling-machine-2" }), true],
+  ["engine cell", engineCell(F, { count: 2 }), false],
+  ["engine cell buffer", engineCell(F, { count: 2, buffer: "iron-chest" }), false],
+  ["chem plastic", chemRow(F, { recipe: "plastic-bar", chemPlants: 1 }), false],
+  ["chem sulfur", chemRow(F, { recipe: "sulfur", chemPlants: 1 }), false],
+  ["chem lubricant", chemRow(F, { recipe: "lubricant", chemPlants: 1 }), false],
 ]
 
 test("B344: head-fed generators keep every port when they grow; ports stay on the edge, outside tiles outside", () => {
