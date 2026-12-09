@@ -19,7 +19,7 @@
 
 import { ProtoFacts, RecipeFacts } from "../modules/facts"
 import { encodeWells } from "../modules/generators"
-import { GeneratorName, SOLAR_MAX_UNITS, smelterMaxFurnaces } from "../modules/generators"
+import { CHEM_ROW_MAX_PLANTS, ENGINE_CELL_MAX_COUNT, GeneratorName, SOLAR_MAX_UNITS, smelterMaxFurnaces } from "../modules/generators"
 import { ModuleDef, Rate } from "../modules/types"
 import { availableTiers, BeltTier, decideOverflow, OverflowDecision } from "../planner/capacity"
 import { edgeByRole, LogicalGraph, nodeByRole, NodeKind, rateIn } from "../planner/logical"
@@ -710,7 +710,7 @@ function sizes(ctx: DesignContext, gen: GeneratorName, item: string, need: numbe
   } else if (gen === "engine-cell") {
     const recipe = ctx.facts.recipeForItem(item)!
     const machine = machineFor(ctx, ctx.facts.recipe(recipe)?.category ?? "crafting") ?? "assembling-machine-2"
-    for (let n = 2; n <= 24; n += 2) out.push({ count: n, machine, buffer: ctx.buffer ?? "iron-chest" })
+    for (let n = 2; n <= ENGINE_CELL_MAX_COUNT; n += 2) out.push({ count: n, machine, buffer: ctx.buffer ?? "iron-chest" })
   } else if (gen === "robot-cell") {
     const recipe = ctx.facts.recipeForItem(item)!
     const machine = machineFor(ctx, ctx.facts.recipe(recipe)?.category ?? "crafting") ?? ctx.assembler
@@ -729,7 +729,7 @@ function sizes(ctx: DesignContext, gen: GeneratorName, item: string, need: numbe
     for (let c = 1; c <= 8; c++) for (let r = 1; r <= 2 * c + 1; r++) out.push({ recipe, chemPlants: c, refineries: r, source: ctx.fluidSource ?? "basic-oil-processing", refinery: ctx.refinery ?? "oil-refinery", chemPlant: ctx.chemPlant ?? "chemical-plant" })
   } else if (gen === "chem-row") {
     const recipe = ctx.facts.recipeForItem(item)!
-    for (let c = 1; c <= 12; c++) out.push({ recipe, chemPlants: c, chemPlant: ctx.chemPlant ?? "chemical-plant" })
+    for (let c = 1; c <= CHEM_ROW_MAX_PLANTS; c++) out.push({ recipe, chemPlants: c, chemPlant: ctx.chemPlant ?? "chemical-plant" })
   } else if (gen === "oil-complex") {
     // Petroleum: refineries only; lubricant: one plant per 2 refineries at least (`expandOilComplex` sizes both at once).
     const lube = item === "lubricant"

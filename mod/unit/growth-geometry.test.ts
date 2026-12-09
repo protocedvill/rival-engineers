@@ -7,7 +7,7 @@
 import { expandModule } from "../src/modules/build"
 import { connectionId } from "../src/shared/ids"
 import { moduleId } from "../src/shared/ids"
-import { assemblerRow, circuitBlock, labArray, miningOutpost, redLine, smelterColumn, steamBlock } from "../src/modules/generators"
+import { assemblerRow, chemRow, circuitBlock, engineCell, labArray, miningOutpost, redLine, smelterColumn, steamBlock } from "../src/modules/generators"
 import { transformEntity, transformModule, Transform } from "../src/modules/geometry"
 import { CuratedModuleFile, ModuleDef, ModuleEntity } from "../src/modules/types"
 import { FREE, Rect, TerrainView, tkey, UNKNOWN } from "../src/planner/grid"
@@ -71,6 +71,12 @@ const KINDS: Kind[] = [
   { name: "red-line", make: (n) => redLine(F, { units: 1 + n }) },
   { name: "circuit-block", make: (n) => circuitBlock(F, { units: 1 + n }) },
   { name: "circuit-block buffered", make: (n) => circuitBlock(F, { units: 1 + n, buffer: "wooden-chest" }) },
+  { name: "engine-cell", make: (n) => engineCell(F, { count: 2 + 2 * n }) },
+  { name: "engine-cell buffered", make: (n) => engineCell(F, { count: 2 + 2 * n, buffer: "iron-chest" }) },
+  { name: "chem-row plastic (solid + fluid)", make: (n) => chemRow(F, { recipe: "plastic-bar", chemPlants: 1 + n }) },
+  { name: "chem-row plastic buffered", make: (n) => chemRow(F, { recipe: "plastic-bar", chemPlants: 1 + n, buffer: "iron-chest" }) },
+  { name: "chem-row sulfur (two fluids)", make: (n) => chemRow(F, { recipe: "sulfur", chemPlants: 1 + n }) },
+  { name: "chem-row lubricant (fluid out)", make: (n) => chemRow(F, { recipe: "lubricant", chemPlants: 1 + n }) },
   { name: "lab-array red", make: (n) => labArray(F, { labs: 2 + 2 * n, packs: ["automation-science-pack"] }) },
   { name: "lab-array red+green", make: (n) => labArray(F, { labs: 4 + 2 * n, packs: ["automation-science-pack", "logistic-science-pack"] }) },
 ]
@@ -139,6 +145,8 @@ for (const kind of KINDS) {
     const base = kind.make(0)
     const maxU = base.expand!.maxUnits
     for (const t of TRANSFORMS) {
+      // A module that is not mirrorable (chem rows: their fluid boxes) is never placed mirrored.
+      if (t.mirror && base.mirrorable !== true) continue
       for (let k = 1; k <= math.min(4, maxU); k++) {
         const state = newLayout()
         const m = place(base, t, 200, 200)

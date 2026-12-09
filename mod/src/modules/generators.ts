@@ -1141,6 +1141,12 @@ export interface EngineCellParams extends CommonParams {
  * arrive on the row-6 belt for the engines; iron plates on row 7 for the gear and pipe assemblers (long-handed
  * inserters reach over the steel belt). Only iron plates and steel plates cross the module boundary.
  */
+/** The largest engine cell the design plans (engines; the design's size ladder and the growth cap both use it). */
+export const ENGINE_CELL_MAX_COUNT = 24
+
+/** The largest chem row the design plans (chemical plants; the size ladder and the growth cap both use it). */
+export const CHEM_ROW_MAX_PLANTS = 12
+
 export function engineCell(facts: ProtoFacts, p: EngineCellParams): ModuleDef {
   const machine = p.machine ?? "assembling-machine-2"
   const L = new Layout(p.belt ?? "transport-belt", p.inserter ?? "inserter", p.pole ?? "small-electric-pole")
@@ -1207,6 +1213,15 @@ export function engineCell(facts: ProtoFacts, p: EngineCellParams): ModuleDef {
     rotatable: true,
     mirrorable: true,
     params: { count: p.count, machine, belt: L.belt, inserter: L.inserter, buffer: buffered ? p.buffer! : "" },
+    // b377 seed 11: without a unit every engine cell was an "unexpandable provider", and each rise in blue demand planned
+    // another small parallel cell. A unit is one period P E G E (16 columns from x = 1, so the head pole at x = 0.5
+    // stays out); it goes in before the trailing pipe assembler, whose gap inserter then feeds the new last engine.
+    expand: {
+      unit: { footprint: { w: 16, h: 8 }, entities: sliceUnit(L.entities, "x", head + 1, head + 17) },
+      axis: "x",
+      insertAt: head + 1 + 16 * units,
+      maxUnits: Math.max(0, ENGINE_CELL_MAX_COUNT / 2 - units),
+    },
   }
   // B25: the input belts end at the first machine's inserters.
   if (!buffered) {
@@ -1813,18 +1828,27 @@ export function chemRow(facts: ProtoFacts, p: ChemRowParams): ModuleDef {
     for (const port of rowTail(L, xt, solidsIn.map((i) => i.name), T + 1, 0, true)) ports.push(port)
   }
   const buffered = !fluidOut && rowBufferHead(facts, L, ports, p.buffer, pipe)
+  const head = buffered ? ROW_BUFFER_W : 0
   const draft: ModuleDraft = {
     id: `chem-row/${p.recipe}/${C}${buffered ? `/buffer=${p.buffer}` : ""}`,
     source: "generated",
     generator: "chem-row",
     provenance: "generator chem-row (Rival Engineers)",
     description: `${C} ${chem} (${p.recipe}) fed by pipe`,
-    footprint: { w: W + (buffered ? ROW_BUFFER_W : 0), h: H },
+    footprint: { w: W + head, h: H },
     entities: L.entities,
     ports,
     rotatable: true,
     mirrorable: false,
     params: { recipe: p.recipe, chemPlants: C, ...(buffered ? { buffer: p.buffer! } : {}) },
+    // b377: without a unit a chem row could only get a parallel copy. A unit is one plant's 3 columns, inserted before
+    // the tail column (the solid inputs' and second manifold's ports move with it).
+    expand: {
+      unit: { footprint: { w: 3, h: H }, entities: sliceUnit(L.entities, "x", head + 1, head + 4) },
+      axis: "x",
+      insertAt: head + xt,
+      maxUnits: Math.max(0, CHEM_ROW_MAX_PLANTS - C),
+    },
   }
   return finalizeModule(draft, facts)
 }
