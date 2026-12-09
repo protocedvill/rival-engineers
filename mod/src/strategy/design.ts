@@ -21,7 +21,7 @@ import { ProtoFacts, RecipeFacts } from "../modules/facts"
 import { encodeWells } from "../modules/generators"
 import { CHEM_ROW_MAX_PLANTS, ENGINE_CELL_MAX_COUNT, GeneratorName, SOLAR_MAX_UNITS, smelterMaxFurnaces } from "../modules/generators"
 import { ModuleDef, Rate } from "../modules/types"
-import { availableTiers, BeltTier, decideOverflow, OverflowDecision } from "../planner/capacity"
+import { availableTiers, BeltTier, decideOverflow, OverflowDecision, tierByBelt } from "../planner/capacity"
 import { edgeByRole, LogicalGraph, nodeByRole, NodeKind, rateIn } from "../planner/logical"
 import { requiredRates, SupplyEdge, SupplyNode } from "./growth-plan"
 import { LayoutPolicy } from "../planner/policy"
@@ -59,7 +59,7 @@ export interface DesignContext {
   retiring?: Record<string, boolean>
   /** Actual output capacity of built provider roles by role (used only for a short provider). */
   providerCaps?: Record<string, number>
-  /** Excess draw by provider and consumer port, reserved only when that port is outside this design. */
+  /** Committed draw by provider and consumer port, reserved only when that port is outside this design. */
   providerOverdraw?: Record<string, Record<string, number>>
   /** B247: labs in each built lab array, by role (a short array keeps exactly these). */
   labCounts?: Record<string, number>
@@ -475,6 +475,8 @@ export interface DesignNode {
 }
 
 export interface DesignEdge {
+  /** An existing physical connection whose belt network needs promotion. */
+  upgrade?: boolean
   role: string
   item: string
   from: string
@@ -491,6 +493,8 @@ export interface DesignEdge {
 }
 
 export interface Design {
+  /** Belt capacities used for this design, also used to compare installed tiers. */
+  tiers?: BeltTier[]
   target: DesignTarget
   nodes: DesignNode[]
   edges: DesignEdge[]
@@ -2063,6 +2067,7 @@ function designPower(ctx: DesignContext, w: Walk, extraW = 0, report?: { short: 
   const coreShort = w.short
   let estimate = extraW
   for (const n of core) estimate += n.powerW
+  const feedLimits: Record<string, number> = {}
   for (let iter = 0; iter < 5; iter++) {
     w.nodes = [...core]
     w.edges = [...coreEdges]
@@ -2076,7 +2081,7 @@ function designPower(ctx: DesignContext, w: Walk, extraW = 0, report?: { short: 
       return 0
     }
     let legacySteam: DesignNode | undefined
-    if (pooled && ctx.installedSteam !== undefined) allocatePowerPool(ctx, w, estimate)
+    if (pooled && ctx.installedSteam !== undefined) allocatePowerPool(ctx, w, estimate, feedLimits)
     else {
       // B185: in solar mode the built steam block stays at its capacity (and its fuel); solar fields make the rest.
       const role = `power${w.suffix}`
@@ -2119,20 +2124,41 @@ function designPower(ctx: DesignContext, w: Walk, extraW = 0, report?: { short: 
     }
     let total = extraW
     for (const n of w.nodes) if (n.kind !== "power") total += n.powerW
+    let fuelShort = false
+    if (pooled && ctx.installedSteam !== undefined && electricDrillsNow(ctx)) {
+      const supplied: Record<string, number> = {}
+      for (const e of w.edges) {
+        if (e.item === ctx.fuel) supplied[e.to] = (supplied[e.to] ?? 0) + e.rate
+      }
+      for (const n of w.nodes) {
+        if (n.generator !== "steam-block" || n.kind !== "power") continue
+        const required = n.inputs.find((p) => p.item === ctx.fuel)?.rate ?? 0
+        const booked = supplied[n.role] ?? 0
+        if (booked + EPS >= required) continue
+        const usable = n.need * booked / required
+        if (iter < 4) {
+          feedLimits[n.role] = usable
+          fuelShort = true
+        } else {
+          w.errors.push(`${n.role}: fuel provides ${usable} W of ${n.need} W`)
+          n.need = usable
+        }
+      }
+    }
     if (!pooled && legacySteam !== undefined) legacySteam.need = total
-    if ((!pooled && legacySteam !== undefined && total <= legacySteam.capacity + EPS) || math.abs(total - estimate) < EPS) return total
+    if ((!pooled && legacySteam !== undefined && total <= legacySteam.capacity + EPS) || (!fuelShort && math.abs(total - estimate) < EPS)) return total
     estimate = total
   }
   return estimate
 }
 
 /** Use installed, fuelled generation first, then restore or expand installed blocks before adding sites. */
-function allocatePowerPool(ctx: DesignContext, w: Walk, electric: number): void {
+function allocatePowerPool(ctx: DesignContext, w: Walk, electric: number, feedLimits: Record<string, number>): void {
   const installed = ctx.installedSteam ?? []
   const assigned: Record<string, number> = {}
   let rest = electric
   for (const b of installed) {
-    const take = math.min(rest, b.usable)
+    const take = math.min(rest, b.usable, feedLimits[b.role] ?? math.huge)
     assigned[b.role] = take
     rest -= take
   }
@@ -2143,15 +2169,15 @@ function allocatePowerPool(ctx: DesignContext, w: Walk, electric: number): void 
   }
   for (const b of installed) {
     if (rest <= EPS || ctx.solarPower === true) break
-    const take = math.min(rest, b.capacity - assigned[b.role])
+    const take = math.min(rest, math.min(b.capacity, feedLimits[b.role] ?? math.huge) - assigned[b.role])
     assigned[b.role] += take
     rest -= take
   }
   for (const b of installed) {
     const take = assigned[b.role]
-    if (take <= EPS && rest <= EPS) continue
+    if (take <= EPS && (rest <= EPS || feedLimits[b.role] !== undefined)) continue
     const cap = ctx.powerCaps?.find((p) => p.role === b.role)?.capacity ?? ctx.blockedSteam?.[b.role]
-    if (rest <= EPS || cap !== undefined || ctx.solarPower === true) addSteam(ctx, w, b.role, take, b.capacity, true)
+    if (rest <= EPS || cap !== undefined || feedLimits[b.role] !== undefined || ctx.solarPower === true) addSteam(ctx, w, b.role, take, b.capacity, true)
     else {
       const allocated = addSteam(ctx, w, b.role, take + rest, undefined, true)
       rest -= math.max(0, allocated - take)
@@ -2165,7 +2191,9 @@ function allocatePowerPool(ctx: DesignContext, w: Walk, electric: number): void 
       addSolar(ctx, w, i, rest, true)
       return
     }
-    const take = addSteam(ctx, w, role, rest, undefined, true)
+    const maximum = feedLimits[role] ?? math.huge
+    if (maximum <= EPS) continue
+    const take = addSteam(ctx, w, role, math.min(rest, maximum), undefined, true)
     if (take <= EPS) return
     rest -= take
   }
@@ -2433,9 +2461,8 @@ export function checkMergeLoads(ctx: DesignContext, edges: DesignEdge[], overflo
     const d = decideOverflow({ demand, edge: { tier, lanes: 1, utilization: ctx.policy.utilization }, available, order: ctx.policy.overflow.order, maxParallel: ctx.policy.overflow.maxParallel })
     if (d.action === "upgrade-tier") {
       for (const e of group) {
-        e.belt = d.belt
-        e.decision = d
-        overflow[e.role] = `merged lane → ${d.belt}`
+        promoteEdge(ctx, e, d.belt)
+        overflow[e.role] = `merged lane → ${e.belt}`
       }
     } else if (d.action !== "none") {
       const id = `merge:${key}`
@@ -2444,6 +2471,69 @@ export function checkMergeLoads(ctx: DesignContext, edges: DesignEdge[], overflo
       splitRates[id] = demand
       split = math.max(split, math.ceil(demand / (tier.laneCapacity * ctx.policy.utilization) - EPS))
     }
+  }
+  return split
+}
+
+function promoteEdge(ctx: DesignContext, e: DesignEdge, belt: string): void {
+  const speed = (name: string): number => tierByBelt(ctx.tiers, name)?.laneCapacity ?? 0
+  if (speed(belt) <= speed(e.belt)) return
+  e.belt = belt
+  e.decision = { action: "upgrade-tier", belt, usable: 2 * speed(belt) * ctx.policy.utilization }
+}
+
+/** Size the common output before propagating tier through all taps and joins of a connected belt network. */
+function checkSharedLoads(ctx: DesignContext, edges: DesignEdge[], overflow: Record<string, string>, prevRates: Record<string, number>, splitRates: Record<string, number>): number {
+  const tier = ctx.tiers[0]
+  if (tier === undefined) return 1
+  const outputs: Record<string, DesignEdge[]> = {}
+  const inputs: Record<string, DesignEdge[]> = {}
+  for (const e of edges) {
+    if (ctx.facts.isFluid?.(e.item) === true) continue
+    ;(outputs[`${e.from}.${e.fromPort}`] ??= []).push(e)
+    ;(inputs[`${e.to}.${e.toPort}`] ??= []).push(e)
+  }
+  const available = availableTiers(ctx.tiers, ctx.researched)
+  let split = 1
+  for (const key of Object.keys(outputs).sort()) {
+    const group = outputs[key]
+    if (group.length < 2) continue
+    const demand = group.reduce((sum, e) => sum + e.rate, 0)
+    const d = decideOverflow({ demand, edge: { tier, lanes: 2, utilization: ctx.policy.utilization }, available, order: ctx.policy.overflow.order, maxParallel: ctx.policy.overflow.maxParallel })
+    if (d.action === "upgrade-tier") {
+      for (const e of group) promoteEdge(ctx, e, d.belt)
+    } else if (d.action !== "none") {
+      const id = `tap:${key}`
+      overflow[id] = `${d.action}: ${demand}/s on a common output`
+      if (demand >= (prevRates[id] ?? math.huge) - EPS) continue
+      splitRates[id] = demand
+      split = math.max(split, math.ceil(demand / (tier.laneCapacity * 2 * ctx.policy.utilization) - EPS))
+    }
+  }
+  const visited: Record<string, boolean> = {}
+  for (const e of edges) {
+    if (visited[e.role] || ctx.facts.isFluid?.(e.item) === true) continue
+    let fastest = tier
+    const component = [e]
+    visited[e.role] = true
+    const ports: Record<string, boolean> = {}
+    for (let i = 0; i < component.length; i++) {
+      const current = component[i]
+      const speed = tierByBelt(ctx.tiers, current.belt) ?? tier
+      if (speed.laneCapacity > fastest.laneCapacity) fastest = speed
+      const from = `${current.from}.${current.fromPort}`
+      const to = `${current.to}.${current.toPort}`
+      for (const [key, group] of [[`out:${from}`, outputs[from]], [`in:${to}`, inputs[to]]] as [string, DesignEdge[]][]) {
+        if (ports[key]) continue
+        ports[key] = true
+        for (const next of group) {
+          if (visited[next.role]) continue
+          visited[next.role] = true
+          component.push(next)
+        }
+      }
+    }
+    for (const edge of component) promoteEdge(ctx, edge, fastest.belt)
   }
   return split
 }
@@ -2549,7 +2639,7 @@ function designWithReservations(ctx: DesignContext, target: DesignTarget): Desig
   for (const role of Object.keys(ctx.providerOverdraw!).sort()) {
     const draws = ctx.providerOverdraw![role]
     let reserve = 0
-    for (const key of Object.keys(draws).sort()) if (accounted[key] !== true) reserve += draws[key]
+    for (const key of Object.keys(draws).sort()) if (accounted[`${role}|${key}`] !== true) reserve += draws[key]
     if (reserve <= EPS || caps[role] === undefined) continue
     caps[role] = math.max(0, caps[role] - reserve)
     reserved = true
@@ -2621,17 +2711,14 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
       split = math.max(split, clusters * checkEdges(ctx, w, overflow, shared, splitRates, prevRates))
       if (w.short) short = true
     }
-    split = math.max(split, clusters * checkMergeLoads(ctx, walks.flatMap((w) => w.edges), overflow, splitRates, prevRates))
+    const combined = walks.flatMap((w) => w.edges.map((e) => ({ ...e })))
+    mergeSharedEdges(combined)
+    split = math.max(split, clusters * checkMergeLoads(ctx, combined, overflow, splitRates, prevRates))
+    split = math.max(split, clusters * checkSharedLoads(ctx, combined, overflow, prevRates, splitRates))
     if (short && split === clusters) split = clusters + 1
     if (split <= clusters || attemptsLeft === 1) break
     clusters = split
     prevRates = splitRates
-  }
-  if (accountedDraw !== undefined) {
-    const bookings = walks[0]?.bookedRates ?? {}
-    for (const draws of Object.values(ctx.providerOverdraw ?? {})) {
-      for (const [key] of pairs(draws)) if (bookings[`draw:${key}`] !== undefined) accountedDraw[key] = true
-    }
   }
   const nodes: DesignNode[] = []
   const edges: DesignEdge[] = []
@@ -2644,6 +2731,10 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
   mergeShared(nodes)
   mergeSharedEdges(edges)
   checkMergeLoads(ctx, edges, overflow, {}, {})
+  checkSharedLoads(ctx, edges, overflow, {}, {})
+  if (accountedDraw !== undefined) {
+    for (const e of edges) accountedDraw[`${e.from}|${e.item}@${e.to}@${e.toPort}`] = true
+  }
   const outgoing: Record<string, Record<string, number>> = {}
   for (const e of edges) {
     const rates = (outgoing[e.from] ??= {})
@@ -2662,7 +2753,7 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
   const techs: string[] = []
   for (const n of nodes) for (const t of n.def.requiresTech) if (!ctx.researched[t] && techs.indexOf(t) < 0) techs.push(t)
   techs.sort()
-  return { target, nodes, edges, electricW: electric, clusters, techs, overflow, errors, solve: solveJob.result }
+  return { target, nodes, edges, electricW: electric, clusters, techs, overflow, errors, tiers: ctx.tiers, solve: solveJob.result }
 }
 
 /**
@@ -2803,7 +2894,15 @@ export function diffDesign(d: Design, g: LogicalGraph, canonical: (this: void, n
     grow.push({ role: n.role, node: have.id, units: units ?? -1, need: n.need, have: cap })
   }
   const missingEdges: DesignEdge[] = []
-  for (const e of d.edges) if (edgeByRole(g, e.role) === undefined) missingEdges.push(e)
+  for (const e of d.edges) {
+    const installed = edgeByRole(g, e.role)
+    if (installed === undefined) missingEdges.push(e)
+    else if (e.decision.action === "upgrade-tier" && installed.belt !== e.belt) {
+      const have = tierByBelt(d.tiers ?? [], installed.belt ?? "")?.laneCapacity ?? 0
+      const want = tierByBelt(d.tiers ?? [], e.belt)?.laneCapacity
+      if (want === undefined || have < want) missingEdges.push({ ...e, upgrade: true })
+    }
+  }
   return { missing, grow, missingEdges, buildStock: d.buildStock }
 }
 

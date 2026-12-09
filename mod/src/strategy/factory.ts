@@ -1740,7 +1740,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
   const f = ctx.f
   g.attempts++
   const modules: ModuleRequest[] = []
-  for (const n of g.nodes) modules.push({ id: n.id, def: makeModule(n.generator, n.params), newSite: n.newSite })
+  for (const n of g.nodes) modules.push({ id: n.id, def: makeModule(n.generator, n.params), newSite: n.newSite, need: n.need })
   const connections: ConnectionRequest[] = []
   // B78: a node folded into another module (a shared mine) connects through that module's ports. New nodes of this
   // goal are not in the layout yet: they keep their own ids.
@@ -1751,7 +1751,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
     const from = fromNode !== undefined ? LG.connectModule(f.graph, fromNode, inLayout) ?? fromNode : undefined
     const to = toNode !== undefined ? LG.connectModule(f.graph, toNode, inLayout) ?? toNode : undefined
     if (from === undefined || to === undefined) continue
-    connections.push({ id: IDS.connectionId(e.role), from: { module: from, port: e.fromPort }, to: { module: to, port: e.toPort }, rate: e.rate, belt: e.belt, merge: e.merge === true, fluid: OIL.fluidConnection(e.item, ctx.entities.pole ?? "small-electric-pole") })
+    connections.push({ id: IDS.connectionId(e.role), from: { module: from, port: e.fromPort }, to: { module: to, port: e.toPort }, rate: e.rate, belt: e.belt, upgrade: e.upgrade, merge: e.merge === true, fluid: OIL.fluidConnection(e.item, ctx.entities.pole ?? "small-electric-pole") })
   }
   // D62: plan regions stay in the home zone, plus the ground explored past it: an outpost's arm strip, or for a goal
   // with a mine every outpost's radar reach and strip.
@@ -1844,7 +1844,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
     EX.knowRect(f, { x: field.at.x, y: field.at.y, w: field.def.footprint.w, h: field.def.footprint.h })
   }
   // B320: an outpost's arm target or an anchored cell is where the plan must be, not where the base grows.
-  const request: PlanRequest = { modules, connections, center, region, poles: ctx.entities.pole ?? "small-electric-pole", pinnedCenter: g.site !== undefined || g.anchor !== undefined || undefined }
+  const request: PlanRequest = { modules, connections, installedDraw: LG.installedRouteDraw(f.graph), center, region, poles: ctx.entities.pole ?? "small-electric-pole", pinnedCenter: g.site !== undefined || g.anchor !== undefined || undefined }
   // B210: the pole step joins built poles as the game wired them (network, copper wires), not by reach.
   request.builtPoles = BP.builtPoles(ctx.surface, ctx.faction.force)
   // B63: a consumer whose input port boxed a plan in gets a wider window for this whole plan (see wideJoin).
@@ -2407,7 +2407,12 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     const to = roleToId(f, g, e.to)
     if (from === undefined || to === undefined) continue
     const physical = [...(delta.logical.routesByConn[e.role] ?? [])]
-    LG.addEdge(f.graph, { id: `e:${e.role}`, role: e.role, kind: "belt", item: e.item, from, fromPort: e.fromPort, to, toPort: e.toPort, plannedRate: e.rate, headroomRate: e.headroomRate, physical, belt: e.belt, overflow: e.decision.action !== "none" ? e.decision.action : undefined })
+    LG.addEdge(f.graph, { id: `e:${e.role}`, role: e.role, kind: "belt", item: e.item, from, fromPort: e.fromPort, to, toPort: e.toPort, plannedRate: e.rate, headroomRate: e.headroomRate, physical, belt: layout.routes[physical[physical.length - 1]]?.belt ?? e.belt, overflow: e.decision.action !== "none" ? e.decision.action : undefined })
+  }
+  for (const rw of delta.reworked) {
+    const r = layout.routes[rw.route]
+    const edge = LG.edgeByRole(f.graph, r.conn)
+    if (edge !== undefined && r.fluid === undefined) edge.belt = r.belt
   }
   powerEdges(f, delta.logical.poleLines)
   AR.advance(intent, "state")
@@ -2531,7 +2536,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     const add = rw.add.filter((s) => !alreadyAdded[`${s.name}@${s.x},${s.y}`])
     for (const s of add) alreadyAdded[`${s.name}@${s.x},${s.y}`] = true
     b.extraAdd = [...(b.extraAdd ?? []), ...add]
-    log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} tunnels under ${rw.route}: ${cleared} belts to pick up, ${add.length} underground ends to build`)
+    log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} reworks ${rw.route}: ${cleared} pieces to pick up, ${add.length} to build`)
   }
   transitionGoal(g, "building")
   f.adoptions = (f.adoptions ?? 0) + 1

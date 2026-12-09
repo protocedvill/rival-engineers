@@ -443,21 +443,21 @@ export function providerCaps(f: FactoryState | undefined): Record<string, number
   return out
 }
 
-/** B350: a short provider must still supply overdraw by consumers outside the active design. */
+/** B350: a short provider must still supply the committed draw of consumers outside the active design. */
 export function providerOverdraw(f: FactoryState | undefined): Record<string, Record<string, number>> {
   const result: Record<string, Record<string, number>> = {}
   if (f === undefined) return result
   for (const role of CS.keys(f.constraints, "providerShort")) {
     const n = nodeByRole(f.graph, role)
-    if (n?.lifecycle !== "built") continue
+    if (n?.lifecycle !== "built" || f.retiring?.[role] !== undefined) continue
     for (const e of edgesFrom(f.graph, n.id)) {
-      if (e.kind !== "belt" || e.item !== n.item) continue
-      const excess = edgeDraw(e, f.graph) - e.plannedRate
+      if (e.kind !== "belt" || e.item !== n.item || e.physical.length === 0) continue
+      const draw = edgeDraw(e, f.graph)
       const consumer = f.graph.nodes[e.to]
-      if (excess <= 0 || consumer === undefined) continue
+      if (draw <= 0 || consumer === undefined) continue
       const key = `${e.item}@${consumer.role}@${e.toPort}`
       const draws = (result[role] ??= {})
-      draws[key] = (draws[key] ?? 0) + excess
+      draws[key] = (draws[key] ?? 0) + draw
     }
   }
   return result

@@ -8,13 +8,14 @@ import { build, buildDir, findLua, luaInvocation, requireBuild, root, upToDate }
 const { values } = parseArgs({
   options: {
     seed: { type: "string" },
+    directory: { type: "string" },
     output: { type: "string", short: "o" },
     "no-build": { type: "boolean" },
     help: { type: "boolean", short: "h" },
   },
 })
 if (values.help) {
-  console.log("npm run arena:map -- [--seed N] [--no-build] [-o REPORT.md]")
+  console.log("npm run arena:map -- [--seed N] [--directory DIR] [--no-build] [-o REPORT.md]")
   process.exit(0)
 }
 if (values.seed !== undefined && (!/^\d+$/.test(values.seed) || Number(values.seed) > 0xffffffff)) {
@@ -29,7 +30,7 @@ function run(cmd, args, options) {
   })
 }
 
-const out = join(root, "out", "arena-map")
+const out = resolve(values.directory ?? join(root, "out", "arena-map"))
 mkdirSync(out, { recursive: true })
 const unit = buildDir()
 if (values["no-build"]) requireBuild(unit)

@@ -3,13 +3,14 @@ import { encodeWells } from "../src/modules/generators"
 import { availableTiers } from "../src/planner/capacity"
 import { keyX, keyY, rectContains, Rect, Vec } from "../src/planner/grid"
 import { planGrowth } from "../src/planner/grow"
-import { dependentRoutes, findModule, LayoutState, newLayout, PlacedModule, removeModule, ripRoute } from "../src/planner/layout"
+import { dependentRoutes, findModule, growthDef, LayoutState, newLayout, PlacedModule, removeModule, ripRoute } from "../src/planner/layout"
 import * as graph from "../src/planner/logical"
-import { ConnectionRequest, ModuleRequest, newPlanJob, PlanJob, runJob } from "../src/planner/plan"
+import { cloneLayout, ConnectionRequest, ModuleRequest, newPlanJob, PlanJob, runJob } from "../src/planner/plan"
 import { PlanDelta, preparePlanDelta } from "../src/planner/plan-delta"
 import { removePoleLines } from "../src/planner/power"
 import { connectionId, moduleId } from "../src/shared/ids"
-import { buildMaterials, design, DesignContext, DesignEdge, DesignNode, DesignTarget, diffDesign, GoalSpec, goalsFrom, robotStock } from "../src/strategy/design"
+import { buildMaterials, design, Design, DesignContext, DesignEdge, DesignNode, DesignTarget, diffDesign, GoalSpec, goalsFrom, robotStock } from "../src/strategy/design"
+import { unexpandableProvider } from "../src/strategy/failure-rules"
 import { ArenaMap, DEFAULT_SEED, MAP_CENTER, MAP_REGION, newArenaMap } from "./arena-map"
 import { DEFAULT_PLAN, parseStages, SIM_BASES, STOCK_FROM_STAGE, STAGES_FROM_TOML } from "./arena-sim"
 import { freshContext, loadCapture } from "./design-capture"
@@ -23,6 +24,9 @@ const fluidParts = ["pipe", "pipe-to-ground", "pump"]
 const world = newArenaMap(seed)
 const built = graph.newGraph()
 const weakened: Record<string, number> = {}
+const short: Record<string, boolean> = {}
+const blockedSteam: Record<string, number> = {}
+const blockedFeeds: Record<string, boolean> = {}
 let layout = newLayout()
 
 function writeJson(file: string, data: unknown): void {
@@ -110,7 +114,9 @@ function syncGraph(): void {
 function context(base: DesignContext, stage: number): DesignContext {
   const builtGenerators: Record<string, string> = {}
   const providerCaps: Record<string, number> = {}
-  const providerShort: Record<string, boolean> = {}
+  const providerShort: Record<string, boolean> = { ...short }
+  const providerFeeds: Record<string, Record<string, boolean>> = {}
+  const labPacks: Record<string, string[]> = {}
   const labCounts: Record<string, number> = {}
   const oilCaps: Record<string, Record<string, number>> = {}
   const oilLube: Record<string, boolean> = {}
@@ -125,13 +131,18 @@ function context(base: DesignContext, stage: number): DesignContext {
     const key = `${e.item}@${to}@${e.toPort ?? ""}`
     // Keep the trunk as the port's supplier when a residual provider also feeds it.
     keep[key] ??= from
+    ;(providerFeeds[from] ??= {})[`${to}.${e.toPort ?? ""}`] = true
     const demand = `${e.item}|${from}`
     used[demand] = (used[demand] ?? 0) + e.plannedRate
   }
   for (const id of built.nodeOrder) {
     const n = built.nodes[id]
     builtGenerators[n.role] = n.generator ?? ""
-    if (n.kind === "labs") labCounts[n.role] = placed(n)?.def.entities.filter((e) => e.name === base.lab).length ?? 0
+    if (n.kind === "labs") {
+      const m = placed(n)
+      labCounts[n.role] = m?.def.entities.filter((e) => e.name === base.lab).length ?? 0
+      labPacks[n.role] = m?.def.ports.filter((p) => p.kind === "belt-in" && p.item !== undefined).map((p) => p.item!) ?? []
+    }
     if (n.generator === "oil-complex") {
       const outputs: Record<string, number> = {}
       for (const rate of n.capacity.outputs) outputs[rate.item] = rate.perSecond
@@ -148,8 +159,8 @@ function context(base: DesignContext, stage: number): DesignContext {
       producers[n.role] = room
     }
   }
-  const sharing = base.sharing !== undefined || stage >= 1 ? { keep, spare } : undefined
-  return { ...base, builtGenerators, providerCaps, providerShort, labCounts, oilCaps, oilLube, sharing }
+  const sharing = base.sharing !== undefined || stage >= 1 ? { keep, spare, blocked: blockedFeeds } : undefined
+  return { ...base, builtGenerators, providerCaps, providerShort, providerFeeds, labCounts, labPacks, oilCaps, oilLube, sharing, blockedSteam }
 }
 
 function fieldRequest(n: DesignNode, id: string, ctx: DesignContext, taken: Record<string, boolean>): ModuleRequest | undefined {
@@ -226,9 +237,11 @@ interface GoalResult {
   reason?: string
   dump?: string
   metrics?: Record<string, unknown>
+  recovery?: string
+  untappable?: string[]
 }
 
-function runGoal(spec: GoalSpec, ctx: DesignContext, step: number, index: number): GoalResult {
+function runGoal(spec: GoalSpec, ctx: DesignContext, step: number, index: number, replacing?: graph.LogicalNode): GoalResult {
   const id = `step-${step}-goal-${index}`
   const growth = spec.growth
   const result: GoalResult = {
@@ -271,14 +284,23 @@ function runGoal(spec: GoalSpec, ctx: DesignContext, step: number, index: number
     if (from === undefined || to === undefined) continue
     connections.push({
       id: connectionId(e.role), from: { module: from, port: e.fromPort }, to: { module: to, port: e.toPort },
-      rate: e.rate, belt: e.belt, merge: e.merge === true, fluid: fluid(e.item, pole),
+      rate: e.rate, belt: e.belt, upgrade: e.upgrade, merge: e.merge === true, fluid: fluid(e.item, pole),
     })
   }
   const absent = Object.keys(missing).sort()
   if (absent.length > 0) return fail(`unbuilt endpoints: ${absent.join(", ")}`, "blocked")
+  let candidate = layout
+  if (replacing !== undefined) {
+    candidate = cloneLayout(layout)
+    const mid = replacing.id
+    const touching = candidate.routeOrder.filter((rid) => candidate.routes[rid].from?.module === mid || candidate.routes[rid].to.module === mid)
+    for (const rid of dependentRoutes(candidate, touching)) ripRoute(candidate, rid)
+    removePoleLines(candidate, (candidate.poleLines ?? []).filter((line) => line.to === mid || line.from === mid).map((line) => line.id))
+    removeModule(candidate, mid, F)
+  }
   const taken: Record<string, boolean> = {}
   for (const field of world.oil) {
-    if (layout.modules.some((m) => m.def.generator === "pumpjack-field"
+    if (candidate.modules.some((m) => m.def.generator === "pumpjack-field"
       && field.some((w) => rectContains(m.rect, w.x, w.y)))) taken[field[0].patch] = true
   }
   const modules: ModuleRequest[] = []
@@ -288,32 +310,59 @@ function runGoal(spec: GoalSpec, ctx: DesignContext, step: number, index: number
       if (field === undefined) return fail(`no unused oil field for ${n.role}`, "blocked")
       modules.push(field)
     } else {
-      modules.push({ id: ids[n.role], def: ctx.make(n.generator, n.params), newSite: n.newSite })
+      modules.push({ id: ids[n.role], def: ctx.make(n.generator, n.params), newSite: n.newSite, need: n.need })
     }
   }
 
   const splitter = F.unlockedBy(F.recipeForItem(tiers[0].splitter) ?? tiers[0].splitter)
-  const request = { modules, connections, center: MAP_CENTER, region: MAP_REGION, poles: pole, splitters: splitter === undefined || ctx.researched[splitter] === true }
-  const job = newPlanJob(request, tiers[0], layout, tiers)
+  const request = { modules, connections, installedDraw: graph.installedRouteDraw(built), center: MAP_CENTER, region: MAP_REGION, poles: pole, splitters: splitter === undefined || ctx.researched[splitter] === true }
+  const job = newPlanJob(request, tiers[0], candidate, tiers)
   startTrace()
   runJob(job, world.view, F, policy, planBudget)
   const trace = stopTrace()
   result.metrics = replayMetrics(id, job, job.phase === "done")
   if (job.phase !== "done") {
     result.dump = writeDump(id, job, trace, false)
+    result.untappable = spec.edges.filter((e) => {
+      const failure = job.failures[e.role]
+      return graph.nodeByRole(built, e.from) !== undefined && failure === "no start"
+    }).map((e) => e.role)
     const reason = result.metrics.failures as string
     return fail(reason !== "" ? reason : `plan ended in ${job.phase}`)
   }
   const prepared = preparePlanDelta({
     sourceRevision: job.sourceRevision, layout: job.layout, baseModules: job.baseModules, baseRoutes: job.baseRoutes,
     addedPoles: job.poleJob?.added, expanded: job.expanded, covered: job.covered,
-  }, layout)
+  }, candidate)
   if (prepared.status === "rejected") {
     result.dump = writeDump(id, job, trace, false)
     return fail(`${prepared.code}: ${prepared.detail}`)
   }
+  if (replacing !== undefined) graph.removeNode(built, replacing.id)
   adopt(spec, ids, job, prepared.delta)
   return result
+}
+
+/** D103: transactionally try a regenerated module with all of its installed and designed feeds. */
+function rebuild(dev: Design, node: graph.LogicalNode, ctx: DesignContext, step: number, index: number): GoalResult | undefined {
+  const desired = dev.nodes.find((n) => n.role === node.role)
+  const current = placed(node)
+  if (desired === undefined || current === undefined || node.alias !== undefined || node.kind === "outpost") return undefined
+  if (desired.def.entities.length <= current.canonical.entities.length) return undefined
+  const edges = dev.edges.filter((e) => e.from === node.role || e.to === node.role)
+  const touching = layout.routeOrder.filter((rid) => layout.routes[rid].from?.module === node.id || layout.routes[rid].to.module === node.id)
+  const ripped = new Set(dependentRoutes(layout, touching).map((rid) => layout.routes[rid].conn as string))
+  for (const id of built.edgeOrder) {
+    const e = built.edges[id]
+    if (e.kind !== "belt" || e.from === undefined || edges.some((d) => d.role === e.role)) continue
+    if (e.from !== node.id && e.to !== node.id && !ripped.has(e.role)) continue
+    edges.push({
+      role: e.role, from: built.nodes[e.from].role, fromPort: e.fromPort ?? "", to: built.nodes[e.to].role,
+      toPort: e.toPort ?? "", item: e.item, rate: e.plannedRate, headroomRate: e.headroomRate ?? e.plannedRate,
+      belt: e.belt ?? ctx.tiers[0].belt, decision: { action: "none" },
+    })
+  }
+  return runGoal({ kind: "grow", key: `rebuild ${node.role}`, nodes: [desired], edges, techs: [] }, ctx, step, index, node)
 }
 
 function dumpLayout(current: LayoutState) {
@@ -353,23 +402,62 @@ const stages = parseStages(STAGES_FROM_TOML)
 function runStep(step: number) {
   const stage = DEFAULT_PLAN.stages[step]
   const event = applyEvents(step)
-  const ctx = context(base, stage)
   const target: DesignTarget = { ...stages[stage], mall: capture.target.mall, stock: stage >= STOCK_FROM_STAGE ? robotStock(() => true, () => true) : undefined }
-  const d = design(ctx, target)
-  const diff = diffDesign(d, built, (id) => placed(built.nodes[id])?.canonical)
-  // The late-tech capture wants stock from the first stage. Use the existing
-  // dependency-layer grouping throughout so a start does not batch the whole mall supply chain.
-  const materials = buildMaterials(F, d.nodes, d.edges, fluidParts)
-  const specs = goalsFrom(diff, ctx.researched, undefined, true, materials)
   const goals: GoalResult[] = []
   const before: Record<string, boolean> = {}
   for (const m of layout.modules) before[m.id] = true
-  for (let i = 0; i < specs.length; i++) {
-    const spec = specs[i]
-    print(`  step ${step} goal ${i + 1}: ${spec.key ?? spec.growth?.role ?? spec.kind} (${spec.nodes.length} modules, ${spec.edges.length} connections)`)
-    goals.push(runGoal(spec, ctx, step, i + 1))
-    const goal = goals[i]
-    if (goal.reason !== undefined) print(`  ${goal.status}: ${goal.reason}`)
+  const tried: Record<string, boolean> = {}
+  let designErrors: string[] = []
+  let recover = true
+  while (recover) {
+    recover = false
+    const ctx = context(base, stage)
+    const d = design(ctx, target)
+    designErrors = d.errors
+    const diff = diffDesign(d, built, (id) => {
+      const m = placed(built.nodes[id])
+      return m !== undefined ? growthDef(m) : undefined
+    })
+    const specs = goalsFrom(diff, ctx.researched, undefined, true, buildMaterials(F, d.nodes, d.edges, fluidParts))
+    for (const spec of specs) {
+      const growth = spec.growth
+      const role = spec.key ?? growth?.role ?? spec.kind
+      const missing = spec.edges.flatMap((e) => [e.from, e.to]).filter((r) => graph.nodeByRole(built, r) === undefined && spec.nodes.every((n) => n.role !== r))
+      const key = toJson([role, spec.nodes.map((n) => n.def.id), spec.edges.map((e) => e.role), missing, growth?.units ?? 0])
+      if (tried[key]) continue
+      tried[key] = true
+      const index = goals.length + 1
+      print(`  step ${step} goal ${index}: ${role} (${spec.nodes.length} modules, ${spec.edges.length} connections)`)
+      const goal = runGoal(spec, ctx, step, index)
+      goals.push(goal)
+      if (goal.reason !== undefined) print(`  ${goal.status}: ${goal.reason}`)
+      if (goal.status === "success") continue
+      for (const e of spec.edges) {
+        if (goal.untappable?.indexOf(e.role) === undefined || goal.untappable.indexOf(e.role) < 0 || short[e.from]) continue
+        short[e.from] = true
+        blockedFeeds[`${e.from}=>${e.to}.${e.toPort}`] = true
+        goal.recovery = "parallel provider after no tap start"
+        recover = true
+      }
+      if (growth === undefined || goal.status !== "failed") continue
+      const node = built.nodes[growth.node]
+      if (node === undefined || short[node.role] || blockedSteam[node.role] !== undefined) continue
+      if (unexpandableProvider(node.kind, growth)) {
+        const rebuilt = rebuild(d, node, ctx, step, goals.length + 1)
+        if (rebuilt !== undefined) {
+          goals.push(rebuilt)
+          if (rebuilt.status === "success") {
+            goal.recovery = "rebuilt larger"
+            recover = true
+            continue
+          }
+        }
+      }
+      if (node.kind === "power") blockedSteam[node.role] = graph.rateIn(node.capacity.outputs, "electricity")
+      else short[node.role] = true
+      goal.recovery = "parallel provider after blocked growth"
+      recover = true
+    }
   }
   const map = dumpLayout(layout)
   const counts = {
@@ -380,7 +468,7 @@ function runStep(step: number) {
     routeTiles: Object.keys(layout.routeOcc).length, undergrounds: map.routes.reduce((n, r) => n + r.undergrounds, 0),
     poles: map.poles.length,
   }
-  const info = { step, stage: stage + 1, event, goals, designErrors: d.errors }
+  const info = { step, stage: stage + 1, event, goals, designErrors }
   writeJson(`step-${step}.json`, { ...info, ...map, counts, seed, capture: captureName, region: MAP_REGION, ore: world.ore, water: world.water })
   return { ...info, ...counts }
 }
@@ -390,4 +478,4 @@ print("Step Stage   OK Fail Wait Modules   New Routes RouteTiles   UG Poles Even
 for (const row of summary) {
   print(string.format("%4d %5d %4d %4d %4d %7d %5d %6d %10d %4d %5d %s", row.step, row.stage, row.success, row.failed, row.blocked, row.modules, row.added, row.routes, row.routeTiles, row.undergrounds, row.poles, row.event))
 }
-writeJson("summary.json", { seed, capture: captureName, steps: summary })
+writeJson("summary.json", { seed, capture: captureName, recovery: "D103", steps: summary })

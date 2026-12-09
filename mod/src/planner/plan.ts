@@ -13,12 +13,12 @@ import { dirIndex, DX, DY, FREE, keyX, keyY, manhattan, Rect, isWet, TerrainView
 import { mergeGoals } from "./merge"
 import { tunnelRoute, tunnelSite } from "./tunnel"
 import type { MergeGoal } from "./merge"
-import { commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, PlacedModule, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, RouteStep, tapTree, unmarkModule } from "./layout"
+import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, PlacedModule, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, RouteStep, tapTree, unmarkModule } from "./layout"
 import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch"
 import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
 import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicFront, organicPolicy } from "./policy"
 import { BuiltPole, newPoleJob, PoleJob, stepPoles } from "./power"
-import { minTileCost, newSearch, proveBeltSeal, retargetSearch, RouteRequest, Search, searchResult, stepSearch, tileCost, underPassable } from "./router"
+import { exposeTap, minTileCost, newSearch, proveBeltSeal, retargetSearch, RouteRequest, Search, searchResult, stepSearch, tileCost, underPassable } from "./router"
 import { newPipeSearch, pipeFailureNotes, provePipeSeal, proveStartEnclosed, stepPipeSearch } from "./pipe-router"
 import type { PipeCallbacks, PipeSearch, PipeStep } from "./pipe-router"
 import type { RouteFailure } from "./route-failure"
@@ -32,6 +32,8 @@ export interface ModuleRequest {
   id: string
   /** Canonical module. */
   def: ModuleDef
+  /** Requested output when choosing between a fresh template and a reserved mine completion. */
+  need?: number
   /** Route-reassignment provider: place an independent module instead of completing another logical provider's mine. */
   newSite?: boolean
   /**
@@ -56,6 +58,8 @@ export interface ConnectionRequest {
   rate?: number
   /** Belt tier for this connection (D24 upgrade-tier); default: the job's tier. */
   belt?: string
+  /** Promote the installed connection in place if its route is still present. */
+  upgrade?: boolean
   /**
    * B60 provider groups: another provider already feeds this consumer. Join that route with a side-load instead of
    * routing a second belt into the input port.
@@ -71,6 +75,8 @@ export interface ConnectionRequest {
 export interface PlanRequest {
   modules: ModuleRequest[]
   connections: ConnectionRequest[]
+  /** Committed draw by installed route, when supplied by the logical graph adapter. */
+  installedDraw?: Record<string, number>
   /** Existing production: placement clusters around it. */
   center: Vec
   /** The scanned region the layout must stay in. */
@@ -1344,6 +1350,65 @@ function routeAvoidFor(job: PlanJob, conn: string, avoid: Record<number, boolean
   return out
 }
 
+/** Every belt connected by a tap or join must use the same tier where a splitter replaces a trunk tile. */
+function promoteConnectedBelts(job: PlanJob, c: ConnectionRequest): BeltTier | PlanFailure {
+  const tiers = job.tiers
+  if (tiers === undefined) return job.tier
+  let tier = tierByBelt(tiers, c.belt ?? job.tier.belt) ?? job.tier
+  const outgoing: Record<string, Route[]> = {}
+  const incoming: Record<string, Route[]> = {}
+  const children: Record<string, Route[]> = {}
+  const key = (ref: PortRef): string => `${ref.module}.${ref.port}`
+  for (const id of job.layout.routeOrder) {
+    const r = job.layout.routes[id]
+    if (r.fluid !== undefined) continue
+    if (r.from !== undefined) (outgoing[key(r.from)] ??= []).push(r)
+    ;(incoming[key(r.to)] ??= []).push(r)
+    for (const parent of [r.tapOf, r.joins]) if (parent !== undefined) (children[parent] ??= []).push(r)
+  }
+  const component = [...(incoming[key(resolve(job, c.to))] ?? [])]
+  if (c.from !== undefined) component.push(...(outgoing[key(resolve(job, c.from))] ?? []))
+  const visited: Record<string, boolean> = {}
+  const ports: Record<string, boolean> = {}
+  const routes: Route[] = []
+  for (let i = 0; i < component.length; i++) {
+    const r = component[i]
+    if (visited[r.id]) continue
+    visited[r.id] = true
+    routes.push(r)
+    const speed = tierByBelt(tiers, r.belt)
+    if (speed === undefined) return planFailure("belt-tier", `installed ${r.belt} is unavailable for connection ${c.id}`)
+    if (speed.laneCapacity > tier.laneCapacity) tier = speed
+    const to = key(r.to)
+    if (!ports[`in:${to}`]) {
+      ports[`in:${to}`] = true
+      component.push(...incoming[to])
+    }
+    if (r.from !== undefined) {
+      const from = key(r.from)
+      if (!ports[`out:${from}`]) {
+        ports[`out:${from}`] = true
+        component.push(...outgoing[from])
+      }
+    }
+    for (const parent of [r.tapOf, r.joins]) {
+      const route = parent !== undefined ? job.layout.routes[parent] : undefined
+      if (route !== undefined && route.fluid === undefined) component.push(route)
+    }
+    component.push(...(children[r.id] ?? []))
+  }
+  const changes = routes.filter((r) => r.belt !== tier.belt)
+  const busy = busyRoutes(job)
+  if (changes.some((r) => busy[r.id])) return planFailure("busy", `the belt network for ${c.id} is still building`)
+  for (const r of changes) {
+    r.belt = tier.belt
+    r.underground = tier.underground
+    r.splitter = tier.splitter
+  }
+  if (changes.length > 0) bumpLayout(job.layout)
+  return tier
+}
+
 function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, avoid: Record<number, boolean>, winScale?: number, noSplit?: Record<number, boolean>): RouteRequest | PlanFailure {
   const to = resolve(job, c.to)
   const tm = findModule(job.layout, to.module)
@@ -1351,7 +1416,8 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
   if (!tm || !tp || tp.kind !== "belt-in") return planFailure("other", `no belt-in port ${to.module}.${to.port}`)
   const goalTile = portTile(tm, tp)
   const own: Record<string, boolean> = { [portTag(tm.id, tp.id)]: true, [laneTag(portTag(tm.id, tp.id))]: true }
-  const tier = (c.belt !== undefined && job.tiers !== undefined ? tierByBelt(job.tiers, c.belt) : undefined) ?? job.tier
+  const tier = promoteConnectedBelts(job, c)
+  if (isPlanFailure(tier)) return tier
   const req: RouteRequest = {
     id: `route:${c.id}`,
     conn: c.id,
@@ -1378,17 +1444,7 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
     // its belts; a tap's splitter on one of them clashed with that goal's belt spec, its build was rejected before
     // stamping and it gave up its location (74 built entities). Tunnels already respect `busyRoutes`.
     const busy = busyRoutes(job)
-    const compatible = tier.laneCapacity > job.tier.laneCapacity ? all.filter((id) => {
-      let r: Route | undefined = job.layout.routes[routeId(id)]
-      // A tap still draws through every parent back to the source port.
-      for (let depth = 0; r !== undefined && depth <= all.length; depth++) {
-        if (r.belt !== tier.belt) return false
-        if (r.tapOf === undefined) return true
-        r = job.layout.routes[r.tapOf]
-      }
-      return false
-    }) : all
-    if (compatible.length === 0 && all.length > 0) return planFailure("other", `port ${from.module}.${from.port} needs a ${tier.belt} trunk to tap`)
+    const compatible = all
     const taps = compatible.filter((id) => busy[id] !== true)
     if (taps.length === 0 && compatible.length > 0) return planFailure("busy", `port ${from.module}.${from.port} feeds a route another goal is still building`)
     if (taps.length > 0) {
@@ -1412,11 +1468,8 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
     const share = policy.router.sideLoadLaneShare
     // B314: a merge splitter replaces a trunk tile: never on a route another goal is still building.
     const busy = busyRoutes(job)
-    // A promoted merge needs a matching trunk through the join and down to the port. A new trunk is
-    // routed at that tier by its own request. An existing slower trunk takes the ordinary no-merge fallback.
-    const carries = (r: Route): boolean => r.belt === req.tier.belt
     const every = mergeGoals(job.layout, to, c.from, share !== undefined ? { capacity: req.tier.laneCapacity, share } : undefined,
-      siblingScore(job, c), tier.laneCapacity > job.tier.laneCapacity ? carries : undefined)
+      siblingScore(job, c))
     const goals = every.filter((g) => g.x2 === undefined || busy[job.layout.routeOcc[tkey(g.x, g.y)] ?? ""] !== true)
     // B316: every merge target lies on a route another goal is still building: wait for it, not "no merge target".
     if (goals.length === 0 && every.length > 0) return planFailure("busy", `every merge target for ${to.module}.${to.port} is on a route another goal is still building`)
@@ -1705,7 +1758,7 @@ function placeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy
     // yet counts too; the plan's adoption builds its completion.
     // B33: only a splitter-tap plan can share the mine's one output; a point-to-point request places its own mine on
     // the part of the field no other mine claims.
-    const whole = policy.topology === "splitter-tap" && mreq.newSite !== true ? wholePatchCandidate(job.layout, mreq.def) : undefined
+    const whole = policy.topology === "splitter-tap" && mreq.newSite !== true ? wholePatchCandidate(job.layout, mreq.def, mreq.need, job.request.installedDraw) : undefined
     if (whole !== undefined) {
       const r = tryExpand(job.layout, terrain, facts, policy, whole.id, 1)
       if (r.ok) {
@@ -1985,6 +2038,14 @@ function startConnection(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, 
     if (job.pipe === undefined) return 1
     return pipeStep(job, terrain, facts, policy, budget)
   }
+  if (c.upgrade === true) {
+    const installed = job.layout.routeOrder.some((rid) => job.layout.routes[rid].conn === c.id)
+    if (installed) {
+      const promotion = promoteConnectedBelts(job, c)
+      if (isPlanFailure(promotion)) fail(job, id, promotion)
+      return 1
+    }
+  }
   const via = coveredBy(job, c)
   if (via !== undefined) {
     ;(job.covered ??= {})[id] = via
@@ -2009,7 +2070,11 @@ function startConnection(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, 
   // A connection that last needed rip mode starts in it (g91a2: two belts found only by rip searches at window 3 each
   // failed a ~420k non-rip search there first, every round).
   const rip = job.winMemo?.[id] !== undefined && job.ripMemo?.[id] === true
-  job.current = { conn: id, search: newSearch(job.layout, terrain, policy, req, rip), rip, avoid: {}, retries: 0, winScale, mergeGoals: req.mergeGoals, mergeTry: 0 }
+  let search = newSearch(job.layout, terrain, policy, req, rip)
+  if (search.tapStarts.length === 0 && req.taps !== undefined && exposeTap(job.layout, terrain, policy, req)) {
+    search = newSearch(job.layout, terrain, policy, req, rip)
+  }
+  job.current = { conn: id, search, rip, avoid: {}, retries: 0, winScale, mergeGoals: req.mergeGoals, mergeTry: 0 }
   job.stats.searches++
   return 0
 }

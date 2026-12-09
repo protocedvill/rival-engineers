@@ -67,7 +67,7 @@ export function learnFromFailure(f: FailedPlanFacts): Learned[] {
   const out: Learned[] = []
   for (const { key, failure } of f.failures) {
     // B316: a route that waits on another goal's build says nothing about the tap, merge or provider.
-    if (failure.kind === "busy") continue
+    if (failure.kind === "busy" || failure.kind === "belt-tier") continue
     const [module] = string.match(key, "^module:(.*)$")
     const v = failure.reason
     for (const e of f.edges) {

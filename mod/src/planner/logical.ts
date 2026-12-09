@@ -362,6 +362,18 @@ export function edgeDraw(e: LogicalEdge, g?: LogicalGraph): number {
   return math.max(e.plannedRate, measured)
 }
 
+/** Load already booked on the last physical route of each retained feed. */
+export function installedRouteDraw(g: LogicalGraph): Record<string, number> {
+  const draws: Record<string, number> = {}
+  for (const id of g.edgeOrder) {
+    const edge = g.edges[id]
+    if (edge.kind !== "belt") continue
+    const route = edge.physical[edge.physical.length - 1]
+    if (route !== undefined) draws[route] = (draws[route] ?? 0) + edgeDraw(edge, g)
+  }
+  return draws
+}
+
 /**
  * B375 / Codex review: an edge's reading, or 0 when its window began before the edge's routes were last built (it
  * measured the old belts). The reconciler's `edgeVerdict` rejects such readings as stale; the design must too.

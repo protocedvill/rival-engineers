@@ -6,7 +6,7 @@
 import { ProtoFacts } from "../modules/facts"
 import type { PoleId, RouteId } from "../shared/ids"
 import { BuildParts, bystanderDiff, entityDiff, EntitySpec, partEntities, routeEntitiesById } from "./build-list"
-import { BeltTier } from "./capacity"
+import { BeltTier, beltTiers } from "./capacity"
 import { isPoleTag } from "./claim-tags"
 import { DEFAULT_PIPELINE_EXTENT } from "./fluids"
 import { FOREIGN, FREE, OWN, Rect, isWet, TerrainView, tkey } from "./grid"
@@ -123,7 +123,9 @@ export function planReroute(base: LayoutState, terrain: TerrainView, facts: Prot
     clearCost: (x, y) => terrain.clearCost?.(x, y) ?? 0,
     ore: (x, y) => terrain.ore(x, y),
   }
-  const job = runJob(newRoutingJob({ modules: [], connections: conns, center: { x: region.x + region.w / 2, y: region.y + region.h / 2 }, region }, tier, layout), view, facts, pol)
+  const job = newRoutingJob({ modules: [], connections: conns, center: { x: region.x + region.w / 2, y: region.y + region.h / 2 }, region }, tier, layout)
+  job.tiers = beltTiers(facts).map((t) => t.belt === tier.belt ? tier : { ...t, maxUnderground: tier.maxUnderground === 1 ? 1 : t.maxUnderground })
+  runJob(job, view, facts, pol)
   if (job.phase !== "done") {
     const why: string[] = []
     for (const [k, v] of pairs(job.failures)) why.push(`${k}: ${v}`)
