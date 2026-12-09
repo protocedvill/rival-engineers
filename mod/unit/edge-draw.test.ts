@@ -62,4 +62,23 @@ test("B376: the plan wins over a lower reading", () => {
   eq(edgeDraw(g.edges["e"], g), 0.07)
 })
 
+test("B376: two feeds share the consumer's full-speed input (Codex review)", () => {
+  const g = graph(0.4, 0.45)
+  addEdge(g, { ...g.edges["e"], id: "e2", role: "e2" })
+  eq(edgeDraw(g.edges["e"], g), 0.225)
+  eq(edgeDraw(g.edges["e2"], g), 0.225)
+})
+
+test("B375: a reading taken before the edge was rebuilt does not count (Codex review)", () => {
+  const g = graph(4, undefined)
+  const e = g.edges["e"]
+  e.builtTick = 1000
+  e.measuredFrom = 400
+  e.measuredTick = 1000
+  eq(edgeDraw(e, g), 0.07)
+  e.measuredFrom = 1200
+  e.measuredTick = 1800
+  eq(edgeDraw(e, g), 4)
+})
+
 run("edge-draw")
