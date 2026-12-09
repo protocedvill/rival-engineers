@@ -1,39 +1,13 @@
-import { generate, GeneratorName } from "../src/modules/generators"
-import { ModuleDef } from "../src/modules/types"
-import { design, DesignContext, DesignTarget, MakeModule } from "../src/strategy/design"
+import { design } from "../src/strategy/design"
+import { captureContext as contextOf, loadCapture as load } from "./design-capture"
 import { eq, ok, run, test } from "./harness"
-import { vanillaFacts as F } from "./vanilla-facts"
 
 // T1: B198. A design context captured in a soak (`design_debug(name, "dump:<file>")`, factory.ts) replays here with
 // the vanilla facts and generators; its curated modules come with the capture. Copy a capture into mod/unit/fixtures/
 // and list it below. DESIGN_REPLAY=<absolute path> replays any capture and prints its nodes and edges
-// (DESIGN_FILTER=<text> keeps the roles containing it).
+// (DESIGN_FILTER=<text> keeps the roles containing it). Loading lives in design-capture.ts (shared with arena.test.ts).
 
 declare const os: { getenv(this: void, name: string): string | undefined }
-declare function loadfile(this: void, path: string): ((this: void) => unknown) | undefined
-
-interface Capture {
-  ctx: Partial<DesignContext>
-  target: DesignTarget
-  curated: Record<string, ModuleDef>
-}
-
-function load(path: string): Capture {
-  const full = string.sub(path, 1, 1) === "/" ? path : `${os.getenv("UNIT_SRC") ?? "../unit"}/fixtures/${path}.lua`
-  const chunk = loadfile(full)
-  if (chunk === undefined) error(`design capture ${full} not found`)
-  return chunk() as Capture
-}
-
-function contextOf(c: Capture): DesignContext {
-  // Captures from before the mall was exported: replay without the mall.
-  if (c.target.mall !== undefined && c.curated[c.target.mall.id] === undefined) {
-    print(`(capture has no ${c.target.mall.id}: replayed without the mall)`)
-    c.target.mall = undefined
-  }
-  const make: MakeModule = (gen, params) => (gen === "curated" ? c.curated[params.id as string] : (generate(F, gen as GeneratorName, params) as ModuleDef))
-  return { ...(c.ctx as DesignContext), facts: F, make }
-}
 
 /** Replays a capture's design. */
 export function replayDesign(path: string): ReturnType<typeof design> {
