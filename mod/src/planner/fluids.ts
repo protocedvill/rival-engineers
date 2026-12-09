@@ -39,6 +39,22 @@ export function routePipeFluids(state: LayoutState): Record<number, string> {
   return out
 }
 
+/** Both route maps for one pass over `state` (a growth checks them together, not once per map). */
+export function routeFluidMaps(state: LayoutState, skip: Record<string, boolean> = {}): { tiles: Record<number, string>; faces: Record<number, string> } {
+  const tiles: Record<number, string> = {}
+  const faces: Record<number, string> = {}
+  for (const rid of state.routeOrder) {
+    if (skip[rid]) continue
+    const r = state.routes[rid]
+    if (r === undefined || r.fluid === undefined) continue
+    for (const k of r.tiles) tiles[k] = r.fluid.name
+    for (const st of r.steps) {
+      for (const face of routePipeFaces(st)) faces[pipeFaceKey(face.x, face.y, face.dir)] = r.fluid.name
+    }
+  }
+  return { tiles, faces }
+}
+
 export interface FluidBounds {
   minX: number
   maxX: number

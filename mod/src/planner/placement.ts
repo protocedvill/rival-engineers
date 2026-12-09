@@ -19,9 +19,9 @@ import { laneClaimConflict, moduleGrowthClaimConflict, placementClaimConflict } 
 import { laneTag } from "./claim-tags"
 import { rateOf } from "../modules/rates"
 import { EgressGround, EgressJob, newEgress, stepEgress } from "./egress"
-import { defPipeFluids, fluidConflicts, fluidRouteMap, modulePipeRim, pipeFaceKey, routePipeFluids } from "./fluids"
+import { defPipeFluids, fluidConflicts, fluidRouteMap, modulePipeRim, pipeFaceKey, routeFluidMaps, routePipeFluids } from "./fluids"
 import { CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, manhattan, OWN, Rect, rectContains, ROCK, isWet, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
-import { commitModule, findModule, isPoleTag, Route, growthEnd, growthStrip, LayoutState, layoutMargins, lineKey, markModule, PlacedModule, pipeLine, portApproach, portOutside, portTag, portTile, spanConflicts, unmarkModule } from "./layout"
+import { commitModule, dependentRoutes, findModule, isPoleTag, Route, growthEnd, growthStrip, LayoutState, layoutMargins, lineKey, markModule, PlacedModule, pipeLine, portApproach, portOutside, portTag, portTile, spanConflicts, unmarkModule } from "./layout"
 import { CandidateFeatures, LayoutPolicy, packingScorer, placementTerms } from "./policy"
 import { CandidateTrace, describeTile, newPlacementAcc, noteFeasible, noteReject, PlacementAcc, planTrace, RejectTrace } from "./trace"
 import { claimPart, connectedPatch, materializeMinePlan, planWholePatch } from "./mine-plan"
@@ -220,16 +220,29 @@ function rimFluidConflict(td: TDef, x: number, y: number, pipes: Record<number, 
   return false
 }
 
-/** The fluid-port and rim checks for a module at its proposed position, against the routes that remain. */
-export function moduleFluidBlocker(state: LayoutState, def: ModuleDef, origin: Vec, terrain?: TerrainView): string | undefined {
+/**
+ * The fluid-port and rim checks for a module at its proposed position, against the routes that remain.
+ * `growingModule`: that module's own routes (and the taps/merges hanging off them) are about to be ripped and
+ * rerouted by the growth, so they cannot veto it; the check runs once with both maps built in one pass.
+ */
+export function moduleFluidBlocker(state: LayoutState, def: ModuleDef, origin: Vec, terrain?: TerrainView, growingModule?: string): string | undefined {
   if (state.routeOrder.length === 0 && terrain?.untrackedFluidAt === undefined) return undefined
   if (!def.ports.some((p) => p.kind === "pipe-in" || p.kind === "pipe-out") && modulePipeRim(def).length === 0) return undefined
-  const td = tdefOf(def, IDENTITY)
-  const routes = fluidRouteMap(state)
-  for (const p of td.ports) {
-    if (p.pipe && portFluidConflict(p, origin.x + p.ox, origin.y + p.oy, routes)) return `port-fluid: ${p.id} beside another fluid`
+  const skip: Record<string, boolean> = {}
+  if (growingModule !== undefined) {
+    const own: RouteId[] = []
+    for (const rid of state.routeOrder) {
+      const r = state.routes[rid]
+      if (r !== undefined && (r.from?.module === growingModule || r.to.module === growingModule)) own.push(rid)
+    }
+    if (own.length > 0) for (const rid of dependentRoutes(state, own)) skip[rid] = true
   }
-  if (rimFluidConflict(td, origin.x, origin.y, routePipeFluids(state), terrain)) return "rim-fluid: module pipe beside incompatible or untracked plumbing"
+  const td = tdefOf(def, IDENTITY)
+  const maps = routeFluidMaps(state, skip)
+  for (const p of td.ports) {
+    if (p.pipe && portFluidConflict(p, origin.x + p.ox, origin.y + p.oy, maps.tiles)) return `port-fluid: ${p.id} beside another fluid`
+  }
+  if (rimFluidConflict(td, origin.x, origin.y, maps.faces, terrain)) return "rim-fluid: module pipe beside incompatible or untracked plumbing"
   return undefined
 }
 
@@ -2011,7 +2024,7 @@ export function tryExpand(state: LayoutState, terrain: TerrainView, facts: Proto
   const g = grownGeometry(m, k, end, facts)
   if (typeof g === "string") return refused(g)
   const why = newGroundBlocker(state, terrain, policy, m, g.rect) ?? growthOreBlocker(terrain, facts, m, g, k, end) ??
-    growthRingBlocker(state, m, g.rect, policy.corridor.min) ?? grownPortBlocker(state, terrain, m, g) ?? moduleFluidBlocker(state, g.placed, g.origin, terrain)
+    growthRingBlocker(state, m, g.rect, policy.corridor.min) ?? grownPortBlocker(state, terrain, m, g) ?? moduleFluidBlocker(state, g.placed, g.origin, terrain, id)
   if (why !== undefined) return refused(why)
   const before: Record<string, Vec> = {}
   for (const p of m.def.ports) before[p.id] = portTile(m, p)

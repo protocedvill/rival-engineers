@@ -807,6 +807,55 @@ test("fluid growth counts a kept route that joins the same fluid through the new
   eq(g.job, undefined, "no routing job returned")
 })
 
+test("pre-soak review #5: a pre-existing over-limit segment does not block a growth that does not lengthen it", () => {
+  // A kept heavy-oil line already passes the 320 extent. Growing the chem row adds three columns eastwards, but the
+  // line's long axis does not change: the growth did not create or lengthen the over-limit segment.
+  const view = free(400, 400)
+  const layout = newLayout()
+  const m = place(layout, "lube", chemRow(F, { recipe: "lubricant", chemPlants: 1 }), 330, 20)
+  const port = m.def.ports.find((p) => p.kind === "pipe-in")!
+  const out = portOutside(m, port)
+  const steps: RouteStep[] = []
+  for (let i = 0; i < 325; i++) steps.push({ kind: "pipe", x: out.x, y: out.y + i, dir: 2 })
+  pipeRouteForGrowth(layout, "oil", "heavy-oil", steps, { module: m.id, port: port.id }, { module: "other", port: "in" })
+  const before = fluidSegments(layout, "heavy-oil").oil[0]
+  ok(before > 320, `the built line already sits past the extent (${before})`)
+  const g = planGrowth(layout, view, F, POLICY, TIER, m.id, 1)
+  ok(g.ok, `the growth does not lengthen the over-limit segment: ${g.reason}`)
+  eq(fluidSegments(g.layout, "heavy-oil").oil[0], before, "the segment is not lengthened")
+})
+
+test("pre-soak review #6: the growing module's own fluid route does not veto its growth", () => {
+  // A route of the module's own stands at the spot the grown manifold's new rim reaches. The growth owns that route
+  // (it starts at the module's output port), so it cannot veto the growth; a foreign route at the same spot still does.
+  const own = growthRimCase(true)
+  ok(own.ok, `own route ignored: ${own.reason}`)
+  const foreign = growthRimCase(false)
+  ok(!foreign.ok && foreign.reason?.startsWith("rim-fluid") === true, `a foreign route still refuses: ${foreign.reason}`)
+})
+
+function growthRimCase(own: boolean): { ok: boolean; reason?: string } {
+  const view = free(120, 120)
+  const layout = newLayout()
+  const m = place(layout, "lube", chemRow(F, { recipe: "lubricant", chemPlants: 1 }), 30, 20)
+  const outPort = m.def.ports.find((p) => p.kind === "pipe-out")!
+  // One unit adds three columns; its east rim is just beyond the grown footprint.
+  const rimX = m.rect.x + m.rect.w + 3
+  const row = m.rect.y + 8
+  pipeRouteForGrowth(layout, "around", "lubricant", [{ kind: "pipe", x: rimX, y: row, dir: 2 }],
+    { module: own ? m.id : "foreign", port: outPort.id }, { module: "sink", port: "in" })
+  return tryExpand(layout, view, F, POLICY, m.id, 1)
+}
+
+function pipeRouteForGrowth(layout: LayoutState, id: string, fluid: string, steps: RouteStep[], from: PortRef, to: PortRef): void {
+  commitRoute(layout, {
+    id: routeId(id), conn: connectionId(id), item: fluid, from, to, external: true, steps, spans: [],
+    tiles: steps.map((s) => tkey(s.x, s.y)), belt: "", underground: "", splitter: "",
+    length: steps.length, undergrounds: 0, cost: steps.length, ripped: 0, fixed: true,
+    fluid: { name: fluid, pipe: "pipe", underground: "pipe-to-ground", pump: "pump", extent: 320, maxUnderground: 10 },
+  })
+}
+
 test("legacy engine cells and chem rows regain growth only when their stored geometry matches", () => {
   const layout = newLayout()
   const view = free(600, 200)

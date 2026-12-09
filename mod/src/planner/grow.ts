@@ -352,14 +352,14 @@ function growKeepingRoutes(base: LayoutState, terrain: TerrainView, facts: Proto
     if (rr.from?.module === id && r.movedPorts.indexOf(rr.from.port) >= 0) return `port ${rr.from.port} moves`
     if (rr.to.module === id && r.movedPorts.indexOf(rr.to.port) >= 0) return `port ${rr.to.port} moves`
   }
-  const why = growthExtentBlocker(layout, id, [])
+  const why = growthExtentBlocker(base, layout, id, [])
   if (why !== undefined) return failedGrowth(base, why)
   const plan = finishGrowth(base, layout, view, facts, policy, id, before, [], [], [], pole, polePrefix)
   return plan.ok ? plan : plan.reason ?? "finish failed"
 }
 
 /** Recheck every joined pipe segment affected by the changed manifold or a rerouted connection. */
-function growthExtentBlocker(layout: LayoutState, module: string, rerouted: RouteId[]): string | undefined {
+function growthExtentBlocker(base: LayoutState, layout: LayoutState, module: string, rerouted: RouteId[]): string | undefined {
   const fluids: Record<string, boolean> = {}
   for (const p of findModule(layout, module)!.def.ports) {
     if ((p.kind === "pipe-in" || p.kind === "pipe-out") && p.item !== undefined) fluids[p.item] = true
@@ -381,12 +381,44 @@ function growthExtentBlocker(layout: LayoutState, module: string, rerouted: Rout
       if (segments === undefined || segments.length === 0) continue
       if (changed[rid]) for (const root of segments) affected[root] = true
     }
+    // Pre-soak review #5: the base layout's own joined bounds. A segment already past the extent (an old save, or the
+    // engine's collision-box measure being one tile tighter than ours) must not block every future growth of a module
+    // whose port touches it. Only a segment this growth creates over the limit, or lengthens while over it, refuses.
+    const baseRoots: Record<string, string[]> = {}
+    const baseLengths = fluidSegments(base, fluid, {}, baseRoots, { module, roots: {} })
+    const baseExtent: Record<string, number> = {}
+    for (const rid of base.routeOrder) {
+      const segments: string[] | undefined = baseRoots[rid]
+      const extents: number[] | undefined = baseLengths[rid]
+      if (segments === undefined || extents === undefined) continue
+      for (const [i, segment] of segments.entries()) {
+        const before = extents[i]
+        if (before !== undefined && (baseExtent[segment] === undefined || before > baseExtent[segment])) baseExtent[segment] = before
+      }
+    }
+    const beforeOf: Record<string, number> = {}
+    for (const rid of layout.routeOrder) {
+      const segments: string[] | undefined = roots[rid]
+      const previous: string[] | undefined = baseRoots[rid]
+      if (segments === undefined || previous === undefined) continue
+      for (const [i, segment] of segments.entries()) {
+        const baseRoot = previous[i]
+        if (baseRoot === undefined) continue
+        const before = baseExtent[baseRoot]
+        if (before === undefined) continue
+        if (beforeOf[segment] === undefined || before > beforeOf[segment]) beforeOf[segment] = before
+      }
+    }
     for (const rid of layout.routeOrder) {
       const lengthsOnRoute: number[] | undefined = lengths[rid]
       if (lengthsOnRoute === undefined) continue
       const extent = layout.routes[rid].fluid?.extent ?? DEFAULT_PIPELINE_EXTENT
       for (const [i, length] of lengthsOnRoute.entries()) {
-        if (length > extent && affected[roots[rid][i]]) return string.format("pipeline extent: %s route %s would reach %g/%g", fluid, rid, length, extent)
+        const segment = roots[rid][i]
+        const before = beforeOf[segment]
+        if (length > extent && affected[segment] && (before === undefined || length > before)) {
+          return string.format("pipeline extent: %s route %s would reach %g/%g", fluid, rid, length, extent)
+        }
       }
     }
   }
@@ -400,7 +432,7 @@ function growthExtentBlocker(layout: LayoutState, module: string, rerouted: Rout
 function finishGrowth(base: LayoutState, layout: LayoutState, view: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, id: string, before: EntitySpec[], routes: RouteId[], ripped: RouteId[], rerouted: string[], pole: string, polePrefix: string, job?: PlanJob): GrowthPlan {
   if (job !== undefined) {
     const grown = findModule(layout, id)!
-    const why = moduleFluidBlocker(layout, grown.def, grown.origin, view) ?? growthExtentBlocker(layout, id, routes)
+    const why = moduleFluidBlocker(layout, grown.def, grown.origin, view) ?? growthExtentBlocker(base, layout, id, routes)
     if (why !== undefined) return failedGrowth(base, why)
   }
   // B37: pole lines the growth or its reroutes took are gone (`evictPoleLines`): pick their poles up and join what
