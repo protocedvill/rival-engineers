@@ -10,11 +10,12 @@
 // next to its correctness (science covered, errors). Lower complexity at equal correctness is better.
 //
 // Run: `npm run arena` (writes out/arena/score.json and prints the table; compares with out/arena/baseline.json when it
-// exists; `npm run arena -- --baseline` stores the current score as the baseline). Tests here only fail on a crash or a
-// lost science target, so the arena can run in every T1 pass.
-import { design, DesignContext, DesignNode } from "../src/strategy/design"
+// exists; `npm run arena -- --baseline` stores the current score as the baseline).
+import { design, DesignContext } from "../src/strategy/design"
 import { Capture, captureContext, loadCapture } from "./design-capture"
 import { DEFAULT_PLAN, simulate, SimResult } from "./arena-sim"
+import { complexity, Complexity } from "./arena-score"
+import { vanillaResources } from "./vanilla-facts"
 import { ok, run, test } from "./harness"
 
 declare const os: { getenv(this: void, name: string): string | undefined; clock(this: void): number }
@@ -38,26 +39,30 @@ const SCENARIOS = [
   "arena/b376-s3333-min840",
 ]
 
-/** Context keys that describe the built base; the fresh variant drops them. */
-const BASE_KEYS = [
-  "builtGenerators", "providerCaps", "providerShort", "providerFeeds", "sharing", "powerCaps", "steamCaps", "noMerge",
-  "cluster1Max", "retiring", "ownSite", "taps", "noFeed", "blockedSteam", "inlandPower", "plannable",
-]
+/** The capture supplies technology and configuration. The map supplies none of the design state. */
+function fresh(c: Capture): DesignContext {
+  const {
+    facts, make, researched, enabled, plannable, policy, tiers, packs, researchUnitTime, pole, fluidParts,
+    buffer, bufferRows, robotHub, fuel, assembler, assemblers, furnace, electricDrill, burnerDrill, lab, boiler,
+    engine, rowInputs, fluidSource, refinery, chemPlant, pumpjack, pumpedFluid, advancedOil, oilComplexOutputs,
+    curated, maxSmelters, minTopUp, sharing,
+  } = captureContext(c)
+  return {
+    facts, make, researched, enabled, plannable, policy, tiers, packs, researchUnitTime, pole, fluidParts,
+    buffer, bufferRows, robotHub, fuel, assembler, assemblers, furnace, electricDrill, burnerDrill, lab, boiler,
+    engine, rowInputs, fluidSource, refinery, chemPlant, pumpjack, pumpedFluid, advancedOil, oilComplexOutputs,
+    curated, maxSmelters, minTopUp, resources: vanillaResources,
+    sharing: sharing !== undefined ? { keep: {}, spare: {} } : undefined,
+  }
+}
 
 const SCIENCE = ["automation-science-pack", "logistic-science-pack", "chemical-science-pack"]
 
-interface Score {
+interface Score extends Complexity {
   scenario: string
   variant: "base" | "fresh"
   ms: number
   clusters: number
-  /** Production modules (not labs, power, mines, sinks). */
-  modules: number
-  /** Modules beyond one per item (same item made by several modules). */
-  duplicates: number
-  /** The items made by more than one module, with their counts. */
-  duplicated: Record<string, number>
-  mines: number
   /** Modules (any kind) that are not built yet. */
   newModules: number
   /** Entities of the modules not built yet: what the crew must place (routes excluded). */
@@ -73,20 +78,6 @@ interface Score {
   short: string[]
 }
 
-function isProduction(n: DesignNode): boolean {
-  return n.kind === "module" && n.item !== "mall" && n.generatedStock !== true && string.sub(n.role, 1, 6) !== "stock:"
-}
-
-function fresh(c: Capture): DesignContext {
-  const ctx = captureContext(c)
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of pairs(ctx as unknown as Record<string, unknown>)) out[k as string] = v
-  for (const k of BASE_KEYS) out[k] = undefined
-  // Sharing is a planning capability. A new map has no retained connections or spare built capacity.
-  if (ctx.sharing !== undefined) out.sharing = { keep: {}, spare: {} }
-  return out as unknown as DesignContext
-}
-
 function score(name: string, variant: "base" | "fresh"): Score {
   const c = loadCapture(name)
   const ctx = variant === "base" ? captureContext(c) : fresh(c)
@@ -94,9 +85,6 @@ function score(name: string, variant: "base" | "fresh"): Score {
   const t0 = os.clock()
   const d = design(ctx, c.target)
   const ms = (os.clock() - t0) * 1000
-  const perItem: Record<string, number> = {}
-  let modules = 0
-  let mines = 0
   let newModules = 0
   let newEntities = 0
   let entities = 0
@@ -109,29 +97,16 @@ function score(name: string, variant: "base" | "fresh"): Score {
       newModules++
       newEntities += count
     }
-    if (n.kind === "outpost") mines++
     if (n.kind === "power") powerW += n.capacity
-    if (isProduction(n)) {
-      modules++
-      perItem[n.item] = (perItem[n.item] ?? 0) + 1
-    }
   }
   for (const e of d.edges) {
     if (SCIENCE.indexOf(e.item) >= 0 && d.nodes.some((n) => n.role === e.to && n.kind === "labs")) science[e.item] = (science[e.item] ?? 0) + e.rate * 60
-  }
-  let duplicates = 0
-  const duplicated: Record<string, number> = {}
-  for (const [item, k] of pairs(perItem)) {
-    if (k > 1) {
-      duplicates += k - 1
-      duplicated[item as string] = k
-    }
   }
   const targetPerMin: Record<string, number> = {}
   targetPerMin[c.target.item] = c.target.perSecond * 60
   for (const a of c.target.also ?? []) targetPerMin[a.item] = a.perSecond * 60
   return {
-    scenario: name, variant, ms, clusters: d.clusters, modules, duplicates, duplicated, mines, newModules, newEntities,
+    scenario: name, variant, ms, clusters: d.clusters, ...complexity(ctx, d), newModules, newEntities,
     entities, routes: d.edges.filter((e) => e.item !== "electricity").length, powerMW: powerW / 1e6, science, targetPerMin, errors: d.errors, short: [],
   }
 }
@@ -160,7 +135,7 @@ function readNumber(text: string, scenario: string, variant: string, field: stri
   return undefined
 }
 
-const FIELDS = ["clusters", "modules", "duplicates", "mines", "newModules", "newEntities", "entities", "routes", "powerMW"]
+const FIELDS = ["modulesAboveMinimum", "minimumModules", "modules", "duplicates", "mines", "minimumMines", "powerBlocks", "minimumPowerBlocks", "clusters", "newModules", "newEntities", "entities", "routes", "powerMW"]
 
 const results: Score[] = []
 function present(name: string): boolean {
@@ -176,12 +151,12 @@ for (const name of SCENARIOS) {
     test(`${name} ${variant}`, () => {
       const s = score(name, variant)
       results.push(s)
-      // Correctness: the labs are planned for the stage target of every pack. A shortfall makes the design invalid in
-      // the score (the agent's hard constraint) without failing T1.
+      // Keep the failed score for diagnosis even if the correctness gate fails.
       for (const [item, want] of pairs(s.targetPerMin)) {
         const got = s.science[item as string] ?? 0
         if (got + 1e-6 < (want as number) * 0.999) s.short.push(string.format("%s %.1f/%.1f", item as string, got, want as number))
       }
+      ok(s.errors.length === 0 && s.short.length === 0, [...s.errors, ...s.short].join(", "))
     })
   }
 }
@@ -199,6 +174,7 @@ test("sim: fresh map built out stage by stage", () => {
   simBase = name
   const c = loadCapture(name)
   sim = simulate(fresh(c), c.target.mall, DEFAULT_PLAN)
+  for (const st of sim.steps) ok(st.errors === 0 && st.short.length === 0, `simulation step ${st.step}: ${st.errors} errors, ${st.short.join(", ")}`)
 })
 
 test("arena summary", () => {
@@ -211,13 +187,13 @@ test("arena summary", () => {
     bf.close()
   }
   const lines: string[] = []
-  lines.push(string.format("%-28s %-5s %4s %4s %4s %5s %4s %6s %6s %5s %6s %s", "scenario", "var", "clus", "mods", "dup", "mines", "new", "newEnt", "ent", "route", "MW", "duplicated items"))
+  lines.push(string.format("%-28s %-5s %4s %4s %4s %4s %4s %5s %4s %6s %6s %5s %6s %s", "scenario", "var", "over", "min", "clus", "mods", "dup", "mines", "new", "newEnt", "ent", "route", "MW", "duplicated items"))
   const totals: Record<string, number> = {}
   for (const s of results) {
     const dup: string[] = []
     for (const [item, k] of pairs(s.duplicated)) dup.push(`${item}×${k}`)
     dup.sort()
-    let row = string.format("%-28s %-5s %4d %4d %4d %5d %4d %6d %6d %5d %6.1f %s", s.scenario, s.variant, s.clusters, s.modules, s.duplicates, s.mines, s.newModules, s.newEntities, s.entities, s.routes, s.powerMW, dup.join(" "))
+    let row = string.format("%-28s %-5s %4d %4d %4d %4d %4d %5d %4d %6d %6d %5d %6.1f %s", s.scenario, s.variant, s.modulesAboveMinimum, s.minimumModules, s.clusters, s.modules, s.duplicates, s.mines, s.newModules, s.newEntities, s.entities, s.routes, s.powerMW, dup.join(" "))
     if (s.errors.length > 0) row += `  errors: ${s.errors.length}`
     if (s.short.length > 0) row += `  INVALID (science short: ${s.short.join(", ")})`
     lines.push(row)
@@ -241,13 +217,13 @@ test("arena summary", () => {
   }
   if (sim !== undefined) {
     lines.push("")
-    lines.push(`SIM (fresh map, technology of ${simBase}): step stage clusters modules dup added grown dropped placed errors event`)
+    lines.push(`SIM (fresh map, technology of ${simBase}): step stage over min clusters modules dup added grown dropped placed errors event`)
     for (const st of sim.steps) {
       const short = st.short.length > 0 ? ` INVALID (science short: ${st.short.join(", ")})` : ""
-      lines.push(string.format("  %d %d %d %d %d %d %d %d %d %d %s%s", st.step, st.stage, st.clusters, st.modules, st.duplicates, st.added, st.grown, st.dropped, st.placed, st.errors, st.event ?? "", short))
+      lines.push(string.format("  %d %d %d %d %d %d %d %d %d %d %d %d %s%s", st.step, st.stage, st.modulesAboveMinimum, st.minimumModules, st.clusters, st.modules, st.duplicates, st.added, st.grown, st.dropped, st.placed, st.errors, st.event ?? "", short))
     }
     const t = sim.totals
-    lines.push(string.format("SIM TOTAL: placed %d, added %d, grown %d, dropped %d, max clusters %d, final modules %d, final duplicates %d, errors %d", t.placed, t.added, t.grown, t.dropped, t.maxClusters, t.finalModules, t.finalDuplicates, t.errors))
+    lines.push(string.format("SIM TOTAL: placed %d, added %d, grown %d, dropped %d, max clusters %d, final modules %d, final minimum %d, final above minimum %d, final duplicates %d, errors %d", t.placed, t.added, t.grown, t.dropped, t.maxClusters, t.finalModules, t.finalMinimumModules, t.finalModulesAboveMinimum, t.finalDuplicates, t.errors))
   }
   print(lines.join("\n"))
   if (out !== undefined) {

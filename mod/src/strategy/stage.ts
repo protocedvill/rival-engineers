@@ -15,6 +15,7 @@ import * as CS from "./constraints"
 import * as SS from "./sealed-supply"
 import type { Patch } from "../world/resources"
 import * as PC from "./power-choice"
+import { rolePower } from "./node-facts"
 
 // M6 stage helpers (split out of factory.ts, whose main chunk hit Lua's 200-local limit): stage targets, lab sizing per
 // stage, the design's curated fallbacks, shared fuel and a second steam block, and the science-throughput sampling that
@@ -128,6 +129,7 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
   const draw: Record<string, number> = {}
   if (f !== undefined) {
     const out: Record<string, number> = {}
+    const totalDraw: Record<string, number> = {}
     for (const id of f.graph.edgeOrder) {
       const e = f.graph.edges[id]
       if (e.kind !== "belt" || e.from === undefined) continue
@@ -143,8 +145,10 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
       // measured rate when that is higher.
       const used = edgeDraw(e, f.graph)
       out[p.id] = (out[p.id] ?? 0) + used
-      if (used > e.plannedRate) draw[key] = (draw[key] ?? 0) + used
+      totalDraw[key] = (totalDraw[key] ?? 0) + used
+      if (used > e.plannedRate) draw[key] = used
     }
+    for (const [key] of pairs(draw)) draw[key] = totalDraw[key]
     // Review fix (M7d.5 Layers14): a built provider with no belt edge at all is idle capacity, not absent. Since D84's
     // layer split builds a raw provider one goal before the consumer route it was made for, a consumer goal that fails
     // leaves it built and unconnected. Leaving it out of `spare` made every later design fork another provider for the
@@ -374,6 +378,42 @@ export function fuelledSteamCaps(f: FactoryState | undefined, fuel: string): { r
   return out
 }
 
+/** Installed steam that can draw fuel without a new production chain. */
+export function installedSteam(f: FactoryState | undefined, fuel: string, automaticFuel: boolean): NonNullable<import("./design").DesignContext["installedSteam"]> {
+  const out: NonNullable<import("./design").DesignContext["installedSteam"]> = []
+  if (f === undefined) return out
+  const fuels: Record<string, number> = {}
+  const fuelJ = prototypeFacts.fuelValue(fuel)
+  for (const id of f.graph.edgeOrder) {
+    const e = f.graph.edges[id]
+    if (e.item !== fuel || e.from === undefined) continue
+    const from = f.graph.nodes[e.from]
+    if (from?.lifecycle !== "built" || f.retiring?.[from.role] !== undefined || oreRunsOut(f, from.role)) continue
+    fuels[from.id] = (fuels[from.id] ?? 0) + edgeDraw(e, f.graph)
+  }
+  for (const id of f.graph.nodeOrder) {
+    const n = f.graph.nodes[id]
+    if (n.lifecycle !== "built" || n.generator !== "steam-block" || !rolePower(n.role)) continue
+    const capacity = rateIn(n.capacity.outputs, "electricity")
+    let usable = capacity
+    if (automaticFuel) {
+      let supplied = 0
+      for (const eid of f.graph.edgeOrder) {
+        const e = f.graph.edges[eid]
+        if (e.to !== id || e.item !== fuel || e.from === undefined || fuels[e.from] === undefined) continue
+        const available = rateIn(f.graph.nodes[e.from].capacity.outputs, fuel)
+        const used = fuels[e.from]
+        if (used > 0) supplied += edgeDraw(e, f.graph) * math.min(1, available / used)
+      }
+      usable = math.min(capacity, supplied * fuelJ)
+    }
+    out.push({ role: n.role, capacity, usable })
+  }
+  out.sort((a, b) => (a.role === "power" ? 1 : tonumber(string.sub(a.role, 7)) ?? math.huge) -
+    (b.role === "power" ? 1 : tonumber(string.sub(b.role, 7)) ?? math.huge) || (a.role < b.role ? -1 : a.role > b.role ? 1 : 0))
+  return out
+}
+
 /** B185: power must come from solar fields (`PC.noCoal`). */
 export function noCoal(f: FactoryState | undefined, patches: Patch[]): boolean {
   return PC.noCoal(f?.constraints, patches)
@@ -393,16 +433,7 @@ export function providerCaps(f: FactoryState | undefined): Record<string, number
   for (const id of f.graph.nodeOrder) {
     const n = f.graph.nodes[id]
     if (n.lifecycle !== "built" || n.item === undefined) continue
-    let cap = rateIn(n.capacity.outputs, n.item)
-    // B350 (b350r seed 3333, 17 h): a short provider's consumers that draw more than planned take that much of its
-    // capacity from the design's view, so the residual goes to a parallel provider (user, 2026-12-06: "build more
-    // production"). A flat-out pumpjack field (42/s) fed plastic chains 8.3 of their 12-14/s because an oil complex drew
-    // 20/s of 0.34/s planned; by plan it had spare capacity, and no parallel field came.
-    if (CS.has(f.constraints, "providerShort", n.role)) {
-      let over = 0
-      for (const e of edgesFrom(f.graph, id)) if (e.item === n.item) over += edgeDraw(e, f.graph) - e.plannedRate
-      cap = math.max(0, cap - over)
-    }
+    const cap = rateIn(n.capacity.outputs, n.item)
     if (cap > 0) out[n.role] = math.max(out[n.role] ?? 0, cap)
   }
   // B262: a module whose sealed input is fed only by unexpandable providers makes what that input carries.
@@ -410,6 +441,26 @@ export function providerCaps(f: FactoryState | undefined): Record<string, number
     out[role as string] = math.min(out[role as string] ?? lim.cap, lim.cap)
   }
   return out
+}
+
+/** B350: a short provider must still supply overdraw by consumers outside the active design. */
+export function providerOverdraw(f: FactoryState | undefined): Record<string, Record<string, number>> {
+  const result: Record<string, Record<string, number>> = {}
+  if (f === undefined) return result
+  for (const role of CS.keys(f.constraints, "providerShort")) {
+    const n = nodeByRole(f.graph, role)
+    if (n?.lifecycle !== "built") continue
+    for (const e of edgesFrom(f.graph, n.id)) {
+      if (e.kind !== "belt" || e.item !== n.item) continue
+      const excess = edgeDraw(e, f.graph) - e.plannedRate
+      const consumer = f.graph.nodes[e.to]
+      if (excess <= 0 || consumer === undefined) continue
+      const key = `${e.item}@${consumer.role}@${e.toPort}`
+      const draws = (result[role] ??= {})
+      draws[key] = (draws[key] ?? 0) + excess
+    }
+  }
+  return result
 }
 
 /**
@@ -457,6 +508,22 @@ export function builtLabCounts(f: FactoryState | undefined, lab: string): Record
     let c = 0
     for (const e of m.canonical.entities) if (e.name === lab) c++
     out[n.role] = c
+  }
+  return out
+}
+
+/** The actual belt inputs of each installed lab array. */
+export function builtLabPacks(f: FactoryState | undefined): Record<string, string[]> {
+  const out: Record<string, string[]> = {}
+  if (f === undefined) return out
+  for (const id of f.graph.nodeOrder) {
+    const n = f.graph.nodes[id]
+    if (n.kind !== "labs" || n.lifecycle !== "built") continue
+    const def = findModule(f.layout, n.id)?.canonical
+    if (def === undefined) continue
+    const packs: string[] = []
+    for (const p of def.ports) if (p.kind === "belt-in" && p.item !== undefined) packs.push(p.item)
+    out[n.role] = packs
   }
   return out
 }

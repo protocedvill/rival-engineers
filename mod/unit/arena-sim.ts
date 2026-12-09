@@ -9,7 +9,10 @@
 // capacity (`providerShort` with a lower cap), and the stage is designed again.
 // What it does not model: placement, routing and terrain (plan-replay covers those), the research order (the base
 // context's technology is used throughout), build time, and the goal queue. Costs are counted in modules and entities.
-import { design, DesignContext, DesignTarget, robotStock, targetItems } from "../src/strategy/design"
+import { design, DesignContext, DesignEdge, DesignTarget, robotStock, targetItems } from "../src/strategy/design"
+
+import { complexity, Complexity } from "./arena-score"
+import { rateIn } from "../src/planner/logical"
 
 /** The M7 stage targets (tools/harness/m7.toml `factoryTargets`), per minute. */
 export const M7_STAGES = "automation-science-pack=30;automation-science-pack=30,logistic-science-pack=30;automation-science-pack=30,logistic-science-pack=30,chemical-science-pack=10;automation-science-pack=30,logistic-science-pack=30,chemical-science-pack=30"
@@ -52,15 +55,17 @@ interface Built {
   kind: string
   capacity: number
   entities: number
+  labs?: number
+  packs?: string[]
+  outputs: Record<string, number>
+  lube?: boolean
 }
 
-export interface SimStep {
+export interface SimStep extends Complexity {
   step: number
   stage: number
   event?: string
   clusters: number
-  modules: number
-  duplicates: number
   /** Modules that did not exist before this step. */
   added: number
   /** Built modules designed bigger than they were (a growth: rework of a built module). */
@@ -76,7 +81,7 @@ export interface SimStep {
 
 export interface SimResult {
   steps: SimStep[]
-  totals: { added: number; grown: number; dropped: number; placed: number; maxClusters: number; finalModules: number; finalDuplicates: number; errors: number }
+  totals: { added: number; grown: number; dropped: number; placed: number; maxClusters: number; finalModules: number; finalMinimumModules: number; finalModulesAboveMinimum: number; finalDuplicates: number; errors: number }
 }
 
 export function parseStages(value: string): DesignTarget[] {
@@ -87,10 +92,6 @@ export function parseStages(value: string): DesignTarget[] {
     out.push({ item: items[0].item, perSecond: items[0].perSecond, also: items.slice(1) })
   }
   return out
-}
-
-function isProduction(n: { kind: string; item: string; role: string; generatedStock?: boolean }): boolean {
-  return n.kind === "module" && n.item !== "mall" && n.generatedStock !== true && string.sub(n.role, 1, 6) !== "stock:"
 }
 
 /**
@@ -105,8 +106,10 @@ export function simulate(base: DesignContext, mall: DesignTarget["mall"], plan: 
   const short: Record<string, boolean> = {}
   let keep: Record<string, string> = {}
   let spare: Record<string, Record<string, number>> = {}
+  let providerFeeds: NonNullable<DesignContext["providerFeeds"]> = {}
+  let existingFuel: DesignEdge[] = []
   const steps: SimStep[] = []
-  const totals = { added: 0, grown: 0, dropped: 0, placed: 0, maxClusters: 0, finalModules: 0, finalDuplicates: 0, errors: 0 }
+  const totals = { added: 0, grown: 0, dropped: 0, placed: 0, maxClusters: 0, finalModules: 0, finalMinimumModules: 0, finalModulesAboveMinimum: 0, finalDuplicates: 0, errors: 0 }
   for (let i = 0; i < plan.stages.length; i++) {
     const stageIndex = math.min(plan.stages[i], stages.length - 1)
     let label: string | undefined
@@ -128,18 +131,39 @@ export function simulate(base: DesignContext, mall: DesignTarget["mall"], plan: 
     }
     const target: DesignTarget = { ...stages[stageIndex], mall, stock: stageIndex >= STOCK_FROM_STAGE ? robotStock(() => true, () => true) : undefined }
     const builtGenerators: Record<string, string> = {}
-    for (const [role, b] of pairs(built)) builtGenerators[role as string] = b.generator
+    const labCounts: NonNullable<DesignContext["labCounts"]> = {}
+    const labPacks: NonNullable<DesignContext["labPacks"]> = {}
+    const oilCaps: NonNullable<DesignContext["oilCaps"]> = {}
+    const oilLube: NonNullable<DesignContext["oilLube"]> = {}
+    const installedSteam: NonNullable<DesignContext["installedSteam"]> = []
+    for (const role of Object.keys(built).sort()) {
+      const b = built[role]
+      builtGenerators[role] = b.generator
+      if (b.labs !== undefined && b.packs !== undefined) {
+        labCounts[role] = b.labs
+        labPacks[role] = b.packs
+      }
+      if (b.generator === "oil-complex") {
+        oilCaps[role] = b.outputs
+        oilLube[role] = b.lube === true
+      }
+      if (b.generator === "steam-block" && string.match(role, "^power#?%d*$")[0] !== undefined) {
+        const delivered = existingFuel.filter((e) => e.to === role && retiring[e.from] !== true).reduce((sum, e) => {
+          const total = existingFuel.filter((other) => other.from === e.from).reduce((rate, other) => rate + other.rate, 0)
+          return sum + e.rate * math.min(1, (caps[e.from] ?? 0) / total)
+        }, 0)
+        const fuelled = base.enabled[base.facts.recipeForItem(base.electricDrill) ?? base.electricDrill] === true
+        installedSteam.push({ role, capacity: b.capacity, usable: fuelled ? math.min(b.capacity, delivered * base.facts.fuelValue(base.fuel)) : b.capacity })
+      }
+    }
     const ctx: DesignContext = {
-      ...base,
-      builtGenerators: builtGenerators as never,
-      providerCaps: caps,
-      providerShort: short,
-      retiring,
+      ...base, builtGenerators, providerCaps: caps, providerShort: short, retiring,
+      labCounts, labPacks, oilCaps, oilLube, installedSteam, providerFeeds,
     }
     // A capture with splitters and sharing enabled can use both from the first step of this technology-fixed simulation.
     ctx.sharing = base.sharing !== undefined || stageIndex >= 1 ? { keep, spare } : undefined
     const d = design(ctx, target)
-    const step: SimStep = { step: i, stage: stageIndex + 1, event: label, clusters: d.clusters, modules: 0, duplicates: 0, added: 0, grown: 0, dropped: 0, placed: 0, errors: d.errors.length, short: [] }
+    const step: SimStep = { step: i, stage: stageIndex + 1, event: label, clusters: d.clusters, ...complexity(ctx, d), added: 0, grown: 0, dropped: 0, placed: 0, errors: d.errors.length, short: [] }
     for (const pack of targetItems(target)) {
       let rate = 0
       for (const edge of d.edges) {
@@ -148,24 +172,28 @@ export function simulate(base: DesignContext, mall: DesignTarget["mall"], plan: 
       if (rate * 60 + 1e-6 < pack.perSecond * 60 * 0.999) step.short.push(string.format("%s %.1f/%.1f", pack.item, rate * 60, pack.perSecond * 60))
     }
     const seen: Record<string, boolean> = {}
-    const perItem: Record<string, number> = {}
     for (const n of d.nodes) {
       seen[n.role] = true
       const entities = n.def.entities.length
       const old = built[n.role]
+      const labs = n.kind === "labs" ? n.params.labs as number : undefined
       if (old === undefined) {
         step.added++
         step.placed += entities
-      } else if (n.capacity > old.capacity + 1e-6) {
+      } else if (labs !== undefined ? labs > (old.labs ?? 0) : n.capacity > old.capacity + 1e-6) {
         step.grown++
         step.placed += math.max(0, entities - old.entities)
       }
-      if (isProduction(n)) {
-        step.modules++
-        perItem[n.item] = (perItem[n.item] ?? 0) + 1
-      }
       const capacity = old !== undefined ? math.max(old.capacity, n.capacity) : n.capacity
-      built[n.role] = { generator: n.generator, item: n.item, kind: n.kind, capacity, entities: math.max(entities, old?.entities ?? 0) }
+      const outputs: Record<string, number> = { ...old?.outputs }
+      for (const r of n.def.rates.outputs) outputs[r.item] = math.max(outputs[r.item] ?? 0, rateIn(n.def.rates.outputs, r.item))
+      built[n.role] = {
+        generator: n.generator, item: n.item, kind: n.kind, capacity, outputs,
+        entities: math.max(entities, old?.entities ?? 0),
+        labs: labs !== undefined ? math.max(labs, old?.labs ?? 0) : undefined,
+        packs: n.kind === "labs" ? (old?.packs ?? n.params.packs as string[]) : undefined,
+        lube: outputs.lubricant !== undefined,
+      }
       if (short[n.role] !== true) caps[n.role] = capacity
     }
     for (const [role] of pairs(built)) {
@@ -177,13 +205,15 @@ export function simulate(base: DesignContext, mall: DesignTarget["mall"], plan: 
         delete caps[role as string]
       }
     }
-    for (const [, k] of pairs(perItem)) if (k > 1) step.duplicates += k - 1
     // What the next design sees: each consumer port's producer and each producer's spare capacity.
+    existingFuel = d.edges.filter((e) => e.item === base.fuel && e.rate > 0)
     keep = {}
     spare = {}
+    providerFeeds = {}
     const used: Record<string, number> = {}
     for (const e of d.edges) {
       keep[`${e.item}@${e.to}@${e.toPort}`] = e.from
+      ;(providerFeeds[e.from] ??= {})[`${e.to}.${e.toPort}`] = true
       used[`${e.item}|${e.from}`] = (used[`${e.item}|${e.from}`] ?? 0) + e.rate
     }
     for (const n of d.nodes) {
@@ -199,6 +229,8 @@ export function simulate(base: DesignContext, mall: DesignTarget["mall"], plan: 
     totals.errors += step.errors
     totals.maxClusters = math.max(totals.maxClusters, step.clusters)
     totals.finalModules = step.modules
+    totals.finalMinimumModules = step.minimumModules
+    totals.finalModulesAboveMinimum = step.modulesAboveMinimum
     totals.finalDuplicates = step.duplicates
   }
   return { steps, totals }

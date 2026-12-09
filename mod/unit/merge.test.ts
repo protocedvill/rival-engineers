@@ -244,4 +244,21 @@ test("B174 (m7-fresh4 seed 222, g94-g110): a trunk tile another route already jo
   for (const g of goals) eq(g.x === 10 && (g.y === 15 || g.y === 20), false, `goal at ${g.x},${g.y}`)
 })
 
+test("a fast merge requires the fast tier all the way to its consumer", () => {
+  const slow = trunk(6)
+  const branch: Route = { ...trunk(3), id: routeId("r:branch"), belt: "fast-transport-belt", merge: { x: 10, y: 12, side: "left" } as Route["merge"] }
+  branch.steps = [belt(4, 12, 1), belt(5, 12, 1), belt(6, 12, 1)]
+  branch.tiles = branch.steps.map((st) => tkey(st.x, st.y))
+  const l = layoutOf([slow, branch])
+  for (const r of [slow, branch]) for (const tile of r.tiles) l.routeOcc[tile] = r.id
+  l.modules = [{
+    id: moduleId("consumer"), origin: { x: 10, y: 15 }, rect: { x: 10, y: 15, w: 4, h: 4 },
+    def: { ports: [{ id: "in-coal", kind: "belt-in", item: "coal", pos: { x: 0.5, y: 0.5 }, dir: 8 }] },
+  } as never]
+  const fast = (r: Route): boolean => r.belt === "fast-transport-belt"
+  eq(mergeGoals(l, TO, undefined, undefined, undefined, fast).length, 0, "the branch cannot bypass a yellow downstream trunk")
+  slow.belt = "fast-transport-belt"
+  eq(mergeGoals(l, TO, undefined, undefined, undefined, fast).length > 0, true, "the fast trunk can carry the joined flow")
+})
+
 run("merge")
