@@ -28,6 +28,7 @@ import { LayoutPolicy } from "../planner/policy"
 import { familyOfRole as roleFamily, nodeServes, rolePower, stampNodeFacts } from "./node-facts"
 import type { Serves } from "./node-facts"
 import { solveNow, SolveResult } from "./solver"
+import type { Rebuild, RebuildDemand } from "./retire"
 import { addEntities, buildSeconds, BuildEstimate } from "./power-choice"
 
 /** A module kind: a generator, or "curated" (params.id names the curated module). */
@@ -57,6 +58,9 @@ export interface DesignContext {
    * and the replacement's edge is routed again).
    */
   retiring?: Record<string, boolean>
+  rebuilds?: Rebuild[]
+  /** Runtime opt-in to collect oil demand that bypasses the normal provider growth diff. */
+  trackOilRebuilds?: boolean
   /** Actual output capacity of built provider roles by role (used only for a short provider). */
   providerCaps?: Record<string, number>
   /** Committed draw by provider and consumer port, reserved only when that port is outside this design. */
@@ -495,6 +499,7 @@ export interface DesignEdge {
 export interface Design {
   /** Belt capacities used for this design, also used to compare installed tiers. */
   tiers?: BeltTier[]
+  oilRebuilds?: Record<string, RebuildDemand[]>
   target: DesignTarget
   nodes: DesignNode[]
   edges: DesignEdge[]
@@ -748,8 +753,8 @@ function sizes(ctx: DesignContext, gen: GeneratorName, item: string, need: numbe
     const recipe = ctx.facts.recipeForItem(item)!
     for (let c = 1; c <= CHEM_ROW_MAX_PLANTS; c++) out.push({ recipe, chemPlants: c, chemPlant: ctx.chemPlant ?? "chemical-plant" })
   } else if (gen === "oil-complex") {
-    // Petroleum: refineries only; lubricant: one plant per 2 refineries at least (`expandOilComplex` sizes both at once).
-    const lube = item === "lubricant"
+    // Petroleum is largest with no lubricant plants. The largest lubricant layout uses both catalogue limits.
+    const lube = item === (ctx.oilComplexOutputs ?? OIL_COMPLEX_OUTPUTS)[1]
     for (let r = 1; r <= OIL_COMPLEX_MAX_REFINERIES; r++) out.push({ refineries: r, lubePlants: lube ? math.max(1, math.ceil(r / 2)) : 0, refinery: ctx.refinery ?? "oil-refinery", chemPlant: ctx.chemPlant ?? "chemical-plant" })
   } else if (gen === "pumpjack-field") {
     // Sized on nominal wells (100%, in a row 7 tiles apart): the runtime generates the module from a real field when it
@@ -942,12 +947,7 @@ function outPort(def: ModuleDef, item: string): string {
 // ---------------------------------------------------------------------------------------------------------
 // The walk
 
-export interface Demand {
-  item: string
-  rate: number
-  to: string
-  toPort: string
-}
+export type Demand = RebuildDemand
 
 interface Walk {
   ctx: DesignContext
@@ -966,6 +966,7 @@ interface Walk {
   bookedRates: Record<string, number>
   /** B336: per oil-complex role, the demand of consumers it already feeds (kept: not designed again), per fluid. */
   oilKept?: Record<string, Record<string, number>>
+  oilRebuilds?: Record<string, RebuildDemand[]>
 }
 
 /**
@@ -1088,7 +1089,7 @@ function parallelRole(w: Walk, role: string, avoidBuilt = false, spent = false):
     // name of the second engine row's own steel row: the design bound engine row 2's steel feed to the built row that
     // fed engine row 1, its port was taken, and 8 plans failed "no start". Skip a number whose name is a known role's
     // provider name, or whose providers already exist under it.
-    if (!used && collides(w, candidate)) used = true
+    if (!used && (collides(w, candidate) || w.ctx.rebuilds?.some((r) => r.role === candidate) === true)) used = true
     if (!used) return candidate
     n++
   }
@@ -1564,19 +1565,42 @@ function expandOilComplex(w: Walk): void {
   const outs = ctx.oilComplexOutputs ?? OIL_COMPLEX_OUTPUTS
   const mine: Demand[] = []
   const rest: Demand[] = []
-  for (const d of w.demands) (outs.indexOf(d.item) >= 0 ? mine : rest).push(d)
-  if (mine.length === 0) return
+  for (const d of w.demands) {
+    if (outs.indexOf(d.item) < 0) rest.push(d)
+    else if (!coveredByRebuild(ctx, d)) mine.push(d)
+  }
   w.demands = rest
+  if (mine.length === 0) return
   const role = `oil-complex${w.suffix}`
   // Consumers an existing oil complex already feeds keep it; only new consumers need this plan.
   const fresh: Demand[] = []
   for (const d of mine) {
     const kept = ctx.sharing?.keep[`${d.item}@${d.to}@${d.toPort}`] ?? ctx.sharing?.keep[`${d.item}@${d.to}`]
     if (kept !== undefined && isOilComplexRole(kept)) {
+      if (ctx.trackOilRebuilds === true) {
+        const key = `${d.item}@${d.to}@${d.toPort}`
+        const measured = ctx.sharing?.draw?.[key]
+        if (measured !== undefined) {
+          const seen = w.bookedRates[`draw:${key}`]
+          const total = (seen ?? 0) + d.rate
+          w.bookedRates[`draw:${key}`] = total
+          d.rate = math.max(total, measured) - (seen !== undefined ? math.max(seen, measured) : 0)
+        }
+      }
       // B336: its burner still counts what this complex feeds.
       w.oilKept = w.oilKept ?? {}
       const k = (w.oilKept[kept] = w.oilKept[kept] ?? {})
-      k[d.item] = (k[d.item] ?? 0) + d.rate
+      if (ctx.trackOilRebuilds === true) noteOilRebuild(w, kept, { ...d, merge: true })
+      let keptRate = d.rate
+      if (ctx.trackOilRebuilds === true && ctx.providerShort?.[kept] === true) {
+        const key = `oil-short:${kept}:${d.item}`
+        const used = w.bookedRates[key] ?? 0
+        const room = math.max(0, (ctx.oilCaps?.[kept]?.[d.item] ?? 0) - used)
+        keptRate = math.min(d.rate, room)
+        w.bookedRates[key] = used + keptRate
+        if (d.rate > keptRate + EPS && ctx.noMerge?.[`${d.to}.${d.toPort}`] !== true) fresh.push({ ...d, rate: d.rate - keptRate, merge: true })
+      }
+      k[d.item] = (k[d.item] ?? 0) + keptRate
       continue
     }
     fresh.push(d)
@@ -1601,7 +1625,10 @@ function expandOilComplex(w: Walk): void {
   }
   family.sort()
   for (const r of family) {
+    if (ctx.trackOilRebuilds === true && (ctx.retiring?.[r] === true || ctx.providerShort?.[r] === true)) continue
     const cap = ctx.providerCaps?.[r] ?? 0
+    if (ctx.trackOilRebuilds === true && ((w.oilKept?.[r]?.[outs[0]] ?? 0) + needPet > cap + EPS ||
+      (w.oilKept?.[r]?.[outs[1]] ?? 0) + needLube > (ctx.oilCaps?.[r]?.[outs[1]] ?? 0) + EPS)) continue
     if (cap + EPS < needPet) continue
     if (needLube > EPS && ctx.oilLube?.[r] !== true) continue
     addOilComplex(w, r, fresh, cap)
@@ -1610,6 +1637,10 @@ function expandOilComplex(w: Walk): void {
   // No single built role covers it: one new complex for the whole residual. B193: a built complex holds the base role
   // even when this walk has not emitted it (it lacked a lubricant plant): reusing the role bound the new complex to it.
   const taken = w.nodes.some((n) => n.role === role) || ctx.providerCaps?.[role] !== undefined
+  if (ctx.trackOilRebuilds === true) {
+    const candidate = family.find((r) => ctx.retiring?.[r] !== true)
+    if (candidate !== undefined) for (const d of fresh) if (d.merge !== true) noteOilRebuild(w, candidate, d)
+  }
   addOilComplex(w, taken ? parallelRole(w, role, true) : role, fresh)
 }
 
@@ -1620,6 +1651,20 @@ export function isOilComplexRole(role: string): boolean {
   return string.match(role, "^oil%-complex[~#%d]*$")[0] !== undefined
 }
 
+function noteOilRebuild(w: Walk, role: string, demand: RebuildDemand): void {
+  ((w.oilRebuilds ??= {})[role] ??= []).push(demand)
+}
+
+function oilSizes(ctx: DesignContext, lube: boolean): Record<string, unknown>[] {
+  const params: Record<string, unknown>[] = []
+  for (let r = 1; r <= OIL_COMPLEX_MAX_REFINERIES; r++) {
+    for (let lp = 0; lp <= (lube ? OIL_COMPLEX_MAX_LUBE : 0); lp++) {
+      params.push({ refineries: r, lubePlants: lp, refinery: ctx.refinery ?? "oil-refinery", chemPlant: ctx.chemPlant ?? "chemical-plant" })
+    }
+  }
+  return params
+}
+
 function addOilComplex(w: Walk, role: string, consumers: Demand[], fixedCapacity?: number): void {
   const ctx = w.ctx
   const outs = ctx.oilComplexOutputs ?? OIL_COMPLEX_OUTPUTS
@@ -1628,20 +1673,15 @@ function addOilComplex(w: Walk, role: string, consumers: Demand[], fixedCapacity
   const pet = outs[0]
   let chosen: { params: Record<string, unknown>; def: ModuleDef } | undefined
   let short = true
-  for (let r = 1; r <= OIL_COMPLEX_MAX_REFINERIES && short; r++) {
-    for (let lp = 0; lp <= ((need[outs[1]] ?? 0) > EPS ? OIL_COMPLEX_MAX_LUBE : 0); lp++) {
-      const params: Record<string, unknown> = { refineries: r, lubePlants: lp, refinery: ctx.refinery ?? "oil-refinery", chemPlant: ctx.chemPlant ?? "chemical-plant" }
-      const [ok, def] = pcall(ctx.make, "oil-complex", params)
-      if (!ok) continue
-      const d = def as ModuleDef
-      chosen = { params, def: d }
-      const fits = outs.every((o) => outputRate(d, o) + EPS >= (need[o] ?? 0))
-      // A built complex keeps the size that matches its capacity, but must still make every demanded output (a 1/0
-      // complex cannot serve lubricant).
-      if (fixedCapacity !== undefined ? outputRate(d, pet) + EPS >= fixedCapacity && fits : fits) {
-        short = false
-        break
-      }
+  for (const params of oilSizes(ctx, (need[outs[1]] ?? 0) > EPS)) {
+    const [ok, def] = pcall(ctx.make, "oil-complex", params)
+    if (!ok) continue
+    const d = def as ModuleDef
+    chosen = { params, def: d }
+    const fits = outs.every((o) => outputRate(d, o) + EPS >= (need[o] ?? 0))
+    if ((fixedCapacity === undefined || outputRate(d, pet) + EPS >= fixedCapacity) && fits) {
+      short = false
+      break
     }
   }
   if (chosen === undefined) {
@@ -1669,7 +1709,7 @@ function addOilComplex(w: Walk, role: string, consumers: Demand[], fixedCapacity
     cluster: w.cluster,
   }
   w.nodes.push(node)
-  for (const c of consumers) w.edges.push(edge(w, role, outPort(chosen.def, c.item), c))
+  for (const c of consumers) w.edges.push(edge(w, role, outPort(chosen.def, c.item), c, c.merge === true))
   for (const p of node.inputs) if (p.rate > EPS) addDemand(w, p.item, p.rate, role, p.port)
 }
 
@@ -1810,7 +1850,7 @@ function expandItem(w: Walk, item: string): void {
   const rest: Demand[] = []
   for (const d of w.demands) {
     if (d.item !== item) rest.push(d)
-    else {
+    else if (!coveredByRebuild(w.ctx, d)) {
       const key = `${item}@${d.to}@${d.toPort}`
       const measured = w.ctx.sharing?.draw?.[key]
       if (measured === undefined) mine.push(d)
@@ -1923,6 +1963,60 @@ function reuseLabArrays(ctx: DesignContext, rate: number, speed: number, packs: 
   }
 }
 
+export function sizeRebuild(ctx: DesignContext, rebuild: Rebuild): Sized | undefined {
+  const gen = rebuild.generator as ModuleKind
+  if (gen !== "oil-complex") return sizeModule(ctx, gen, rebuild.item, rebuild.need)
+  const outs = ctx.oilComplexOutputs ?? OIL_COMPLEX_OUTPUTS
+  const needs: Record<string, number> = { [rebuild.item]: rebuild.need }
+  const totals: Record<string, number> = {}
+  for (const d of rebuild.demands) totals[d.item] = (totals[d.item] ?? 0) + d.rate
+  for (const [item, rate] of pairs(totals)) needs[item] = math.max(needs[item] ?? 0, rate)
+  let best: Sized | undefined
+  for (const params of oilSizes(ctx, (needs[outs[1]] ?? 0) > EPS)) {
+    const [ok, made] = pcall(ctx.make, gen, params)
+    if (!ok) continue
+    const def = made as ModuleDef
+    const capacity = outputRate(def, rebuild.item)
+    if (outs.some((o) => (needs[o] ?? 0) > EPS && outputRate(def, o) <= EPS)) continue
+    const short = outs.some((o) => outputRate(def, o) + EPS < (needs[o] ?? 0))
+    const size = { params, def, capacity, short }
+    if (!short) return size
+    if (best === undefined || best.capacity < capacity) best = size
+  }
+  return best
+}
+
+function addRebuilds(w: Walk): void {
+  for (const rebuild of w.ctx.rebuilds ?? []) {
+    const s = sizeRebuild(w.ctx, rebuild)
+    if (s === undefined) continue
+    const item = rebuild.generator === "oil-complex" ? (w.ctx.oilComplexOutputs ?? OIL_COMPLEX_OUTPUTS)[0] : rebuild.item
+    const cap = outputRate(s.def, item)
+    const totals: Record<string, number> = { [rebuild.item]: 0 }
+    for (const d of rebuild.demands) totals[d.item] = (totals[d.item] ?? 0) + d.rate
+    totals[rebuild.item] = math.max(totals[rebuild.item], rebuild.need)
+    let util = 0
+    for (const [output, need] of pairs(totals)) {
+      const rate = outputRate(s.def, output)
+      if (rate > EPS) util = math.max(util, math.min(1, need / rate))
+    }
+    const inputs = inputPorts(s.def, util)
+    const gen = rebuild.generator as ModuleKind
+    w.nodes.push({ role: rebuild.role, kind: "module", generator: gen, params: s.params, def: s.def, item,
+      need: math.min(totals[item] ?? 0, cap), capacity: cap, inputs, powerW: powerOf(s.def.rates.inputs) * util, cluster: w.cluster, newSite: true })
+    for (const d of rebuild.demands) {
+      const output = outputRate(s.def, d.item)
+      const rate = totals[d.item] > EPS ? d.rate * math.min(1, output / totals[d.item]) : d.rate
+      w.edges.push(edge(w, rebuild.role, outPort(s.def, d.item), { ...d, rate }, d.merge === true))
+    }
+    for (const p of inputs) if (p.rate > EPS) addDemand(w, p.item, p.rate, rebuild.role, p.port)
+  }
+}
+
+function coveredByRebuild(ctx: DesignContext, d: Demand): boolean {
+  return ctx.rebuilds?.some((r) => r.demands.some((p) => p.item === d.item && p.to === d.to && p.toPort === d.toPort)) === true
+}
+
 function designCluster(ctx: DesignContext, target: DesignTarget, order: string[], cluster: number, clusters: number, bookedRates: Record<string, number>): Walk {
   const suffix = clusterSuffix(cluster, clusters)
   const w: Walk = { ctx, cluster, suffix, nodes: [], edges: [], demands: [], errors: [], short: false, bookedRates }
@@ -1976,6 +2070,7 @@ function designCluster(ctx: DesignContext, target: DesignTarget, order: string[]
     for (const p of inputs) if (p.rate > EPS) w.demands.push({ item: p.item, rate: p.rate, to: "mall", toPort: p.port })
   }
   if (cluster === 1) for (const st of target.stock ?? []) addStock(ctx, w, st, cluster)
+  if (cluster === 1) addRebuilds(w)
   const oilOuts = ctx.oilComplexOutputs ?? OIL_COMPLEX_OUTPUTS
   // Sources have no recipe inputs. Collect the oil complex's draws before booking them, along with the other
   // consumers in this walk. This lets them share a source through the regular placement fallback.
@@ -2753,7 +2848,12 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
   const techs: string[] = []
   for (const n of nodes) for (const t of n.def.requiresTech) if (!ctx.researched[t] && techs.indexOf(t) < 0) techs.push(t)
   techs.sort()
-  return { target, nodes, edges, electricW: electric, clusters, techs, overflow, errors, tiers: ctx.tiers, solve: solveJob.result }
+  const oilRebuilds: Record<string, RebuildDemand[]> = {}
+  for (const w of walks) for (const role of Object.keys(w.oilRebuilds ?? {}).sort()) {
+    (oilRebuilds[role] ??= []).push(...w.oilRebuilds![role])
+  }
+  return { target, nodes, edges, electricW: electric, clusters, techs, overflow, errors, tiers: ctx.tiers, solve: solveJob.result,
+    oilRebuilds: ctx.trackOilRebuilds === true ? oilRebuilds : undefined }
 }
 
 /**

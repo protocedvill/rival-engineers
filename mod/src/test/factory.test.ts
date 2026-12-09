@@ -8,8 +8,8 @@ import { allParts, partEntities } from "../planner/build-list"
 import { beltTiers } from "../planner/capacity"
 import { tkey, Vec } from "../planner/grid"
 import { planGrowth, planUpgrade } from "../planner/grow"
-import { commitModule, findModule, newLayout, PlacedModule, portTile } from "../planner/layout"
-import { dropPlannedPoles, FactoryGoal, getFactory, rework, startFactory } from "../strategy/factory"
+import { commitModule, findModule, newLayout, PlacedModule, portOutside, portTile, routesLand } from "../planner/layout"
+import { designContext, dropPlannedPoles, FactoryGoal, getFactory, rework, startFactory } from "../strategy/factory"
 import { dropEvictedPoleGhosts } from "../strategy/ghost-adopt"
 import { restoreLifted } from "../strategy/lifted"
 import { placePendingGhosts } from "../jobs/crew"
@@ -18,17 +18,21 @@ import { adoptPlannedPoles } from "../strategy/ghost-adopt"
 import { startBootstrap } from "../strategy/bootstrap"
 import { goalId } from "../shared/ids"
 import { recentDiagnosticBuckets } from "../diagnostic-events"
-import { newRoutingJob, runJob } from "../planner/plan"
+import { cloneLayout, newRoutingJob, runJob } from "../planner/plan"
 import { commitPlacement, placeNow } from "../planner/placement"
 import { polesNow, unpoweredModules } from "../planner/power"
 import { selectPolicy } from "../planner/policy"
 import { claimView, layoutEntityKeys, PlannerEntry, polesPending, stampParts, startBuild, stepBuild, strayUnder } from "../planner/runtime"
 import { claim, complete, failJob, getJob } from "../jobs/board"
 import { clearJobFor } from "../jobs/faction"
+import { rerootOutputs } from "../planner/orphans"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { dumpEntities } from "../telemetry"
 import { stockRowWaits } from "../strategy/factory-report"
-import { addNode } from "../planner/logical"
+import { addEdge, addNode, rateIn } from "../planner/logical"
+import { rebuildLarger, serviceRetiring } from "../strategy/fuel"
+import { sizeRebuild } from "../strategy/design"
+import { fluidConnection } from "../strategy/oil"
 import { at, createLab, Lab } from "./lab"
 import { labForce } from "./module-lab"
 import { powerModules } from "./route-lab"
@@ -85,6 +89,133 @@ describe("M5a power and growth", () => {
   before_each(() => {
     for (const name of [...storage.factionOrder]) destroyFaction(name)
     clearConfigOverrides()
+  })
+
+  test("D103 oil handover keeps a live pipe through retirement", () => {
+    async(60 * 60 * 4)
+    const lab = createLab(60)
+    const surface = lab.surface
+    const faction = createFaction("d103-oil", { position: at(lab, 0, 40), crew: 1 })
+    startBootstrap(faction, at(lab, 0, 40))
+    faction.paused = true
+    const f = startFactory(faction)
+    const force = game.forces[faction.force]
+    for (const [, recipe] of pairs(force.recipes)) recipe.enabled = true
+    const config = getConfig()
+    const runtime = { faction, f, config, surface, tick: 0 }
+    const dctx = designContext({ faction, force, config, entities: {} })
+    const item = "petroleum-gas"
+    const old = place(f.layout, "d103-old", "oil-complex", { refineries: 1, lubePlants: 0 }, at(lab, -38, -27))
+    const dst = place(f.layout, "d103-sulfur", "chem-row", { recipe: "sulfur", chemPlants: 1 }, at(lab, 33, -12))
+    const out = old.def.ports.find((p) => p.kind === "pipe-out" && p.item === item)!.id
+    const port = dst.def.ports.find((p) => p.kind === "pipe-in" && p.item === item)!
+    const dest = { module: dst.id, port: port.id }
+    const fluid = fluidConnection(item, "small-electric-pole")!
+    const cap = rateIn(old.def.rates.outputs, item)
+    const addBuilt = (m: PlacedModule, role: string, generator: string, output: string): void => {
+      addNode(f.graph, { id: m.id, role, generator, item: output, kind: "module", capacity: m.def.rates,
+        planned: m.def.rates, powerW: 0, lifecycle: "built", status: "unknown", createdTick: game.tick })
+    }
+    const route = (m: PlacedModule, conn: string): void => {
+      const view = terrainView(scan(lab, conn, faction.force))
+      const bounds = { ...at(lab, -55, -55), w: 110, h: 110 }
+      const req = { modules: [], connections: [{ id: connectionId(conn), from: { module: m.id, port: out }, to: dest, fluid }], center: lab.origin, region: bounds }
+      const plan = runJob(newRoutingJob(req, beltTiers(prototypeFacts)[0], f.layout), view, prototypeFacts, selectPolicy("early-compact", {}))
+      assert(plan.phase === "done", `pipe plan: ${Object.values(plan.failures ?? {}).join("; ")}`)
+      f.layout = plan.layout
+    }
+    const stamp = (mods: PlacedModule[], conn: string): void => {
+      const stamped = stampParts(surface, faction.force, f.layout, { modules: mods.map((m) => m.id), routes: [routeId(`route:${conn}`)], poles: [] }, false)
+      assert(stamped.failed.length === 0, stamped.failed.join("; "))
+      for (const m of mods) for (const p of m.def.ports) {
+        if (p.kind !== "pipe-in" || (m.id === dst.id && p.id === port.id)) continue
+        const spot = portOutside(m, p)
+        const pipe = surface.create_entity({ name: "infinity-pipe", position: { x: spot.x + 0.5, y: spot.y + 0.5 }, force })
+        assert(pipe !== undefined, `fixture feed for ${p.id}`)
+        pipe!.set_infinity_pipe_filter({ name: p.item!, percentage: 1, mode: "at-least" })
+      }
+      const power = powerModules(surface, force, { ...f.layout, modules: mods })
+      assert(power.length === 0, power.join("; "))
+    }
+    const addFeed = (m: PlacedModule, conn: string): void => {
+      addEdge(f.graph, { id: `e:${conn}`, role: conn, kind: "belt", from: m.id, fromPort: out, to: dst.id, toPort: port.id,
+        item, plannedRate: cap, physical: [routeId(`route:${conn}`)] })
+    }
+
+    route(old, "d103-first")
+    stamp([old, dst], "d103-first")
+    addBuilt(old, "oil-complex", "oil-complex", item)
+    addBuilt(dst, "sulfur", "chem-row", "sulfur")
+    addFeed(old, "d103-first")
+    const oldRefinery = surface.find_entities_filtered({ name: "oil-refinery", force })[0]
+    const sulfur = surface.find_entities_filtered({ name: "chemical-plant", force, position: { x: dst.origin.x + dst.rect.w / 2, y: dst.origin.y + dst.rect.h / 2 }, radius: 8 })[0]
+    const tailAt = portOutside(dst, port)
+    const pipeAt = { x: tailAt.x + 0.5, y: tailAt.y + 0.5 }
+    const tail = surface.find_entity("pipe", pipeAt) ?? surface.find_entity("pipe-to-ground", pipeAt)
+    const sulfurOut = portTile(dst, dst.def.ports.find((p) => p.kind === "belt-out")!)
+    const outputBelt = surface.find_entity("transport-belt", { x: sulfurOut.x + 0.5, y: sulfurOut.y + 0.5 })
+    assert(oldRefinery !== undefined && sulfur !== undefined && tail !== undefined && outputBelt !== undefined, "fixture entities stand")
+
+    assert(rebuildLarger(runtime, f.graph.nodes[old.id], dctx, item, cap + 1, [{ item, to: "sulfur", toPort: port.id, rate: cap + 1 }]), "D103 selected the old complex")
+    const rebuild = f.retiring!["oil-complex"].rebuild!
+    const larger = sizeRebuild(dctx, rebuild)!
+    assert(larger.capacity > cap && larger.params.refineries === 2, "full need selects two refineries")
+    serviceRetiring(runtime)
+    assert(oldRefinery.valid && f.graph.nodes[old.id] !== undefined, "old provider stays before the new build")
+
+    let cutover: number | undefined
+    let products = 0
+    const start = game.tick
+    on_tick(() => {
+      // A continuous drain keeps the test measuring the oil feed rather than a backed-up sulfur belt.
+      assert(outputBelt!.valid, "consumer output belt remains built")
+      outputBelt!.get_transport_line(1).clear()
+      outputBelt!.get_transport_line(2).clear()
+      if (cutover === undefined) {
+        if (game.tick - start < 3600) return true
+        assert(sulfur.valid && sulfur.products_finished > 0, "old refinery delivered sulfur's petroleum before the build")
+        const heir = place(f.layout, "d103-new", "oil-complex", larger.params, at(lab, -36, 13))
+        route(heir, "d103-second")
+        assert(f.layout.routes["route:d103-second"].joins === "route:d103-first", "replacement joined the live pipe")
+        stamp([heir], "d103-second")
+        addBuilt(heir, rebuild.role, "oil-complex", item)
+        addFeed(heir, "d103-second")
+        const g: FactoryGoal = { id: goalId("d103-build"), kind: "production", status: "building", nodes: [], edges: [{
+          role: "d103-second", from: rebuild.role, fromPort: out, to: "sulfur", toPort: port.id, item, rate: cap, headroomRate: cap,
+          belt: "transport-belt", decision: { action: "none" }, merge: true,
+        }], attempts: 1, radius: 55, createdTick: game.tick, placed: 0, rounds: 0, techs: [] }
+        f.goals.push(g)
+        serviceRetiring(runtime)
+        assert(oldRefinery.valid && f.graph.nodes[old.id] !== undefined, "old provider stays while its successor route is building")
+        g.status = "done"
+        const trial = cloneLayout(f.layout)
+        rerootOutputs(trial, old.id, heir.id)
+        assert(trial.routes["route:d103-first"] === undefined && routesLand(trial, ["route:d103-second"], dest),
+          helpers.table_to_json({ original: f.layout.routes["route:d103-first"], joining: f.layout.routes["route:d103-second"], trial: trial.routes["route:d103-second"], dest }))
+        serviceRetiring(runtime)
+        assert(f.graph.nodes[old.id] === undefined && routesLand(f.layout, ["route:d103-second"], dest), "new pipe owns the tail")
+        assert(tail!.valid && clearJobFor(faction, tail!) === undefined, "tail remains standing with no pickup job")
+        assert(clearJobFor(faction, oldRefinery) !== undefined, "old refinery scheduled for deconstruction")
+        const inventory = game.create_inventory(1000)
+        for (const id of f.relocation?.["oil-complex"] ?? []) {
+          const j = getJob(faction.board, id)
+          if (j?.payload.kind === "clear" && j.payload.target.valid) assert(j.payload.target.mine({ inventory }), "retirement pickup")
+        }
+        inventory.destroy()
+        assert(!oldRefinery.valid && tail!.valid, "old refinery removed and consumer pipe remains")
+        cutover = game.tick
+        products = sulfur.products_finished
+      }
+      if (game.tick - cutover < 3600) return true
+      const replacements = surface.find_entities_filtered({ name: "oil-refinery", force })
+      assert(replacements.length === 2 && replacements.some((e) => e.valid && e.products_finished > 0), "replacement refineries produce")
+      assert(sulfur.valid, "the sulfur plant is still built")
+      assert(sulfur.products_finished > products,
+        `consumer continues producing from the replacement refinery (status ${sulfur.status}, products ${products} → ${sulfur.products_finished}, petroleum ${sulfur.get_fluid_contents()[item] ?? 0})`)
+      log(`[D103 handover] sulfur cycles ${products} → ${sulfur.products_finished} in one game-minute after pickup`)
+      done()
+      return false
+    })
   })
 
   test("M6b: a persisted adoption record survives a save and is cleared once its goal committed", () => {

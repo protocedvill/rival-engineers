@@ -2,8 +2,8 @@ import { LuaEntity, LuaForce, LuaSurface } from "factorio:runtime"
 import { Config } from "../config"
 import { FactionState } from "../jobs/types"
 import { abandonParts, applyDiff } from "../planner/conflicts"
-import { entityDiff, routeEntities } from "../planner/build-list"
-import { findModule } from "../planner/layout"
+import { entityDiff, partEntities, routeEntities } from "../planner/build-list"
+import { dependentRoutes, findModule, growthDef, routesLand } from "../planner/layout"
 import { dropOrphans, rerootInputs, rerootOutputs } from "../planner/orphans"
 import type { LayoutState } from "../planner/layout"
 import type { Rect } from "../planner/grid"
@@ -12,6 +12,8 @@ import type { LogicalGraph, LogicalNode } from "../planner/logical"
 import { sealedInputs } from "../planner/placement"
 import { decodeWells } from "../modules/generators"
 import * as RT from "../planner/runtime"
+import { cloneLayout } from "../planner/plan"
+import * as DS from "./design"
 import { markDirty, terrainView } from "../planner/terrain"
 import { findEntities } from "../work"
 import { resyncReserved } from "./evict"
@@ -298,6 +300,167 @@ export function beginRetire(ctx: FuelCtx, n: LogicalNode, what: string, why: str
   return true
 }
 
+export function activeRebuilds(f: FactoryState | undefined): RE.Rebuild[] | undefined {
+  const out: RE.Rebuild[] = []
+  for (const role of Object.keys(f?.retiring ?? {}).sort()) {
+    const rebuild = f?.retiring?.[role]?.rebuild
+    if (rebuild !== undefined) out.push(rebuild)
+  }
+  return out.length > 0 ? out : undefined
+}
+
+export function outputDraw(f: FactoryState, n: LogicalNode): number {
+  let need = 0
+  for (const e of LG.edgesFrom(f.graph, n.id)) if (e.kind === "belt" && e.item === n.item) need += LG.edgeDraw(e, f.graph)
+  return need
+}
+
+/** Capture all live ports before designing a replacement, including consumers outside the current stage target. */
+export function rebuildLarger(ctx: FuelCtx, n: LogicalNode, dctx: DS.DesignContext, item: string, need: number, planned: RE.RebuildDemand[]): boolean {
+  const f = ctx.f
+  const module = findModule(f.layout, n.id)
+  const generator = n.generator as DS.ModuleKind | undefined
+  const have = LG.rateIn(n.capacity.outputs, item)
+  if (module === undefined || generator === undefined || n.kind !== "module" || n.lifecycle !== "built" || need <= have + 1e-6) return false
+  // D103 is scoped to oil complexes (user, in-session 2026-12-09: "keeping the existing work is better, but only for
+  // oil since it can't be grown"). Every other module keeps its work: it grows, or B60 plans a parallel provider.
+  if (generator !== "oil-complex") return false
+  const expandable = growthDef(module).expand !== undefined
+  const retiring = f.retiring?.[n.role] !== undefined
+  const failed = f.rebuildFailedNeed?.[n.id]?.[item]
+  if (expandable || retiring) return false
+  if (!RE.shouldRebuild(n.kind, true, expandable, retiring, have, need, DS.maximumModuleRate(dctx, generator, item), failed)) return false
+
+  const demands: RE.RebuildDemand[] = []
+  for (const d of planned) {
+    const same = demands.find((p) => p.item === d.item && p.to === d.to && p.toPort === d.toPort)
+    if (same !== undefined) same.rate += d.rate
+    else demands.push({ ...d })
+  }
+  const builtRates: Record<string, number> = {}
+  for (const e of LG.edgesFrom(f.graph, n.id)) {
+    const to = f.graph.nodes[e.to]
+    if (e.kind !== "belt" || to === undefined || e.toPort === undefined) continue
+    if (f.retiring?.[to.role] !== undefined || CS.has(f.constraints, "noMerge", CS.portKey(to.role, e.toPort))) return false
+    const d = demands.find((p) => p.item === e.item && p.to === to.role && p.toPort === e.toPort)
+    const rate = LG.edgeDraw(e, f.graph)
+    if (d !== undefined) {
+      d.rate = math.max(d.rate, rate)
+      d.merge = true
+    } else demands.push({ item: e.item, rate, to: to.role, toPort: e.toPort, merge: true })
+    builtRates[e.item] = (builtRates[e.item] ?? 0) + rate
+  }
+  // A module needs an actual feed to hand over. While another rebuild needs this one, leave its input chain available.
+  if (Object.keys(builtRates).length === 0) return false
+  for (const e of LG.edgesInto(f.graph, n.id)) {
+    if (e.from !== undefined && f.retiring?.[f.graph.nodes[e.from]?.role ?? ""]?.rebuild !== undefined) return false
+  }
+
+  const base = string.match(n.role, "^(.*)~%d+$")[0] ?? n.role
+  let suffix = 2
+  let role = `${base}~${suffix}`
+  const occupied = (r: string): boolean => LG.nodeByRole(f.graph, r) !== undefined ||
+    f.goals.some((g) => (g.status === "planning" || g.status === "building") && g.nodes.some((other) => other.role === r)) ||
+    Object.values(f.retiring ?? {}).some((record) => record.rebuild?.role === r)
+  while (occupied(role)) role = `${base}~${++suffix}`
+  const rebuild: RE.Rebuild = { role, generator, item, need, demands }
+  const size = DS.sizeRebuild(dctx, rebuild)
+  if (size === undefined || size.capacity <= have + 1e-6 ||
+    Object.keys(builtRates).some((output) =>
+      LG.rateIn(size.def.rates.outputs, output) + 1e-6 < math.min(builtRates[output], LG.rateIn(n.capacity.outputs, output)))) return false
+  if (!beginRetire(ctx, n, n.role, RE.REBUILD_LARGER)) return false
+  f.retiring![n.role].rebuild = rebuild
+  return true
+}
+
+/** Oil planning retains existing feeds without emitting a design node for the complex. */
+export function rebuildOil(ctx: FuelCtx, dctx: DS.DesignContext, candidates?: Record<string, RE.RebuildDemand[]>): boolean {
+  let started = false
+  for (const role of Object.keys(candidates ?? {}).sort()) {
+    const n = LG.nodeByRole(ctx.f.graph, role)
+    if (n === undefined) continue
+    const demands = candidates![role]
+    const totals: Record<string, number> = {}
+    const kept: Record<string, number> = {}
+    for (const d of demands) {
+      totals[d.item] = (totals[d.item] ?? 0) + d.rate
+      if (d.merge === true) kept[d.item] = (kept[d.item] ?? 0) + d.rate
+    }
+    for (const item of Object.keys(totals).sort()) {
+      if (rebuildLarger(ctx, n, dctx, item, totals[item], demands)) {
+        started = true
+        break
+      }
+      if (ctx.f.retiring?.[role] === undefined && (kept[item] ?? 0) > LG.rateIn(n.capacity.outputs, item) + 1e-6) {
+        CS.remove((ctx.f.constraints ??= {}), "sealedShort", role)
+        CS.add(ctx.f.constraints, "providerShort", role)
+      }
+    }
+  }
+  return started
+}
+
+export function failRebuild(ctx: FuelCtx, record: RE.RetireRecord, reason?: string): void {
+  const rebuild = record.rebuild
+  if (rebuild === undefined) return
+  const f = ctx.f
+  delete f.retiring![record.role]
+  const failed = ((f.rebuildFailedNeed ??= {})[record.node] ??= {})
+  failed[rebuild.item] = math.max(failed[rebuild.item] ?? 0, rebuild.need)
+  CS.remove((f.constraints ??= {}), "sealedShort", record.role)
+  CS.add(f.constraints, "providerShort", record.role)
+  log(`[rival-engineers] faction ${ctx.faction.name}: ${record.role} rebuild at ${rebuild.need}/s failed${reason !== undefined ? `: ${reason}` : ""}; keeping it and planning a parallel provider (D103)`)
+}
+
+export function rebuildsForGoal(f: FactoryState, goal: FactoryState["goals"][number]): RE.RetireRecord[] {
+  return Object.values(f.retiring ?? {}).filter((r) => {
+    const role = r.rebuild?.role
+    return role !== undefined && (goal.nodes.some((n) => n.role === role) || goal.edges.some((e) => e.from === role || e.to === role))
+  })
+}
+
+export function failGoalRebuilds(ctx: FuelCtx, goal: FactoryState["goals"][number]): void {
+  for (const record of rebuildsForGoal(ctx.f, goal)) failRebuild(ctx, record)
+}
+
+/** Check the handover on a layout copy before scheduling any pickups. */
+function rebuildCutoverProblem(ctx: FuelCtx, old: LogicalNode, heir: LogicalNode): string | undefined {
+  const f = ctx.f
+  const trial = cloneLayout(f.layout)
+  const renamed = rerootOutputs(trial, old.id, heir.id)
+  const touching = trial.routeOrder.filter((rid) => trial.routes[rid].from?.module === old.id || trial.routes[rid].to.module === old.id)
+  const removed = dependentRoutes(trial, touching)
+  const survives = (id: string): boolean => trial.routes[id] !== undefined && removed.indexOf(trial.routes[id].id) < 0
+  for (const eid of f.graph.edgeOrder) {
+    const e = f.graph.edges[eid]
+    if (e.kind !== "belt" || e.toPort === undefined || e.to === old.id) continue
+    const to = { module: e.to, port: e.toPort }
+    if (e.from !== old.id) {
+      const paths = e.physical ?? []
+      if (paths.some((id) => !survives(id)) && routesLand(f.layout, paths, to) && !routesLand(trial, paths.filter((id) => survives(id)), to)) {
+        return `cutover would disconnect ${e.role}`
+      }
+      continue
+    }
+    let connected = false
+    let missing: string | undefined
+    for (const feed of LG.edgesInto(f.graph, e.to)) {
+      if (feed.kind !== "belt" || feed.from !== heir.id || feed.toPort !== e.toPort || feed.item !== e.item) continue
+      const routes = (feed.physical ?? []).map((id) => renamed[id] ?? id).filter((id) => survives(id))
+      if (!routesLand(trial, routes, to)) continue
+      const specs = partEntities(trial, { modules: [], routes: routes.map((id) => trial.routes[id].id), poles: [] })
+      const absent = specs.find((spec) => findEntities(ctx.surface, { name: spec.name, position: { x: spec.x, y: spec.y }, force: ctx.faction.force, limit: 1 }).length === 0)
+      if (absent === undefined) {
+        connected = true
+        break
+      }
+      missing = `expected ${absent.name} at ${absent.x},${absent.y}`
+    }
+    if (!connected) return `cutover cannot feed ${e.to}.${e.toPort} (${missing ?? "no retained route"})`
+  }
+  return undefined
+}
+
 /**
  * D76: deconstructs retiring providers whose drills ran dry or whose replacement feeds every consumer port they fed
  * (checked once a minute, like the ore). One whose replacement can never be built keeps producing.
@@ -322,14 +485,28 @@ export function serviceRetiring(ctx: FuelCtx): void {
     // consumers (a steam block's fuel included) lose the old belt before the new one carries anything.
     // A route repair (an in-place reroute: no edges of its own) may be rebuilding the replacement's belt: wait for it too.
     if (heir !== undefined && (repairing || feeds.some((x) => x.role === rec.role && pending[x.port] === true))) heir = undefined
-    if (heir === undefined && !mineDry(ctx, n)) continue
+    if (rec.rebuild !== undefined) {
+      if (f.goals.some((g) => g.status === "planning")) continue
+      const next = LG.nodeByRole(f.graph, rec.rebuild.role)
+      if (heir === undefined || next?.lifecycle !== "built" || pendingRebuild(f, rec.rebuild.role)) continue
+      const problem = rebuildCutoverProblem(ctx, n, next)
+      if (problem !== undefined) {
+        failRebuild(ctx, rec, problem)
+        continue
+      }
+    } else if (heir === undefined && !mineDry(ctx, n)) continue
     delete f.retiring[role as string]
     const sealed = heir === "" && RE.replacement(rec, feeds) !== "" ? ": the ports it feeds take no merge, so their new feed waits for it to go (B259)" : ""
-    relocate(ctx, n, `retire ${n.role}`, heir !== undefined ? `replaced${heir !== "" ? ` by ${heir}` : sealed} (${rec.why})` : `drills dry (${rec.why})`)
+    relocate(ctx, n, `retire ${n.role}`, heir !== undefined ? `replaced${heir !== "" ? ` by ${heir}` : sealed} (${rec.why})` : `drills dry (${rec.why})`, 0, rec.rebuild !== undefined ? LG.nodeByRole(f.graph, rec.rebuild.role)?.id : undefined)
   }
 }
 
-export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string, depth = 0): void {
+function pendingRebuild(f: FactoryState, role: string): boolean {
+  return f.goals.some((g) => (g.status === "planning" || g.status === "building") &&
+    (g.nodes.some((n) => n.role === role) || g.edges.some((e) => e.from === role || e.to === role)))
+}
+
+export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string, depth = 0, heir?: string): void {
   const f = ctx.f
   const m = findModule(f.layout, n.id)!
   // B330 / D92: the consumer ports it fed lose their supply; a goal that feeds one again restores it (`restoringEdges`).
@@ -340,9 +517,10 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
   }
   // B231: belts into it that feed other consumers through taps stay up to their last tap; only the tail past it goes.
   const beforeReroot = routeEntities(f.layout)
+  const beforeRoutes = heir !== undefined ? [...f.layout.routeOrder] : []
   const rr = rerootInputs(f.layout, n.id)
   // B289: a replacement merging into its belts keeps their tail past its join.
-  for (const [from, to] of pairs(rerootOutputs(f.layout, n.id))) rr.renamed[from as string] = to
+  for (const [from, to] of pairs(rerootOutputs(f.layout, n.id, heir))) rr.renamed[from as string] = to
   const tail = entityDiff(beforeReroot, routeEntities(f.layout)).remove
   const tailJobs = tail.length > 0 ? applyDiff(ctx.surface, ctx.faction, tail, [], { priority: ctx.config.factoryBuildPriority }, f.layout).clearJobs : []
   for (const eid of f.graph.edgeOrder) {
@@ -366,6 +544,7 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
   // with them (ripRoute), so edges whose physical route is gone are dropped too.
   const gone: Record<string, boolean> = {}
   for (const rid of r.routes) gone[rid] = true
+  for (const rid of beforeRoutes) if (f.layout.routes[rid] === undefined && rr.renamed[rid] === undefined) gone[rid] = true
   // D52 aliases: a node that shared its whole-patch mine has no module of its own and fed through its routes; it goes
   // with it (the design plans its role again), or later goals connect to its missing port.
   const drop: LogicalNode[] = [n]
@@ -394,6 +573,7 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
   }
   for (const d of drop) {
     LG.removeNode(f.graph, d.id)
+    if (f.rebuildFailedNeed !== undefined) delete f.rebuildFailedNeed[d.id]
     CS.dropRole(f.constraints, d.role)
   }
   f.fuelRelocations = (f.fuelRelocations ?? 0) + 1
@@ -401,8 +581,10 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
   // Its ore tiles are worked out: the terrain is scanned again before the next plan.
   markDirty(ctx.faction.surface, { x: m.rect.x - 8, y: m.rect.y - 8 }, { x: m.rect.x + m.rect.w + 8, y: m.rect.y + m.rect.h + 8 })
   log(`[rival-engineers] faction ${ctx.faction.name}: ${what} (${n.id}) ${why}: ${r.clearJobs.length} entities to deconstruct, ${r.routes.length} routes dropped${drop.length > 1 ? `, ${drop.length - 1} aliased nodes dropped` : ""}; the design plans a new one`)
-  // B51: a consumer left with a walled-in input lane goes too (once, not further down the chain).
-  if (depth > 0) return
+  // D103 already verified the replacement feeds every old port. B51 would otherwise relocate a consumer
+  // because an unrelated, externally supplied input (the sulfur test's water) has no graph edge.
+  // B51 relocates a consumer whose lost feed leaves its input lane walled in, once per chain.
+  if (depth > 0 || heir !== undefined) return
   for (const c of sealedConsumers(ctx, consumers)) {
     if (f.graph.nodes[c.id] === undefined) continue
     relocate(ctx, c, `B51 ${c.role}`, "lost its feed and its input lane is walled in", depth + 1)

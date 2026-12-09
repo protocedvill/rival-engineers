@@ -909,8 +909,6 @@ export function tapJoinIndex(trunk: Route, r: Route): number {
  * re-rooted route, and so do the kept pumps' poles.
  */
 function rerootFluidTap(state: LayoutState, trunk: Route, tap: Route): RouteId[] | undefined {
-  const id = trunk.id
-  const tapId = tap.id
   if (tap.fluid === undefined || tap.fluid.name !== trunk.fluid!.name) return undefined
   const at = tapJoinIndex(trunk, tap)
   if (at < 0) return undefined
@@ -919,11 +917,53 @@ function rerootFluidTap(state: LayoutState, trunk: Route, tap: Route): RouteId[]
   const j = prefix[at]
   const s0 = tap.steps[0]
   for (let d = 0; d < 4; d++) if (j.x + DX[d] === s0.x && j.y + DY[d] === s0.y) prefix[at] = { ...j, dir: d }
+  return transferFluidRoute(state, trunk, tap, prefix, true)
+}
+
+/** Tile a directional fluid endpoint feeds next. A plain pipe connects in every direction. */
+function fluidOutputAt(last: RouteStep): { x: number; y: number } | undefined {
+  const n = last.kind === "pump" ? 2 : last.kind === "pipe-ug-out" ? 1 : 0
+  return n > 0 ? { x: last.x + n * DX[last.dir], y: last.y + n * DY[last.dir] } : undefined
+}
+
+function fluidEndsAt(last: RouteStep, outside: { x: number; y: number }, inside: { x: number; y: number }): boolean {
+  const offset = last.kind === "pump" ? 1 : 0
+  if (last.x + offset * DX[last.dir] !== outside.x || last.y + offset * DY[last.dir] !== outside.y) return false
+  if (last.kind === "pipe") return true
+  const outlet = fluidOutputAt(last)
+  return outlet !== undefined && outlet.x === inside.x && outlet.y === inside.y
+}
+
+/** The first pipe of a trunk reached by a same-fluid joining route, in flow order. */
+export function fluidJoinIndex(trunk: Route, r: Route): number {
+  const last = r.steps[r.steps.length - 1]
+  if (r.joins !== trunk.id || r.fluid === undefined || r.fluid.name !== trunk.fluid?.name || last === undefined) return -1
+  const outlet = fluidOutputAt(last)
+  return trunk.steps.findIndex((st) => st.kind === "pipe" && (last.kind === "pipe"
+    ? math.abs(st.x - last.x) + math.abs(st.y - last.y) === 1
+    : outlet !== undefined && st.x === outlet.x && st.y === outlet.y))
+}
+
+/** D103: keep a fluid trunk's downstream pieces under the route of its new provider. */
+export function rerootFluidOutput(state: LayoutState, trunk: Route, heir: Route): void {
+  const at = fluidJoinIndex(trunk, heir)
+  if (at < 0) return
+  const last = heir.steps[heir.steps.length - 1]
+  const join = trunk.steps[at]
+  if (last.kind === "pipe") for (let d = 0; d < 4; d++) if (last.x + DX[d] === join.x && last.y + DY[d] === join.y) {
+    heir.steps = [...heir.steps.slice(0, -1), { ...last, dir: d }]
+  }
+  transferFluidRoute(state, trunk, heir, trunk.steps.slice(at), false)
+}
+
+function transferFluidRoute(state: LayoutState, trunk: Route, branch: Route, steps: RouteStep[], prefix: boolean): RouteId[] {
+  const id = trunk.id
+  const tapId = branch.id
   const owned: Record<number, boolean> = {}
   for (const k of trunk.tiles) owned[k] = true
   const tiles: number[] = []
   const kept: Record<number, boolean> = {}
-  for (const st of prefix) {
+  for (const st of steps) {
     const ks = [tkey(st.x, st.y)]
     if (st.kind === "pump") ks.push(tkey(st.x + DX[st.dir], st.y + DY[st.dir]))
     for (const k of ks) {
@@ -933,29 +973,26 @@ function rerootFluidTap(state: LayoutState, trunk: Route, tap: Route): RouteId[]
     }
   }
   // Taps on the kept part move to the re-rooted route (the rip below spares them), and so do lines joining it (B149).
-  const keptPipe = (x: number, y: number): boolean => {
-    for (const st of prefix) if (st.kind === "pipe" && math.abs(st.x - x) + math.abs(st.y - y) === 1) return true
-    return false
-  }
   for (const rid of state.routeOrder) {
     const r = state.routes[rid]
     if (rid === tapId) continue
     if (r.tapOf === id) {
-      const j = tapJoinIndex(trunk, r)
-      if (j >= 0 && j <= at) r.tapOf = tapId
+      const j = trunk.steps[tapJoinIndex(trunk, r)]
+      if (j !== undefined && kept[tkey(j.x, j.y)]) r.tapOf = tapId
     }
-    const last = r.steps[r.steps.length - 1]
-    if (r.joins === id && last !== undefined && keptPipe(last.x, last.y)) r.joins = tapId
+    const join = trunk.steps[fluidJoinIndex(trunk, r)]
+    if (join !== undefined && kept[tkey(join.x, join.y)]) r.joins = tapId
   }
   // The kept pumps' poles: their line is the trunk's, which the rip removes.
   const oldLine = pumpPoleLine(id)
   const newLine = pumpPoleLine(tapId)
   const pumpTiles: Record<number, boolean> = {}
-  for (const st of prefix) if (st.kind === "pump") pumpTiles[tkey(st.x, st.y)] = true
+  for (const st of steps) if (st.kind === "pump") pumpTiles[tkey(st.x, st.y)] = true
   const movedPoles: PoleId[] = []
   for (const p of state.poles ?? []) {
     if (p.line !== oldLine) continue
-    let near = false
+    // During provider cutover the poles can also bridge the live power grid. Keep them owned by the new route.
+    let near = !prefix
     for (let dx = -2; dx <= 2 && !near; dx++) for (let dy = -2; dy <= 2 && !near; dy++) if (pumpTiles[tkey(p.x + dx, p.y + dy)]) near = true
     if (!near) continue
     releasePoleTile(state, tkey(p.x, p.y), oldLine)
@@ -964,8 +1001,16 @@ function rerootFluidTap(state: LayoutState, trunk: Route, tap: Route): RouteId[]
     claimPoleTile(state, tkey(p.x, p.y), newLine)
     movedPoles.push(p.id)
   }
-  tap.tapOf = trunk.tapOf
-  const removed = ripRoute(state, id)
+  if (prefix) branch.tapOf = trunk.tapOf
+  else branch.joins = trunk.joins
+  const removed: RouteId[] = []
+  if (!prefix) {
+    // The joins that still point to the discarded head cannot survive its pickup.
+    for (const rid of dependentRoutes(state, [id]).reverse()) {
+      if (rid !== id) removed.push(...ripRoute(state, rid))
+    }
+  }
+  removed.push(...ripRoute(state, id))
   if (movedPoles.length > 0) {
     const line = (state.poleLines ?? []).find((l) => l.id === newLine)
     if (line !== undefined) for (const pid of movedPoles) line.poles.push(pid)
@@ -973,9 +1018,9 @@ function rerootFluidTap(state: LayoutState, trunk: Route, tap: Route): RouteId[]
   }
   const spans: Route["spans"] = []
   let ugs = 0
-  for (let i = 0; i < prefix.length; i++) {
-    const st = prefix[i]
-    const out = prefix[i + 1]
+  for (let i = 0; i < steps.length; i++) {
+    const st = steps[i]
+    const out = steps[i + 1]
     if (st.kind !== "pipe-ug-in" || out === undefined) continue
     ugs++
     const axis = st.dir % 2
@@ -983,14 +1028,16 @@ function rerootFluidTap(state: LayoutState, trunk: Route, tap: Route): RouteId[]
   }
   for (const k of tiles) claimRouteTile(state, k, tapId)
   for (const sp of spans) (state.spans[sp.line] ??= []).push(sp.span)
-  tap.steps = [...prefix, ...tap.steps]
-  tap.tiles = [...tiles, ...tap.tiles]
-  tap.spans = [...spans, ...tap.spans]
-  tap.from = trunk.from
-  tap.startDir = trunk.startDir
-  tap.length += prefix.length
-  tap.undergrounds += ugs
-  tap.cost += trunk.cost * (prefix.length / math.max(1, trunk.length))
+  branch.steps = prefix ? [...steps, ...branch.steps] : [...branch.steps, ...steps]
+  branch.tiles = prefix ? [...tiles, ...branch.tiles] : [...branch.tiles, ...tiles]
+  branch.spans = prefix ? [...spans, ...branch.spans] : [...branch.spans, ...spans]
+  if (prefix) {
+    branch.from = trunk.from
+    branch.startDir = trunk.startDir
+  }
+  branch.length += steps.length
+  branch.undergrounds += ugs
+  branch.cost += trunk.cost * (steps.length / math.max(1, trunk.length))
   bumpLayout(state)
   return removed
 }
@@ -1228,14 +1275,14 @@ function checkPipeRoute(state: LayoutState, r: Route, to: PlacedModule, toPort: 
   const last = r.steps[r.steps.length - 1]
   if (r.joins !== undefined) {
     const line = state.routes[r.joins]
-    const beside = line !== undefined && last !== undefined && last.kind === "pipe" && line.steps.some((t) => t.kind === "pipe" && math.abs(t.x - last.x) + math.abs(t.y - last.y) === 1)
+    const beside = line !== undefined && fluidJoinIndex(line, r) >= 0
     if (line === undefined || line.fluid?.name !== r.fluid?.name || line.to.module !== r.to.module || line.to.port !== r.to.port) problems.push(`${r.id}: joins ${r.joins}, not a line of its fluid to ${r.to.module}.${r.to.port}`)
     else if (!beside) problems.push(`${r.id}: does not end beside a pipe of ${r.joins}`)
     return
   }
   const end = portOutside(to, toPort)
-  const into = math.floor(toPort.dir / 4)
-  const ok = last !== undefined && last.x === end.x && last.y === end.y && (last.kind === "pipe" || (last.kind === "pipe-ug-out" && last.dir === into))
+  const inner = portTile(to, toPort)
+  const ok = last !== undefined && fluidEndsAt(last, end, inner)
   if (!ok) problems.push(`${r.id}: does not end on ${r.to.module}.${r.to.port}'s outside tile connecting into it`)
 }
 
@@ -1447,7 +1494,9 @@ export function routesLand(layout: LayoutState, rids: string[], to: PortRef): bo
 
 function endsAt(r: Route, to: PortRef, goal: { x: number; y: number }, inner: { x: number; y: number }): boolean {
   const last = r.steps[r.steps.length - 1]
-  return r.to.module === to.module && r.to.port === to.port && last !== undefined && ((last.x === goal.x && last.y === goal.y) || (last.x === inner.x && last.y === inner.y))
+  if (r.to.module !== to.module || r.to.port !== to.port || last === undefined) return false
+  if (r.fluid !== undefined && last.kind !== "pipe") return fluidEndsAt(last, goal, inner)
+  return (last.x === goal.x && last.y === goal.y) || (last.x === inner.x && last.y === inner.y)
 }
 
 /**
