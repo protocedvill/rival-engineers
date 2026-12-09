@@ -291,7 +291,7 @@ export interface OutpostPrep {
   arm: number
   step: number
   target: Vec
-  phase: "generate" | "path"
+  phase: "generate" | "path" | "ready"
   tries: number
   requestId?: number
 }
@@ -310,6 +310,8 @@ function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undef
     prep = { arm, step, target: Arms.armTarget(f.center, arm, step), phase: "generate", tries: 0 }
     ex.prep = prep
   }
+  // Checked already: the target stays ready until its goal starts (a radar that cannot start yet must not repeat the walk).
+  if (prep.phase === "ready") return prep.target
   if (prep.phase === "generate") {
     const rects = [...Arms.armStrips(f.center, arm, homeRadius(ctx), prep.target), { x: prep.target.x - PREP_MARGIN, y: prep.target.y - PREP_MARGIN, w: 2 * PREP_MARGIN, h: 2 * PREP_MARGIN }]
     const t = storage.terrains?.[f.terrain]
@@ -356,7 +358,7 @@ function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undef
   delete storage.pathRequests[prep.requestId!]
   if (req.status === "found") {
     log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73 proto): outpost ${Arms.ARM_NAMES[arm]}${step + 1} at ${prep.target.x},${prep.target.y} is walkable from the base (${req.path!.length} waypoints, ${prep.tries} moves)`)
-    ex.prep = undefined
+    prep.phase = "ready"
     return prep.target
   }
   if (req.tryAgainLater) {
@@ -365,7 +367,7 @@ function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undef
   }
   if (prep.tries >= PREP_TRIES) {
     log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73 proto): outpost ${Arms.ARM_NAMES[arm]}${step + 1} has no walking path after ${prep.tries} moves; planned at ${prep.target.x},${prep.target.y} anyway`)
-    ex.prep = undefined
+    prep.phase = "ready"
     return prep.target
   }
   // Back toward the base along the arm.
@@ -613,6 +615,7 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
     ctx.waiting.push(`exploring for ${ex.resource} (D62): outpost ${role} could not start yet`)
     return
   }
+  ex.prep = undefined
   arms.next = (arm + 1) % Arms.ARM_COUNT
   arms.steps[arm] = step + 1
   // The crew explores the strip as it builds there (the user: "The player should just explore the terrain while building it").
