@@ -291,7 +291,9 @@ export interface OutpostPrep {
   arm: number
   step: number
   target: Vec
-  phase: "generate" | "path" | "ready"
+  phase: "generate" | "path" | "walk" | "ready"
+  /** Chunks the found walking path crosses (and their neighbours), scanned before planning ("cx,cy"). */
+  walkChunks?: string[]
   tries: number
   requestId?: number
 }
@@ -312,6 +314,26 @@ function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undef
   }
   // Checked already: the target stays ready until its goal starts (a radar that cannot start yet must not repeat the walk).
   if (prep.phase === "ready") return prep.target
+  if (prep.phase === "walk") {
+    // The ground the crew walks to the outpost is ground it sees: scan it, so a pole line may follow the walk (the
+    // planner refuses UNKNOWN chunks; b376p71 seed 3333's SE1 was walkable by a detour around a lake that no strip covered).
+    const t = storage.terrains?.[f.terrain]
+    let scanned = 0
+    while (t !== undefined && prep.walkChunks !== undefined && prep.walkChunks.length > 0 && scanned < AHEAD_SCAN_CHUNKS) {
+      const [cx, cy] = prep.walkChunks.pop()!.split(",").map((v) => tonumber(v)!)
+      if (t.chunks[tkey(cx, cy)] === undefined && ctx.surface.is_chunk_generated({ x: cx, y: cy })) {
+        scanChunk(t, ctx.surface, cx, cy)
+        scanned++
+      }
+    }
+    if (prep.walkChunks !== undefined && prep.walkChunks.length > 0) {
+      ctx.waiting.push(`exploring for ${ex.resource} (D62): scanning the walk to the outpost (${prep.walkChunks.length} chunks)`)
+      return undefined
+    }
+    prep.walkChunks = undefined
+    prep.phase = "ready"
+    return prep.target
+  }
   if (prep.phase === "generate") {
     const rects = [...Arms.armStrips(f.center, arm, homeRadius(ctx), prep.target), { x: prep.target.x - PREP_MARGIN, y: prep.target.y - PREP_MARGIN, w: 2 * PREP_MARGIN, h: 2 * PREP_MARGIN }]
     const t = storage.terrains?.[f.terrain]
@@ -358,8 +380,24 @@ function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undef
   delete storage.pathRequests[prep.requestId!]
   if (req.status === "found") {
     log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73 proto): outpost ${Arms.ARM_NAMES[arm]}${step + 1} at ${prep.target.x},${prep.target.y} is walkable from the base (${req.path!.length} waypoints, ${prep.tries} moves)`)
-    prep.phase = "ready"
-    return prep.target
+    const seen: Record<string, boolean> = {}
+    const chunks: string[] = []
+    for (const wp of req.path!) {
+      const cx0 = math.floor(wp.position.x / 32)
+      const cy0 = math.floor(wp.position.y / 32)
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const k = `${cx0 + dx},${cy0 + dy}`
+          if (seen[k] !== true) {
+            seen[k] = true
+            chunks.push(k)
+          }
+        }
+      }
+    }
+    prep.walkChunks = chunks
+    prep.phase = "walk"
+    return undefined
   }
   if (req.tryAgainLater) {
     prep.phase = "generate"
