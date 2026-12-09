@@ -237,6 +237,21 @@ test("D99: a short provider's excess goes to a built provider with spare before 
   ok(byRole(d.nodes, "coal>power~2") === undefined, "no parallel provider")
 })
 
+test("D99: clusters share one provider's spare, never claiming it twice (Codex review)", () => {
+  // Room for one cluster's 1/s of ore, not two: before the fix each cluster tapped it (2/s booked on 1.5/s).
+  const spareOre = 1.5
+  const d = design(ctx({
+    enabled: ELECTRIC,
+    cluster1Max: 0.5,
+    sharing: { keep: {}, spare: { "iron-ore": { "iron-ore*>other": spareOre } } },
+  }), { item: RED, perSecond: 1 })
+  ok(d.clusters >= 2, `two clusters: ${d.clusters}`)
+  let tapped = 0
+  for (const e of d.edges) if (e.from === "iron-ore*>other") tapped += e.rate
+  ok(tapped > 0, `the spare provider is tapped: ${d.clusters} clusters; ${d.edges.filter((e) => e.item === "iron-ore").map((e) => `${e.from}->${e.to}@${e.rate}`).join(" ")}`)
+  ok(tapped <= spareOre + 1e-9, `taps stay within its spare: ${tapped}`)
+})
+
 test("B71: a port that takes no merge stays whole on its short provider (no residual edge)", () => {
   // Soak vps-b69 seed 7718665: the residual merge into the mall's iron input had no side-load spot; 8 plans failed.
   const d = design(ctx({
