@@ -7,7 +7,7 @@
 // Pure: no Factorio globals (T1: mod/unit/merge.test.ts).
 
 import { ccw, cw, DX, DY, manhattan, tkey } from "./grid"
-import { findModule, LayoutState, portRate, Route, routeDangles } from "./layout"
+import { findModule, LayoutState, pointFeeds, portRate, PortRef, Route, routeDangles } from "./layout"
 import { joinTiles } from "./tunnel"
 
 /** One place a second route can join an existing route to the same consumer. */
@@ -61,7 +61,7 @@ function byCost(a: { cost: number; goal: MergeGoal }, b: { cost: number; goal: M
  * A splitter merge needs the trunk belt to run straight through (it enters and leaves the splitter straight) and the
  * splitter's far output lane to stay empty, so that lane backs up and every item goes into the trunk.
  */
-export function mergeGoals(layout: LayoutState, to: { module: string; port: string }, from: { module: string; port: string } | undefined, lane?: { capacity: number; share: number }, score?: (this: void, x: number, y: number) => number): MergeGoal[] {
+export function mergeGoals(layout: LayoutState, to: { module: string; port: string }, from: { module: string; port: string } | undefined, lane?: { capacity: number; share: number }, score?: (this: void, x: number, y: number) => number, carries?: (this: void, r: Route) => boolean): MergeGoal[] {
   const fm = from !== undefined ? findModule(layout, from.module) : undefined
   const fx = fm !== undefined ? fm.rect.x + fm.rect.w / 2 : 0
   const fy = fm !== undefined ? fm.rect.y + fm.rect.h / 2 : 0
@@ -85,6 +85,7 @@ export function mergeGoals(layout: LayoutState, to: { module: string; port: stri
   }
   const fed: Record<string, boolean> = {}
   const consider = (r: Route, end: number): void => {
+    if (carries !== undefined && !carries(r)) return
     // A feeder joining this route above `end` carries items past it: its whole belt is a merge point too (B122: three
     // replacement mines for one sealed fuel tree each needed their own way into the base; the second and third can
     // join the first's belt outside it).
@@ -101,6 +102,7 @@ export function mergeGoals(layout: LayoutState, to: { module: string; port: stri
       const incoming = heading
       heading = st.dir
       if (st.kind !== "belt" || splitAt[tkey(st.x, st.y)]) continue
+      if (carries !== undefined && !pointFeeds(layout, st.x, st.y, to as PortRef, carries)) continue
       const next = r.steps[i + 1]
       const straight = next !== undefined && next.x === st.x + DX[st.dir] && next.y === st.y + DY[st.dir] && st.dir === incoming
       for (const side of ["left", "right"] as ("left" | "right")[]) {
@@ -121,7 +123,7 @@ export function mergeGoals(layout: LayoutState, to: { module: string; port: stri
     const r = layout.routes[id]
     if (r === undefined || r.to.module !== to.module || r.to.port !== to.port) continue
     // B86: only a route that brings items to the port is a trunk to join (not a stub onto a ripped trunk).
-    if (routeDangles(layout, id)) continue
+    if (routeDangles(layout, id) || (carries !== undefined && !carries(r))) continue
     consider(r, r.steps.length)
     // M7 (seed 11 g78): a splitter tap's trunk carries its items too, upstream of the tap's splitter. The fuel taps of a
     // retiring coal mine ran 10 tiles between two 24-furnace columns, sealed in by the base, while their trunk's head was
@@ -131,7 +133,7 @@ export function mergeGoals(layout: LayoutState, to: { module: string; port: stri
       seen[tap.tapOf] = true
       const trunk = layout.routes[tap.tapOf]
       const s0 = tap.steps[0]
-      if (trunk === undefined || s0 === undefined || routeDangles(layout, trunk.id)) break
+      if (trunk === undefined || s0 === undefined || routeDangles(layout, trunk.id) || (carries !== undefined && !carries(trunk))) break
       let at = -1
       for (let i = 0; i < trunk.steps.length && at < 0; i++) if (trunk.steps[i].x === s0.x && trunk.steps[i].y === s0.y) at = i
       if (at < 0) break

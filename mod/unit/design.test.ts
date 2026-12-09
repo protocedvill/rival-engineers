@@ -6,7 +6,7 @@ import { beltTiers } from "../src/planner/capacity"
 import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, elasticFed, newGraph, spareCapacity } from "../src/planner/logical"
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
-import { shortSplit, BUILD_STOCK_MIN, buildMaterials, crewSourced, buildStock, Design, checkEdges, design, DesignContext, DesignEdge, DesignNode, diffDesign, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor } from "../src/strategy/design"
+import { shortSplit, BUILD_STOCK_MIN, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor } from "../src/strategy/design"
 import { parseStages, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
 import { nodeServes, rolePower as isPowerRole } from "../src/strategy/node-facts"
 import { eq, near, ok, run, test } from "./harness"
@@ -2208,6 +2208,85 @@ test("B301: a short provider with capacity to spare keeps only the consumers it 
   eq(shortSplit([plastic, sulfur], 100, undefined), undefined, "no feeds known: the capacity rule alone (B60)")
   const s2 = shortSplit([plastic, sulfur], 2, fed)!
   eq(`${s2.keep[0].rate}/${s2.rest.map((c) => `${c.to}:${c.rate}`).join(",")}`, "2/stock:plastic-bar:2,sulfur>battery:3", "over capacity: the fed consumer's excess moves too")
+})
+
+test("a retained producer books its generator capacity once across walks", () => {
+  const role = "iron-plate>old"
+  const d = design(ctx({
+    cluster1Max: 0.5, enabled: ELECTRIC, providerCaps: { [role]: 7.5 },
+    sharing: { keep: {}, spare: {}, fallback: { "iron-plate": [role] } },
+  }), { item: RED, perSecond: 5 })
+  const plates = d.edges.filter((e) => e.item === "iron-plate")
+  const rate = (provider: string): number => plates.filter((e) => e.from === provider).reduce((sum, e) => sum + e.rate, 0)
+  near(rate(role), 7.5, 1e-6, "the retained smelter covers one column's capacity")
+  near(plates.reduce((sum, e) => sum + e.rate, 0), 10, 1e-6, "the residual still reaches science")
+  for (const n of d.nodes) if (n.item === "iron-plate") ok(rate(n.role) <= n.capacity + 1e-6, n.role)
+  eq(d.errors.length, 0, d.errors.join(", "))
+})
+
+test("joined ore feeds promote both branches and their downstream belt", () => {
+  const c = ctx({ researched: { "logistics-2": true } })
+  const edge = (from: string, rate: number, merge: boolean): DesignEdge => ({
+    role: from, from, fromPort: "out", to: "smelter", toPort: "in-ore", item: "iron-ore",
+    rate, headroomRate: rate, belt: "transport-belt", decision: { action: "none" }, merge,
+  })
+  const group = [edge("main", 14, false), edge("branch", 1, true)]
+  eq(checkMergeLoads(c, group, {}, {}, {}), 1, "the fast tier fits")
+  for (const e of group) eq(e.belt, "fast-transport-belt", e.role)
+  ok(checkMergeLoads(ctx(), [edge("main", 14, false), edge("branch", 1, true)], {}, {}, {}) > 1, "split without a researched tier")
+})
+
+test("a larger outpost uses a researched collector tier for its shared output", () => {
+  const c = ctx({ enabled: ELECTRIC, researched: { "logistics-2": true }, sharing: { keep: {}, spare: {} } })
+  const d = design(c, { item: "iron-plate", perSecond: 16 })
+  const mines = d.nodes.filter((n) => n.item === "iron-ore")
+  eq(mines.length, 1, "one faster collector covers both smelters")
+  eq(mines[0].params.belt, "fast-transport-belt")
+  const flows = d.edges.filter((e) => e.from === mines[0].role)
+  eq(flows.length, 2, "both smelters tap the collector")
+  ok(flows.every((e) => e.belt === "fast-transport-belt"), "both requests keep the shared output at the faster tier")
+  eq(d.errors.length, 0, d.errors.join(", "))
+})
+
+test("only lab arrays with the required pack ports can take the research load", () => {
+  const installed = { labs: [RED], "labs#2": [RED, GREEN] }
+  const c = greenCtx({ labCounts: { labs: 18, "labs#2": 2 }, labPacks: installed, sharing: { keep: {}, spare: {} } })
+  const d = design(c, STAGE2)
+  eq(byRole(d.nodes, "labs"), undefined, "the single-pack layout cannot take green")
+  ok(byRole(d.nodes, "labs#2") !== undefined, "grow an array that has both ports")
+  const onlyRed = design(greenCtx({ ...c, labPacks: { labs: [RED], "labs#2": [RED] } }), STAGE2)
+  const green = onlyRed.edges.filter((e) => e.item === GREEN)
+  ok(green.every((e) => e.to === "labs/2"), "a new two-pack array")
+  near(green.reduce((sum, e) => sum + e.rate, 0), STAGE2.perSecond, 1e-6, "the new array takes the target")
+})
+
+test("a fuelled standby steam block covers load before the pool adds capacity", () => {
+  const installedSteam = [
+    { role: "power", capacity: 1.8e6, usable: 1.8e6 },
+    { role: "power#4", capacity: 18e6, usable: 18e6 },
+  ]
+  const d = design(greenCtx({ installedSteam, sharing: { keep: {}, spare: {} } }), STAGE2)
+  const power = d.nodes.filter((n) => n.kind === "power")
+  ok(power.some((n) => n.role === "power#4"), "use standby generation")
+  ok(power.every((n) => installedSteam.some((s) => s.role === n.role && n.capacity === s.capacity)), "no new steam block")
+  ok(power.reduce((sum, n) => sum + n.capacity, 0) >= d.electricW, "cover the final electric load")
+})
+
+test("short capacity charges measured overdraw once and reserves draws outside the design", () => {
+  const key = `iron-plate@${RED}>labs@in-iron-plate`
+  const role = SMELT_FE
+  const c = ctx({
+    providerShort: { [role]: true }, providerCaps: { [role]: 2.75 },
+    sharing: { keep: { [key]: role }, spare: {}, draw: { [key]: 2.5 } },
+    providerOverdraw: { [role]: { [key]: 0.5 } },
+  })
+  const target = { item: RED, perSecond: 1 }
+  const booked = design(c, target).edges.filter((e) => e.from === role)
+  near(booked.reduce((sum, e) => sum + e.rate, 0), 2.5, 1e-6, "represented draw is charged in full once")
+  c.providerOverdraw![role]["iron-plate@another-consumer@in-iron-plate"] = 1
+  const reserved = design(c, target)
+  near(reserved.edges.filter((e) => e.from === role).reduce((sum, e) => sum + e.rate, 0), 1.75, 1e-6, "reserve for the consumer outside this design")
+  near(reserved.edges.filter((e) => e.item === "iron-plate" && e.to === `${RED}>labs`).reduce((sum, e) => sum + e.rate, 0), 2.5, 1e-6, "another provider supplies the residual")
 })
 
 run("design")

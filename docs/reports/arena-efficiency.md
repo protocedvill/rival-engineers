@@ -130,3 +130,99 @@ The simulation's dropped counter can count the same unused role on later steps b
 - The B19 shared-coal and P36 fallback assertions now expect a single production walk with merge routing available. They still check retained supplies and complete consumer coverage. The B19 fuel check uses the final fuel rates after accounting for mining load. The B199 replay explicitly forces two walks so it continues to verify that shared built capacity is booked once across walks.
 - `strategy/factory.ts` uses one module-library namespace for its existing lookups. Its Lua main chunk has 183 locals, below the requested 185.
 - The sandbox mounts `.git` read-only. Staging failed on `.git/index.lock`, and the escalation request failed. The planner, harness and report remain in the `arena-efficiency` working tree. The proposed commit text includes the measured before-and-after totals. [Commit text](../../out/arena/commit-message.txt). The two newly arrived captures remain untouched. `npm run status` and `npm run doctor` were invoked, but their nested Git process returned `EPERM`. Direct Git status and the plain-Lua checks were available. Factorio was never started.
+
+## 2026-12-09 follow-up on `m7-efficiency`
+
+The matched fresh comparison brings production modules above minimum from **5 → 0**. Production modules fall from **125 → 120**, mines from **35 → 24**, module entities from **25,137 → 25,022** and logical routes from **381 → 376**. All six fresh scenarios, six base replays and eight simulation steps cover their planned science targets with zero design errors.
+
+### Capture scores
+
+The reference is clean merge commit `664c95b`, which includes the previous planner at `f59cdd1`. The matched reference uses that planner with the corrected arena inputs and final score calculation. The after column uses the uncommitted implementation on `664c95b`. The target, mall and explicit stock workload come from each scenario. The old harness results are included to show how much of the apparent change came from cleaning up inputs. [Historical harness](../../out/arena/round2-before.json), [matched reference](../../out/arena/round2-before-matched-final.json), [after](../../out/arena/score.json).
+
+For each item, the score sums the designs' requested rates and divides by the largest size available to its generator or curated layout. The minimum is the sum of the rounded-up counts. Modules above minimum sum positive excess per item, so a shortage of one item cannot cancel another item's excess. The score counts the production nodes in the active graph and reports mines and power separately. Lab arrays, the mall and stock sinks fall outside the production-module count. The bound assumes interchangeable capacity per item and omits geography, retained connections, goal dependencies and route length.
+
+| Fresh capture | Above min | Min | Modules | Duplicates | Mines | Mine min | Power | Power min | Entities | Routes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Legacy seed 11 | 0 | 15 | 15 | 2 | 5 → 4 | 3 | 2 | 2 | 2,992 → 2,977 | 35 |
+| Seed 11, 8 h | 1 → 0 | 21 | 22 → 21 | 3 → 2 | 6 → 4 | 3 | 2 | 2 | 4,468 → 4,448 | 71 → 70 |
+| Seed 11, 10 h | 1 → 0 | 21 | 22 → 21 | 3 → 2 | 6 → 4 | 3 | 2 | 2 | 4,468 → 4,448 | 71 → 70 |
+| Seed 3333, 10 h | 1 → 0 | 21 | 22 → 21 | 3 → 2 | 6 → 4 | 3 | 2 | 2 | 4,403 → 4,383 | 68 → 67 |
+| Seed 3333, 12 h | 1 → 0 | 21 | 22 → 21 | 3 → 2 | 6 → 4 | 3 | 2 | 2 | 4,403 → 4,383 | 68 → 67 |
+| Seed 3333, 14 h | 1 → 0 | 21 | 22 → 21 | 3 → 2 | 6 → 4 | 3 | 2 | 2 | 4,403 → 4,383 | 68 → 67 |
+| **Total** | 5 → 0 | 120 | 125 → 120 | 17 → 12 | 35 → 24 | 18 | 12 | 12 | 25,137 → 25,022 | 381 → 376 |
+
+| Base regression | Above min | Min | Modules | Duplicates | Mines | Mine min | Power | Power min | Entities | Routes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Legacy seed 11 | 19 | 15 | 34 | 21 | 20 → 17 | 3 | 4 | 2 | 4,664 → 4,631 | 83 → 79 |
+| Seed 11, 8 h | 21 | 26 | 47 | 23 | 9 → 8 | 5 | 3 | 3 | 7,389 → 7,395 | 157 → 156 |
+| Seed 11, 10 h | 24 | 27 | 51 | 27 | 9 | 6 → 5 | 3 | 3 | 8,320 → 8,269 | 166 |
+| Seed 3333, 10 h | 23 | 26 | 49 | 25 | 13 | 5 | 3 | 2 | 7,345 → 7,309 | 153 |
+| Seed 3333, 12 h | 25 | 26 | 51 | 27 | 12 → 11 | 5 | 4 → 3 | 3 → 2 | 7,509 → 7,466 | 158 → 157 |
+| Seed 3333, 14 h | 23 | 26 | 49 | 25 | 13 → 12 | 5 → 4 | 4 | 3 → 2 | 7,228 → 7,178 | 153 → 155 |
+| **Total** | 135 | 146 | 281 | 148 | 76 → 70 | 29 → 27 | 21 → 20 | 16 → 14 | 42,455 → 42,248 | 870 → 866 |
+
+Every row plans 33 packs/min of each stage-4 pack with the existing 10% margin. The legacy capture predates mall export. Using the corrected inputs alone takes the frozen planner from 150 → 125 fresh production modules and 30,469 → 25,137 entities. That difference includes dropping captured lab layouts, withdrawal signals and hand-craft history. The matched table credits the planner only for changes after that correction.
+
+### Stage simulation
+
+The simulation starts empty and uses the 14-hour seed 3333 capture's technology and layout policy throughout. Steps 2, 4 and 6 apply iron depletion, weak coal and copper depletion. Installed labs and their port layouts, provider capacities and feeds, oil outputs, and steam supply are derived from the simulation's own builds. Both planners used this harness for the comparison. Summed across the eight steps, the excess falls from three modules to two.
+
+| Run | Placed | Added | Grown | Dropped | Final modules | Final minimum | Final above minimum | Design errors |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Matched reference | 5,781 | 56 | 28 | 17 | 26 | 26 | 0 | 0 |
+| After | 5,779 | 55 | 28 | 13 | 26 | 26 | 0 | 0 |
+
+| Step | Stage | Modules above minimum | Minimum | Modules | Duplicates | Mines | Added | Grown | Dropped | Placed |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 1 | 0 | 3 | 3 | 0 | 4 | 10 | 0 | 0 | 852 |
+| 1 | 2 | 0 | 5 | 5 | 1 | 4 | 2 | 6 | 0 | 664 |
+| 2 | 2 | 0 | 5 | 5 | 1 | 4 | 1 | 0 | 1 | 39 |
+| 3 | 3 | 2 → 1 | 20 | 22 → 21 | 3 → 2 | 5 | 22 → 21 | 5 | 0 | 1,751 → 1,749 |
+| 4 | 3 | 1 | 23 | 24 | 2 | 7 | 16 | 3 | 3 → 2 | 892 |
+| 5 | 4 | 0 | 26 | 26 | 2 | 7 | 4 | 14 | 3 → 2 | 1,532 |
+| 6 | 4 | 0 | 24 | 24 | 2 | 7 | 1 | 0 | 7 → 6 | 51 |
+| 7 | 4 | 0 | 26 | 26 | 2 | 7 | 0 | 0 | 3 → 2 | 0 |
+
+### Causes and fixes
+
+1. **Producer capacity across walks.** With a retained 7.5 plate/s column and two walks serving a 5 red/s target, the frozen planner assigned 10 plate/s to one role. Each walk fit its own slice. The design now books output per role across all walks, including newly planned roles, sizes against the cumulative booking and allocates excess to a parallel role. It checks actual summed outgoing rates after merging. The regression checks 7.5/s on the retained role and 10/s across all plate suppliers.
+2. **Merge trunk capacity.** The seed 3333 12-hour base replay had a 14/s and a 1/s ore feed entering the same fast smelter through yellow routes. The joined lane can carry 8/s against the yellow lane's nominal 7.5/s. Combined flows now select tiers for both primary and incoming routes. The router checks the tier through the join and every downstream segment. A built slower route uses the existing no-merge fallback when it cannot carry a promoted request.
+3. **Lab port compatibility.** A two-pack `labs#2` in the controlled replay received 0.275 blue packs/s on the old planner and zero after the change. The compatible array takes that research load. The new context reads available inputs from the installed module. The historical capture contains lab counts and logical edges but no canonical lab port layouts, so the two-pack case uses an explicit layout in the probe and is covered by a pure compatibility test.
+4. **Installed power and fuel.** The controlled seed 3333 workload drew 28.76 MW against 36 MW of fuelled generation. With the first block capped at 18 MW and the standby installed at `power#4`, the old planner allocated a new 10.8 MW `power#2`. The revised pool uses 18 MW from the first block and about 10.76 MW from the standby. Available fuel from a shared source is apportioned by its outgoing draws and tied to live provider capacity. The pool restores or expands existing steam after using fuelled generation.
+5. **State leaked from captures.** The 14-hour capture carried 18, 18 and 10 labs. The original fresh variant inherited all three counts. The corrected fresh context starts without built arrays. In the simulation it builds 12 labs at step 0 and grows to 34 at step 1, then uses its own capacity in later steps.
+6. **Measured demand was charged twice.** A short provider with 2.75/s physical capacity and a consumer taking 2.50/s against a 2.00/s plan previously booked 2.25/s there and built a parallel 0.25/s feed. With raw capacity and the measured demand counted once, its existing feed covers the full 2.50/s. The regression also reserves 1.00/s of off-design overdraw and verifies that a parallel provider supplies the resulting 0.75/s residual.
+7. **Late raw demands split shared sources.** The sulphur and acid chain had already requested its water pump when the oil complex added its draw. Deferring input-free sources until the demands are known gives sharing one pass over all of the consumers. This removes five excess water pumps across the late fresh captures. The affected routes can still split after a site or route failure.
+8. **Some mine limits belonged to the belt tier.** The fresh 14-hour workload needed about 15.44 iron ore/s. A yellow collector on the electric outpost fits 14/s in whole drill units. A researched fast collector covers both smelters from one mine and carries the total through the shared output. The same blueprint rule works for any mined product. Two new parallel steam blocks can also share a fuel outpost. It remains independent of the production fuel group, and a failed common site goes back to individual feeds.
+
+[Capture probe](../../out/arena/round2-probe-before.log), [controlled review probes](../../out/arena/round2-review-probe.log), [simulation trace](../../out/arena/round2-sim-probe.log).
+
+### Remaining complexity and rejected approaches
+
+- The science-only seed 3333 probe gives 15 production modules at the adjusted 33/33/33 target. The equivalent late capture with mall and robot-chain workloads gives 21. The two duplicated items each require two layouts. The green target is 0.55/s and the curated block makes 0.28/s. The iron target is about 15.44/s and one researched fast column makes 15/s. Replacing the curated green layout would reopen the known generated-inserter placement issue.
+- Simulation steps 3 and 4 retain the original iron column and plan a second supply for the stock chain. Step 3 books 7.09 and 3.93 plates/s. Step 4 books 7.64 and 4.44 plates/s after the additional stock draws. The unconstrained minimum can put that total on one fast column. The simulation has no terrain, inventory or physical route-upgrade model to prove that replacing or upgrading the installed feeds is cheaper.
+- The fresh mine bound combines all coal demand. The current designs keep power and production supplies independently buildable. Merging those dependencies solely to reach the arithmetic bound would need placement and construction evidence. A blanket tier upgrade similarly adds material cost on flows that already fit.
+
+### Settings and magic numbers for the user
+
+| Setting | Proposal | Evidence |
+|---|---|---|
+| None | — | The existing overflow order, tier availability and goal-selection policies govern the revised allocations. |
+
+| Number | Where | Value | Rationale | Setting |
+|---|---|---|---|---|
+| None | — | — | The new capacity checks use existing size limits, tier capacities and drill or recipe mechanics. | — |
+
+### Soak checks
+
+- On fresh seeds 11 and 3333, check sustained intake through 30/30/10 and 30/30/30, using the actual pack ports of each installed lab array.
+- Verify fast collectors, shared ore feeds and the chosen merge tier at every trunk, join and downstream belt. Resume a slow-trunk base to exercise the no-merge fallback.
+- Record available versus assigned generation, coal available during build-out, solar reuse, and recovery after losing a supplying mine.
+- Check that a shared source can find a site from which it reaches all consumers, and that the existing fallback splits the group after a placement failure. Validate mall, robot stock and the other M7 acceptance sub-goals before claiming milestone completion.
+
+### Verification and handoff
+
+- The before and after arena ran in plain Lua. All 12 capture variants and eight sim steps covered the target rates without design errors or crashes. The simulation estimates placement from module entities and assumes immediate construction, with captured technology available at each stage.
+- The plain-Lua unit suite passed all 72 files. Typecheck and the mod build passed. The generated `factory.lua` main chunk has 183 locals.
+- No existing pinned assertion was changed. The new T1 cases exercise cross-walk booking, merge load and downstream tier, mine collector sizing, pack compatibility, installed generation and overdraw accounting.
+- `npm run status` and `npm run doctor` failed when their nested Git commands returned `EPERM`. Direct Git inspected `arena-efficiency` at `664c95b`. Changes remain uncommitted. [Commit message](../../out/arena/commit-message.txt).
+- Factorio, `npm test` and soaks were outside this run.

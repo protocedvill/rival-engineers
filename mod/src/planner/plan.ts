@@ -1362,15 +1362,26 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
     // its belts; a tap's splitter on one of them clashed with that goal's belt spec, its build was rejected before
     // stamping and it gave up its location (74 built entities). Tunnels already respect `busyRoutes`.
     const busy = busyRoutes(job)
-    const taps = all.filter((id) => busy[id] !== true)
-    if (taps.length === 0 && all.length > 0) return planFailure("busy", `port ${from.module}.${from.port} feeds a route another goal is still building`)
+    const compatible = tier.laneCapacity > job.tier.laneCapacity ? all.filter((id) => {
+      let r: Route | undefined = job.layout.routes[routeId(id)]
+      // A tap still draws through every parent back to the source port.
+      for (let depth = 0; r !== undefined && depth <= all.length; depth++) {
+        if (r.belt !== tier.belt) return false
+        if (r.tapOf === undefined) return true
+        r = job.layout.routes[r.tapOf]
+      }
+      return false
+    }) : all
+    if (compatible.length === 0 && all.length > 0) return planFailure("other", `port ${from.module}.${from.port} needs a ${tier.belt} trunk to tap`)
+    const taps = compatible.filter((id) => busy[id] !== true)
+    if (taps.length === 0 && compatible.length > 0) return planFailure("busy", `port ${from.module}.${from.port} feeds a route another goal is still building`)
     if (taps.length > 0) {
       // B284 (`acc8` seed 44444, 8 plans in a row): the factory's B84 check reads the connection's own source, but here
       // it resolves through the plan's aliases (a new mine folded into a built one) to a port that already feeds a route.
       // With splitters researched, tap it like a splitter-tap plan would.
       if (policy.topology !== "splitter-tap" && job.request.splitters !== true) return planFailure("other", `port ${from.module}.${from.port} already feeds a route (point-to-point topology; use splitter-tap)`)
       // B323: only now does leaving the busy taps out shape the route (Codex: a point-to-point failure is not busy).
-      if (taps.length < all.length) (job.busyFiltered ??= {})[c.id] = true
+      if (taps.length < compatible.length) (job.busyFiltered ??= {})[c.id] = true
       req.taps = taps
       req.noSplit = noSplit
     } else {
@@ -1385,7 +1396,11 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
     const share = policy.router.sideLoadLaneShare
     // B314: a merge splitter replaces a trunk tile: never on a route another goal is still building.
     const busy = busyRoutes(job)
-    const every = mergeGoals(job.layout, to, c.from, share !== undefined ? { capacity: req.tier.laneCapacity, share } : undefined, siblingScore(job, c))
+    // A promoted merge needs a matching trunk through the join and down to the port. A new trunk is
+    // routed at that tier by its own request. An existing slower trunk takes the ordinary no-merge fallback.
+    const carries = (r: Route): boolean => r.belt === req.tier.belt
+    const every = mergeGoals(job.layout, to, c.from, share !== undefined ? { capacity: req.tier.laneCapacity, share } : undefined,
+      siblingScore(job, c), tier.laneCapacity > job.tier.laneCapacity ? carries : undefined)
     const goals = every.filter((g) => g.x2 === undefined || busy[job.layout.routeOcc[tkey(g.x, g.y)] ?? ""] !== true)
     // B316: every merge target lies on a route another goal is still building: wait for it, not "no merge target".
     if (goals.length === 0 && every.length > 0) return planFailure("busy", `every merge target for ${to.module}.${to.port} is on a route another goal is still building`)

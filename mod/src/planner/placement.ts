@@ -1854,7 +1854,7 @@ export function wholePatchCandidate(state: LayoutState, def: ModuleDef): PlacedM
     // compatible with `fixed` (never moves). A completed mine has no room left.
     if (m.minePlan === undefined || m.minePlan.complete) continue
     const c = m.canonical
-    if (c.generator === def.generator && c.anchor?.resource === def.anchor?.resource) return m
+    if (c.generator === def.generator && c.anchor?.resource === def.anchor?.resource && c.params?.belt === def.params?.belt) return m
   }
   return undefined
 }

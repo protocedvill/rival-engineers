@@ -151,6 +151,8 @@ const RESOURCES: Record<string, { time: number; product: string }> = {
   "crude-oil": { time: 1, product: "crude-oil" },
 }
 
+export const vanillaResources = Object.keys(RESOURCES).sort()
+
 const UNLOCKS: Record<string, string> = {
   "assembling-machine-1": "automation",
   "long-handed-inserter": "automation",

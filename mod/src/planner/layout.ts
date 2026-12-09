@@ -1518,7 +1518,7 @@ function tapsReach(layout: LayoutState, rid: RouteId, to: PortRef, goal: { x: nu
  * at or after the join (taps of taps too). `routesLand` accepts any tap of the joined trunk; a join below a tap's
  * splitter does not feed that tap.
  */
-export function landsDownstream(layout: LayoutState, rid: string, to: PortRef): boolean {
+export function landsDownstream(layout: LayoutState, rid: string, to: PortRef, carries?: (this: void, r: Route) => boolean): boolean {
   const m = findModule(layout, to.module)
   const p = m !== undefined ? findPort(m, to.port) : undefined
   if (m === undefined || p === undefined) return false
@@ -1527,8 +1527,9 @@ export function landsDownstream(layout: LayoutState, rid: string, to: PortRef): 
   let r: Route | undefined = layout.routes[rid as RouteId]
   let from = 0
   for (let hop = 0; hop < 8 && r !== undefined; hop++) {
+    if (carries !== undefined && !carries(r)) return false
     const join: { x: number; y: number } | undefined = r.merge ?? r.mergeSplitter
-    if (join === undefined) return reachesFrom(layout, r, from, to, goal, inner, 0)
+    if (join === undefined) return reachesFrom(layout, r, from, to, goal, inner, 0, carries)
     const owner: RouteId | undefined = layout.routeOcc[tkey(join.x, join.y)]
     const next: Route | undefined = owner !== undefined && owner !== r.id ? layout.routes[owner] : undefined
     if (next === undefined) return false
@@ -1544,7 +1545,7 @@ export function landsDownstream(layout: LayoutState, rid: string, to: PortRef): 
  * M7 (B): whether items put onto the route belt at tile (x, y) (a merge goal) reach port `to`: the route's end, or a
  * splitter tap at or after that tile. Ports that cannot be resolved count as not reached.
  */
-export function pointFeeds(layout: LayoutState, x: number, y: number, to: PortRef): boolean {
+export function pointFeeds(layout: LayoutState, x: number, y: number, to: PortRef, carries?: (this: void, r: Route) => boolean): boolean {
   const owner: RouteId | undefined = layout.routeOcc[tkey(x, y)]
   const r = owner !== undefined ? layout.routes[owner] : undefined
   const m = findModule(layout, to.module)
@@ -1553,12 +1554,13 @@ export function pointFeeds(layout: LayoutState, x: number, y: number, to: PortRe
   let at = -1
   for (let i = 0; i < r.steps.length && at < 0; i++) if (r.steps[i].x === x && r.steps[i].y === y) at = i
   if (at < 0) return false
-  if (reachesFrom(layout, r, at, to, portOutside(m, p), portTile(m, p), 0)) return true
+  if (reachesFrom(layout, r, at, to, portOutside(m, p), portTile(m, p), 0, carries)) return true
   // A merge route's items go on to the route it joins.
-  return (r.merge ?? r.mergeSplitter) !== undefined && landsDownstream(layout, r.id, to)
+  return (r.merge ?? r.mergeSplitter) !== undefined && landsDownstream(layout, r.id, to, carries)
 }
 
-function reachesFrom(layout: LayoutState, r: Route, from: number, to: PortRef, goal: { x: number; y: number }, inner: { x: number; y: number }, depth: number): boolean {
+function reachesFrom(layout: LayoutState, r: Route, from: number, to: PortRef, goal: { x: number; y: number }, inner: { x: number; y: number }, depth: number, carries?: (this: void, r: Route) => boolean): boolean {
+  if (carries !== undefined && !carries(r)) return false
   if (endsAt(r, to, goal, inner)) return true
   if (depth >= 8) return false
   for (const id of layout.routeOrder) {
@@ -1567,7 +1569,7 @@ function reachesFrom(layout: LayoutState, r: Route, from: number, to: PortRef, g
     if (t === undefined || t.tapOf !== r.id || s0 === undefined) continue
     let at = -1
     for (let i = from; i < r.steps.length && at < 0; i++) if (r.steps[i].x === s0.x && r.steps[i].y === s0.y) at = i
-    if (at >= 0 && reachesFrom(layout, t, 0, to, goal, inner, depth + 1)) return true
+    if (at >= 0 && reachesFrom(layout, t, 0, to, goal, inner, depth + 1, carries)) return true
   }
   return false
 }
