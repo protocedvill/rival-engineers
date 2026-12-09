@@ -61,11 +61,13 @@ const samples: [string, ModuleDef, boolean][] = [
   ["row electric engines", assemblerRow(F, { recipe: "electric-engine-unit", count: 2, machine: "assembling-machine-2" }), true],
   ["circuit block buffer", circuitBlock(F, { units: 1, buffer: "iron-chest" }), true],
   ["adv circuit block", circuitBlock(F, { units: 1, recipe: "advanced-circuit", machine: "assembling-machine-2" }), true],
-  ["engine cell", engineCell(F, { count: 2 }), false],
-  ["engine cell buffer", engineCell(F, { count: 2, buffer: "iron-chest" }), false],
-  ["chem plastic", chemRow(F, { recipe: "plastic-bar", chemPlants: 1 }), false],
-  ["chem sulfur", chemRow(F, { recipe: "sulfur", chemPlants: 1 }), false],
-  ["chem lubricant", chemRow(F, { recipe: "lubricant", chemPlants: 1 }), false],
+  ["engine cell", engineCell(F, { count: 2 }), true],
+  ["engine cell buffer", engineCell(F, { count: 2, buffer: "iron-chest" }), true],
+  ["chem plastic", chemRow(F, { recipe: "plastic-bar", chemPlants: 1 }), true],
+  ["chem sulfur", chemRow(F, { recipe: "sulfur", chemPlants: 1 }), true],
+  ["chem plastic buffer", chemRow(F, { recipe: "plastic-bar", chemPlants: 1, buffer: "iron-chest" }), true],
+  ["chem lubricant", chemRow(F, { recipe: "lubricant", chemPlants: 1 }), true],
+  ["chem sulfuric acid", chemRow(F, { recipe: "sulfuric-acid", chemPlants: 1 }), true],
 ]
 
 test("B344: head-fed generators keep every port when they grow; ports stay on the edge, outside tiles outside", () => {
@@ -80,10 +82,11 @@ test("B344: head-fed generators keep every port when they grow; ports stay on th
     const shift = expandMoves(def, 1).originShift
     const moved: string[] = []
     for (const p of def.ports) {
-      if (p.kind === "power") continue
       const q = grown.ports.find((x) => x.id === p.id)!
       // A head growth shifts the origin back: a port that stays in the world moves by the shift within the module.
       if (q.pos.x - shift.x !== p.pos.x || q.pos.y - shift.y !== p.pos.y) moved.push(p.id)
+      eq(q.dir, p.dir, `${name}: ${p.id} direction stays fixed`)
+      if (p.kind === "power") continue
       const o = portOutsideTile(q)
       ok(math.floor(o.x) < 0 || math.floor(o.y) < 0 || math.floor(o.x) >= grown.footprint.w || math.floor(o.y) >= grown.footprint.h, `${name}: ${p.id} outside tile ${o.x},${o.y} is outside the grown module`)
     }

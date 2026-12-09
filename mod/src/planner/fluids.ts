@@ -3,8 +3,22 @@
 // router's own mixing rule (B147/B151/B154), without the router's full map (own ports and trunk taps stay allowed).
 
 import { DX, DY, tkey } from "./grid"
-import { LayoutState, portOutside } from "./layout"
+import { LayoutState, PlacedModule, PortRef, portOutside } from "./layout"
 import type { ModuleDef, Port } from "../modules/types"
+
+/** Engine default for fluid routes saved before their pipeline extent was recorded. */
+export const DEFAULT_PIPELINE_EXTENT = 320
+
+/** Plain pipes only. Underground ends and pumps connect along their own axis. */
+export function plainRoutePipes(state: LayoutState): Record<number, string> {
+  const out: Record<number, string> = {}
+  for (const rid of state.routeOrder) {
+    const r = state.routes[rid]
+    if (r.fluid === undefined) continue
+    for (const st of r.steps) if (st.kind === "pipe") out[tkey(st.x, st.y)] = r.fluid.name
+  }
+  return out
+}
 
 /** Plain pipe tiles of every fluid route, by tile → fluid name (the same map `PlacementSearch.fluidRoutes` caches). */
 export function fluidRouteMap(state: LayoutState): Record<number, string> {
@@ -46,8 +60,8 @@ export function defPortSegment(def: ModuleDef, p: Port): { run: number; tiles: R
   const ug: Record<number, number> = {}
   for (const e of def.entities) {
     const k = tkey(math.floor(e.x), math.floor(e.y))
-    if (e.name === "pipe") pipes[k] = true
-    else if (string.find(e.name, "pipe-to-ground", 1, true)[0] !== undefined) ug[k] = math.floor((e.dir ?? 0) / 4) % 4
+    if (e.name === "pipe" || e.name === def.params?.pipe) pipes[k] = true
+    else if (e.name === def.params?.pipeToGround || string.find(e.name, "pipe-to-ground", 1, true)[0] !== undefined) ug[k] = math.floor((e.dir ?? 0) / 4) % 4
   }
   // An end's partner: the nearest end behind it facing the other way (span: tiles between, both ends included).
   const partner = (x: number, y: number, d: number): { x: number; y: number; span: number } | undefined => {
@@ -99,6 +113,40 @@ export function defPipeFluids(def: ModuleDef): Record<number, string> {
   for (const p of def.ports) {
     if ((p.kind !== "pipe-in" && p.kind !== "pipe-out") || p.item === undefined) continue
     for (const [k] of pairs(defPortSegment(def, p).tiles)) out[k as number] = p.item
+  }
+  return out
+}
+
+export interface PipeRimContact {
+  tile: number
+  /** Direction the external pipe must open towards the module. */
+  dir: number
+  side: "from" | "to"
+  port: PortRef
+}
+
+/** Outside tiles where a route can also join an exposed manifold from the side. */
+export function pipeRimContacts(m: PlacedModule): Record<string, PipeRimContact[]> {
+  const out: Record<string, PipeRimContact[]> = {}
+  for (const p of m.def.ports) {
+    if ((p.kind !== "pipe-in" && p.kind !== "pipe-out") || p.item === undefined) continue
+    const contacts = (out[p.item] ??= [])
+    const { w, h } = m.def.footprint
+    const { tiles } = defPortSegment(m.def, p)
+    for (const e of m.def.entities) {
+      if (e.name !== "pipe" && e.name !== m.def.params?.pipe) continue
+      const x = math.floor(e.x)
+      const y = math.floor(e.y)
+      if (x > 0 && y > 0 && x < w - 1 && y < h - 1) continue
+      if (!tiles[tkey(x, y)]) continue
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DX[d]
+        const ny = y + DY[d]
+        if (nx >= 0 && ny >= 0 && nx < w && ny < h) continue
+        contacts.push({ tile: tkey(m.origin.x + nx, m.origin.y + ny), dir: (d + 2) % 4,
+          side: p.kind === "pipe-in" ? "to" : "from", port: { module: m.id, port: p.id } })
+      }
+    }
   }
   return out
 }

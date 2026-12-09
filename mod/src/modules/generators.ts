@@ -590,6 +590,10 @@ function machineSpeed(facts: ProtoFacts, machine: string): number {
  */
 function shiftRowEast(L: Layout, ports: Port[], d: number, pipe?: string): void {
   for (const e of L.entities) e.x += d
+  shiftRowPortsEast(L, ports, d, pipe)
+}
+
+function shiftRowPortsEast(L: Layout, ports: Port[], d: number, pipe?: string): void {
   for (const p of ports) {
     // An input entering at the west edge stays there: its belt (or, m7-b222 chem rows, its pipe) runs on over the head.
     const west = (p.kind === "belt-in" || (p.kind === "pipe-in" && pipe !== undefined)) && p.dir === EAST && p.pos.x < 1
@@ -1132,6 +1136,7 @@ export interface EngineCellParams extends CommonParams {
   longInserter?: string
   /** D51 / B14: buffer depot chest at the head ("" or absent: none). */
   buffer?: string
+  headFed?: boolean | number
 }
 
 /**
@@ -1149,6 +1154,8 @@ export const CHEM_ROW_MAX_PLANTS = 12
 
 export function engineCell(facts: ProtoFacts, p: EngineCellParams): ModuleDef {
   const machine = p.machine ?? "assembling-machine-2"
+  const headFed = headFedParam(p.headFed)
+  const long = p.longInserter ?? "long-handed-inserter"
   const L = new Layout(p.belt ?? "transport-belt", p.inserter ?? "inserter", p.pole ?? "small-electric-pole")
   if (p.count < 2 || p.count % 2 !== 0) error(`engine-cell: count must be a positive even number, got ${p.count}`)
   const engine = solidRecipe(facts, "engine-unit")
@@ -1175,7 +1182,7 @@ export function engineCell(facts: ProtoFacts, p: EngineCellParams): ModuleDef {
       L.ins(x, 5.5, SOUTH)
     } else {
       // Long-handed: the iron belt is one tile beyond the steel belt.
-      L.add(p.longInserter ?? "long-handed-inserter", x, 5.5, SOUTH)
+      L.add(long, x, 5.5, SOUTH)
     }
   }
   for (let i = 0; i < m - 1; i++) {
@@ -1189,19 +1196,22 @@ export function engineCell(facts: ProtoFacts, p: EngineCellParams): ModuleDef {
   L.poleAt(0.5, 1.5)
   for (let x = 0; x < W; x++) {
     L.beltAt(x + 0.5, 0.5, WEST)
-    L.beltAt(x + 0.5, 6.5, WEST)
-    L.beltAt(x + 0.5, 7.5, WEST)
+    // The trailing pipe assembler still picks from the iron belt. The column beyond it is a belt stop.
+    if (!headFed || x < W - 1) {
+      L.beltAt(x + 0.5, 6.5, headFed ? EAST : WEST)
+      L.beltAt(x + 0.5, 7.5, headFed ? EAST : WEST)
+    }
   }
   const ports: Port[] = [
     { id: "out", kind: "belt-out", pos: { x: 0.5, y: 0.5 }, dir: WEST, item: product.name },
-    { id: "in-steel-plate", kind: "belt-in", pos: { x: W - 0.5, y: 6.5 }, dir: WEST, item: "steel-plate" },
-    { id: "in-iron-plate", kind: "belt-in", pos: { x: W - 0.5, y: 7.5 }, dir: WEST, item: "iron-plate" },
+    { id: "in-steel-plate", kind: "belt-in", pos: { x: headFed ? 0.5 : W - 0.5, y: 6.5 }, dir: headFed ? EAST : WEST, item: "steel-plate" },
+    { id: "in-iron-plate", kind: "belt-in", pos: { x: headFed ? 0.5 : W - 0.5, y: 7.5 }, dir: headFed ? EAST : WEST, item: "iron-plate" },
     { id: "power", kind: "power", pos: { x: 0.5, y: 1.5 }, dir: NORTH },
   ]
   const buffered = rowBufferHead(facts, L, ports, p.buffer)
   const head = buffered ? ROW_BUFFER_W : 0
   const draft: ModuleDraft = {
-    id: `engine-cell/${p.count}/${machine}/${L.belt}/${L.inserter}${buffered ? `/buffer=${p.buffer}` : ""}`,
+    id: `engine-cell/${p.count}/${machine}/${L.belt}/${L.inserter}${buffered ? `/buffer=${p.buffer}` : ""}${headFed ? "/head-fed" : ""}`,
     source: "generated",
     generator: "engine-cell",
     provenance: "generator engine-cell (Rival Engineers)",
@@ -1212,7 +1222,7 @@ export function engineCell(facts: ProtoFacts, p: EngineCellParams): ModuleDef {
     recipe: product.name,
     rotatable: true,
     mirrorable: true,
-    params: { count: p.count, machine, belt: L.belt, inserter: L.inserter, buffer: buffered ? p.buffer! : "" },
+    params: { count: p.count, machine, belt: L.belt, inserter: L.inserter, pole: L.pole, longInserter: long, buffer: buffered ? p.buffer! : "", headFed: headFed ? 1 : 0 },
     // b377 seed 11: without a unit every engine cell was an "unexpandable provider", and each rise in blue demand planned
     // another small parallel cell. A unit is one period P E G E (16 columns from x = 1, so the head pole at x = 0.5
     // stays out); it goes in before the trailing pipe assembler, whose gap inserter then feeds the new last engine.
@@ -1224,7 +1234,7 @@ export function engineCell(facts: ProtoFacts, p: EngineCellParams): ModuleDef {
     },
   }
   // B25: the input belts end at the first machine's inserters.
-  if (!buffered) {
+  if (!buffered && !headFed) {
     draft.entities = dropBelt(draft.entities, L.belt, 0.5, 6.5)
     draft.entities = dropBelt(draft.entities, L.belt, 0.5, 7.5)
   }
@@ -1747,6 +1757,7 @@ export interface ChemRowParams extends CommonParams {
    * assembler rows' (D51); "" or absent: none.
    */
   buffer?: string
+  headFed?: boolean | number
 }
 
 /**
@@ -1754,13 +1765,13 @@ export interface ChemRowParams extends CommonParams {
  * their own (unlike `fluid-chain`). Rows, top to bottom, with T = 1 when the product is a fluid and 0 otherwise:
  *   0          product: a belt flowing west (port at x = 0), or a pipe manifold (`pipe-out` port at x = 0)
  *   1          (T = 1) the product risers' pipe-to-ground exits, under the solid-input belt
- *   T+1        solid-input belt flowing west, fed at the east tail column (two solids: one per lane, as assembler rows)
+ *   T+1        solid-input belt (two solids: one per lane); fed from the west on head-fed rows
  *   T+2        inserters: input from the belt, a long-handed one taking a solid product to row 0; a pole per plant;
  *              with a fluid product the riser's pipe-to-ground entrance on the plant's output box
  *   T+3..T+5   chemical plants facing south (inputs at the bottom)
  *   T+6        input risers: a pipe into the first fluid's manifold, or a pipe-to-ground entrance for the second
  *   T+7        first fluid's manifold (`pipe-in` at x = 0)
- *   T+8, T+9   (two fluids) the second fluid's pipe-to-ground exits and its manifold (`pipe-in` at the east end)
+ *   T+8, T+9   (two fluids) the second fluid's underground exits and manifold (west on head-fed rows)
  * Only risers touch a machine's fluid boxes, so boxes the recipe does not use touch nothing.
  */
 export function chemRow(facts: ProtoFacts, p: ChemRowParams): ModuleDef {
@@ -1768,6 +1779,7 @@ export function chemRow(facts: ProtoFacts, p: ChemRowParams): ModuleDef {
   const pipe = p.pipe ?? "pipe"
   const ptg = p.pipeToGround ?? "pipe-to-ground"
   const long = p.longInserter ?? "long-handed-inserter"
+  const headFed = headFedParam(p.headFed)
   const L = new Layout(p.belt ?? "transport-belt", p.inserter ?? "inserter", p.pole ?? "small-electric-pole")
   const recipe = solidRecipe(facts, p.recipe)
   const fluidsIn = recipe.ingredients.filter((i) => i.fluid === true)
@@ -1777,11 +1789,12 @@ export function chemRow(facts: ProtoFacts, p: ChemRowParams): ModuleDef {
   }
   const product = recipe.products[0]
   const fluidOut = product.fluid === true
+  const wantsBuffer = !fluidOut && p.buffer !== undefined && p.buffer !== "" && facts.entity(L.inserter)?.electric === true
   const T = fluidOut ? 1 : 0
   const C = math.max(1, p.chemPlants)
   const xt = 1 + 3 * C
   // Two solids: the first one's belt comes in from the east, one column past the tail (`rowTail` eastFirst).
-  const W = xt + (solidsIn.length === 2 ? 2 : 1)
+  const W = xt + (!headFed && solidsIn.length === 2 ? 2 : 1)
   const two = fluidsIn.length === 2
   const H = T + (two ? 10 : 8)
   const cy = T + 4.5
@@ -1821,16 +1834,49 @@ export function chemRow(facts: ProtoFacts, p: ChemRowParams): ModuleDef {
     { id: `in-${fluidsIn[0].name}`, kind: "pipe-in", pos: { x: 0.5, y: T + 7.5 }, dir: EAST, item: fluidsIn[0].name },
     { id: "power", kind: "power", pos: { x: 2.5, y: T + 2.5 }, dir: NORTH },
   ]
-  if (two) ports.push({ id: `in-${fluidsIn[1].name}`, kind: "pipe-in", pos: { x: W - 0.5, y: T + 9.5 }, dir: WEST, item: fluidsIn[1].name })
+  if (two) ports.push({ id: `in-${fluidsIn[1].name}`, kind: "pipe-in", pos: { x: headFed ? 0.5 : W - 0.5, y: T + 9.5 }, dir: headFed ? EAST : WEST, item: fluidsIn[1].name })
+  let feedHead = 0
   if (solidsIn.length > 0) {
-    // From the tail to the first plant (column 0 would leak items out of the west edge).
-    for (let x = 1; x < xt; x++) L.beltAt(x + 0.5, T + 1.5, WEST)
-    for (const port of rowTail(L, xt, solidsIn.map((i) => i.name), T + 1, 0, true)) ports.push(port)
+    const row = T + 1
+    const inputs = solidsIn.map((i) => i.name)
+    for (let x = headFed ? 0 : 1; x < xt; x++) L.beltAt(x + 0.5, row + 0.5, headFed ? EAST : WEST)
+    if (!headFed) {
+      ports.push(...rowTail(L, xt, inputs, row, 0, true))
+    } else if (fluidOut || (inputs.length === 1 && !wantsBuffer)) {
+      const h = rowHead(L, inputs, row, fluidOut ? undefined : 0)
+      feedHead = h.D
+      shiftRowPortsEast(L, ports, feedHead, pipe)
+      if (fluidOut) for (let x = 0; x < feedHead; x++) L.add(pipe, x + 0.5, 0.5)
+      ports[0].pos = { x: 0.5, y: 0.5 }
+      ports.push(...h.ports)
+    } else {
+      // Enter below the buffer chest and output lane. Two feeds sideload opposite sides of the northbound
+      // merge tile; the belt behind it points across it, so the feeds each occupy one lane.
+      const merge = inputs.length === 1 ? 0 : 1
+      feedHead = inputs.length === 1 ? 1 : 3
+      shiftRowEast(L, ports, feedHead, pipe)
+      for (let x = 0; x < feedHead; x++) L.beltAt(x + 0.5, 0.5, WEST)
+      ports[0].pos = { x: 0.5, y: 0.5 }
+      for (let x = merge; x < feedHead; x++) L.beltAt(x + 0.5, row + 0.5, EAST)
+      L.beltAt(merge + 0.5, row + 1.5, NORTH)
+      L.beltAt(merge + 0.5, row + 2.5, NORTH)
+      if (inputs.length === 2) {
+        L.beltAt(0.5, row + 2.5, EAST)
+        L.beltAt(0.5, row + 3.5, EAST)
+        // Loop around the merge from the east without feeding its south side.
+        L.beltAt(1.5, row + 3.5, EAST)
+        L.beltAt(2.5, row + 3.5, NORTH)
+        L.beltAt(2.5, row + 2.5, WEST)
+      }
+      for (const [i, item] of inputs.entries()) {
+        ports.push({ id: `in-${item}`, kind: "belt-in", pos: { x: 0.5, y: row + 2.5 + i }, dir: EAST, item })
+      }
+    }
   }
   const buffered = !fluidOut && rowBufferHead(facts, L, ports, p.buffer, pipe)
-  const head = buffered ? ROW_BUFFER_W : 0
+  const head = feedHead + (buffered ? ROW_BUFFER_W : 0)
   const draft: ModuleDraft = {
-    id: `chem-row/${p.recipe}/${C}${buffered ? `/buffer=${p.buffer}` : ""}`,
+    id: `chem-row/${p.recipe}/${C}${buffered ? `/buffer=${p.buffer}` : ""}${headFed ? "/head-fed" : ""}`,
     source: "generated",
     generator: "chem-row",
     provenance: "generator chem-row (Rival Engineers)",
@@ -1840,9 +1886,9 @@ export function chemRow(facts: ProtoFacts, p: ChemRowParams): ModuleDef {
     ports,
     rotatable: true,
     mirrorable: false,
-    params: { recipe: p.recipe, chemPlants: C, ...(buffered ? { buffer: p.buffer! } : {}) },
+    params: { recipe: p.recipe, chemPlants: C, chemPlant: chem, pipe, pipeToGround: ptg, longInserter: long, belt: L.belt, inserter: L.inserter, pole: L.pole, headFed: headFed ? 1 : 0, ...(buffered ? { buffer: p.buffer! } : {}) },
     // b377: without a unit a chem row could only get a parallel copy. A unit is one plant's 3 columns, inserted before
-    // the tail column (the solid inputs' and second manifold's ports move with it).
+    // the tail column (only the legacy layout has ports there).
     expand: {
       unit: { footprint: { w: 3, h: H }, entities: sliceUnit(L.entities, "x", head + 1, head + 4) },
       axis: "x",

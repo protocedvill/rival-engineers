@@ -207,7 +207,7 @@ export function expandHeadModule(def: ModuleDef, k: number, facts: ProtoFacts): 
   if (k < 0 || k > spec.maxUnits) error(`module ${def.id}: can grow by 0..${spec.maxUnits} units, not ${k}`)
   if (k === 0) return def
   // B344: a head-fed module's inputs enter at its head; a unit added there would stand in front of them.
-  if (def.params?.headFed === 1) return undefined
+  if (def.params?.headFed === 1 || def.generator === "chem-row") return undefined
   const size = spec.axis === "x" ? spec.unit.footprint.w : spec.unit.footprint.h
   const d = k * size
   const entities: ModuleEntity[] = []

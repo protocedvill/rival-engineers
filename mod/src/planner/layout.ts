@@ -518,16 +518,7 @@ export function markModule(state: LayoutState, m: PlacedModule, facts: ProtoFact
       for (let y = g.y; y < g.y + g.h; y++) claimMineTile(state, tkey(x, y), m.id)
     }
   }
-  if (g !== undefined) {
-    // Unit by unit outwards (their rects tile `g`), so each tile knows how far out it is (B52).
-    const units = growthUnitRects(m)
-    for (let i = 0; i < units.length; i++) {
-      const u = units[i]
-      for (let x = u.x; x < u.x + u.w; x++) {
-        for (let y = u.y; y < u.y + u.h; y++) claimSoftTile(state, tkey(x, y), m.id, i)
-      }
-    }
-  }
+  claimModuleGrowth(state, m)
   const r = m.rect
   for (let x = r.x - corridor; x < r.x + r.w + corridor; x++) {
     for (let y = r.y - corridor; y < r.y + r.h + corridor; y++) {
@@ -536,6 +527,17 @@ export function markModule(state: LayoutState, m: PlacedModule, facts: ProtoFact
     }
   }
   bumpLayout(state)
+}
+
+/** Claims soft growth ground without changing the existing footprint, port reservations or pole lines. */
+export function claimModuleGrowth(state: LayoutState, m: PlacedModule): void {
+  const units = growthUnitRects(m)
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i]
+    for (let x = u.x; x < u.x + u.w; x++) {
+      for (let y = u.y; y < u.y + u.h; y++) claimSoftTile(state, tkey(x, y), m.id, i)
+    }
+  }
 }
 
 /**

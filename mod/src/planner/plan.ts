@@ -24,7 +24,7 @@ import type { PipeCallbacks, PipeSearch, PipeStep } from "./pipe-router"
 import type { RouteFailure } from "./route-failure"
 import { planTrace, traceEvent, traceRouteFailure } from "./trace"
 import { ModuleDef, Port } from "../modules/types"
-import { defPortSegment } from "./fluids"
+import { DEFAULT_PIPELINE_EXTENT, defPortSegment, PipeRimContact } from "./fluids"
 import { moduleId, poleId, routeId } from "../shared/ids"
 import type { ConnectionId, PoleId, RouteId } from "../shared/ids"
 
@@ -878,10 +878,16 @@ function layoutPortRun(layout: LayoutState, ref: PortRef): number {
  * B335: the joined segment lengths of every route of `fluid` in `layout` (but `skip`), lines meeting through shared
  * ports counted together (`joinedSegmentLengths` with port runs).
  */
-export function fluidSegments(layout: LayoutState, fluid: string, skip: Record<string, boolean> = {}, roots?: Record<string, string[]>): Record<string, number[]> {
+export function fluidSegments(layout: LayoutState, fluid: string, skip: Record<string, boolean> = {}, roots?: Record<string, string[]>, rim?: FluidSegmentRim): Record<string, number[]> {
   const lines: string[] = []
   for (const id of layout.routeOrder) if (!skip[id] && layout.routes[id]?.fluid?.name === fluid) lines.push(id)
-  return joinedSegmentLengths(layout.routes, lines, 0, (ref) => layoutPortRun(layout, ref), roots)
+  return joinedSegmentLengths(layout.routes, lines, 0, (ref) => layoutPortRun(layout, ref), roots, rim)
+}
+
+interface FluidSegmentRim {
+  contacts: PipeRimContact[]
+  /** Filled with the joined segment roots that touch the rim. */
+  roots: Record<string, boolean>
 }
 
 /**
@@ -896,7 +902,7 @@ export function fluidSegments(layout: LayoutState, fluid: string, skip: Record<s
  * beside a pipe of the other (the tap start); a pipe-to-ground end beside a plain pipe counts as joined too (an upper
  * bound: it only ever asks for an earlier pump). The source line's first segment counts the source module's run.
  */
-export function joinedSegmentLengths(routes: Record<string, { steps: RouteStep[]; tapOf?: string; from?: PortRef; to?: PortRef; joins?: string }>, lines: string[], first: number, portRun?: (this: void, ref: PortRef) => number, roots?: Record<string, string[]>): Record<string, number[]> {
+export function joinedSegmentLengths(routes: Record<string, { steps: RouteStep[]; tapOf?: string; from?: PortRef; to?: PortRef; joins?: string }>, lines: string[], first: number, portRun?: (this: void, ref: PortRef) => number, roots?: Record<string, string[]>, rim?: FluidSegmentRim): Record<string, number[]> {
   const parent: Record<string, string> = {}
   const len: Record<string, number> = {}
   const segOf: Record<string, number[]> = {}
@@ -986,6 +992,16 @@ export function joinedSegmentLengths(routes: Record<string, { steps: RouteStep[]
       }
     }
   }
+  if (rim !== undefined) {
+    const touching: string[] = []
+    for (const q of rim.contacts) {
+      const seg: string | undefined = at[q.tile]
+      if (seg === undefined || (open[q.tile] !== -1 && open[q.tile] !== q.dir)) continue
+      union(portNode(q.side, q.port), seg)
+      touching.push(seg)
+    }
+    for (const seg of touching) rim.roots[find(seg)] = true
+  }
   const out: Record<string, number[]> = {}
   for (const rid of lines) out[rid] = segOf[rid].map((s) => (s < 0 ? 0 : len[find(`${rid}|${s}`)]))
   if (roots !== undefined) for (const rid of lines) roots[rid] = segOf[rid].map((s) => (s < 0 ? "" : find(`${rid}|${s}`)))
@@ -1014,7 +1030,7 @@ export function overlongTaps(layout: LayoutState, rids: string[]): RouteId[] {
       const r = layout.routes[id]
       if (r?.fluid?.name !== fluid) continue
       const alone = joinedSegmentLengths(layout.routes, [id], 0, (ref) => layoutPortRun(layout, ref))[id]
-      if (alone.some((n) => n > (r.fluid!.extent ?? 320))) tooLong[id] = true
+      if (alone.some((n) => n > (r.fluid!.extent ?? DEFAULT_PIPELINE_EXTENT))) tooLong[id] = true
     }
     const roots: Record<string, string[]> = {}
     const seg = fluidSegments(layout, fluid, tooLong, roots)
@@ -1026,13 +1042,13 @@ export function overlongTaps(layout: LayoutState, rids: string[]): RouteId[] {
     // Codex review: only segments the edge's own routes are in (the caller checked those pieces stand).
     const mine: Record<string, boolean> = {}
     for (const id of rids) {
-      const ext = layout.routes[id]?.fluid?.extent ?? 320
+      const ext = layout.routes[id]?.fluid?.extent ?? DEFAULT_PIPELINE_EXTENT
       if (seg[id] !== undefined) for (let i = 0; i < seg[id].length; i++) if (seg[id][i] > ext) mine[roots[id][i]] = true
     }
     for (const id of layout.routeOrder) {
       const r = layout.routes[id]
       if (r?.fluid?.name !== fluid || seg[id] === undefined) continue
-      const extent = r.fluid.extent ?? 320
+      const extent = r.fluid.extent ?? DEFAULT_PIPELINE_EXTENT
       let hit = false
       for (let i = 0; i < seg[id].length; i++) if (seg[id][i] > extent && mine[roots[id][i]] === true) hit = true
       if (!hit) continue

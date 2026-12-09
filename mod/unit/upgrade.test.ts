@@ -1,6 +1,9 @@
 import { expandModule } from "../src/modules/build"
 import { generate } from "../src/modules/generators"
 import { inPlaceSwaps, upgradedDef } from "../src/modules/upgrade"
+import { planUpgrade, upgradeFor } from "../src/planner/grow"
+import { commitModule, newLayout } from "../src/planner/layout"
+import { moduleId } from "../src/shared/ids"
 import { eq, run, test } from "./harness"
 import { vanillaFacts as F } from "./vanilla-facts"
 
@@ -65,6 +68,33 @@ test("B332: a module generated with medium poles upgrades too (its params do not
     const up = upgradedDef(blk, F, all)
     eq(up !== undefined, true, `${gen}: an upgrade exists`)
     eq(up!.def.entities.filter((e) => e.name === "medium-electric-pole").length, blk.entities.filter((e) => e.name === "medium-electric-pole").length, `${gen}: its poles stay`)
+  }
+})
+
+test("D82 caches grown chem-row upgrades by their regeneration inputs in either lookup order", () => {
+  const fastInserters = (e: string): boolean => e === "fast-inserter"
+  for (const reverse of [false, true]) {
+    const layout = newLayout()
+    const recipe = reverse ? "battery" : "plastic-bar"
+    const belts = ["transport-belt", "fast-transport-belt"]
+    const defs = belts.map((belt) => expandModule(generate(F, "chem-row", { recipe, chemPlants: 1, belt }), 1, F))
+    eq(defs[0].id, defs[1].id, "the canonical ids collide")
+    for (const [i, def] of defs.entries()) {
+      const origin = { x: 10, y: 10 + i * 20 }
+      commitModule(layout, { id: moduleId(belts[i]), canonical: def, def, transform: { rot: 0, mirror: false }, origin,
+        rect: { ...origin, ...def.footprint }, fixed: true }, F, 2)
+    }
+    const order = reverse ? [...belts].reverse() : belts
+    for (const belt of order) {
+      const up = upgradeFor(layout, belt, F, fastInserters)
+      eq(up !== undefined, true, `${belt}: an upgrade exists`)
+      eq(up!.entities.some((e) => e.name === belt), true, `${belt}: keeps its own belt tier`)
+      eq(up!.entities.some((e) => e.name === belts[1 - belts.indexOf(belt)]), false, `${belt}: no belts from the other row`)
+      const plan = planUpgrade(layout, belt, F, fastInserters, 2)
+      eq(plan.ok, true, `${belt}: safe to adopt`)
+      eq(plan.remove.length, 0, `${belt}: leaves the layout intact`)
+      eq(plan.swaps.every((e) => e.from === "inserter" && e.to === "fast-inserter"), true, `${belt}: only inserters swap`)
+    }
   }
 })
 
