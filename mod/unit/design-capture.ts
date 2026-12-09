@@ -32,3 +32,19 @@ export function captureContext(c: Capture): DesignContext {
   const make: MakeModule = (gen, params) => (gen === "curated" ? c.curated[params.id as string] : (generate(F, gen as GeneratorName, params) as ModuleDef))
   return { ...(c.ctx as DesignContext), facts: F, make }
 }
+
+/** Context keys that describe the built base; the fresh variant drops them. */
+const BASE_KEYS = [
+  "builtGenerators", "providerCaps", "providerShort", "providerFeeds", "sharing", "powerCaps", "steamCaps", "noMerge",
+  "cluster1Max", "retiring", "ownSite", "taps", "noFeed", "blockedSteam", "inlandPower", "plannable",
+]
+
+export function freshContext(c: Capture): DesignContext {
+  const ctx = captureContext(c)
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of pairs(ctx as unknown as Record<string, unknown>)) out[k as string] = v
+  for (const k of BASE_KEYS) out[k] = undefined
+  // Sharing is a planning capability. A new map has no retained connections or spare built capacity.
+  if (ctx.sharing !== undefined) out.sharing = { keep: {}, spare: {} }
+  return out as unknown as DesignContext
+}

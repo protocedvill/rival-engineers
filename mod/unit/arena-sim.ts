@@ -20,6 +20,9 @@ export const DESIGN_MARGIN = 1.1
 /** First stage (0-based) with robot stock rows: the stage after red and green (D93: the small blue stage). */
 export const STOCK_FROM_STAGE = 2
 
+/** Preferred technology captures for the stage simulation and its map view. */
+export const SIM_BASES = ["arena/b376-s3333-min840", "arena/b376-s11-min600", "arena/b376-s11-min480"]
+
 export interface SimEvent {
   /** Applied before this step's design (0-based step index). */
   step: number

@@ -12,9 +12,9 @@
 // Run: `npm run arena` (writes out/arena/score.json and prints the table; compares with out/arena/baseline.json when it
 // exists; `npm run arena -- --baseline` stores the current score as the baseline). Tests here only fail on a crash or a
 // lost science target, so the arena can run in every T1 pass.
-import { design, DesignContext, DesignNode } from "../src/strategy/design"
-import { Capture, captureContext, loadCapture } from "./design-capture"
-import { DEFAULT_PLAN, simulate, SimResult } from "./arena-sim"
+import { design, DesignNode } from "../src/strategy/design"
+import { captureContext, freshContext, loadCapture } from "./design-capture"
+import { DEFAULT_PLAN, simulate, SimResult, SIM_BASES } from "./arena-sim"
 import { ok, run, test } from "./harness"
 
 declare const os: { getenv(this: void, name: string): string | undefined; clock(this: void): number }
@@ -36,12 +36,6 @@ const SCENARIOS = [
   "arena/b376-s3333-min600",
   "arena/b376-s3333-min720",
   "arena/b376-s3333-min840",
-]
-
-/** Context keys that describe the built base; the fresh variant drops them. */
-const BASE_KEYS = [
-  "builtGenerators", "providerCaps", "providerShort", "providerFeeds", "sharing", "powerCaps", "steamCaps", "noMerge",
-  "cluster1Max", "retiring", "ownSite", "taps", "noFeed", "blockedSteam", "inlandPower", "plannable",
 ]
 
 const SCIENCE = ["automation-science-pack", "logistic-science-pack", "chemical-science-pack"]
@@ -77,19 +71,9 @@ function isProduction(n: DesignNode): boolean {
   return n.kind === "module" && n.item !== "mall" && n.generatedStock !== true && string.sub(n.role, 1, 6) !== "stock:"
 }
 
-function fresh(c: Capture): DesignContext {
-  const ctx = captureContext(c)
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of pairs(ctx as unknown as Record<string, unknown>)) out[k as string] = v
-  for (const k of BASE_KEYS) out[k] = undefined
-  // Sharing is a planning capability. A new map has no retained connections or spare built capacity.
-  if (ctx.sharing !== undefined) out.sharing = { keep: {}, spare: {} }
-  return out as unknown as DesignContext
-}
-
 function score(name: string, variant: "base" | "fresh"): Score {
   const c = loadCapture(name)
-  const ctx = variant === "base" ? captureContext(c) : fresh(c)
+  const ctx = variant === "base" ? captureContext(c) : freshContext(c)
   const built = variant === "base" ? (c.ctx.builtGenerators ?? {}) : {}
   const t0 = os.clock()
   const d = design(ctx, c.target)
@@ -187,7 +171,6 @@ for (const name of SCENARIOS) {
 }
 
 /** The fresh-map simulation: the latest capture's technology and choices, no built base, stages built out in order. */
-const SIM_BASES = ["arena/b376-s3333-min840", "arena/b376-s11-min600", "arena/b376-s11-min480"]
 let sim: SimResult | undefined
 let simBase: string | undefined
 test("sim: fresh map built out stage by stage", () => {
@@ -198,7 +181,7 @@ test("sim: fresh map built out stage by stage", () => {
   }
   simBase = name
   const c = loadCapture(name)
-  sim = simulate(fresh(c), c.target.mall, DEFAULT_PLAN)
+  sim = simulate(freshContext(c), c.target.mall, DEFAULT_PLAN)
 })
 
 test("arena summary", () => {
