@@ -279,6 +279,107 @@ export function exploreAhead(ctx: ExploreCtx): void {
 /** P71 (a): known chunks the explore-ahead check scans into the faction's terrain per pass (the rest wait 1 s). */
 const AHEAD_SCAN_CHUNKS = 40
 
+/** P73 prototype: ground generated around an outpost target (tiles), beyond its arm strips. */
+const PREP_MARGIN = 96
+/** P73 prototype: how far an unreachable target moves back toward the base per try (tiles), and how many tries. */
+const PREP_RETREAT = 48
+const PREP_TRIES = 4
+/** P73 prototype: walking-path goal radius around the target (the radar and its poles stand within it). */
+const PREP_REACH = 12
+
+export interface OutpostPrep {
+  arm: number
+  step: number
+  target: Vec
+  phase: "generate" | "path"
+  tries: number
+  requestId?: number
+}
+
+/**
+ * P73 prototype (proposed, not decided): before an outpost is planned, (a) its arm strips and the target's
+ * surroundings are generated and scanned, the ground a player walking the arm would see; (b) the engine pathfinder is
+ * asked for a walking path from the base to the target, and an unreachable target moves back along the arm. Returns the
+ * target once ready, undefined while preparing.
+ */
+function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undefined {
+  const f = ctx.f
+  const ex = f.explore!
+  let prep = ex.prep
+  if (prep === undefined || prep.arm !== arm || prep.step !== step) {
+    prep = { arm, step, target: Arms.armTarget(f.center, arm, step), phase: "generate", tries: 0 }
+    ex.prep = prep
+  }
+  if (prep.phase === "generate") {
+    const rects = [...Arms.armStrips(f.center, arm, homeRadius(ctx), prep.target), { x: prep.target.x - PREP_MARGIN, y: prep.target.y - PREP_MARGIN, w: 2 * PREP_MARGIN, h: 2 * PREP_MARGIN }]
+    const t = storage.terrains?.[f.terrain]
+    let missing = 0
+    let scanned = 0
+    for (const r of rects) {
+      for (let cy = math.floor(r.y / 32); cy <= math.floor((r.y + r.h - 1) / 32); cy++) {
+        for (let cx = math.floor(r.x / 32); cx <= math.floor((r.x + r.w - 1) / 32); cx++) {
+          if (!ctx.surface.is_chunk_generated({ x: cx, y: cy })) {
+            ctx.surface.request_to_generate_chunks({ x: cx * 32 + 16, y: cy * 32 + 16 }, 0)
+            missing++
+          } else if (t !== undefined && t.chunks[tkey(cx, cy)] === undefined && scanned < AHEAD_SCAN_CHUNKS) {
+            scanChunk(t, ctx.surface, cx, cy)
+            scanned++
+          }
+        }
+      }
+    }
+    if (missing > 0 || scanned > 0) {
+      ctx.waiting.push(`exploring for ${ex.resource} (D62): outpost ground generating (${missing} chunks)`)
+      return undefined
+    }
+    // The margin is ground the crew sees as it builds the outpost (like the strips).
+    const m = { x: prep.target.x - PREP_MARGIN, y: prep.target.y - PREP_MARGIN, w: 2 * PREP_MARGIN, h: 2 * PREP_MARGIN }
+    const arms = f.arms!
+    if (!arms.strips.some((s) => s.x === m.x && s.y === m.y && s.w === m.w && s.h === m.h)) arms.strips.push(m)
+    const start = ctx.surface.find_non_colliding_position("character", f.center, 40, 1)
+    if (start === undefined) return prep.target
+    const proto = prototypes.entity.character
+    prep.requestId = ctx.surface.request_path({ bounding_box: proto.collision_box, collision_mask: proto.collision_mask, start, goal: prep.target, force: "neutral", radius: PREP_REACH, pathfind_flags: { cache: false } })
+    storage.pathRequests[prep.requestId] = { status: "pending" }
+    prep.phase = "path"
+    return undefined
+  }
+  const req = storage.pathRequests[prep.requestId!]
+  if (req === undefined) {
+    prep.phase = "generate"
+    return undefined
+  }
+  if (req.status === "pending") {
+    ctx.waiting.push(`exploring for ${ex.resource} (D62): checking the walk to outpost ${Arms.ARM_NAMES[arm]}${step + 1}`)
+    return undefined
+  }
+  delete storage.pathRequests[prep.requestId!]
+  if (req.status === "found") {
+    log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73 proto): outpost ${Arms.ARM_NAMES[arm]}${step + 1} at ${prep.target.x},${prep.target.y} is walkable from the base (${req.path!.length} waypoints, ${prep.tries} moves)`)
+    ex.prep = undefined
+    return prep.target
+  }
+  if (req.tryAgainLater) {
+    prep.phase = "generate"
+    return undefined
+  }
+  if (prep.tries >= PREP_TRIES) {
+    log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73 proto): outpost ${Arms.ARM_NAMES[arm]}${step + 1} has no walking path after ${prep.tries} moves; planned at ${prep.target.x},${prep.target.y} anyway`)
+    ex.prep = undefined
+    return prep.target
+  }
+  // Back toward the base along the arm.
+  const dx = prep.target.x - f.center.x
+  const dy = prep.target.y - f.center.y
+  const len = math.sqrt(dx * dx + dy * dy)
+  const old = prep.target
+  prep.target = { x: math.floor(prep.target.x - (dx / len) * PREP_RETREAT), y: math.floor(prep.target.y - (dy / len) * PREP_RETREAT) }
+  prep.tries++
+  prep.phase = "generate"
+  log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73 proto): no walking path to outpost ${Arms.ARM_NAMES[arm]}${step + 1} at ${old.x},${old.y}; trying ${prep.target.x},${prep.target.y}`)
+  return undefined
+}
+
 /**
  * P71 (a): the ore of `ore` a new mine could use on the ground a mine may plan on: free patches by the mine planner's own
  * rule (`freeOrePatches`: no structure, route, reservation or mine claim; at least `need` tiles). Measured on `b372s44`
@@ -497,7 +598,10 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
   }
   // D89: saves from before the diagonals have four steps.
   const step = arms.steps[arm] ?? 0
-  const target = Arms.armTarget(f.center, arm, step)
+  // P73 prototype: the outpost's ground exists and is scanned, and the crew can walk to its target, before it is planned.
+  const prepared = prepareOutpost(ctx, arm, step)
+  if (prepared === undefined) return
+  const target = prepared
   const strips = Arms.armStrips(f.center, arm, homeRadius(ctx), target)
   const strip = Arms.rectsBounds(strips)
   const role = `${RADAR_ROLE}:${Arms.ARM_NAMES[arm]}${step + 1}`
