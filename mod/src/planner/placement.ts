@@ -17,6 +17,7 @@ import { entityRect, IDENTITY, transformModule, transformPoint, transformRect, T
 import { ModuleDef, ModuleEntity, Port } from "../modules/types"
 import { laneClaimConflict, moduleGrowthClaimConflict, placementClaimConflict } from "./claims"
 import { laneTag } from "./claim-tags"
+import { rateOf } from "../modules/rates"
 import { EgressGround, EgressJob, newEgress, stepEgress } from "./egress"
 import { defPipeFluids, fluidConflicts, fluidRouteMap } from "./fluids"
 import { CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, manhattan, OWN, Rect, rectContains, ROCK, isWet, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
@@ -1847,14 +1848,33 @@ export function expansionCandidate(state: LayoutState, def: ModuleDef, units: nu
 }
 
 /** A partial whole-patch mine compatible with a second logical outpost request. */
-export function wholePatchCandidate(state: LayoutState, def: ModuleDef): PlacedModule | undefined {
+export function wholePatchCandidate(state: LayoutState, def: ModuleDef, draw?: number, installedDraw?: Record<string, number>): PlacedModule | undefined {
   if (!isMining(def)) return undefined
   for (const m of state.modules) {
     // B23: a built (fixed) mine still counts: completing it adds the planned entities and moves nothing, so it is
     // compatible with `fixed` (never moves). A completed mine has no room left.
     if (m.minePlan === undefined || m.minePlan.complete) continue
     const c = m.canonical
-    if (c.generator === def.generator && c.anchor?.resource === def.anchor?.resource && c.params?.belt === def.params?.belt) return m
+    if (c.generator !== def.generator || c.anchor?.resource !== def.anchor?.resource) continue
+    if (draw === undefined) {
+      if (c.params?.belt === def.params?.belt) return m
+      continue
+    }
+    const item = def.rates.outputs[0]?.item
+    if (item === undefined) continue
+    let committed = 0
+    for (const id of state.routeOrder) {
+      const route = state.routes[id]
+      if (route.from?.module !== m.id || route.item !== item) continue
+      const booked = installedDraw?.[id]
+      if (booked === undefined) {
+        // A legacy plan without logical rates can still leave room for the installed mine's full current output.
+        committed = math.max(committed, rateOf(c.rates.outputs, item))
+        break
+      }
+      committed += booked
+    }
+    if (committed + draw <= rateOf(m.minePlan.full.rates.outputs, item) + 1e-6) return m
   }
   return undefined
 }

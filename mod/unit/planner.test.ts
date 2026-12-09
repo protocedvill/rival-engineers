@@ -8,8 +8,8 @@ import { routeEntities, splitterTiles } from "../src/planner/build-list"
 import { buildGraph } from "../src/planner/graph"
 import { asciiTerrain, boxTiles, FREE, keyX, keyY, TerrainView, tkey, WATER } from "../src/planner/grid"
 import { rerootInputs } from "../src/planner/orphans"
-import { bumpLayout, checkLayout, checkLayoutIndexes, commitModule, commitRoute, findModule, landsDownstream, layoutRevision, LayoutState, newLayout, PlacedModule, pointFeeds, portApproach, rerootTap, Route, unmarkModule } from "../src/planner/layout"
-import { LANE_HOP, laneWayOut, openPortEnds, placedPatch, placeNow } from "../src/planner/placement"
+import { bumpLayout, checkLayout, checkLayoutIndexes, commitModule, commitRoute, findModule, landsDownstream, layoutRevision, lineKey, LayoutState, newLayout, PlacedModule, pointFeeds, portApproach, rerootTap, Route, unmarkModule } from "../src/planner/layout"
+import { LANE_HOP, laneWayOut, openPortEnds, placedPatch, placeNow, wholePatchCandidate } from "../src/planner/placement"
 import { preparePlanDelta } from "../src/planner/plan-delta"
 import { planReroute } from "../src/planner/reroute"
 import { cloneLayout, ConnectionRequest, newPlanJob, newRoutingJob, planNow, PlanRequest, replacementAvoid, ripForReplace, runJob } from "../src/planner/plan"
@@ -83,6 +83,74 @@ function noProblems(state: LayoutState, terrain: TerrainView, what: string): voi
   const c = checkLayout(state, terrain, maxUg)
   if (c.problems.length > 0) error(`${what}: ${c.problems.join("; ")}`, 2)
 }
+
+test("round 3: a fast merge upgrades its installed trunk and dependent tap", () => {
+  const terrain = asciiTerrain(Array.from({ length: 50 }, () => ".".repeat(50)))
+  const base = newLayout()
+  place(base, source("source", EAST), 4, 20)
+  place(base, source("branch", EAST), 4, 10)
+  place(base, sink("sink", EAST), 32, 20)
+  place(base, sink("tap", EAST), 32, 30)
+  const pol = policy({ topology: "splitter-tap" })
+  const first = newPlanJob(request([], [conn("trunk", "source", "sink"), conn("tap", "source", "tap")]), YELLOW, base, TIERS)
+  runJob(first, terrain, F, pol)
+  eq(first.phase, "done")
+  const merge = { ...conn("join", "branch", "sink"), belt: FAST.belt, merge: true, rate: 2 }
+  const job = newPlanJob(request([], [merge]), YELLOW, first.layout, TIERS)
+  runJob(job, terrain, F, pol)
+  eq(job.phase, "done", job.failures.join ?? "")
+  for (const id of job.layout.routeOrder) eq(job.layout.routes[id].belt, FAST.belt, id)
+  const prepared = preparePlanDelta(job, first.layout)
+  if (prepared.status !== "ready") error(prepared.detail)
+  eq(prepared.delta.reworked.length, 2, "the installed belts and splitter are replaced")
+  ok(prepared.delta.reworked.some((r) => r.add.some((e) => e.name === FAST.splitter)), "upgrade the existing tap splitter")
+  noProblems(job.layout, terrain, "fast join")
+})
+
+test("round 3: a short buried trunk exposes the approach to a tap", () => {
+  const terrain = asciiTerrain(Array.from({ length: 36 }, () => ".".repeat(36)))
+  const base = newLayout()
+  place(base, source("source", EAST), 4, 15)
+  place(base, sink("sink", EAST), 11, 15)
+  place(base, sink("tap", EAST), 26, 21)
+  const id = routeId("route:trunk")
+  const span = { a: 5, b: 10, route: id }
+  const trunk: Route = {
+    id, conn: connectionId("trunk"), item: "iron-plate",
+    from: { module: "source", port: "out" }, to: { module: "sink", port: "in" },
+    steps: [{ kind: "ug-in", x: 5, y: 15, dir: 1 }, { kind: "ug-out", x: 10, y: 15, dir: 1 }],
+    tiles: [tkey(5, 15), tkey(10, 15)], spans: [{ line: lineKey(5, 15, 1), span }], startDir: 1,
+    belt: YELLOW.belt, underground: YELLOW.underground, splitter: YELLOW.splitter,
+    length: 2, undergrounds: 1, cost: 1, ripped: 0,
+  }
+  commitRoute(base, trunk)
+  const job = newPlanJob(request([], [conn("tap", "source", "tap")]), YELLOW, base, TIERS)
+  runJob(job, terrain, F, policy({ topology: "splitter-tap" }))
+  eq(job.phase, "done", job.failures.tap ?? "")
+  eq(job.layout.routes["route:tap"].tapOf, id)
+  eq(job.layout.routes[id].steps[1].kind, "ug-in")
+  eq(job.layout.routes[id].steps[1].x, 6)
+  eq(base.routes[id].steps[0].kind, "ug-in", "the installed route stays intact until adoption")
+  const prepared = preparePlanDelta(job, base)
+  if (prepared.status !== "ready") error(prepared.detail)
+  eq(prepared.delta.reworked.length, 1)
+  eq(prepared.delta.reworked[0].remove[0].name, YELLOW.underground)
+  noProblems(job.layout, terrain, "exposed tap")
+})
+
+test("round 3: a yellow whole-patch completion can meet a red strip request", () => {
+  const base = newLayout()
+  const params = { resource: "iron-ore", drill: "electric-mining-drill", rows: 2, pairs: 2 }
+  const strip = miningOutpost(F, { ...params, belt: YELLOW.belt })
+  const m = place(base, strip, 4, 4)
+  const item = strip.rates.outputs[0].item
+  const full = { ...strip, rates: { inputs: [], outputs: [{ item, perSecond: 15 }] } }
+  m.minePlan = { full, claim: [], occupied: [], complete: false }
+  const fast = miningOutpost(F, { ...params, belt: FAST.belt })
+  const candidate: (this: void, state: LayoutState, def: ModuleDef, draw: number) => PlacedModule | undefined = wholePatchCandidate
+  eq(candidate(base, fast, 14.5)?.id, m.id)
+  eq(candidate(base, fast, 15.5), undefined)
+})
 
 test("layout revisions survive clones and structural index drift is reported", () => {
   const state = newLayout()

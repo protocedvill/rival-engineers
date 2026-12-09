@@ -241,8 +241,17 @@ def write_report(path, out, summary):
     def display(file):
         return file.relative_to(repo) if file.is_relative_to(repo) else file
 
-    revision = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=repo, capture_output=True, text=True)
-    source = f" The checkout base at render time was `{revision.stdout.strip()}`." if revision.returncode == 0 else ""
+    try:
+        revision = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=repo, capture_output=True, text=True)
+        source = f" The checkout base at render time was `{revision.stdout.strip()}`." if revision.returncode == 0 else ""
+    except PermissionError:
+        source = ""
+    recovery = ("When a growth is impossible, the runner tries D103 replacement on a candidate layout and adopts it if "
+                "all its connections route. If the rebuild is unavailable or fails, it records the provider as short. "
+                "A proved missing tap start also sends the affected demand to another provider. It runs a fresh design "
+                "after these decisions and skips identical attempts within that stage."
+                if summary.get("recovery") == "D103"
+                else "It runs each goal once in emitted order. Later stages can ask for their missing pieces again.")
     report = f"""# Planning arena map
 
 Run `npm run arena:map` from the repository root. Use `-- --seed N` to change the synthetic terrain, `-- --no-build`
@@ -258,9 +267,8 @@ reason, and available planner metrics.
 This run uses synthetic seed **{summary['seed']}** and technology and mall data from `{summary['capture']}`.{source}
 It follows the arena's stage targets, stock activation and scheduled iron, coal and copper events. Each step runs the real design
 and diff over the adopted physical layout and its logical graph. The tool uses dependency-layer and stock grouping from
-the first stage, runs each goal once in emitted order and exposes the entire synthetic region to the planner. It adopts
-successful plans and growth immediately. Failed or blocked goals contribute no planned structures. Later stages can ask
-for their missing pieces again.
+the first stage and exposes the entire synthetic region to the planner. It adopts successful plans and growth immediately.
+Failed or blocked goals contribute no planned structures. {recovery}
 
 The depletion events clear the selected mine's synthetic deposit and remove its exhausted mines and dependent routes before
 redesign. The coal event reduces the selected provider's capacity in the design context. Resource amounts are static
@@ -292,7 +300,8 @@ or missing synthetic site. A failed goal gives the planner's placement, route, g
                 continue
             dump = (f" See `{display(Path(goal['dump']) / 'summary.txt')}`." if "dump" in goal
                     else f" See `{display(out / f'step-{row["step"]}.json')}`.")
-            failures.append(f"- Step {row['step']}, `{goal['key']}` ({goal['status']}). {goal['reason']}.{dump}")
+            recovery = f" Recovery decision: {goal['recovery']}." if "recovery" in goal else ""
+            failures.append(f"- Step {row['step']}, `{goal['key']}` ({goal['status']}). {goal['reason']}.{recovery}{dump}")
     report += "\n".join(failures) + "\n" if failures else "Every goal succeeded and the design reported zero errors.\n"
     report += """
 ## Magic numbers for the user

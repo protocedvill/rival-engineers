@@ -7,7 +7,9 @@ import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, elasticF
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
 import { shortSplit, BUILD_STOCK_MIN, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor } from "../src/strategy/design"
-import { parseStages, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
+import { parseStages, providerOverdraw, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
+import { add as markConstraint } from "../src/strategy/constraints"
+import type { FactoryState } from "../src/strategy/factory"
 import { nodeServes, rolePower as isPowerRole } from "../src/strategy/node-facts"
 import { eq, near, ok, run, test } from "./harness"
 import { vanillaFacts as F } from "./vanilla-facts"
@@ -2287,6 +2289,48 @@ test("short capacity charges measured overdraw once and reserves draws outside t
   const reserved = design(c, target)
   near(reserved.edges.filter((e) => e.from === role).reduce((sum, e) => sum + e.rate, 0), 1.75, 1e-6, "reserve for the consumer outside this design")
   near(reserved.edges.filter((e) => e.item === "iron-plate" && e.to === `${RED}>labs`).reduce((sum, e) => sum + e.rate, 0), 2.5, 1e-6, "another provider supplies the residual")
+})
+
+test("round 3: cross-walk mine flows fit their common trunk", () => {
+  const role = "iron-ore>old"
+  const d = design(ctx({
+    cluster1Max: 0.5, enabled: ELECTRIC, researched: { "logistics-2": true },
+    providerCaps: { [role]: 16 },
+    sharing: { keep: {}, spare: {}, fallback: { "iron-ore": [role] } },
+  }), { item: "iron-plate", perSecond: 16 })
+  const flows = d.edges.filter((e) => e.from === role)
+  eq(flows.length, 2)
+  near(flows.reduce((sum, e) => sum + e.rate, 0), 16, 1e-6)
+  ok(flows.every((e) => e.belt === "fast-transport-belt"), "both walks share a fast trunk")
+  eq(d.errors.length, 0, d.errors.join(", "))
+})
+
+test("round 3: a sealed fuel feed limits installed steam assignment", () => {
+  const fuel = "coal>power"
+  const d = design(ctx({
+    enabled: ELECTRIC, researched: { splitter: true, logistics: true },
+    sharing: { keep: { "coal@power": fuel }, spare: {} },
+    installedSteam: [{ role: "power", capacity: 18e6, usable: 0.5e6 }],
+    providerCaps: { [fuel]: 0.125 }, providerShort: { [fuel]: true },
+    providerFeeds: { [fuel]: { "power.in-fuel": true } }, noMerge: { "power.in-fuel": true },
+  }), { item: RED, perSecond: 1 })
+  const steam = byRole(d.nodes, "power")!
+  near(steam.need, 0.5e6, 1e-6)
+  ok(d.nodes.some((n) => n.kind === "power" && n.role !== "power"), "book independently fuelled power for the residual")
+  eq(d.errors.length, 0, d.errors.join(", "))
+})
+
+test("round 3: reservation includes the planned portion of a retained feed", () => {
+  const g = newGraph()
+  const from = moduleId("old")
+  const to = moduleId("offline")
+  const rates = { inputs: [{ item: "iron-plate", perSecond: 3 }], outputs: [] }
+  addNode(g, { id: from, role: "old", kind: "module", module: "old", item: "iron-plate", capacity: rates, planned: rates, lifecycle: "built", powerW: 0, status: "unknown", createdTick: 0 })
+  addNode(g, { id: to, role: "offline", kind: "module", module: "offline", capacity: rates, planned: rates, lifecycle: "built", powerW: 0, status: "unknown", createdTick: 0 })
+  addEdge(g, { id: "feed", role: "feed", kind: "belt", item: "iron-plate", from, to, toPort: "in", plannedRate: 1, measuredRate: 2, physical: ["route:feed"] })
+  const state = { graph: g, constraints: {} } as FactoryState
+  markConstraint(state.constraints!, "providerShort", "old")
+  near(providerOverdraw(state).old["iron-plate@offline@in"], 2, 1e-6)
 })
 
 run("design")

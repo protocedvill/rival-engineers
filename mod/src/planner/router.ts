@@ -16,9 +16,10 @@
 import { connectionId, routeId } from "../shared/ids"
 import type { RouteId } from "../shared/ids"
 import { BeltTier } from "./capacity"
-import { routeClaimConflict } from "./claims"
+import { laneTag, portTag } from "./claim-tags"
+import { claimRouteTile, routeClaimConflict } from "./claims"
 import { ccw, cw, DX, DY, FREE, keyX, keyY, OWN, ROCK, TerrainView, tkey, TREE, UNKNOWN, WATER } from "./grid"
-import { findModule, isPoleTag, LayoutState, lineKey, PlacedModule, PortRef, Route, RouteStep, spanConflicts } from "./layout"
+import { bumpLayout, evictPoleLines, findModule, isPoleTag, LayoutState, lineKey, PlacedModule, PortRef, Route, RouteStep, spanConflicts } from "./layout"
 import type { ModuleDef } from "../modules/types"
 import { LayoutPolicy } from "./policy"
 import { joinTiles, tunnelSite } from "./tunnel"
@@ -458,6 +459,64 @@ function tapCandidates(state: LayoutState, terrain: TerrainView, policy: LayoutP
     }
   }
   return out
+}
+
+/**
+ * A buried trunk can expose a tap without changing its endpoints. Move the entrance along a free prefix, leaving
+ * the underground across the obstruction that needed it. Only try this when there are no ordinary tap starts.
+ */
+export function exposeTap(state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, req: RouteRequest): boolean {
+  const joined = joinTiles(state)
+  const source = req.from !== undefined ? portTag(req.from.module, req.from.port) : undefined
+  const lane = source !== undefined ? laneTag(source) : undefined
+  for (const id of req.taps ?? []) {
+    const r = state.routes[id]
+    if (r === undefined) continue
+    for (let i = 0; i + 1 < r.steps.length; i++) {
+      const input = r.steps[i]
+      const output = r.steps[i + 1]
+      if (input.kind !== "ug-in" || output.kind !== "ug-out") continue
+      const dir = input.dir
+      if ((i === 0 ? r.startDir : r.steps[i - 1].dir) !== dir) continue
+      const line = lineKey(input.x, input.y, dir)
+      const along = (x: number, y: number): number => dir % 2 === 1 ? x : y
+      const start = along(input.x, input.y)
+      const finish = along(output.x, output.y)
+      const span = r.spans.find((s) => s.line === line && s.span.a === math.min(start, finish) && s.span.b === math.max(start, finish))
+      if (span === undefined) continue
+      const exposed: RouteStep[] = [{ ...input, kind: "belt" }]
+      const added: number[] = []
+      for (let n = 1; n <= math.abs(finish - start) - 2; n++) {
+        const x = input.x + n * DX[dir]
+        const y = input.y + n * DY[dir]
+        const tile = tkey(x, y)
+        const reserved = state.reserved[tile]
+        if (state.routeOcc[tile] !== undefined || (reserved !== undefined && reserved !== source && reserved !== lane)) break
+        if (terrain.block(x, y) !== FREE || tileCost(state, terrain, policy, req, false, x, y) < 0) break
+        added.push(tile)
+        const prev = exposed[exposed.length - 1]
+        const prevTile = tkey(prev.x, prev.y)
+        const canTap = !joined[prevTile] && req.noSplit?.[prevTile] !== true &&
+          [cw(dir), ccw(dir)].some((side) => tileCost(state, terrain, policy, req, false, prev.x + DX[side], prev.y + DY[side]) >= 0)
+        if (!canTap) {
+          exposed.push({ kind: "belt", x, y, dir })
+          continue
+        }
+        const moved = { a: math.min(along(x, y), finish), b: math.max(along(x, y), finish), route: r.id }
+        state.routes[id] = {
+          ...r, steps: [...r.steps.slice(0, i), ...exposed, { kind: "ug-in", x, y, dir }, ...r.steps.slice(i + 1)],
+          tiles: [...r.tiles, ...added], length: r.length + added.length,
+          spans: r.spans.map((s) => s === span ? { line, span: moved } : s),
+        }
+        state.spans[line] = state.spans[line].map((s) => s.route === r.id && s.a === span.span.a && s.b === span.span.b ? moved : s)
+        evictPoleLines(state, added)
+        for (const k of added) claimRouteTile(state, k, r.id)
+        bumpLayout(state)
+        return true
+      }
+    }
+  }
+  return false
 }
 
 export function newSearch(state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, req: RouteRequest, rip: boolean, retry = false): Search {

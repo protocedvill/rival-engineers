@@ -226,3 +226,79 @@ The simulation starts empty and uses the 14-hour seed 3333 capture's technology 
 - No existing pinned assertion was changed. The new T1 cases exercise cross-walk booking, merge load and downstream tier, mine collector sizing, pack compatibility, installed generation and overdraw accounting.
 - `npm run status` and `npm run doctor` failed when their nested Git commands returned `EPERM`. Direct Git inspected `arena-efficiency` at `664c95b`. Changes remain uncommitted. [Commit message](../../out/arena/commit-message.txt).
 - Factorio, `npm test` and soaks were outside this run.
+
+## Round 3
+
+Base `arena-efficiency` at `652fa217206e6d78e18b18cc71348d3d03641d09`. Both arenas start from this revision. The after runs use the uncommitted Round 3 changes.
+
+### Capture scores and stage simulation
+
+| Score | Before | After |
+|---|---:|---:|
+| Fresh production modules above minimum | 0 | 0 |
+| Fresh production modules | 120 | 120 |
+| Fresh mines | 24 | 24 |
+| Fresh module entities | 25,022 | 25,022 |
+| Fresh logical routes | 376 | 376 |
+| Captured-base production modules above minimum | 135 | 135 |
+| Captured-base production modules | 281 | 281 |
+| Captured-base mines | 70 | 70 |
+| Captured-base module entities | 42,248 | 42,248 |
+| Captured-base logical routes | 866 | 866 |
+| Stage simulation final production modules | 26 | 26 |
+| Stage simulation final production modules above minimum | 0 | 0 |
+| Stage simulation entities placed | 5,779 | 5,779 |
+
+All six fresh designs, six captured-base designs and eight simulated stages covered their planned science targets with zero design errors. Belt capacity and route geometry are checked through placement, routing and the separate map arena. [Before score](../../out/arena/round3/score-before.json), [after score](../../out/arena/round3/score-after.json).
+
+### Causes and fixes
+
+1. **Installed merge trunks.** A new fast branch failed at `sink.in` with “no merge target” on an existing yellow trunk. The diff now requests an in-place promotion when an installed connection needs a faster tier. The plan promotes connected belts, undergrounds and splitters together, waits for affected routes that are still building and hands physical piece changes to the existing rework adapter. Tier failures have a separate code and leave merge feasibility open.
+2. **Shared outputs.** Two separate walks each requested 8 ore/s from the same mine and originally emitted yellow routes, which put 16 ore/s through a 15 ore/s common segment. The design sizes deduplicated flows together and propagates the highest required tier across routes that share an output or input. The router also honours the actual tier of an installed belt network when adding a splitter.
+3. **Steam assignment.** The controlled workload assigned about 3.876 MW to an 18 MW installed steam block whose sealed 0.125 coal/s feed supported 0.5 MW. The pool now checks the allocated fuel edges and sends unsupported load back through power allocation. The regression checks the 0.5 MW limit and an independent source for the residual.
+4. **Retained feed commitments.** A feed planned at 1/s and drawing 2/s previously reserved 1/s when its consumer was outside the active design. It now reserves the full 2/s. Active coverage is checked against the provider that actually supplies the consumer. Retired providers and feeds that have no physical route leave this ledger.
+5. **Whole-patch mine completion.** The 14.5/s fixture chooses a fast strip template, but can complete a reserved yellow mine rated at 15/s. Placement checks the completed output against committed and requested draw. A 15.5/s request still needs another site. Older requests without requested output can still use the prior template match.
+
+### Physical map
+
+The baseline re-run at step 3 found the steam growth at `(-110, 61)` on coal. Earlier growth hit the coal outpost at `(-94, 61)`. The circuit trunk from `n27` began with an underground at `(-27, -48)`, crossed the copper belt at `(-23, -48)`, exited at `(-22, -48)` and turned north at `(-21, -48)`. Both requested circuit taps found no start. The enclosing parts goal used 8,833,572 work units, 54 searches and five replacements before it rolled back. The first 12-lab array also had no permitted expansion to 34. [Baseline trace](../../out/arena/round3/map-before.log).
+
+The router can shorten an underground from its entrance when the newly exposed ground can carry a splitter approach and the remaining underground still crosses the obstruction. The offline runner uses the same planned whole-patch growth definition as the game, can transactionally try a larger replacement and reroute its feeds under D103, and redesigns around short providers when growth or tapping fails on the static map.
+
+The release map rebuilt the 12-lab array as 34 labs at step 1 and adopted a second steam block after growth of the first hit the coal outpost. At step 3 it adopted both parts and robot goals, including the chemical-science route to the labs. The parts goal used 10,580,037 work units on the changed map. Its electric-engine circuit feed taps the trunk at `(77, 15)`. The map comparison includes changes to the built base before these routes were planned. The buried-trunk regression isolates the narrower routing change. [Stage 1 map](../../out/arena/round3/map-after/step-1.json), [stage 3 map](../../out/arena/round3/map-after/step-3.json).
+
+Across all eight steps, adopted goals rose from 26 to 54, failed attempts fell from 39 to 11, and blocked goals fell from five to zero. The final step went from six failures and one blocked goal to two successful grows. The final map contains the chemical-science feed to the labs, construction robot and roboport rows, and replacement iron and copper feeds. Design errors stayed at zero in every step. Calculated throughput is covered by the design arena. The physical map verifies adoption and routing under static terrain.
+
+| Step | Stage | Adopted goals | Failed attempts | Blocked goals | Modules | Routes | Route tiles |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 1 | 4 → 4 | 0 → 0 | 0 → 0 | 9 → 9 | 10 → 10 | 350 → 350 |
+| 1 | 2 | 2 → 6 | 4 → 2 | 0 → 0 | 11 → 12 | 16 → 17 | 616 → 781 |
+| 2 | 2 | 1 → 1 | 3 → 0 | 0 → 0 | 11 → 12 | 16 → 17 | 676 → 837 |
+| 3 | 3 | 10 → 24 | 7 → 3 | 1 → 0 | 24 → 47 | 40 → 93 | 1,614 → 8,014 |
+| 4 | 3 | 0 → 0 | 6 → 1 | 1 → 0 | 24 → 47 | 40 → 93 | 1,614 → 8,014 |
+| 5 | 4 | 7 → 13 | 7 → 4 | 1 → 0 | 32 → 53 | 57 → 106 | 3,195 → 9,755 |
+| 6 | 4 | 2 → 4 | 6 → 1 | 1 → 0 | 32 → 53 | 58 → 107 | 3,300 → 9,740 |
+| 7 | 4 | 0 → 2 | 6 → 0 | 1 → 0 | 32 → 53 | 58 → 107 | 3,300 → 9,772 |
+
+The larger connected layout reflects the work that the baseline left unbuilt. Recorded placement and route-plan work rose from 30,482,266 to 32,089,659 work units across the eight steps. That comparison includes successful extra goals and excludes growths whose plans lack work metrics. Earlier attempts still record failures, including the mall coal tap in step 4 and the advanced-circuit growth reroute in step 5. The stage-batched runner also records one redundant grow attempt after another goal completed the same whole-patch mine. [Baseline map](../../out/arena/round3/map-before/summary.json), [release map](../../out/arena-map/summary.json), [map video](../../out/arena-map/arena-map.mp4).
+
+### Placement trial
+
+The experiment scored the shore module's remaining growth against permanent ore and kept the existing near-band treatment for other obstacles. It selected the same first steam block at `(-78, 61)` and raised first-stage map work from 368,376 to 384,504. The curved-shore T1 replay also chose the same location at `(434, 41)`, with work rising from 554,718 to 573,870. The design arena’s counts and the complete map’s final counts matched the release without the trial. I removed the scoring change. On the map, growth blocked by terrain can lead to another power site through the same short-provider recovery the runner uses for other modules. [Map trial](../../out/arena/round3/map-prefix/summary.json), [shore replay](../../out/arena/round3/replay-shore-trial.log).
+
+### Settings and magic numbers for the user
+
+| Setting | Proposal | Evidence |
+|---|---|---|
+| None | — | Uses researched belt tiers, prototype capacities and the approved D103 replacement policy. |
+
+| Number | Where | Value | Rationale | Setting |
+|---|---|---|---|---|
+| None | — | — | No tuning values added. | — |
+
+### Verification and handoff
+
+- The five Round 2 review regressions failed against the clean planner and passed with the Round 3 changes. The additional buried-trunk test covers the new splitter approach and plan delta. [Red tests](../../out/arena/round3/red.log), [corrected mine fixture on baseline](../../out/arena/round3/mine-before.log), [release planner tests](../../out/arena/round3/release-planner.log).
+- The full release T1 suite passed all 73 files. All 52 plan-replay tests passed. The 37 named replay cases that emit metrics matched the baseline work and geometry counters exactly. [Full T1](../../out/arena/round3/release-unit.log), [baseline replays](../../out/arena/round3/replay-before.log).
+- Typecheck and the mod build passed. The generated `factory.lua` has 183 main-chunk locals. Factorio, `npm test` and soaks were outside this run. [Typecheck](../../out/arena/round3/release-typecheck.log), [build](../../out/arena/round3/release-build.log).
+- Direct Git confirmed branch `arena-efficiency` at `652fa21`. `npm run status` and `npm run doctor` hit sandbox `EPERM` when spawning Git. Changes are uncommitted. [Commit message](../../out/arena/commit-message.txt).
