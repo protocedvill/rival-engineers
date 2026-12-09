@@ -1,4 +1,4 @@
-import { ARM_COUNT, ARM_FIRST, ARM_SPACING, ARM_STRIP_HALF, armStrip, armStrips, armTarget, chunkKnown, chunksAround, homeRect, nextArm, rectUnion } from "../src/strategy/arms"
+import { ARM_COUNT, ARM_FIRST, ARM_SPACING, ARM_STRIP_HALF, armReach, armStrip, armStrips, armTarget, chunkKnown, chunksAround, homeRect, nextArm, rectUnion } from "../src/strategy/arms"
 import { tkey } from "../src/planner/grid"
 import { eq, ok, run, test } from "./harness"
 
@@ -81,6 +81,19 @@ test("D89 (P66, seed 555555): diagonal arms just past the home square's corner, 
   ok(!inAny(-17 - 500, 452), "not the whole quadrant (the W axis)")
   ok(!inAny(-17, 452 - 500), "not the whole quadrant (the N axis)")
   same(armStrips(HUB, 0, home, armTarget(HUB, 0, 0))[0], armStrip(HUB, 0, home, armTarget(HUB, 0, 0)), "an axis keeps its one strip")
+})
+
+test("P73: a diagonal target inside the home zone still gets a strip (abarm crash: rectsBounds of no strips)", () => {
+  const home = 384
+  const inside = { x: -17 - 300, y: 452 - 300 }
+  const rs = armStrips(HUB, 7, home, inside)
+  eq(rs.length, 1, "one square")
+  same(rs[0], { x: -17 - 300 - ARM_STRIP_HALF, y: 452 - 300 - ARM_STRIP_HALF, w: 2 * ARM_STRIP_HALF + 1, h: 2 * ARM_STRIP_HALF + 1 })
+})
+
+test("P73: armReach measures a diagonal by its larger offset and an axis by both", () => {
+  eq(armReach(HUB, 7, { x: -17 - 300, y: 452 - 290 }), 300)
+  eq(armReach(HUB, 0, { x: -17 + 10, y: 452 - 400 }), 410)
 })
 
 run("arms")

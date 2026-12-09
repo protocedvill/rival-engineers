@@ -55,7 +55,16 @@ export function armStrips(hub: Vec, arm: number, homeRadius: number, target: Vec
   for (let k = homeRadius - half; k <= far; k += half) {
     out.push({ x: hx + ARM_DX[arm] * k - half, y: hy + ARM_DY[arm] * k - half, w: 2 * half + 1, h: 2 * half + 1 })
   }
+  // A target inside the home zone still gets its own square (callers take the bounds of the strips).
+  if (out.length === 0) out.push({ x: math.floor(target.x) - half, y: math.floor(target.y) - half, w: 2 * half + 1, h: 2 * half + 1 })
   return out
+}
+
+/** How far out along `arm` a target lies, in the measure the arm's strips use (an axis arm counts both offsets). */
+export function armReach(hub: Vec, arm: number, target: Vec): number {
+  const dx = math.abs(target.x - math.floor(hub.x))
+  const dy = math.abs(target.y - math.floor(hub.y))
+  return diagonal(arm) ? math.max(dx, dy) : dx + dy
 }
 
 /** The bounding box of some rectangles (a goal's plan region around an arm's strips). */
