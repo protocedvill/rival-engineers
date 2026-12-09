@@ -20,7 +20,7 @@ import { BEFORE_BREAK_TYPES, placeBeforeBreak, stampParts } from "../planner/run
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { startBootstrap } from "../strategy/bootstrap"
 import { beginRetire, checkMineOre, powerFuelled, serviceRetiring } from "../strategy/fuel"
-import { FactoryGoal, FactoryState, getFactory, growNow, reconcileNow, refuelBoilers, remedyNow, startFactory } from "../strategy/factory"
+import { FactoryGoal, FactoryState, getFactory, growNow, reconcileNow, refuelBoilers, remedyNow, replanGhostsNow, startFactory } from "../strategy/factory"
 import { describeMachines, newMeter, sampleNodes } from "../strategy/measure"
 import { at, createLab, everyTickFor, Lab } from "./lab"
 import { feed, followRoute } from "./route-lab"
@@ -572,6 +572,27 @@ describe("M5b reconciler", () => {
     serviceRetiring({ ...ctx, tick: ctx.tick + 3600 * 60 })
     assert(f.retiring?.["mine"] !== undefined && findModule(f.layout, moduleId("mine")) !== undefined, "a D55 retirement keeps a mine that still has ore")
     setConfigOverride("factoryMineLeadMinutes", undefined)
+  })
+  test("eff1 seed 3333: a leftover ghost lifted for one rock does not crash the next rock under it", () => {
+    // The pumpjack ghost covered several rocks whose first clear jobs had ended; lifting it for the first rock removed
+    // it, and the log line for the next rock read its name: "LuaEntity API call when LuaEntity was invalid".
+    const lab = createLab(32)
+    const { faction, f } = testFaction(lab, 20, 20)
+    const s = lab.surface
+    const x = math.floor(lab.origin.x) + 0.5
+    const y = math.floor(lab.origin.y) + 0.5
+    // Obstacles first: script-creating an entity on a ghost removes the ghost.
+    const rocks = [s.create_entity({ name: "huge-rock", position: { x: x - 1, y: y - 1 } }), s.create_entity({ name: "huge-rock", position: { x: x + 1, y: y + 1 } })]
+    assert(rocks.every((r) => r !== undefined), "two rocks under the ghost")
+    const ghost = s.create_entity({ name: "entity-ghost", inner_name: "assembling-machine-1", position: { x, y }, force: faction.force })!
+    assert(ghost.valid, "the ghost stands over the rocks")
+    const g = { id: "g-eff1", clearing: {} } as unknown as FactoryGoal
+    const ended = -1 as unknown as NonNullable<FactoryGoal["clearing"]>[string]
+    for (const r of rocks) g.clearing![`${r!.position.x},${r!.position.y}`] = ended
+    replanGhostsNow(faction, f, g, [ghost])
+    assert(!ghost.valid, "the ghost was lifted for the first rock")
+    assert(rocks.every((r) => g.clearing![`${r!.position.x},${r!.position.y}`] !== ended), "both rocks got a new clear job")
+    destroyFaction(faction.name)
   })
   test("B98: a growth that waited for a goal still building is not planned again until that goal's node is built", () => {
     const lab = createLab(32)

@@ -3069,6 +3069,9 @@ function replanGhosts(ctx: Ctx, g: FactoryGoal, b: NonNullable<ReturnType<typeof
     // tree reached ~0.05 into a belt's box and was missed by a 0.05 inset).
     if (!gh.valid) continue
     const area = gh.bounding_box
+    // eff1 seed 3333 (8.2 h): lifting the ghost for one rock removes it, and the next rock under the same ghost read
+    // its name: "LuaEntity API call when LuaEntity was invalid". Read what the log needs before the loop.
+    const ghostName = gh.ghost_name
     for (const e of findEntities(ctx.surface, { area, type: RT.obstacleTypesOf(ctx.faction) })) {
       const k = `${e.position.x},${e.position.y}`
       g.clearing ??= {}
@@ -3077,7 +3080,7 @@ function replanGhosts(ctx: Ctx, g: FactoryGoal, b: NonNullable<ReturnType<typeof
       if (j !== undefined && j.status !== "done" && j.status !== "failed") continue
       const job = JF.addClearJob(faction, e, b!.priority)
       g.clearing[k] = job
-      log(`[rival-engineers] faction ${faction.name}: goal ${g.id}: clearing ${e.name} at ${k} under a leftover ${gh.ghost_name} ghost${j !== undefined ? ` (last clear job ${j.status}: ${j.reason ?? "?"})` : ""}`)
+      log(`[rival-engineers] faction ${faction.name}: goal ${g.id}: clearing ${e.name} at ${k} under a leftover ${ghostName} ghost${j !== undefined ? ` (last clear job ${j.status}: ${j.reason ?? "?"})` : ""}`)
       // M7c.9: cleared once already and still there: the ghost may cover it (the crew refuse to mine a selected
       // ghost). Lift the ghost until this clear job ends, as a player would cancel it, mine, and place it again.
       if (old !== undefined && gh.valid) {
@@ -3098,6 +3101,7 @@ function replanGhosts(ctx: Ctx, g: FactoryGoal, b: NonNullable<ReturnType<typeof
       planned = RT.layoutEntityKeys(layout)
       if (layout !== ctx.f.layout) for (const [k] of pairs(RT.layoutEntityKeys(ctx.f.layout))) planned[k as string] = true
     }
+    const ghostName = gh.ghost_name
     for (const e of RT.strayUnder(ctx.surface, faction.force, planned, gh)) {
       if (faction.stockpiles.indexOf(e) >= 0 || isSitePart(faction.brain, e) || JF.clearJobFor(faction, e) !== undefined) continue
       const k = `${e.position.x},${e.position.y}`
@@ -3105,7 +3109,7 @@ function replanGhosts(ctx: Ctx, g: FactoryGoal, b: NonNullable<ReturnType<typeof
       const old = g.clearing[k]
       const job = JF.addClearJob(faction, e, b!.priority)
       g.clearing[k] = job
-      log(`[rival-engineers] faction ${faction.name}: goal ${g.id}: picking up ${e.name} at ${k} under a leftover ${gh.ghost_name} ghost (not in the layout)`)
+      log(`[rival-engineers] faction ${faction.name}: goal ${g.id}: picking up ${e.name} at ${k} under a leftover ${ghostName} ghost (not in the layout)`)
       // B207 (b205-222, min 300: a medium-pole ghost over the small pole it replaces, 10 rounds): picked up once
       // already and still there: the ghost covers it (the crew refuse to mine a selected ghost). Lift the ghost until
       // the pickup ends, as for a tree (M7c.9).
@@ -3224,6 +3228,13 @@ export function growNow(faction: FactionState, f: FactoryState, growth: NonNulla
   const r = startGrow(ctx, { kind: "grow", nodes: [], edges: [], techs: [], growth })
   f.waiting = ctx.waiting
   return r
+}
+
+/** Test hook (eff1 seed 3333): one `replanGhosts` pass for `g`'s leftover ghosts outside the build cadence. */
+export function replanGhostsNow(faction: FactionState, f: FactoryState, g: FactoryGoal, left: LuaEntity[]): void {
+  const ctx: Ctx = { faction, f, config: getConfig(), force: JF.factionForce(faction), surface: JF.factionSurface(faction), tick: game.tick, entities: parsePairs(getConfig().factoryEntities, JF.factionForce(faction), f, faction), waiting: [] }
+  const b = { placeJobs: [] as IDS.JobId[], fuel: { item: faction.brain!.catalog.fuel, count: 5 }, priority: ctx.config.factoryBuildPriority, phase: "place" }
+  replanGhosts(ctx, g, b as never, left, f.layout)
 }
 
 /** Test hook: applies one reconciler remedy now, as the reconciler would (B278 T2). */
