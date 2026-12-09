@@ -84,7 +84,7 @@ export function requireBuild(out) {
 export function findLua() {
   if (process.env.LUA) return process.env.LUA
   for (const candidate of ["lua5.2", "lua"]) {
-    if (spawnSync(candidate, ["-v"]).status === 0) return candidate
+    if (spawnSync(candidate, ["-v"], { stdio: "ignore" }).status === 0) return candidate
   }
   throw new Error("no Lua interpreter found: install lua5.2 or set $LUA")
 }

@@ -3,7 +3,7 @@
 import { generate, GeneratorName } from "../src/modules/generators"
 import { ModuleDef } from "../src/modules/types"
 import { DesignContext, DesignTarget, MakeModule } from "../src/strategy/design"
-import { vanillaFacts as F } from "./vanilla-facts"
+import { vanillaFacts as F, vanillaResources } from "./vanilla-facts"
 
 declare const os: { getenv(this: void, name: string): string | undefined }
 declare function loadfile(this: void, path: string): ((this: void) => unknown) | undefined
@@ -31,4 +31,22 @@ export function captureContext(c: Capture): DesignContext {
   }
   const make: MakeModule = (gen, params) => (gen === "curated" ? c.curated[params.id as string] : (generate(F, gen as GeneratorName, params) as ModuleDef))
   return { ...(c.ctx as DesignContext), facts: F, make }
+}
+
+export function freshContext(c: Capture): DesignContext {
+  // Arena round 2: an allowlist. The capture supplies technology and configuration; the map supplies none of the design
+  // state (a blocklist leaked the capture's lab counts into "fresh" designs).
+  const {
+    facts, make, researched, enabled, plannable, policy, tiers, packs, researchUnitTime, pole, fluidParts,
+    buffer, bufferRows, robotHub, fuel, assembler, assemblers, furnace, electricDrill, burnerDrill, lab, boiler,
+    engine, rowInputs, fluidSource, refinery, chemPlant, pumpjack, pumpedFluid, advancedOil, oilComplexOutputs,
+    curated, maxSmelters, minTopUp, sharing,
+  } = captureContext(c)
+  return {
+    facts, make, researched, enabled, plannable, policy, tiers, packs, researchUnitTime, pole, fluidParts,
+    buffer, bufferRows, robotHub, fuel, assembler, assemblers, furnace, electricDrill, burnerDrill, lab, boiler,
+    engine, rowInputs, fluidSource, refinery, chemPlant, pumpjack, pumpedFluid, advancedOil, oilComplexOutputs,
+    curated, maxSmelters, minTopUp, resources: vanillaResources,
+    sharing: sharing !== undefined ? { keep: {}, spare: {} } : undefined,
+  }
 }

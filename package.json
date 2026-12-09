@@ -11,6 +11,7 @@
     "typecheck": "node tools/check-architecture.mjs && tsc -p mod/tsconfig.json --noEmit && tsc -p mod/tsconfig.settings.json --noEmit && tsc -p mod/tsconfig.unit.json --noEmit",
     "test:unit": "node tools/run-unit-tests.mjs",
     "arena": "node tools/arena.mjs",
+    "arena:map": "node tools/arena-map.mjs",
     "replay:sweep": "node tools/replay-sweep.mjs",
     "test": "node tools/test-parallel.mjs",
     "test:serial": "npm run build && factorio-test run",

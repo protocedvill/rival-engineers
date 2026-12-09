@@ -19,6 +19,7 @@ import { newSearch, RouteRequest, stepSearch } from "../src/planner/router"
 import { checkClaimOwners } from "../src/planner/claims"
 import { defPipeFluids, fluidConflicts } from "../src/planner/fluids"
 import { unpoweredModules } from "../src/planner/power"
+import { fixtureView } from "./replay-terrain"
 import { finishReplay, startTrace } from "./dump"
 import { planTrace } from "../src/planner/trace"
 import { ok, run, test } from "./harness"
@@ -43,28 +44,6 @@ function unRunLength(row: string): string {
   const out: string[] = []
   for (const [n, c] of string.gmatch(row, "(%d+)(%D)")) out.push(string.rep(c, tonumber(n)!))
   return out.join("")
-}
-
-const BLOCKS: Record<string, number> = { ".": 0, T: 1, R: 2, "#": 3, X: 4, "~": 5, C: 6, "?": 7 }
-const ORES: Record<string, string> = { i: "iron-ore", c: "copper-ore", k: "coal", s: "stone" }
-
-function fixtureView(fx: PlanInput): TerrainView {
-  const at = (rows: string[], x: number, y: number): string | undefined => {
-    const row = rows[y - fx.origin.y]
-    const i = x - fx.origin.x
-    if (row === undefined || i < 0 || i >= row.length) return undefined
-    return row.substring(i, i + 1)
-  }
-  return {
-    block: (x, y) => {
-      const c = at(fx.blocks, x, y)
-      return c === undefined ? UNKNOWN : (BLOCKS[c] ?? FREE)
-    },
-    ore: (x, y) => {
-      const c = at(fx.ores, x, y)
-      return c === undefined ? undefined : ORES[c]
-    },
-  }
 }
 
 declare const os: { getenv(this: void, name: string): string | undefined; clock(this: void): number }
