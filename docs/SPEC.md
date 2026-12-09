@@ -1330,4 +1330,9 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   if there is none; (c) both. The agent recommended (c); the user chose (c) in-session on 2026-12-09. Prototype on
   `proto/arm-ground` (c7eed62): generate and scan the arm strips plus a 96-tile margin around the target, request a
   walking path from the hub, and move an unreachable target 48 tiles toward the hub, up to 4 times, then plan anyway.
-  A/B replays (seed 3333, 4 h to 10 h) are running to measure it.
+  On the M7 branch since 3806254 (2026-12-09). The walk check also re-asks once ground a walk crossed is generated
+  (the pathfinder crosses ungenerated chunks: SE1's first walk did), and a target moves back only while its radar's
+  nearby square still reaches past the home zone. A/B replays with cars (D101), cars only vs cars + P73: seed 3333 4 h
+  to 10 h, outposts failing "no pole path" 3 (3 of 8 arms cut off) vs 0; seed 11 10 h to 14 h, 0 vs 0. The checks
+  add 0-3 game-min before an outpost. Neither found its resource in those windows: whether P73 finds oil sooner is not
+  shown yet.

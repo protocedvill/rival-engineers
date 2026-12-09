@@ -279,12 +279,12 @@ export function exploreAhead(ctx: ExploreCtx): void {
 /** P71 (a): known chunks the explore-ahead check scans into the faction's terrain per pass (the rest wait 1 s). */
 const AHEAD_SCAN_CHUNKS = 40
 
-/** P73 prototype: ground generated around an outpost target (tiles), beyond its arm strips. */
+/** P73: ground generated around an outpost target (tiles), beyond its arm strips. */
 const PREP_MARGIN = 96
-/** P73 prototype: how far an unreachable target moves back toward the base per try (tiles), and how many tries. */
+/** P73: how far an unreachable target moves back toward the base per try (tiles), and how many tries. */
 const PREP_RETREAT = 48
 const PREP_TRIES = 4
-/** P73 prototype: walking-path goal radius around the target (the radar and its poles stand within it). */
+/** P73: walking-path goal radius around the target (the radar and its poles stand within it). */
 const PREP_REACH = 12
 
 export interface OutpostPrep {
@@ -305,7 +305,7 @@ export interface OutpostPrep {
 }
 
 /**
- * P73 prototype (proposed, not decided): before an outpost is planned, (a) its arm strips and the target's
+ * P73 (user chose (c), 2026-12-09): before an outpost is planned, (a) its arm strips and the target's
  * surroundings are generated and scanned, the ground a player walking the arm would see; (b) the engine pathfinder is
  * asked for a walking path from the base to the target, and an unreachable target moves back along the arm. Returns the
  * target once ready, undefined while preparing.
@@ -350,7 +350,7 @@ function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undef
     if (missing.length > 0 && (prep.redos ?? 0) < PREP_TRIES) {
       prep.redos = (prep.redos ?? 0) + 1
       prep.extra = [...(prep.extra ?? []), ...missing]
-      log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73 proto): the walk to outpost ${Arms.ARM_NAMES[arm]}${step + 1} crossed ${missing.length} ungenerated chunks; generating them and checking the walk again`)
+      log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73): the walk to outpost ${Arms.ARM_NAMES[arm]}${step + 1} crossed ${missing.length} ungenerated chunks; generating them and checking the walk again`)
       prep.phase = "generate"
       return undefined
     }
@@ -406,7 +406,7 @@ function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undef
   }
   delete storage.pathRequests[prep.requestId!]
   if (req.status === "found") {
-    log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73 proto): outpost ${Arms.ARM_NAMES[arm]}${step + 1} at ${prep.target.x},${prep.target.y} is walkable from the base (${req.path!.length} waypoints, ${prep.tries} moves)`)
+    log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73): outpost ${Arms.ARM_NAMES[arm]}${step + 1} at ${prep.target.x},${prep.target.y} is walkable from the base (${req.path!.length} waypoints, ${prep.tries} moves)`)
     const seen: Record<string, boolean> = {}
     const chunks: string[] = []
     for (const wp of req.path!) {
@@ -440,7 +440,7 @@ function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undef
     return undefined
   }
   if (prep.tries >= PREP_TRIES) {
-    log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73 proto): outpost ${Arms.ARM_NAMES[arm]}${step + 1} has no walking path after ${prep.tries} moves; planned at ${prep.target.x},${prep.target.y} anyway`)
+    log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73): outpost ${Arms.ARM_NAMES[arm]}${step + 1} has no walking path after ${prep.tries} moves; planned at ${prep.target.x},${prep.target.y} anyway`)
     prep.phase = "ready"
     return prep.target
   }
@@ -455,14 +455,14 @@ function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undef
   // home 384) from moving at all, though abarm's SW1, moved to 367, was built and scanned new ground.
   const nearbyTiles = (radarReach(ctx).nearby + 0.5) * 32
   if (Arms.armReach(f.center, arm, next) + nearbyTiles <= homeRadius(ctx)) {
-    log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73 proto): outpost ${Arms.ARM_NAMES[arm]}${step + 1} has no walking path and moving back would leave its radar only home ground; planned at ${old.x},${old.y} anyway`)
+    log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73): outpost ${Arms.ARM_NAMES[arm]}${step + 1} has no walking path and moving back would leave its radar only home ground; planned at ${old.x},${old.y} anyway`)
     prep.phase = "ready"
     return prep.target
   }
   prep.target = next
   prep.tries++
   prep.phase = "generate"
-  log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73 proto): no walking path to outpost ${Arms.ARM_NAMES[arm]}${step + 1} at ${old.x},${old.y}; trying ${prep.target.x},${prep.target.y}`)
+  log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (P73): no walking path to outpost ${Arms.ARM_NAMES[arm]}${step + 1} at ${old.x},${old.y}; trying ${prep.target.x},${prep.target.y}`)
   return undefined
 }
 
@@ -684,7 +684,7 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
   }
   // D89: saves from before the diagonals have four steps.
   const step = arms.steps[arm] ?? 0
-  // P73 prototype: the outpost's ground exists and is scanned, and the crew can walk to its target, before it is planned.
+  // P73: the outpost's ground exists and is scanned, and the crew can walk to its target, before it is planned.
   const prepared = prepareOutpost(ctx, arm, step)
   if (prepared === undefined) return
   const target = prepared
