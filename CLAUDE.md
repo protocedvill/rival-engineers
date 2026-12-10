@@ -263,6 +263,10 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
 - **A pumpjack reads `working` behind full pipes** (2.0): with 8/s drained of a 30/s field every pumpjack stays `working`,
   the wells deplete at the full rate, and its own fluidbox reads empty (the crude is in the segment). Its output is what
   its consumers take (`strategy/fluid-draw.ts`, B352; engine test "B352 finding").
+- **Characters walk through each other, but a character on another's path start blocks its `request_path`** (B378): two
+  members sent to one spot end up stacked, every path request of both fails, and they cannot walk apart either (engine test
+  "B378 finding"). `walk.ts` `unstack` steps one aside. **A car hurts or kills a character it runs into** (B377): a
+  vehicle path avoids members standing when it is planned, not one who steps in later (`drive.ts` `laneAhead`).
 - **Machine status alone misreads a module behind its own inserters**: the generated smelter column's inserters are
   electric; without power its furnaces just say `no_ingredients`. Measurement samples a module's inserters for power and
   fuel too (`measured.inserters`). Mining drills and labs have no output counter (`products_finished` errors on drills).
