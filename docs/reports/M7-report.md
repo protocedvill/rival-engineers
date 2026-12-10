@@ -2332,6 +2332,10 @@ enough (a car needs 8 engine units, made only in an assembler; the equip jobs ru
 | `PREP_RETREAT`, `PREP_TRIES` (P73) | `strategy/explore.ts` | 48 tiles, 4 | An unreachable target moves this far back toward the hub, at most this often, then is planned anyway | no |
 | `PREP_REACH` (P73) | `strategy/explore.ts` | 12 tiles | Walking-path check radius around the target | no |
 | Walk scan margin (P73) | `strategy/explore.ts` `prepareOutpost` | 1 chunk each side | Chunks scanned around every waypoint of the found walk, so a pole line may follow it (poles need ~10 tiles beside the walk) | no |
+| `CLEAR_TILES` (B377) | `character/drive.ts` | 3 tiles | Fixed part of a driving car's stopping lane for other characters | no |
+| `CLEAR_TICKS` (B377) | `character/drive.ts` | 40 ticks | Speed-scaled part of the stopping lane (braking from ~0.22 tiles/tick took ~6.5 tiles in the test) | no |
+| `HOLD_TILES` (B377) | `character/drive.ts` | 8 tiles | No throttle while a character is this close in the lane (stops the brake/throttle creep) | no |
+| `CLEAR_HALF_WIDTH` (B377) | `character/drive.ts` | 1.6 tiles | Half width of the lane (car ~1.4 wide + a character) | no |
 
 
 

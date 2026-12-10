@@ -207,6 +207,45 @@ function end(character: LuaEntity, walk: WalkState, config: Config, why?: string
 }
 
 /** One tick of a drive. Always "running": when the drive ends, the walk goes back to its own request phase. */
+/**
+ * dv1 seed 222 (3.5 h, 3.7 h): two of four crew members died with no enemy on the map; a crew-driven car running into a
+ * member kills it (engine test "a crew member's drive does not run over a member who steps onto its route", brake off),
+ * and a dead member is never replaced (4 of 19 soaks lost one). The vehicle path goes around members standing when it
+ * is planned, so the danger is a member who steps into the lane later. The driver brakes while another character is in
+ * its lane within `CLEAR_TILES` plus `CLEAR_TICKS` of travel at its speed, and does not accelerate while one is within
+ * `HOLD_TILES` (a speed-scaled distance alone shrinks as the car slows: it alternated brake and throttle and crept in).
+ * `CLEAR_HALF_WIDTH` is the lane's half width.
+ */
+const CLEAR_TILES = 3
+const CLEAR_TICKS = 40
+const HOLD_TILES = 8
+const CLEAR_HALF_WIDTH = 1.6
+
+/**
+ * "brake" / "hold" (no throttle) for the nearest other character in the car's lane, undefined when the lane is clear.
+ * `back`: the lane behind the car (reversing); `speed` is then the speed backwards.
+ */
+function laneAhead(car: LuaEntity, driver: LuaEntity, speed: number, back = false): "brake" | "hold" | undefined {
+  const stop = CLEAR_TILES + math.max(speed, 0) * CLEAR_TICKS
+  const reach = math.max(stop, HOLD_TILES)
+  const a = car.orientation * 2 * math.pi
+  const hx = back ? -math.sin(a) : math.sin(a)
+  const hy = back ? math.cos(a) : -math.cos(a)
+  const p = car.position
+  const area = { left_top: { x: p.x - reach, y: p.y - reach }, right_bottom: { x: p.x + reach, y: p.y + reach } }
+  let near: number | undefined
+  for (const c of car.surface.find_entities_filtered({ area, type: "character" })) {
+    if (c === driver || c.vehicle !== undefined) continue
+    const dx = c.position.x - p.x
+    const dy = c.position.y - p.y
+    const along = dx * hx + dy * hy
+    if (along <= 0 || along > reach || math.abs(dx * hy - dy * hx) > CLEAR_HALF_WIDTH) continue
+    if (near === undefined || along < near) near = along
+  }
+  if (near === undefined) return undefined
+  return near <= stop && speed > 0 ? "brake" : "hold"
+}
+
 export function stepDrive(character: LuaEntity, walk: WalkState, stats: ActionStats, config: Config, tick: number): "running" {
   const d: DriveState = walk.drive!
   if (d.phase === "pending") {
@@ -262,7 +301,9 @@ export function stepDrive(character: LuaEntity, walk: WalkState, stats: ActionSt
   if (d.reverse > 0) {
     d.reverse--
     const back = dir === defines.riding.direction.left ? defines.riding.direction.right : dir === defines.riding.direction.right ? defines.riding.direction.left : dir
-    car.riding_state = { acceleration: defines.riding.acceleration.reversing, direction: back }
+    // A reverse (stuck, or held for someone ahead) must not back into a member either.
+    const behind = laneAhead(car, character, -speed, true)
+    car.riding_state = { acceleration: behind === undefined ? defines.riding.acceleration.reversing : behind === "brake" ? defines.riding.acceleration.braking : defines.riding.acceleration.nothing, direction: back }
     return "running"
   }
   if (math.abs(speed) < 0.005) d.stopped++
@@ -276,7 +317,9 @@ export function stepDrive(character: LuaEntity, walk: WalkState, stats: ActionSt
   // Turning is a fixed angle per tick, so the radius grows with speed: slow down for a turn coming up, not only one under way.
   let ahead = d.index
   while (ahead < wps.length - 1 && distance(wps[ahead], p) <= LOOKAHEAD_TILES + ANTICIPATE_TILES) ahead++
-  const brake = (math.abs(err) > SHARP_TURNS || math.abs(headingError(car, wps[ahead])) > SHARP_TURNS) && speed > TURN_SPEED
-  car.riding_state = { acceleration: brake ? defines.riding.acceleration.braking : defines.riding.acceleration.accelerating, direction: dir }
+  const lane = laneAhead(car, character, speed)
+  const brake = ((math.abs(err) > SHARP_TURNS || math.abs(headingError(car, wps[ahead])) > SHARP_TURNS) && speed > TURN_SPEED) || lane === "brake"
+  const acceleration = brake ? defines.riding.acceleration.braking : lane === "hold" ? defines.riding.acceleration.nothing : defines.riding.acceleration.accelerating
+  car.riding_state = { acceleration, direction: dir }
   return "running"
 }

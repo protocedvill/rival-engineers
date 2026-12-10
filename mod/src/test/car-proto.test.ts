@@ -33,6 +33,72 @@ describe("proto: player-less character drives a car", () => {
     })
   })
 
+  // dv1 seed 222: two of four crew members died at 3.5 h and 3.7 h with no enemies on the map; the crew drives cars.
+  test("a crew-driven car running into a standing crew member hurts it", () => {
+    const lab = createLab(96)
+    const driver = spawnEngineer(lab, -80, 0)
+    const victim = spawnEngineer(lab, -40, 0)
+    const car = enter(lab, driver, -78, 0)
+    car.orientation = 0.25 // east, straight at the victim
+    const hp = victim.health ?? 0
+    let first: number | undefined
+    everyTickFor(299, () => {
+      if (car.valid) car.riding_state = { acceleration: defines.riding.acceleration.accelerating, direction: defines.riding.direction.straight }
+      if (first === undefined && (!victim.valid || (victim.health ?? 0) < hp)) first = game.tick
+    })
+    after_ticks(300, () => {
+      const left = victim.valid ? victim.health : 0
+      log(`[car-proto] impact: victim ${victim.valid ? "alive" : "dead"} at ${left}/${hp} health (first hit tick ${first}), car speed ${car.valid ? car.speed : "-"}`)
+      assert(first !== undefined, "the victim took damage")
+    })
+  })
+
+  // dv1 seed 222: the crew's own drive brakes for a member who steps into its lane (through the controller's walk action).
+  test("a crew member's drive does not run over a member who steps onto its route, nor reverse into one behind", () => {
+    const lab = createLab(128)
+    const driver = spawnEngineer(lab, -110, 0)
+    const victim = spawnEngineer(lab, 0, 0)
+    driver.get_main_inventory()!.insert({ name: "car", count: 1 })
+    driver.get_main_inventory()!.insert({ name: "coal", count: 20 })
+    const behind = spawnEngineer(lab, 0, 40)
+    const hp = victim.health ?? 0
+    const ctrl = createController(driver)
+    enqueue(ctrl, { kind: "walk", goal: at(lab, 110, 0), radius: 1 })
+    let hit = false
+    let drove = false
+    let stepped = false
+    let backed = false
+    everyTickFor(3500, () => {
+      if (!victim.valid || (victim.health ?? 0) < hp || !behind.valid || (behind.health ?? 0) < hp) hit = true
+      const car = driver.valid ? driver.vehicle : undefined
+      if (car === undefined) return
+      drove = true
+      // The route was found around the victim; it steps onto the lane once the car is at speed (a member walking
+      // across a drive's route after it was planned).
+      if (!stepped && (car.speed ?? 0) > 0.2 && victim.valid) {
+        const a = car.orientation * 2 * math.pi
+        stepped = victim.teleport({ x: car.position.x + 15 * math.sin(a), y: car.position.y - 15 * math.cos(a) })
+      }
+      // Held still, the car reverses after a while: a second member steps in behind it.
+      if (stepped && !backed && math.abs(car.speed ?? 0) < 0.01 && behind.valid) {
+        const a = car.orientation * 2 * math.pi
+        backed = behind.teleport({ x: car.position.x - 5 * math.sin(a), y: car.position.y + 5 * math.cos(a) })
+      }
+    })
+    after_ticks(3500, () => {
+      log(`[car-proto] lane: victim ${victim.valid ? `${victim.health}/${hp}` : "dead"}, driver at ${driver.position.x - at(lab, 0, 0).x}`)
+      assert(drove, "the member drove (the test needs a drive)")
+      assert(stepped, "the victim stepped into the lane")
+      assert(backed, "a member stepped in behind the held car")
+      assert(!hit, "the member in the lane was not hit")
+      // Giving way must not strand the trip: the member gets out and walks on to the goal.
+      const g = at(lab, 110, 0)
+      assert(math.abs(driver.position.x - g.x) <= 2 && math.abs(driver.position.y - g.y) <= 2, `driver reached the goal (at ${driver.position.x - g.x},${driver.position.y - g.y})`)
+      assert(driver.vehicle === undefined && driver.get_main_inventory()!.get_item_count("car") === 1, "the car was put away")
+      destroyController(ctrl)
+    })
+  })
+
   test("the driver reaches and builds from the seat", () => {
     const lab = createLab()
     const character = spawnEngineer(lab, 0, 0)

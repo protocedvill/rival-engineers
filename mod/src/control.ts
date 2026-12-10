@@ -1,4 +1,4 @@
-import { LuaEntity } from "factorio:runtime"
+import { OnEntityDiedEvent, LuaEntity } from "factorio:runtime"
 
 /** @noSelf */
 declare function require(this: void, module: string): unknown
@@ -44,12 +44,22 @@ for (const ev of [
 ]) {
   script.on_event(ev, (e) => {
     const entity = (e as { entity?: LuaEntity }).entity
+    // dv1 seed 222: crew members died with nothing in the log (4 of 19 soaks lost one). Say what killed it.
+    if (ev === defines.events.on_entity_died && entity !== undefined && entity.valid && entity.type === "character") logCharacterDeath(e as OnEntityDiedEvent)
     onEntityChanged(entity)
     // D42: a buffer chest built from its ghost gets its slot limit.
     // M7d.5: construction robots build buffer chests too.
     if (ev === defines.events.script_raised_revive || ev === defines.events.script_raised_built || ev === defines.events.on_built_entity || ev === defines.events.on_robot_built_entity) onBufferBuilt(entity)
   })
 }
+/** dv1 seed 222: a character's death, with its cause and damage type (diagnostic only). */
+function logCharacterDeath(e: OnEntityDiedEvent): void {
+  const c = e.cause
+  const cause = c !== undefined && c.valid ? `${c.name} (${c.type}${c.type === "car" && c.get_driver() !== undefined ? ", driven" : ""})` : "unknown"
+  const p = e.entity.position
+  log(`[rival-engineers] CHARACTER DIED: ${e.entity.force.name} at ${string.format("%.1f,%.1f", p.x, p.y)} tick ${e.tick}: cause ${cause}, damage ${e.damage_type?.name ?? "-"}`)
+}
+
 registerRemoteInterface()
 registerReview()
 
