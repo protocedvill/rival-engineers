@@ -2069,6 +2069,18 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
     }
     if (contest !== undefined) why.push(contest)
     g.reason = why.join("; ")
+    // eff2 seed 3333 (13-14 h): before a replan at once too; six of those into one port left nothing to replay.
+    // With frame dumps on (soaks), keep the failed layout for tools/render (--graph over the nearest frame).
+    // The plan's input too (for a T1 replay: mod/unit/fixtures).
+    if (ctx.config.frameDumpIntervalTicks > 0) {
+      const name = `rival-engineers/failed-plans/${ctx.faction.name}/${g.id}-a${g.attempts}-t${ctx.tick}`
+      RT.exportGraph(entry, `${name}.graph.json`)
+      // Region radius 384 plans (a far mine or a late cluster) are 768 tiles across: export those up to 800 tiles a side
+      // too, or a failure there leaves nothing to replay (B85 and 1376111 needed capture runs). M7c: 3,000, so a plan
+      // reaching a remote oil field (~900 tiles from the hub on seed 11) is captured with the base. 5,000: seed 222's crude
+      // fields lay ~2,100 tiles out (region 1355×4525), and its sealed field starts left nothing to replay.
+      RT.exportPlanInput(entry, `${name}.input.lua`, 5000)
+    }
     const replan = FR.strongestReplan(added)
     if (replan !== undefined) {
       // Planned again at once without that tap / with one provider per consumer / without that merge.
@@ -2081,17 +2093,6 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
       return
     }
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} plan failed (attempt ${g.attempts}): ${g.reason}`)
-    // With frame dumps on (soaks), keep the failed layout for tools/render (--graph over the nearest frame).
-    // The plan's input too (for a T1 replay: mod/unit/fixtures).
-    if (ctx.config.frameDumpIntervalTicks > 0) {
-      const name = `rival-engineers/failed-plans/${ctx.faction.name}/${g.id}-a${g.attempts}-t${ctx.tick}`
-      RT.exportGraph(entry, `${name}.graph.json`)
-      // Region radius 384 plans (a far mine or a late cluster) are 768 tiles across: export those up to 800 tiles a side
-      // too, or a failure there leaves nothing to replay (B85 and 1376111 needed capture runs). M7c: 3,000, so a plan
-      // reaching a remote oil field (~900 tiles from the hub on seed 11) is captured with the base. 5,000: seed 222's crude
-      // fields lay ~2,100 tiles out (region 1355×4525), and its sealed field starts left nothing to replay.
-      RT.exportPlanInput(entry, `${name}.input.lua`, 5000)
-    }
     RT.removePlan(entry.id)
     // B57/B61: a sealed consumer port is authoritative even while relocation waits. Mark it now, so the next design
     // plans no provider for a port that cannot receive one.
