@@ -1077,6 +1077,9 @@ replay("acc9-seed222-g86-selftap", { expect: "done" })
 // B295 (acc10b seed 44444 g109): oil complex #2 was placed with its west-edge water riser beside a built crude line's
 // pipe; crude filled its water network and a pump of the water line could never be placed (the replay's rim check).
 replay("acc10b-seed44444-g109-rim", { expect: "done" })
+// eff3 seed 11 g147 (9.3 h): the design asked again for two connections whose routes the base layout still held port to
+// port; each search met its own installed copy at the port, and the false seal tore down three working modules.
+replay("eff3-seed11-g147-installed", { expect: "done" })
 // REPLAY_ADHOC=<file>[,<file>...]: replay soak captures by absolute path, reporting only (with REPLAY_SEARCHES=1, a
 // line per route search: where the work goes). Its test names hold the file name, so `-t` can pick one.
 for (const [f] of string.gmatch(os.getenv("REPLAY_ADHOC") ?? "", "([^,]+)")) replay(f, { expect: "any" })

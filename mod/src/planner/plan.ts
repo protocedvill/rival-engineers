@@ -13,7 +13,7 @@ import { dirIndex, DX, DY, FREE, keyX, keyY, manhattan, Rect, isWet, opposite, T
 import { mergeGoals } from "./merge"
 import { tunnelRoute, tunnelSite } from "./tunnel"
 import type { MergeGoal } from "./merge"
-import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, RouteStep, tapTree, unmarkModule } from "./layout"
+import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, routesLand, RouteStep, tapTree, unmarkModule } from "./layout"
 import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch"
 import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
 import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicFront, organicPolicy } from "./policy"
@@ -1865,6 +1865,29 @@ function startConnection(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, 
           }
         }
       }
+      return 1
+    }
+  }
+  // eff3 seed 11 (g147-g151, 9.3 h): the design asked again for connections whose routes the base layout still held,
+  // port to port. Each new search met its own installed copy at the port ("the start side ran out after 1 tiles"), and
+  // that false seal tore down three working modules (output-sealed n83, B57 n78, output-sealed n82). A connection whose
+  // installed routes already land on its port is routed: the plan keeps them (plan-delta lists them by connection).
+  // Pre-soak review (DeepSeek V4.1 Flash): only routes from the requested producer, at least the requested belt tier; a
+  // merge must land downstream of the tap that reaches the port (`landsDownstream`, as `coveredBy`).
+  if (c.fluid === undefined && c.from !== undefined) {
+    const from = resolve(job, c.from)
+    const to = resolve(job, c.to)
+    const want = job.tiers !== undefined && c.belt !== undefined ? tierByBelt(job.tiers, c.belt) : undefined
+    const own = job.layout.routeOrder.filter((rid) => {
+      const r = job.layout.routes[rid]
+      if (r.conn !== c.id || r.fixed !== true || r.fluid !== undefined) return false
+      if (r.from !== undefined && (r.from.module !== from.module || r.from.port !== from.port)) return false
+      const have = want !== undefined ? tierByBelt(job.tiers!, r.belt) : undefined
+      return want === undefined || (have !== undefined && have.laneCapacity + 1e-9 >= want.laneCapacity)
+    })
+    const lands = c.merge === true ? own.some((rid) => landsDownstream(job.layout, rid, to)) : routesLand(job.layout, own, to)
+    if (own.length > 0 && own.length === job.layout.routeOrder.filter((rid) => job.layout.routes[rid].conn === c.id).length && !own.some((rid) => routeDangles(job.layout, rid)) && lands) {
+      if (planTrace.searches !== undefined) planTrace.searches(`belt ${id} already installed (${own.length} route(s))`)
       return 1
     }
   }
