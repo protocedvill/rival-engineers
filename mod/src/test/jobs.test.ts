@@ -577,6 +577,67 @@ describe("job board", () => {
     })
   })
 
+  // eff6 seed 3333 (g94): swaps batch like placements (one depot trip per belt took hours of crew time).
+  test("eff6 seed 3333: a line's in-place swaps are batched, not one trip per belt", () => {
+    const lab = createLab(32)
+    const faction = createFaction(newFactionName("swap-batch"), { position: at(lab, -10, 8), crew: 1 })
+    stockpile(lab, faction, -8, 10, { "fast-transport-belt": 10 })
+    const s = lab.surface
+    const force = faction.force
+    const y = at(lab, 0, -6).y
+    const x0 = math.floor(at(lab, 0, 0).x) + 0.5
+    const line: LuaEntity[] = []
+    for (let dx = 0; dx < 10; dx++) line.push(s.create_entity({ name: "transport-belt", position: { x: x0 + dx, y }, direction: defines.direction.east, force })!)
+    const ids = line.map((e) => addUpgradeJob(faction, e, "fast-transport-belt")!)
+    const member = storage.crew[faction.crew[0]]
+    const before = member.stats.batches
+    awaitBoard(faction, 3600 * 2, () => {
+      for (const id of ids) assert(getJob(faction.board, id)?.status === "done", `swap: ${getJob(faction.board, id)?.status ?? "gone"}`)
+      const batches = member.stats.batches - before
+      assert(batches <= 3, `10 swaps in ${batches} batches`)
+    })
+  })
+
+  // Pre-soak review (upgrade batching): a long line's swaps run as a tour over several standing spots.
+  test("eff6 seed 3333: a 40-belt line's swaps run as tours over several standing spots", () => {
+    const lab = createLab(48)
+    const faction = createFaction(newFactionName("swap-tour"), { position: at(lab, -20, 12), crew: 1 })
+    stockpile(lab, faction, -18, 14, { "fast-transport-belt": 40 })
+    const s = lab.surface
+    const force = faction.force
+    const y = at(lab, 0, -6).y
+    const x0 = math.floor(at(lab, -20, 0).x) + 0.5
+    const line: LuaEntity[] = []
+    for (let dx = 0; dx < 40; dx++) line.push(s.create_entity({ name: "transport-belt", position: { x: x0 + dx, y }, direction: defines.direction.east, force })!)
+    const ids = line.map((e) => addUpgradeJob(faction, e, "fast-transport-belt")!)
+    const member = storage.crew[faction.crew[0]]
+    const before = member.stats.batches
+    awaitBoard(faction, 3600 * 3, () => {
+      for (const id of ids) assert(getJob(faction.board, id)?.status === "done", `swap: ${getJob(faction.board, id)?.status ?? "gone"} (${getJob(faction.board, id)?.reason})`)
+      const left = s.count_entities_filtered({ area: [{ x: x0 - 1, y: y - 1 }, { x: x0 + 41, y: y + 1 }], force, name: "transport-belt" })
+      assert(left === 0, `no yellow belt left (${left})`)
+      const batches = member.stats.batches - before
+      assert(batches <= 6, `40 swaps in ${batches} batches`)
+    })
+  })
+
+  test("pre-soak review: an open swap whose piece was replaced already is done", () => {
+    const lab = createLab(24)
+    const faction = createFaction(newFactionName("swap-gone"), { position: at(lab, -8, 6), crew: 1 })
+    const s = lab.surface
+    const force = faction.force
+    const p = { x: math.floor(at(lab, 4, -4).x) + 0.5, y: math.floor(at(lab, 4, -4).y) + 0.5 }
+    const old = s.create_entity({ name: "transport-belt", position: p, direction: defines.direction.east, force })!
+    const id = addUpgradeJob(faction, old, "fast-transport-belt")!
+    // Another hand swaps it first.
+    s.create_entity({ name: "fast-transport-belt", position: p, direction: defines.direction.east, force, fast_replace: true, spill: false } as never)
+    assert(!old.valid, "the old belt was replaced")
+    awaitBoard(faction, 600, () => {
+      const job = getJob(faction.board, id)
+      assert(job?.status === "done" && job.reason === "already-replaced", `swap job: ${job?.status} (${job?.reason})`)
+    })
+  })
+
   // eff6 seed 3333 (g94, 9.2 h): a rework's removed piece (a trunk tile its new tap's splitter replaces) was picked up
   // at once while 592 swaps ran one belt at a time: the trunk stayed cut ~20 game-min. It is picked up after the swaps.
   test("eff6 seed 3333: a rework picks up its removed pieces only after its in-place swaps", () => {

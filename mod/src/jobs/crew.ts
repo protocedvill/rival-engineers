@@ -932,6 +932,16 @@ function dropDeadJobs(faction: FactionState, tick: number): void {
     else if (payload.kind === "craft" && payload.deliverTo && !payload.deliverTo.valid) gone = "target-invalid"
     else if (payload.kind === "transfer" && (!payload.from.valid || !payload.to.valid)) gone = "target-invalid"
     else if (payload.kind === "fuel" && depsDone(board, job) && !fuelTarget(faction, job)) gone = "target-invalid"
+    else if (payload.kind === "upgrade" && !payload.target.valid) {
+      // Pre-soak review (upgrade batching): an open swap whose piece is gone is done when the better piece stands at its
+      // spot (replaced by another job or a robot), else it fails; claimed into a batch it cost a leg per attempt.
+      const surface = game.surfaces[faction.surface]
+      if (surface !== undefined && findEntities(surface, { name: payload.name, position: job.pos, force: faction.force, limit: 1 }).length > 0) {
+        completeOpen(board, id, tick, "already-replaced")
+        continue
+      }
+      gone = "target-invalid"
+    }
     if (gone !== undefined) failJob(board, id, gone, tick)
   }
 }
@@ -1039,7 +1049,9 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
   let spot: Pos | undefined
   // Further standing spots of a tour (their jobs follow the first spot's in `jobs`).
   const legSpots: { jobs: number[]; spot?: Pos }[] = []
-  if (anchor.kind === "place" || anchor.kind === "fuel") {
+  // eff6 seed 3333 (g94): in-place swaps batch like placements; one depot trip per swapped belt made a 592-piece tier
+  // upgrade take hours of crew time (17% of it on that run).
+  if (anchor.kind === "place" || anchor.kind === "fuel" || anchor.kind === "upgrade") {
     // Stand where every job of the batch is in reach. Plan from the stockpile when the member must fetch
     // materials first, since that is where it will walk from.
     let from: Pos = pos
@@ -1116,7 +1128,7 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
   let missing = missingMaterials([...jobs, ...crafts], held)
   // D66: a place batch whose source is far also brings what the ready place jobs nearer than that source need, so the
   // next batches there start from the member's inventory instead of another round trip (8646103: 10 belts a 500-tile walk).
-  if (anchor.kind === "place" && missing.length > 0) {
+  if ((anchor.kind === "place" || anchor.kind === "upgrade") && missing.length > 0) {
     const source = nearestSource(faction, pos, missing[0].item, config)
     const to = spot ?? anchor.pos
     // A near source is no long round trip, and prefetched items are kept from the other members (M2 two-crew build:
@@ -1420,7 +1432,7 @@ function withShare(faction: FactionState, board: FactionState["board"], member: 
   for (const id of board.active) {
     const j = board.jobs[id]
     // Claimed jobs count too: shares over open jobs alone left the second member's short by the first one's batch.
-    if (j.kind !== "place") continue
+    if (j.kind !== "place" && j.kind !== "upgrade") continue
     if (j.status === "open" ? !isReady(board, j, tick) || !accept(j) : j.status !== "claimed") continue
     for (const m of j.materials) {
       if (total[m.item] === undefined) names.push(m.item)
