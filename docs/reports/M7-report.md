@@ -2336,6 +2336,7 @@ enough (a car needs 8 engine units, made only in an assembler; the equip jobs ru
 | `CLEAR_TICKS` (B377) | `character/drive.ts` | 40 ticks | Speed-scaled part of the stopping lane (braking from ~0.22 tiles/tick took ~6.5 tiles in the test) | no |
 | `HOLD_TILES` (B377) | `character/drive.ts` | 8 tiles | No throttle while a character is this close in the lane (stops the brake/throttle creep) | no |
 | `CLEAR_HALF_WIDTH` (B377) | `character/drive.ts` | 1.6 tiles | Half width of the lane (car ~1.4 wide + a character) | no |
+| `UNSTACK_TILES` (B378) | `character/walk.ts` | 3 tiles | Furthest a member stacked on another character steps to a free spot (proposed teleport) | no |
 
 
 

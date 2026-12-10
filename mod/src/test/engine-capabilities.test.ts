@@ -66,6 +66,28 @@ describe("player-less character", () => {
     })
   })
 
+  // fx2 seed 11 (3.7-9.2 h): members 1 and 4 stood 0.2 tiles apart at 904.9,19.2 and every path request of either
+  // failed for 5.5 game-hours, with open ground all round ("no pocket: more than 900 tiles").
+  test("B378 finding: a character standing on another blocks the other's path request", () => {
+    const lab = createLab()
+    const a = spawnEngineer(lab, 0, 0)
+    a.teleport({ x: a.position.x + 0.43, y: a.position.y + 0.3 })
+    const b = lab.surface.create_entity({ name: "character", position: { x: a.position.x - 0.08, y: a.position.y - 0.17 }, force: a.force })!
+    const alone = spawnEngineer(lab, 0, 20)
+    const ids = [requestCharacterPath(a, at(lab, 20, 0)), requestCharacterPath(b, at(lab, 20, 0)), requestCharacterPath(alone, at(lab, 20, 20))]
+    async(600)
+    on_tick(() => {
+      const reqs = ids.map((id) => getPathRequest(id)!)
+      if (reqs.some((r) => r.status === "pending")) return
+      log(`[engine] B378: stacked ${reqs[0].status}/${reqs[1].status} (b at ${b.position.x - a.position.x},${b.position.y - a.position.y}), alone ${reqs[2].status}`)
+      assert(reqs[2].status === "found", "a lone character finds its path")
+      // If this starts finding paths, an engine update changed it: the B378 escape rule (walk.ts) may be unneeded.
+      assert(reqs[0].status !== "found" && reqs[1].status !== "found", "stacked characters block each other's path start")
+      for (const id of ids) forgetPathRequest(id)
+      done()
+    })
+  })
+
   test("pathfinder only routes around obstacles when requested as the neutral force", () => {
     // The unit pathfinder treats entities the requesting force could attack as destroyable and paths
     // through them. Requested as the character's own force, it walks straight through a neutral wall

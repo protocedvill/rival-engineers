@@ -624,6 +624,25 @@ describe("character controller", () => {
     })
   })
 
+  // B378 (fx2 seed 11): two members stacked 0.2 tiles apart blocked each other's path start and both escaped to the
+  // same spot for 5.5 game-hours. Each must step out its own way and arrive.
+  test("B378: two stacked members both walk out to their goals", () => {
+    const lab = createLab()
+    const a = spawnEngineer(lab, 0, 0)
+    a.teleport({ x: a.position.x + 0.43, y: a.position.y + 0.3 })
+    const b = lab.surface.create_entity({ name: "character", position: { x: a.position.x - 0.08, y: a.position.y - 0.17 }, force: a.force })!
+    const goals = [at(lab, 20, -10), at(lab, 20, 10)]
+    const ids = [enqueue(createController(a), { kind: "walk", goal: goals[0] }), enqueue(createController(b), { kind: "walk", goal: goals[1] })]
+    async(3000)
+    on_tick(() => {
+      const acts = ids.map((id) => getAction(id)!)
+      if (acts.some((x) => x.status === "queued" || x.status === "running")) return
+      for (const x of acts) assert(x.status === "succeeded", describeAction(x))
+      assert(distance(a.position, goals[0]) <= 1 && distance(b.position, goals[1]) <= 1, "both at their goals")
+      done()
+    })
+  })
+
   // User request 2026-12-08: the crew drives on long trips (character/drive.ts).
   function carryCar(character: LuaEntity): void {
     character.get_main_inventory()!.insert({ name: "car", count: 1 })

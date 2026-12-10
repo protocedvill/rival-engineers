@@ -102,6 +102,30 @@ function escapeSpot(character: LuaEntity, attempt: number): MapPosition | undefi
   return undefined
 }
 
+/**
+ * B378 (fx2 seed 11, 3.7-9.2 h): two members stood 0.2 tiles apart; a character on the start blocks the other's path
+ * request (engine test "B378 finding"), and neither could walk out (engine test "B378: two stacked members both walk
+ * out to their goals" without this): half the crew stood still for 5.5 game-hours. A player can never be in that
+ * state, so the walker whose path failed steps to the nearest free spot (at most `UNSTACK_TILES`), once per failure.
+ */
+const UNSTACK_TILES = 3
+
+function unstack(character: LuaEntity, stats: ActionStats): boolean {
+  const p = character.position
+  const box = character.prototype.collision_box
+  const area = { left_top: { x: p.x + box.left_top.x, y: p.y + box.left_top.y }, right_bottom: { x: p.x + box.right_bottom.x, y: p.y + box.right_bottom.y } }
+  let other: LuaEntity | undefined
+  for (const e of findEntities(character.surface, { area, type: "character" })) if (e !== character) other = e
+  if (other === undefined) return false
+  // Review: a spot the pathfinder can start from first (`escapeSpot` keeps its tile free of machines; its spots are at
+  // least 1.2 tiles out, clear of the other character), else any spot the character fits.
+  const spot = escapeSpot(character, 0) ?? character.surface.find_non_colliding_position("character", p, UNSTACK_TILES, 0.5, true)
+  if (spot === undefined || !character.teleport(spot)) return false
+  stats.teleports++
+  log(string.format("[rival-engineers] walk: stacked on another character at %.1f,%.1f; stepped to %.1f,%.1f (B378)", p.x, p.y, spot.x, spot.y))
+  return true
+}
+
 export function newWalk(goal: MapPosition, radius: number, reach: ReachGoal | undefined, tick: number): WalkState {
   return {
     goal: { x: goal.x, y: goal.y },
@@ -323,6 +347,10 @@ export function stepWalk(character: LuaEntity, walk: WalkState, stats: ActionSta
         walk.busyRetries++
         walk.retryAtTick = tick + BUSY_RETRY_TICKS
         walk.phase = "retry-wait"
+        return "running"
+      }
+      if (!request.tryAgainLater && unstack(character, stats)) {
+        walk.phase = "request"
         return "running"
       }
       if (!request.tryAgainLater && (walk.escapes ?? 0) < MAX_ESCAPES) {
