@@ -121,8 +121,41 @@ export function specTiles(e: EntitySpec): number[] {
   return out
 }
 
+/**
+ * fx1 seed 11 (g79 → g87, 7-8 h): a D82 upgrade whose rollback restore gave up left 4 fast belts in a module laid out
+ * with yellow ones; every repair then picked the faster belts up to place slower ones and got stuck ("blocked: stale; at:
+ * fast-transport-belt", 10 rounds). A better tier (the spec's `next_upgrade` chain) standing where a piece is planned,
+ * facing the same way and (an underground) the same end, is that piece, built. One facing another way is not: it stays
+ * stale and is picked up (pre-soak review D1: B52's misdirected check looks the spec's own name up only).
+ * Prototypes are fixed for a session, so the cache is not game state (§5.6).
+ */
+const tierChains: Record<string, string[]> = {}
+function betterTiers(name: string): string[] {
+  const known = tierChains[name]
+  if (known !== undefined) return known
+  const out: string[] = []
+  const base = prototypes.entity[name]
+  let next = base?.next_upgrade
+  while (next !== undefined && next.name !== name && out.indexOf(next.name) < 0 && next.type === base!.type && next.tile_width === base!.tile_width && next.tile_height === base!.tile_height) {
+    out.push(next.name)
+    next = next.next_upgrade
+  }
+  tierChains[name] = out
+  return out
+}
+
 function ownBuilt(surface: LuaSurface, force: string, e: EntitySpec): LuaEntity | undefined {
-  return findEntities(surface, { name: e.name, position: { x: e.x, y: e.y }, force, limit: 1 })[0]
+  const exact = findEntities(surface, { name: e.name, position: { x: e.x, y: e.y }, force, limit: 1 })[0]
+  if (exact !== undefined) return exact
+  const better = betterTiers(e.name)
+  if (better.length === 0) return undefined
+  for (const b of findEntities(surface, { name: better, position: { x: e.x, y: e.y }, force })) {
+    if (b.position.x !== e.x || b.position.y !== e.y) continue
+    if (keyDir(b.name, b.direction) !== keyDir(e.name, e.dir)) continue
+    if (b.type === "underground-belt" && e.ioType !== undefined && b.belt_to_ground_type !== e.ioType) continue
+    return b
+  }
+  return undefined
 }
 
 function ownGhost(surface: LuaSurface, force: string, e: EntitySpec): LuaEntity | undefined {

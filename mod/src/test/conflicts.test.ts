@@ -1051,6 +1051,52 @@ describe("faction conflicts", () => {
   test("B158: abandoning a trunk's consumer takes its tap's built pieces with it", () => {
     tapRoute("b158-trunk-tap", false, false, true)
   })
+
+  // fx1 seed 11 (g79 -> g87): a better tier standing where a piece is planned is that piece, built. The repair placed
+  // nothing for 10 rounds ("blocked: stale; at: fast-transport-belt") trying to swap fast belts back to yellow.
+  test("fx1 seed 11: a better tier where a piece is planned counts as built, not stale", () => {
+    const lab = createLab(24)
+    const a = faction(lab, "tier", -10, 10)
+    const s = lab.surface
+    const layout = newLayout()
+    const x = math.floor(at(lab, 0, 0).x) + 0.5
+    const y = math.floor(at(lab, 0, 0).y) + 0.5
+    s.create_entity({ name: "fast-transport-belt", position: { x, y }, direction: defines.direction.east, force: a.force })
+    s.create_entity({ name: "transport-belt", position: { x: x + 1, y }, direction: defines.direction.east, force: a.force })
+    const specs = [
+      { name: "transport-belt", x, y, dir: defines.direction.east, owner: "m:tier" },
+      { name: "transport-belt", x: x + 1, y, dir: defines.direction.east, owner: "m:tier" },
+      // A slower tier standing where a faster one is planned is still stale (upgrades go one way).
+      { name: "fast-transport-belt", x: x + 2, y, dir: defines.direction.east, owner: "m:tier" },
+    ]
+    s.create_entity({ name: "transport-belt", position: { x: x + 2, y }, direction: defines.direction.east, force: a.force })
+    const d = applyDiff(s, a, [], specs, {}, layout)
+    assert(d.failed.length === 0 || d.failed.every((f) => f.indexOf(`${x + 2}`) >= 0), `only the slower tier fails: ${d.failed.join("; ")}`)
+    assert(d.ghosts.length === 0 || d.ghosts.every((g) => g.position.x === x + 2), `no ghost over the faster or same tier`)
+    const fast = s.find_entities_filtered({ name: "fast-transport-belt", position: { x, y } })[0]
+    for (const id of d.clearJobs) {
+      const job = getJob(a.board, id)
+      assert(job?.payload.kind !== "clear" || job.payload.target !== fast, "the faster belt is not picked up")
+    }
+    assert(fast !== undefined && fast.valid, "the faster belt stands")
+    const before = a.board.active.length
+    let clears = 0
+    for (const id of a.board.active) {
+      const j = a.board.jobs[id]
+      if (j.payload.kind === "clear" && j.payload.target.valid && j.payload.target === fast) clears++
+    }
+    assert(clears === 0, `no clear job for the faster belt (${clears} of ${before})`)
+    // Review D1: a faster belt facing another way is not the planned piece: it is misdirected/stale, not built.
+    const wrong = s.create_entity({ name: "fast-transport-belt", position: { x: x + 4, y }, direction: defines.direction.west, force: a.force })!
+    const d2 = applyDiff(s, a, [], [{ name: "transport-belt", x: x + 4, y, dir: defines.direction.east, owner: "m:tier" }], {}, layout)
+    assert(d2.failed.length === 1 && d2.failed[0].indexOf("stale") >= 0, `a wrong-facing faster belt is stale: ${d2.failed.join("; ")}`)
+    let wrongClears = 0
+    for (const id of a.board.active) {
+      const j = a.board.jobs[id]
+      if (j.payload.kind === "clear" && j.payload.target.valid && j.payload.target === wrong) wrongClears++
+    }
+    assert(wrongClears === 1, `the wrong-facing faster belt is picked up (${wrongClears})`)
+  })
 })
 
 /** B19/B69: a new smelter taps the built ore route; `unbuilt`: the tapped belt is still a ghost with a place job. */
