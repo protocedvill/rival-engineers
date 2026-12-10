@@ -1981,6 +1981,7 @@ function pruneBoard(faction: FactionState, tick: number): void {
       const b = goal.plan !== undefined ? storage.planner?.entries[goal.plan]?.build : undefined
       for (const id of b?.clearJobs ?? []) needed[id] = true
       for (const id of b?.placeJobs ?? []) needed[id] = true
+      for (const id of b?.upgradeJobs ?? []) needed[id] = true
       for (const id of goal.growBuild?.clearJobs ?? []) needed[id] = true
       for (const id of goal.growBuild?.placeJobs ?? []) needed[id] = true
     }

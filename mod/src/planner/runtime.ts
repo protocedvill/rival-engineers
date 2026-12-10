@@ -13,7 +13,7 @@ export { tuneMergeSplitters }
 export { requestCorridor } from "./terrain"
 import { LuaEntity, LuaForce, LuaSurface, MapPosition } from "factorio:runtime"
 import { Config, getConfig } from "../config"
-import { getJob } from "../jobs/board"
+import { failJob, getJob } from "../jobs/board"
 import { addClearJob, addFillJob, addPlaceJob, clearJobFor, getFaction } from "../jobs/faction"
 import type { FactionState } from "../jobs/types"
 import { prototypeFacts } from "../modules/prototype-facts"
@@ -67,6 +67,14 @@ export interface BuildState {
   /** D71 (b): place jobs of the replacement poles (`poles` phase), and the evicted poles cleared once they are done. */
   poleJobs?: JobId[]
   breakAfter?: LuaEntity[]
+  /**
+   * eff6 seed 3333 (g94, 9.2 h): a tier rework's in-place swaps (upgrade jobs). The pieces the rework removes are picked up
+   * only after every swap is done (`clearAfterUpgrade`): picked up at once, the tap's trunk tile stayed empty for the
+   * whole upgrade of 592 pieces (no ore reached the smelter for ~20 game-min).
+   */
+  upgradeJobs?: JobId[]
+  clearAfterUpgrade?: LuaEntity[]
+  upgraded?: boolean
 }
 
 export interface PlannerEntry {
@@ -1027,6 +1035,25 @@ function anyUnfinished(faction: FactionState, ids: JobId[]): boolean {
   return false
 }
 
+/**
+ * eff6 seed 3333 (g94): pieces a rework removes wait for its in-place swaps (`upgradeJobs`). `startBuild` may already
+ * have queued a clear job for one (B19: a belt under a new tap's splitter; B56: own pieces on a new route's tiles); an
+ * open one is withdrawn, so the line keeps running while the swaps are made. A claimed one stays (it is under way).
+ */
+export function deferUntilSwapped(faction: FactionState, b: BuildState, pieces: LuaEntity[], tick: number): void {
+  for (const e of pieces) {
+    if (!e.valid) continue
+    const id = clearJobFor(faction, e)
+    const job = id !== undefined ? getJob(faction.board, id) : undefined
+    if (job !== undefined && job.status === "open") {
+      failJob(faction.board, id!, "deferred until the rework's swaps are done", tick)
+      const i = b.clearJobs.indexOf(id as JobId)
+      if (i >= 0) b.clearJobs.splice(i, 1)
+    } else if (job !== undefined) continue
+    ;(b.clearAfterUpgrade ??= []).push(e)
+  }
+}
+
 export function stepBuild(entry: PlannerEntry): void {
   const b = entry.build!
   const faction = getFaction(b.faction)
@@ -1040,6 +1067,14 @@ export function stepBuild(entry: PlannerEntry): void {
     return
   }
   if (b.phase === "clear") {
+    // Pre-soak review D3: pieces appended after the swaps (a resumed adoption) are still picked up.
+    if (b.upgradeJobs !== undefined && (b.upgraded !== true || (b.clearAfterUpgrade ?? []).length > 0)) {
+      if (anyUnfinished(faction, b.upgradeJobs)) return
+      for (const e of b.clearAfterUpgrade ?? []) if (e.valid && clearJobFor(faction, e) === undefined) b.clearJobs.push(addClearJob(faction, e, b.priority))
+      b.upgraded = true
+      b.clearAfterUpgrade = undefined
+      return
+    }
     if (anyUnfinished(faction, b.clearJobs)) return
     // M7d (D83): water still under the parts (a tile no land was within reach of) gets another round of fills, starting
     // from the land the last round made.

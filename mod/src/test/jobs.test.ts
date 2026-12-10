@@ -1,7 +1,7 @@
 import { LuaEntity, LuaProfiler, MapPosition } from "factorio:runtime"
 import { clearConfigOverrides, getConfig, setConfigOverride } from "../config"
 import { Board, CLAIM_LOG_KEPT } from "../jobs/board"
-import { addJob, failJob } from "../jobs/board"
+import { addJob, failJob, getJob } from "../jobs/board"
 import { crewFreeStacks, crewInsertable, ROBOT_STORAGE_RESERVE, sweepOrders } from "../jobs/robot-orders"
 import { orderDepotUpgrades } from "../strategy/provider-chests"
 import { bufferChests, registerBuffer } from "../modules/buffers"
@@ -9,7 +9,7 @@ import { addClearJob, addFillJob, addPlaceJob, addStockpile, addUpgradeJob, crea
 import { FactionState, JobPayload } from "../jobs/types"
 import { setAiProfiler } from "../profiling"
 import { latePoleFlowing, LATE_POLE_START_POLES } from "../strategy/late-pole"
-import { queueFills } from "../planner/runtime"
+import { BuildState, deferUntilSwapped, PlannerEntry, queueFills, stepBuild } from "../planner/runtime"
 import { at, createLab, itemCount, Lab } from "./lab"
 
 // M2 acceptance (SPEC §8): crews build ghost layouts through the Job Board. Debug parity toggles stay off.
@@ -574,6 +574,42 @@ describe("job board", () => {
       // A swap may hand items on the replaced piece to the crew member, as a player's fast-replace does: none are lost.
       const carried = itemCount(storage.crew[faction.crew[0]].character, "iron-plate")
       assert(items() + carried === before, `no item lost (${items()} on the line, ${carried} carried, of ${before})`)
+    })
+  })
+
+  // eff6 seed 3333 (g94, 9.2 h): a rework's removed piece (a trunk tile its new tap's splitter replaces) was picked up
+  // at once while 592 swaps ran one belt at a time: the trunk stayed cut ~20 game-min. It is picked up after the swaps.
+  test("eff6 seed 3333: a rework picks up its removed pieces only after its in-place swaps", () => {
+    const lab = createLab(32)
+    const faction = createFaction(newFactionName("swap-order"), { position: at(lab, -10, 8), crew: 1 })
+    stockpile(lab, faction, -8, 10, { "fast-transport-belt": 3 })
+    const s = lab.surface
+    const force = faction.force
+    const y = at(lab, 0, -6).y
+    const x0 = math.floor(at(lab, 0, 0).x) + 0.5
+    const east = defines.direction.east
+    const line: LuaEntity[] = []
+    for (const dx of [0, 1, 2, 3]) line.push(s.create_entity({ name: "transport-belt", position: { x: x0 + dx, y }, direction: east, force })!)
+    const trunk = line[3]
+    const ids = line.slice(0, 3).map((e) => addUpgradeJob(faction, e, "fast-transport-belt")!)
+    // As startBuild does for a belt under a new tap's splitter (B19): an open clear job, queued before the swaps.
+    const early = addClearJob(faction, trunk)!
+    const b: BuildState = { phase: "clear", faction: faction.name, clearJobs: [early], placeJobs: [], failed: [], upgradeJobs: ids }
+    deferUntilSwapped(faction, b, [trunk], game.tick)
+    assert(getJob(faction.board, early)?.status === "failed" && b.clearJobs.length === 0, "the early clear job is withdrawn")
+    const entry = { id: "swap-order", surface: s.name, force: game.forces[force].name, terrain: "", phase: "done", build: b } as unknown as PlannerEntry
+    async(3600 * 2)
+    on_tick(() => {
+      const pending = ids.some((id) => getJob(faction.board, id)?.status !== "done" && getJob(faction.board, id)?.status !== "failed")
+      stepBuild(entry)
+      if (pending) {
+        assert(trunk.valid && b.clearJobs.length === 0, `the removed piece stands while swaps run (${b.clearJobs.length} clear jobs)`)
+        return
+      }
+      if (b.upgraded !== true) return
+      for (const id of ids) assert(getJob(faction.board, id)?.status === "done", `swap: ${getJob(faction.board, id)?.status ?? "gone"}`)
+      assert(b.clearJobs.length === 1, `the removed piece's clear job is queued after the swaps (${b.clearJobs.length})`)
+      done()
     })
   })
 

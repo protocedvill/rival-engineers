@@ -47,6 +47,7 @@ function goals(name: string): DiagnosticGoal[] {
     if (entry?.build !== undefined) {
       addUnique(jobs, entry.build.clearJobs)
       addUnique(jobs, entry.build.placeJobs)
+      addUnique(jobs, entry.build.upgradeJobs ?? [])
     }
     if (goal.growBuild !== undefined) {
       addUnique(jobs, goal.growBuild.clearJobs)
@@ -100,7 +101,7 @@ export function factionDiagnostics(name: string, maxJobs = 64): FactionDiagnosti
       const entry = goal.plan !== undefined ? storage.planner?.entries[goal.plan] : undefined
       if ((goal.status === "planning" || (goal.status === "building" && goal.growBuild === undefined)) && goal.plan !== undefined && entry === undefined) diagnosed.invariants.push({ code: "goal-plan-missing", detail: `goal ${goal.id} references absent plan ${goal.plan}` })
       if (entry?.faction !== undefined && entry.faction !== name) diagnosed.invariants.push({ code: "goal-plan-faction", detail: `goal ${goal.id} plan ${entry.id} belongs to ${entry.faction}` })
-      const jobs: number[] = [...(entry?.build?.clearJobs ?? []), ...(entry?.build?.placeJobs ?? []), ...(goal.growBuild?.clearJobs ?? []), ...(goal.growBuild?.placeJobs ?? [])]
+      const jobs: number[] = [...(entry?.build?.clearJobs ?? []), ...(entry?.build?.placeJobs ?? []), ...(entry?.build?.upgradeJobs ?? []), ...(goal.growBuild?.clearJobs ?? []), ...(goal.growBuild?.placeJobs ?? [])]
       for (const v of goalJobInvariants([{ id: goal.id, status: goal.status, jobs }], (id) => faction.board.jobs[id as JobId] !== undefined)) diagnosed.invariants.push(v)
     }
     for (const [, node] of pairs(factory.graph.nodes)) if ((node.lifecycle === "building" || node.lifecycle === "built") && node.module !== undefined && findModule(factory.layout, node.id) === undefined && (node.alias === undefined || findModule(factory.layout, node.alias) === undefined)) diagnosed.invariants.push({ code: "logical-module-missing", detail: `node ${node.id} (${node.role}) is ${node.lifecycle} without layout module` })

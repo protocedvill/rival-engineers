@@ -2554,6 +2554,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   // Tunnel crossings (`planner/tunnel.ts`): a built route this plan's belts cross is rebuilt on those tiles the
   // mine-completion way. Its old belts there are picked up first (the clear phase), then its underground ends are
   // ghosted with the plan's own parts (`extraAdd`), so the crossing belt and the pair go up together.
+  const removed: LuaEntity[] = []
   for (const rw of delta.reworked) {
     let cleared = 0
     // eff1 seed 11: a tier upgrade swaps each piece in place (fast-replace) so the line keeps running; only what is not
@@ -2569,16 +2570,18 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
         if (e.unit_number !== undefined) queued[e.unit_number] = true
         const id = BL.swapMatches(e, sw.from) ? JF.addUpgradeJob(ctx.faction, e, sw.to.name, ctx.config.factoryBuildPriority) : undefined
         if (id !== undefined) {
-          b.clearJobs.push(id)
+          ;(b.upgradeJobs ??= []).push(id)
           swapped++
-        } else AR.queueClear(ctx.faction, b, e, ctx.config.factoryBuildPriority)
+        } else removed.push(e)
       }
     }
+    // eff6 seed 3333 (g94): what the rework removes is picked up after its swaps (RT.BuildState.clearAfterUpgrade), so the
+    // line keeps running while they are made. With no swap, as before.
     for (const s of t.remove) {
       for (const e of findEntities(ctx.surface, { name: s.name, position: { x: s.x, y: s.y }, force: ctx.faction.force, limit: 1 })) {
         if (e.unit_number !== undefined && queued[e.unit_number]) continue
         if (e.unit_number !== undefined) queued[e.unit_number] = true
-        AR.queueClear(ctx.faction, b, e, ctx.config.factoryBuildPriority)
+        removed.push(e)
         cleared++
       }
     }
@@ -2587,6 +2590,20 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     b.extraAdd = [...(b.extraAdd ?? []), ...add]
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} reworks ${rw.route}: ${swapped} pieces swapped in place, ${cleared} to pick up, ${add.length - swapped} to build`)
   }
+  if (b.upgradeJobs !== undefined) {
+    // Pre-soak review D1: startBuild cleared a reworked route's own belt under a new tap's splitter (B19) before this
+    // loop; that clear waits for the swaps too.
+    const reworkTile: Record<string, boolean> = {}
+    for (const rw of delta.reworked) for (const sp of [...rw.add, ...rw.remove]) reworkTile[`${math.floor(sp.x)},${math.floor(sp.y)}`] = true
+    for (const id of b.clearJobs) {
+      const p = getJob(ctx.faction.board, id)?.payload
+      const e = p?.kind === "clear" ? p.target : undefined
+      if (e === undefined || !e.valid || (e.type !== "transport-belt" && e.type !== "underground-belt" && e.type !== "splitter")) continue
+      if (reworkTile[`${math.floor(e.position.x)},${math.floor(e.position.y)}`] && removed.indexOf(e) < 0) removed.push(e)
+    }
+    RT.deferUntilSwapped(ctx.faction, b, removed, ctx.tick)
+  }
+  else for (const e of removed) AR.queueClear(ctx.faction, b, e, ctx.config.factoryBuildPriority)
   transitionGoal(g, "building")
   f.adoptions = (f.adoptions ?? 0) + 1
   if (f.adoption === intent) f.adoption = undefined
@@ -2665,7 +2682,8 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
   // clearing; a repair then rerouted routes it still had to stamp (B180 holds nothing for a stalled goal), and its stamp
   // met the repair's ghost and gave up its location (1052 built entities).
   let prep = 0
-  for (const id of [...b.clearJobs, ...(b.poleJobs ?? [])]) if (getJob(ctx.faction.board, id)?.status === "done") prep++
+  // eff6 seed 3333: in-place swaps (`upgradeJobs`) are progress as well.
+  for (const id of [...b.clearJobs, ...(b.poleJobs ?? []), ...(b.upgradeJobs ?? [])]) if (getJob(ctx.faction.board, id)?.status === "done") prep++
   if (prep > (g.prepDone ?? 0)) g.progressTick = ctx.tick
   g.prepDone = prep
   // Progress: place jobs done since the last look.
