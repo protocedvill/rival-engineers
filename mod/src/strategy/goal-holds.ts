@@ -194,6 +194,24 @@ export function placingOwners(f: FactoryState, tick: number, stallTicks: number,
 }
 
 /**
+ * B379 (`fx3` seed 11, 6.5-8.6 h): `placingOwners` lets a stalled goal hold nothing (B180: no repair waits forever on a
+ * dead build), but the stalled goal kept building. Repair g113 rerouted 9 coal routes in place (652 pieces to pick up);
+ * while the crew was busy elsewhere for `stall-ticks` it counted as stalled, repairs g134/g135 re-placed pieces of the
+ * same routes, and two game-hours in g113's stamp met their ghosts ("growth blocked: planned transport-belt ghost") and
+ * failed with the old pieces gone. The repair goals (a `growBuild` and no growth node) that are stalled but still hold
+ * pieces of `owners`: the caller ends them before taking those pieces over.
+ */
+export function stalledRepairsHolding(f: FactoryState, tick: number, stallTicks: number, owners: Record<string, boolean>): FactoryGoal[] {
+  const out: FactoryGoal[] = []
+  for (const g of f.goals) {
+    if (g.kind !== "repair" || g.growth !== undefined || g.growBuild === undefined || g.growBuild.phase === "done") continue
+    if (!goalStalled(tick, stallTicks, g)) continue
+    if (g.growBuild.add.some((e) => owners[e.owner] === true)) out.push(g)
+  }
+  return out
+}
+
+/**
  * B185 (user, 2026-11-11: solar buildings are made by machines): the stock rows (`stock:<item>`) a power goal's solar
  * fields wait for. A row waits while it is in the graph unbuilt or in another goal still to build; a stock the design
  * does not plan (its recipe not enabled yet) is waited for as `research:<item>` (B196, `locked`). `itemOf` maps an

@@ -3534,6 +3534,25 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
   // Repair: re-place the missing pieces of the edge's route (belt) or pole lines (power).
   repair: (ctx, r, say) => {
     const f = ctx.f
+    /** B379: stalled repair goals still holding pieces of `owners` end before this repair takes those pieces over. */
+    const handOver = (owners: string[]): void => {
+      const want: Record<string, boolean> = {}
+      for (const o of owners) want[o] = true
+      for (const g of GH.stalledRepairsHolding(f, ctx.tick, ctx.config.stallTicks, want)) {
+        const b = g.growBuild!
+        // Review: its pick-ups go on (the layout dropped those pieces; nothing else would take them away), and so do the
+        // old pieces still waiting for its early poles. Its placing stops, claimed or not (their ghosts go).
+        for (const e of b.breakAfter ?? []) if (e.valid && JF.clearJobFor(ctx.faction, e) === undefined) JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority)
+        for (const id of [...b.placeJobs, ...(b.poleJobs ?? [])]) {
+          const st = getJob(ctx.faction.board, id)?.status
+          if (st === "open" || st === "claimed") failJob(ctx.faction.board, id, "B379: handed over to a new repair", ctx.tick)
+        }
+        for (const gh of b.ghosts) if (gh.valid) destroyEntity(gh)
+        b.phase = "done"
+        transitionGoal(g, "failed")
+        log(`[rival-engineers] faction ${ctx.faction.name}: stalled goal ${g.id} hands its pieces over to a new repair (B379)`)
+      }
+    }
     /**
      * B88: routes `routes` (and every route tapping them) again in place, to their ports as they are now, as a repair goal:
      * the old pieces the new routes don't reuse are picked up first, then the new ones placed. The graph keeps its edges;
@@ -3577,6 +3596,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         log(`[rival-engineers] faction ${ctx.faction.name}: B88 reroute of ${tree.join(", ")} failed: ${plan.reason}`)
         return false
       }
+      handOver(tree)
       f.layout = plan.layout
       // B278 (`acc6` seed 44444, 9.4 h): the plan is a layout-to-layout diff, so a piece the old layout had but the world
       // lost (B102's belt back under a picked-up splitter failed) stays "unchanged" and is never placed. Three reroutes of
@@ -3670,6 +3690,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
             say(`waits for ${placing[busy.spec.owner]} to finish placing ${busy.spec.owner} (B180)`)
             return
           }
+          handOver(clog.map((c) => c.spec.owner))
           const clearJobs: IDS.JobId[] = []
           for (const c of clog) if (JF.clearJobFor(ctx.faction, c.entity) === undefined) clearJobs.push(JF.addClearJob(ctx.faction, c.entity, ctx.config.factoryBuildPriority))
           const g: FactoryGoal = {
@@ -3868,6 +3889,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       say(`waits for ${placing[busy.owner]} to finish placing ${busy.owner} (B180)`)
       return
     }
+    handOver([...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec), ...clogged.map((c) => c.spec)].map((x) => x.owner))
     const clearJobs: IDS.JobId[] = []
     // B370 (`b368` seed 3333, 9.6-10.1 h): a clear job another goal already scheduled is waited for too. A repair that only
     // added jobs for entities without one went straight to placing over a stale splitter the previous repair's job had
