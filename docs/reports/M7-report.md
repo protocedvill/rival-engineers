@@ -2357,4 +2357,29 @@ enough (a car needs 8 engine units, made only in an assembler; the equip jobs ru
 - **Open:** a sealed module whose relocation is stuck records no unreachable tiles, and each round takes ~20 game-min.
 - **Open (eff2, unconfirmed cause):** eight plans in a row failed "no path" into labs/3's iron input; no plan input was
   exported for at-once replans (fixed in 2fcaea3, so the next occurrence can be replayed).
+### Crew losses and stuck repairs (dv1, fx2-fx3, 2026-12-10)
+
+- **Fixed (B377, 33a3005): crew cars ran over crew.** 4 of 19 soaks lost a member (dv1 seed 222: two at 3.5 h and 3.7 h,
+  then science collapsed at 10.8 h with 526 place jobs open). A crew-driven car kills a member who steps into its lane
+  after the vehicle path was planned (engine test). The car brakes or holds for characters ahead and checks behind before
+  reversing. Deaths are now logged with their cause (`CHARACTER DIED`). No deaths in fx3 so far.
+- **Fixed (B378, c4832a7): stacked members.** Characters walk through each other, so two members sent to one spot stand on
+  top of each other, and then neither can path (a character on the start blocks the request) or walk apart. fx2 seed 11
+  had two stuck from 3.7 h to the end. The walker steps to a free startable spot after a failed path (**proposed**: a short
+  teleport, only for this state). Seen working in fx3 seed 222 (members that drove from the same spot).
+- **Fixed (B379, d41fcd8): stalled repairs collided with newer ones.** fx3 seed 11: a 9-route coal reroute counted as
+  stalled while the crew was busy, newer repairs placed pieces of the same routes, and two game-hours in it failed at its
+  stamp with its old pieces gone (science 53 -> 3/min). A new repair now ends a stalled repair holding its pieces (its
+  pick-ups go on). Cause partly unconfirmed (no progress record at the moment); fx4 logs `hands its pieces over`.
+- **Open (proposed):** replace dead crew members (none are replaced today).
+- **Open:** a re-place repair takes over only its edge's routes while the whole stalled repair ends (the rest is re-placed
+  later as missing); stalled growths can collide the same way (ending one must also settle its node).
+- **Open:** many goals building at once (nine at 8.8 h on fx2 seed 11, 1,972 place jobs) put an urgent repair route in the
+  same queue as everything else.
+- **Open (fx3 seed 222, fail-fast at 8.5 h):** oil-complex~2 fell short (24/s asked, 18.7/s), its D103 rebuild failed, and
+  the design planned oil-complex~3 with a new crude field ~720 tiles out, whose pipe search ran out of budget 8 times in a
+  row. The first complex n139 had ~18/s of petroleum spare (19.5 capacity, 1.07 planned), and both crude fields near the
+  base were blocked 88-99% (capacity 52 and 241/s against 15-16/s planned): by D99 the overflow should have gone to n139.
+  Which condition of the oil family reuse (design.ts, `providerShort`/`providerCaps`/lubricant) rejected it is not known;
+  needs a design capture (`design_debug`) if fx4 seed 222 repeats it.
 - `strategy/factory.ts` is at 182 of its 185 main-chunk locals.
