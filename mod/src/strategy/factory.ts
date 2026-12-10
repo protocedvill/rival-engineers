@@ -42,6 +42,7 @@ import { mark } from "./milestone"
 import * as OIL from "./oil"
 import * as Arms from "./arms"
 import type { PlanFailure } from "../shared/plan-failure"
+import * as OR from "../planner/orphans"
 import * as LG from "../planner/logical"
 import type { LogicalGraph, LogicalNode } from "../planner/logical"
 import * as RT from "../planner/runtime"
@@ -2986,7 +2987,42 @@ function relocateGoal(ctx: Ctx, g: FactoryGoal, entry: Entry, what: string): voi
   }
   resyncReserved(ctx.faction, f.layout)
   for (const n of g.nodes) LG.removeNode(f.graph, n.id)
-  for (const e of g.edges) LG.removeEdge(f.graph, `e:${e.role}`)
+  // eff3 seed 11 (g100, 9.0 h): a goal reworking built connections gave up and dropped their edges, while the routes they
+  // had before it stayed in the layout, fixed on their ports (B202's leftover). The design asked for them again and
+  // every search met its own installed copy: a false seal that tore down three working modules. An edge whose routes
+  // still land keeps them; otherwise its leftover routes go with it.
+  const edges = g.edges.map((e) => {
+    const x = f.graph.edges[`e:${e.role}`]
+    return { role: e.role, to: x?.to, toPort: x?.toPort, belt: x?.kind === "belt" }
+  })
+  const { keep, leftover } = OR.goalEdgeRoutes(f.layout, edges)
+  let keptEdges = 0
+  for (const e of g.edges) {
+    const edge = f.graph.edges[`e:${e.role}`]
+    if (edge === undefined) continue
+    if (keep[e.role] !== undefined) {
+      edge.physical = keep[e.role]
+      keptEdges++
+    } else LG.removeEdge(f.graph, edge.id)
+  }
+  const before = r.clearJobs.length
+  if (leftover.length > 0) {
+    const o = abandonParts(ctx.surface, ctx.faction, f.layout, { modules: [], routes: leftover, poles: [] }, b.priority)
+    for (const id of o.clearJobs) r.clearJobs.push(id)
+    resyncReserved(ctx.faction, f.layout)
+    // A leftover route's edge (another goal's or not this goal's) rides on the abandoned tree: it goes too.
+    const gone: Record<string, boolean> = {}
+    for (const rid of leftover) gone[rid] = true
+    for (const id of [...f.graph.edgeOrder]) {
+      const x = f.graph.edges[id]
+      if (x !== undefined && x.kind === "belt" && (x.physical ?? []).some((rid) => gone[rid])) LG.removeEdge(f.graph, id)
+    }
+  }
+  if (r.clearJobs.length > 0 && before === 0) {
+    f.relocation ??= {}
+    for (const n of g.nodes) f.relocation[n.role] = r.clearJobs
+  }
+  if (g.edges.length > 0) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} gives up ${g.edges.length} connection(s): ${keptEdges} keep their earlier routes, ${leftover.length} leftover route(s) picked up (${r.clearJobs.length - before} entities)`)
   transitionGoal(g, "failed")
   g.reason = `relocating: ${what}`
   RT.removePlan(entry.id)

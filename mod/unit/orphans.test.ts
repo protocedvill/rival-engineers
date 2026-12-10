@@ -2,7 +2,7 @@ import { checkLayoutIndexes, commitRoute, newLayout, Route, RouteStep } from "..
 import { routeEntities } from "../src/planner/build-list"
 import { tkey } from "../src/planner/grid"
 import { addEdge, addNode, LogicalGraph, LogicalNode, newGraph } from "../src/planner/logical"
-import { dropOrphans, rerootOutputs } from "../src/planner/orphans"
+import { dropOrphans, goalEdgeRoutes, rerootOutputs } from "../src/planner/orphans"
 import { ConnectionId, moduleId, RouteId } from "../src/shared/ids"
 import { eq, run, test } from "./harness"
 
@@ -122,6 +122,53 @@ test("B313: a merge that joins the trunk to reach one of its taps does not take 
   eq(renamed["route:old"] ?? "-", "-", "not re-rooted")
   eq(layout.routes["route:new" as RouteId].to.module, "e", "the merge still goes to its own consumer")
   eq(layout.routes["route:old" as RouteId] !== undefined, true, "the trunk is left to the relocation")
+})
+
+test("eff3 seed 11 g100: a relocated goal keeps an edge whose earlier routes still land, and drops the rest with their routes", () => {
+  const layout = newLayout()
+  const route = (id: string, conn: string, tapOf?: string): void => {
+    layout.routes[id as RouteId] = { id, conn: conn as ConnectionId, tapOf: tapOf as RouteId | undefined } as unknown as Route
+    layout.routeOrder.push(id as RouteId)
+  }
+  route("route:trunk", "n83>n78.in-ore")
+  route("route:tap", "n83>n67.in-ore", "route:trunk")
+  route("route:stale", "n90>n58.in-fuel")
+  const landing: Record<string, boolean> = { n78: true, n67: true }
+  const out = goalEdgeRoutes(
+    layout,
+    [
+      { role: "n83>n78.in-ore", to: "n78", toPort: "in-ore", belt: true },
+      { role: "n83>n67.in-ore", to: "n67", toPort: "in-ore", belt: true },
+      { role: "n90>n58.in-fuel", to: "n58", toPort: "in-fuel", belt: true },
+      { role: "n91>n59.in-ore", to: "n59", toPort: "in-ore", belt: true },
+    ],
+    (_rids, to) => landing[to] === true,
+  )
+  eq(out.keep["n83>n78.in-ore"]?.join(","), "route:trunk", "the landing trunk edge keeps its route")
+  eq(out.keep["n83>n67.in-ore"]?.join(","), "route:trunk,route:tap", "a tap's edge keeps its parent first")
+  eq(out.keep["n90>n58.in-fuel"], undefined, "a non-landing edge is not kept")
+  eq(out.leftover.join(","), "route:stale", "its own leftover route goes; an edge with no routes leaves nothing")
+})
+
+test("eff3 seed 11 g100 (review D2): a kept tap whose trunk's edge fails goes with the trunk", () => {
+  const layout = newLayout()
+  const route = (id: string, conn: string, tapOf?: string): void => {
+    layout.routes[id as RouteId] = { id, conn: conn as ConnectionId, tapOf: tapOf as RouteId | undefined } as unknown as Route
+    layout.routeOrder.push(id as RouteId)
+  }
+  route("route:trunk", "n83>n78.in-ore")
+  route("route:tap", "n83>n67.in-ore", "route:trunk")
+  const out = goalEdgeRoutes(
+    layout,
+    [
+      { role: "n83>n78.in-ore", to: "n78", toPort: "in-ore", belt: true },
+      { role: "n83>n67.in-ore", to: "n67", toPort: "in-ore", belt: true },
+    ],
+    (_rids, to) => to === "n67",
+  )
+  eq(out.keep["n83>n67.in-ore"], undefined, "the tap's edge is not kept on a trunk that goes")
+  eq(out.leftover.join(","), "route:trunk,route:tap", "the trunk and its tap are picked up")
+  eq(out.dropped.join(","), "n83>n78.in-ore,n83>n67.in-ore", "both edges dropped")
 })
 
 run("orphans")

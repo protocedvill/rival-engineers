@@ -1,7 +1,7 @@
 // B202 (`m7-b199` seed 44444, min 283-316): what a relocation's dropped graph nodes leave behind. Pure (T1).
 
 import type { RouteId } from "../shared/ids"
-import { LayoutState, fluidJoinIndex, mergeJoinIndex, rerootFluidOutput, rerootMerge, rerootTap, routeDangles, tapJoinIndex, tapTree } from "./layout"
+import { LayoutState, PortRef, routesLand, fluidJoinIndex, mergeJoinIndex, rerootFluidOutput, rerootMerge, rerootTap, routeDangles, tapJoinIndex, tapTree } from "./layout"
 import { tkey } from "./grid"
 import * as LG from "./logical"
 
@@ -128,4 +128,54 @@ export function rerootOutputs(layout: LayoutState, mid: string, heir?: string): 
     } else if (rerootMerge(layout, rid, best) !== undefined) renamed[rid] = best
   }
   return renamed
+}
+
+/**
+ * eff3 seed 11 (g100, 9.0 h): a goal that gives up its location drops the edges it was planning, but a connection it was
+ * reworking still has the routes it had before, fixed on their ports. Per edge (`role`, target port): the routes of that
+ * connection still in `layout` (a tap's parent first); kept when they land on the port, else returned as leftovers to
+ * abandon with the edge. Pure (T1: mod/unit/orphans.test.ts).
+ */
+export function goalEdgeRoutes(
+  layout: LayoutState,
+  edges: { role: string; to?: string; toPort?: string; belt: boolean }[],
+  lands: (this: void, rids: RouteId[], to: string, port: string) => boolean = (rids, to, port) => routesLand(layout, rids, { module: to, port } as PortRef),
+): { keep: Record<string, RouteId[]>; leftover: RouteId[]; dropped: string[] } {
+  const keep: Record<string, RouteId[]> = {}
+  const leftover: RouteId[] = []
+  for (const e of edges) {
+    const rids: RouteId[] = []
+    for (const rid of layout.routeOrder) {
+      const r = layout.routes[rid]
+      if (r === undefined || r.conn !== e.role) continue
+      if (r.tapOf !== undefined && rids.indexOf(r.tapOf) < 0 && layout.routes[r.tapOf] !== undefined) rids.push(r.tapOf)
+      rids.push(rid)
+    }
+    if (e.belt && e.to !== undefined && e.toPort !== undefined && rids.length > 0 && lands(rids, e.to, e.toPort)) {
+      keep[e.role] = rids
+      continue
+    }
+    for (const rid of rids) if (layout.routes[rid]?.conn === e.role && leftover.indexOf(rid) < 0) leftover.push(rid)
+  }
+  // Pre-soak review (DeepSeek V4.1 Flash): routes of different edges tap each other. The leftovers go with every tap below
+  // them (`tapTree`), so a kept edge riding on any of those routes (a tap whose trunk's edge failed, or a parent pushed
+  // above) is dropped too; repeat until no kept edge rides on the abandoned tree.
+  const dropped: string[] = []
+  for (const e of edges) if (keep[e.role] === undefined) dropped.push(e.role)
+  let tree: RouteId[] = leftover.length > 0 ? tapTree(layout, leftover) : []
+  for (let changed = true; changed && tree.length > 0; ) {
+    changed = false
+    const inTree: Record<string, boolean> = {}
+    for (const rid of tree) inTree[rid] = true
+    for (const e of edges) {
+      const k = keep[e.role]
+      if (k === undefined || !k.some((rid) => inTree[rid])) continue
+      delete keep[e.role]
+      dropped.push(e.role)
+      const own = k.filter((rid) => layout.routes[rid]?.conn === e.role && !inTree[rid])
+      if (own.length > 0) tree = tapTree(layout, [...tree, ...own])
+      changed = true
+    }
+  }
+  return { keep, leftover: tree, dropped }
 }
