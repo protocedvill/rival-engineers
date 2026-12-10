@@ -33,6 +33,8 @@ declare global {
     autoSpawnPending?: boolean
     /** The soak harness's done.json has been written. */
     allDoneWritten?: boolean
+    /** eff2 seed 3333 (walk.ts): when a walk last asked the engine to generate ground (game-wide cooldown). */
+    walkGroundAt?: number
     /** Scratch space for factorio-test tests that must find their objects again after a reload. */
     testScratch?: Record<string, unknown>
   }

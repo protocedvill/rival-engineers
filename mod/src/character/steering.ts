@@ -110,3 +110,39 @@ export function updateProgress(
   }
   return tick - tracker.lastProgressTick > stuckTicks
 }
+
+/**
+ * eff2 seed 3333 (8-11 h): a walk to a remote site found no path; its only land route ran around a lake through chunks
+ * nothing had generated (radars of a force with no players generate none). Measured (T2 walk-ground): no path over the
+ * soak's generated ground, a path once that detour existed. P73 saw a walk cross ungenerated chunks, so the pathfinder
+ * does not always refuse them; this is for the walks where it did. Chunks (chunk coordinates) not yet generated in the box around `a` and `b` widened by `margin` tiles,
+ * nearest the straight line a-b first, at most `cap`.
+ */
+export function ungeneratedChunksAround(a: Vec, b: Vec, margin: number, cap: number, generated: (this: void, cx: number, cy: number) => boolean, scanCap = math.huge): { x: number; y: number }[] {
+  // Pre-soak review: the scan visits every chunk of the box in one tick; shrink the margin until the box holds at most
+  // `scanCap` chunks.
+  const w = Math.abs(b.x - a.x)
+  const h = Math.abs(b.y - a.y)
+  while (margin > 0 && ((w + 2 * margin) / 32 + 1) * ((h + 2 * margin) / 32 + 1) > scanCap) margin = Math.floor(margin * 0.8)
+  const x1 = Math.floor((Math.min(a.x, b.x) - margin) / 32)
+  const x2 = Math.floor((Math.max(a.x, b.x) + margin) / 32)
+  const y1 = Math.floor((Math.min(a.y, b.y) - margin) / 32)
+  const y2 = Math.floor((Math.max(a.y, b.y) + margin) / 32)
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const len2 = dx * dx + dy * dy
+  const out: { x: number; y: number; d: number }[] = []
+  for (let cx = x1; cx <= x2; cx++) {
+    for (let cy = y1; cy <= y2; cy++) {
+      if (generated(cx, cy)) continue
+      const px = cx * 32 + 16
+      const py = cy * 32 + 16
+      const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / len2)) : 0
+      const ex = a.x + t * dx - px
+      const ey = a.y + t * dy - py
+      out.push({ x: cx, y: cy, d: ex * ex + ey * ey })
+    }
+  }
+  out.sort((p, q) => (p.d !== q.d ? p.d - q.d : p.x !== q.x ? p.x - q.x : p.y - q.y))
+  return out.slice(0, cap).map((p) => ({ x: p.x, y: p.y }))
+}

@@ -1,7 +1,7 @@
 import { LuaEntity, MapPosition } from "factorio:runtime"
 import { Config } from "../config"
 import { forgetPathRequest, getPathRequest, requestCharacterPath } from "./pathing"
-import { directionTowards, distance, newProgressTracker, nextWaypointIndex, pathLength, updateProgress } from "./steering"
+import { directionTowards, distance, newProgressTracker, nextWaypointIndex, pathLength, ungeneratedChunksAround, updateProgress } from "./steering"
 import { ActionStats, FailureReason, ReachGoal, WalkState } from "./types"
 import { findEntities } from "../work"
 import { FILL_REACH_MARGIN } from "./cliffs"
@@ -27,6 +27,22 @@ const STAND_RADIUS = 0.5
 const STAND_OPEN_MIN = 5
 const NEIGHBOURS: [number, number][] = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]]
 const MAX_STAND_TRIES = 3
+/**
+ * eff2 seed 3333: before a no-path walk gives up, the ground between it and its goal is generated and the path asked
+ * again, in up to GROUND_ROUNDS rounds whose box margin is (round / 2) x the walk's distance (agent guesses: the lake
+ * detour that was missing ran ~450 tiles off an 800-tile line). Only walks at least GROUND_MIN_TILES long; at most
+ * GROUND_CAP chunks a round; the walk waits until they exist (at most GROUND_WAIT_TICKS), checking every GROUND_CHECK_TICKS.
+ * A second round runs only when the first requested every chunk it found (a capped round would pick the same ones).
+ * The distance is measured from where the walk stands when it fails, once per walk.
+ */
+const GROUND_ROUNDS = 2
+const GROUND_MIN_TILES = 200
+const GROUND_CAP = 2000
+const GROUND_WAIT_TICKS = 3 * 3600
+const GROUND_CHECK_TICKS = 60
+/** Pre-soak review: most chunks one round may scan (one tick's work), and the least ticks between two rounds game-wide. */
+const GROUND_SCAN_CAP = 4000
+const GROUND_COOLDOWN_TICKS = 36000
 
 /**
  * B257 (bench17/18 seed 3333): the pathfinder's goal radius did not match land that lies diagonally from a goal on a
@@ -215,6 +231,38 @@ function teleportAlong(character: LuaEntity, waypoints: MapPosition[], index: nu
   return j
 }
 
+/**
+ * eff2 seed 3333: a long walk that found no path asks the engine to generate the ground around its line (a player-less
+ * character generates none as it goes) and asks for the path again once that ground exists. False: nothing left to try.
+ */
+function askForGround(character: LuaEntity, walk: WalkState, tick: number): boolean {
+  const d = distance(character.position, walk.goal)
+  if (d < GROUND_MIN_TILES) return false
+  // A walk's own later round is not held back; a new walk's first round is.
+  if ((walk.groundRounds ?? 0) === 0 && tick < (storage.walkGroundAt ?? -math.huge) + GROUND_COOLDOWN_TICKS) return false
+  const surface = character.surface
+  while ((walk.groundRounds ?? 0) < GROUND_ROUNDS) {
+    if ((walk.groundRounds ?? 0) > 0 && walk.groundAll !== true) return false
+    const round = (walk.groundRounds ?? 0) + 1
+    walk.groundRounds = round
+    const chunks = ungeneratedChunksAround(character.position, walk.goal, (d * round) / 2, GROUND_CAP, (cx, cy) => surface.is_chunk_generated({ x: cx, y: cy }), GROUND_SCAN_CAP)
+    walk.groundAll = chunks.length < GROUND_CAP
+    if (chunks.length === 0) continue
+    for (const c of chunks) surface.request_to_generate_chunks({ x: c.x * 32 + 16, y: c.y * 32 + 16 }, 0)
+    storage.walkGroundAt = tick
+    walk.groundChunks = chunks
+    walk.groundUntil = tick + GROUND_WAIT_TICKS
+    walk.groundCheckAt = tick + GROUND_CHECK_TICKS
+    walk.escapes = 0
+    walk.standTries = 0
+    walk.standIn = undefined
+    walk.phase = "ground-wait"
+    log(string.format("[rival-engineers] walk: no path from %.1f,%.1f to %.1f,%.1f; generating %d chunks around the way (round %d) and asking again", character.position.x, character.position.y, walk.goal.x, walk.goal.y, chunks.length, round))
+    return true
+  }
+  return false
+}
+
 export function stepWalk(character: LuaEntity, walk: WalkState, stats: ActionStats, config: Config, tick: number): StepResult {
   // A drive first: it ends out of the vehicle (picked up again), and the walk goes on on foot.
   if (walk.drive !== undefined) return stepDrive(character, walk, stats, config, tick)
@@ -239,6 +287,16 @@ export function stepWalk(character: LuaEntity, walk: WalkState, stats: ActionSta
 
   if (walk.phase === "retry-wait") {
     if (tick < walk.retryAtTick!) return "running"
+    walk.phase = "request"
+  }
+
+  if (walk.phase === "ground-wait") {
+    if (tick < walk.groundUntil!) {
+      if (tick < (walk.groundCheckAt ?? 0)) return "running"
+      walk.groundCheckAt = tick + GROUND_CHECK_TICKS
+      if ((walk.groundChunks ?? []).some((c) => !character.surface.is_chunk_generated(c))) return "running"
+    }
+    walk.groundChunks = undefined
     walk.phase = "request"
   }
 
@@ -288,6 +346,7 @@ export function stepWalk(character: LuaEntity, walk: WalkState, stats: ActionSta
         }
         walk.standTries = MAX_STAND_TRIES
       }
+      if (!request.tryAgainLater && askForGround(character, walk, tick)) return "running"
       if (!request.tryAgainLater) log(string.format("[rival-engineers] walk: no path from %.1f,%.1f to %.1f,%.1f (radius %.2f, %d escapes)", character.position.x, character.position.y, walk.goal.x, walk.goal.y, pathRadiusFor(character, walk.reach, walk.radius), walk.escapes ?? 0))
       return { fail: "no-path", detail: request.tryAgainLater ? "pathfinder busy" : "pathfinder found no path" }
     }

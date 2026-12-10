@@ -91,7 +91,7 @@ export interface WalkState {
   /** Arrive when within this distance of `goal`. */
   radius: number
   reach?: ReachGoal
-  phase: "request" | "pending" | "retry-wait" | "follow" | "escape"
+  phase: "request" | "pending" | "retry-wait" | "follow" | "escape" | "ground-wait"
   requestId?: number
   retryAtTick?: number
   waypoints?: MapPosition[]
@@ -110,6 +110,13 @@ export interface WalkState {
   standIn?: MapPosition
   /** B257: stand-in spots tried so far. */
   standTries?: number
+  /** eff2 seed 3333: rounds of ungenerated ground asked for after a no-path; the chunks being generated; until when. */
+  groundRounds?: number
+  groundChunks?: { x: number; y: number }[]
+  groundUntil?: number
+  groundCheckAt?: number
+  /** The last round requested every chunk it found (not capped): a wider round can add new ground. */
+  groundAll?: boolean
   /** User request 2026-12-08: the drive in progress (`drive.ts`). */
   drive?: DriveState
   /** This walk has driven (or tried to): the rest of it is on foot. */
