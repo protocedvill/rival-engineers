@@ -2213,6 +2213,11 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 | `DEPOT_DRAW_TICKS` (B337, D96) | `strategy/measure.ts` | 10 game-min | window of the crew's depot-draw rate: withdrawals come in bursts (45 circuits per roboport), so a 1-min window read a burst as a rate | no |
 | `measure-probe-slots` default (B351) | `settings.ts`, `strategy/probe-pick.ts` | 4 | edge flow probes that run at once per faction; with ~200 probeable belts at 600-tick probes a reading now stays fresh for ~18 game-min (one slot: ~2.3 h, and the requests starved the round so readings reached 7 h); each probe reads one or two belt tiles every few ticks | yes (new setting; value is an agent guess) |
 | `DRILL_CAPACITY_STEP` (B355) | `strategy/measure.ts` | 0.05 | a pumpjack field's measured capacity is written back only when it moved this share or more (it shrinks a little with every pumped cycle; writing it every sample would change the design input every minute) | no (agent guess) |
+| `GROUND_ROUNDS` (eff2 walk ground) | `character/walk.ts` | 2 | rounds of generating the ground around a long walk that found no path; round 2 (margin = full distance) only after an uncapped round 1 (half distance) | no (agent guess) |
+| `GROUND_MIN_TILES` | `character/walk.ts` | 200 tiles | shorter walks never generate ground (a short no-path is an obstacle, not missing chunks) | no (agent guess) |
+| `GROUND_CAP`, `GROUND_SCAN_CAP` | `character/walk.ts` | 2000 chunks requested, 4000 scanned per round | bounds map growth and the one-tick scan (pre-soak review F1/F2); the seed-3333 lake detour needed ~900 | no (agent guess) |
+| `GROUND_WAIT_TICKS`, `GROUND_CHECK_TICKS` | `character/walk.ts` | 3 × 3600, 60 | the walk waits until its chunks exist (at most 3 game-min), checking once a second | no (agent guess; generation speed not measured) |
+| `GROUND_COOLDOWN_TICKS` | `character/walk.ts` | 36000 (10 game-min) | game-wide spacing of first rounds, so failing walks cannot each generate thousands of chunks | no (agent guess) |
 
 **Decided (user, in-session 2026-12-07, D99):** a short provider's excess goes to built providers of the item with spare
 before any parallel provider. Asked why crude struggles, the answer was: (1) consumers stay tied to their first field
@@ -2328,3 +2333,23 @@ enough (a car needs 8 engine units, made only in an assembler; the equip jobs ru
 | `PREP_REACH` (P73) | `strategy/explore.ts` | 12 tiles | Walking-path check radius around the target | no |
 | Walk scan margin (P73) | `strategy/explore.ts` `prepareOutpost` | 1 chunk each side | Chunks scanned around every waypoint of the found walk, so a pole line may follow it (poles need ~10 tiles beside the walk) | no |
 
+
+
+### Late M7 soak findings (eff2-eff5, 2026-12-10)
+
+- **Fixed: unreachable remote crude field (eff2 seed 3333, 8-14 h).** The only land route around a lake ran through
+  chunks nothing had generated, and the character pathfinder found no path over them (T2 "walk over ungenerated ground").
+  A long walk with no path now generates the ground around its line and asks again (15d7604).
+- **Fixed: teardown cascade from a goal's leftover routes (eff3 seed 11, 9-11 h).** Goal g100 gave up its location and
+  dropped the edges it was reworking, while their earlier routes stayed fixed on their ports; the design asked for them
+  again, every search met its own installed copy, and the false seal tore down three working modules (blue science to 0).
+  The plan keeps installed landing routes (cc2dbc4) and a goal that gives up keeps or picks up its connections' routes
+  (933f2e2).
+- **Open (proposed, not done):** a connection-only goal has no node roles, so its replacement does not wait for its clear
+  jobs (g139 planned 0.2 s after g100 gave up; review D3). Proposal: a faction-level relocation gate.
+- **Open:** a pole planned on an island at (1268, 485) on seed 3333 is unreachable even over generated ground (pole
+  placement does not check walkability).
+- **Open:** a sealed module whose relocation is stuck records no unreachable tiles, and each round takes ~20 game-min.
+- **Open (eff2, unconfirmed cause):** eight plans in a row failed "no path" into labs/3's iron input; no plan input was
+  exported for at-once replans (fixed in 2fcaea3, so the next occurrence can be replayed).
+- `strategy/factory.ts` is at 182 of its 185 main-chunk locals.
