@@ -10,7 +10,7 @@ import { EAST, ModuleDef } from "../modules/types"
 import { allParts, partEntities } from "../planner/build-list"
 import { beltTiers } from "../planner/capacity"
 import { abandonParts, applyDiff, checkBuild, cloggedBelts, ghostBlockerKind, hardGhostFailure, mergeBranchOutlet, mergeTrunkSide, routeCheck, staleUnderRoutes, tuneMergeSplitters } from "../planner/conflicts"
-import { FOREIGN, keyX, keyY, tkey, Vec } from "../planner/grid"
+import { FOREIGN, FREE, keyX, keyY, OWN, TerrainView, tkey, TREE, Vec } from "../planner/grid"
 import { commitModule, findModule, growthUnitRects, LayoutState, newLayout, PlacedModule } from "../planner/layout"
 import { addEdge, addNode } from "../planner/logical"
 import { newRoutingJob, runJob } from "../planner/plan"
@@ -26,7 +26,7 @@ import { getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBe
 import { FactoryGoal, growNode, growNow, reroute, startFactory, upgradeUnfinished } from "../strategy/factory"
 import { getConfig } from "../config"
 import { goalId } from "../shared/ids"
-import { addPlaceJob, addStockpile } from "../jobs/faction"
+import { addClearJob, addPlaceJob, addStockpile } from "../jobs/faction"
 import { failJob, getJob } from "../jobs/board"
 
 // M5a.2: factions sharing ground. A faction never plans on another faction's claim (its reserved tiles) or ghosts; a
@@ -1050,6 +1050,27 @@ describe("faction conflicts", () => {
   // take the tap's world pieces too, not only its plan entry.
   test("B158: abandoning a trunk's consumer takes its tap's built pieces with it", () => {
     tapRoute("b158-trunk-tap", false, false, true)
+  })
+
+  // fx1 seed 11 (g85): a retired mine's feed belts, queued for pickup, walled a smelter's only port approach for three
+  // 25-game-min searches. Own belt pieces with an open clear job read as clearable ground in the faction's view.
+  test("fx1 seed 11: own belts queued for pickup are clearable ground for the planner", () => {
+    const lab = createLab(16)
+    const a = faction(lab, "leaving", -6, 6)
+    const s = lab.surface
+    const x = math.floor(at(lab, 0, 0).x)
+    const y = math.floor(at(lab, 0, 0).y)
+    const going = s.create_entity({ name: "transport-belt", position: { x: x + 0.5, y: y + 0.5 }, direction: defines.direction.north, force: a.force })!
+    s.create_entity({ name: "transport-belt", position: { x: x + 1.5, y: y + 0.5 }, direction: defines.direction.north, force: a.force })
+    // Review: OWN only where the two belts stand, FREE elsewhere (an all-OWN base made the "staying" check vacuous).
+    const base = { block: (_: void, bx: number, by: number) => (by === y && (bx === x || bx === x + 1) ? OWN : FREE), ore: () => undefined } as unknown as TerrainView
+    const before = claimView(a.name, s.name, base, true, true)
+    assert(before.block(x, y) === OWN && before.block(x + 1, y) === OWN, `built own belts are walls (${before.block(x, y)}, ${before.block(x + 1, y)})`)
+    addClearJob(a, going)
+    const view = claimView(a.name, s.name, base, true, true)
+    assert(view.block(x, y) === TREE, `a belt being picked up is clearable (${view.block(x, y)})`)
+    assert(view.block(x + 1, y) === OWN, "a belt staying is still a wall")
+    assert(claimView(a.name, s.name, base).block(x, y) === OWN, "outside a plan's view (growths, reroutes) it stays a wall")
   })
 
   // fx1 seed 11 (g79 -> g87): a better tier standing where a piece is planned is that piece, built. The repair placed

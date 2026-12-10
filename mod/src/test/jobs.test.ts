@@ -1,3 +1,4 @@
+import { newLayout } from "../planner/layout"
 import { LuaEntity, LuaProfiler, MapPosition } from "factorio:runtime"
 import { clearConfigOverrides, getConfig, setConfigOverride } from "../config"
 import { Board, CLAIM_LOG_KEPT } from "../jobs/board"
@@ -670,6 +671,31 @@ describe("job board", () => {
       if (b.upgraded !== true) return
       for (const id of ids) assert(getJob(faction.board, id)?.status === "done", `swap: ${getJob(faction.board, id)?.status ?? "gone"}`)
       assert(b.clearJobs.length === 1, `the removed piece's clear job is queued after the swaps (${b.clearJobs.length})`)
+      done()
+    })
+  })
+
+  // fx1 seed 11 (g85), pre-soak review D1: a plan whose piece lands on a belt another build is picking up (same name,
+  // same facing) must not take that belt as its own: the stamp waits for the pickup, then places its own.
+  test("fx1 seed 11: a plan's build waits for a belt queued for pickup under its piece", () => {
+    const lab = createLab(24)
+    const faction = createFaction(newFactionName("leaving"), { position: at(lab, -8, 6), crew: 1 })
+    const s = lab.surface
+    const force = faction.force
+    const x = math.floor(at(lab, 0, -4).x) + 0.5
+    const y = math.floor(at(lab, 0, -4).y) + 0.5
+    const going = s.create_entity({ name: "transport-belt", position: { x, y }, direction: defines.direction.east, force })!
+    const pickup = addClearJob(faction, going)
+    const spec = { name: "transport-belt", x, y, dir: defines.direction.east, owner: "route:test" }
+    const b: BuildState = { phase: "clear", faction: faction.name, clearJobs: [], placeJobs: [], failed: [], parts: { modules: [], routes: [], poles: [] }, extraAdd: [spec] }
+    const entry = { id: "leaving", surface: s.name, force: game.forces[force].name, terrain: "", phase: "done", build: b, job: { layout: newLayout() } } as unknown as PlannerEntry
+    stepBuild(entry)
+    assert(b.clearJobs.indexOf(pickup) >= 0, `the build adopts the pickup (${b.clearJobs.length} clear jobs)`)
+    async(3600)
+    on_tick(() => {
+      stepBuild(entry)
+      if (going.valid || getJob(faction.board, pickup)?.status === "claimed") return
+      assert(getJob(faction.board, pickup)?.status === "done", `the old belt was picked up (${getJob(faction.board, pickup)?.status} ${getJob(faction.board, pickup)?.reason})`)
       done()
     })
   })

@@ -7,13 +7,13 @@
 import * as PF from "../profiling"
 import { evictableTiles } from "../strategy/evict"
 import type { JobId } from "../shared/ids"
-import { hardGhostFailure, preflightSpecs, staleUnderRoutes, staleUnderSpecs, tuneMergeSplitters } from "./conflicts"
+import { hardGhostFailure, preflightSpecs, specTiles, staleUnderRoutes, staleUnderSpecs, tuneMergeSplitters } from "./conflicts"
 
 export { tuneMergeSplitters }
 export { requestCorridor } from "./terrain"
 import { LuaEntity, LuaForce, LuaSurface, MapPosition } from "factorio:runtime"
 import { Config, getConfig } from "../config"
-import { failJob, getJob } from "../jobs/board"
+import { activeOfKind, failJob, getJob } from "../jobs/board"
 import { addClearJob, addFillJob, addPlaceJob, clearJobFor, getFaction } from "../jobs/faction"
 import type { FactionState } from "../jobs/types"
 import { prototypeFacts } from "../modules/prototype-facts"
@@ -219,7 +219,7 @@ export function removePlan(id: string): void {
  * Tiles another faction on the surface claimed (world/claims.ts) count as foreign structures.
  */
 export function factionView(entry: PlannerEntry, base: TerrainView): TerrainView {
-  return claimView(entry.baseFaction, entry.surface, base)
+  return claimView(entry.baseFaction, entry.surface, base, true, true)
 }
 
 /** M7d (D83): whether `faction`'s plans may take cliff tiles (it can make cliff explosives; the cost setting allows it). */
@@ -311,8 +311,30 @@ export function growthClaimView(name: string, surface: LuaSurface, base: Terrain
   return view
 }
 
+/** Own pieces whose pickup a plan may route over (fx1 seed 11 g85): belts, undergrounds and splitters. */
+const LEAVING_TYPES = ["transport-belt", "underground-belt", "splitter"]
+
+/**
+ * fx1 seed 11 (g85): the faction's belt pieces queued for pickup (an open or claimed clear job) on `surface`, by every
+ * tile they cover (a splitter covers two). Pre-soak review: clear jobs only (cached by kind), not the whole board.
+ */
+export function leavingPieces(faction: FactionState, surface: string): Record<number, LuaEntity> {
+  const out: Record<number, LuaEntity> = {}
+  for (const id of activeOfKind(faction.board, "clear")) {
+    const job = faction.board.jobs[id]
+    if (job.payload.kind !== "clear" || job.status === "done" || job.status === "failed") continue
+    const t = job.payload.target
+    if (!t.valid || LEAVING_TYPES.indexOf(t.type) < 0 || t.surface.name !== surface) continue
+    const box = t.bounding_box
+    for (let x = math.floor(box.left_top.x); x < math.ceil(box.right_bottom.x); x++) {
+      for (let y = math.floor(box.left_top.y); y < math.ceil(box.right_bottom.y); y++) out[tkey(x, y)] = t
+    }
+  }
+  return out
+}
+
 /** `factionView` for faction `name` on `surface`; with `ownReserved` false, only other factions' claims. */
-export function claimView(name: string | undefined, surface: string, base: TerrainView, ownReserved = true): TerrainView {
+export function claimView(name: string | undefined, surface: string, base: TerrainView, ownReserved = true, leavingClear = false): TerrainView {
   const faction = name !== undefined ? storage.factions[name] : undefined
   const reserved = ownReserved ? faction?.brain?.reserved : undefined
   const others = name !== undefined ? otherClaims(name, surface) : []
@@ -357,6 +379,13 @@ export function claimView(name: string | undefined, surface: string, base: Terra
     nearLand[k] = found
     return found
   }
+  // fx1 seed 11 (g85, 7-9 h): retiring a dry iron mine dropped its routes and queued their 682 pieces for pickup; the
+  // goal that re-fed its smelter planned that tick, and the old feed belts still standing at the smelter's ore port read
+  // as own walls. Each of 3 attempts searched ~25 game-min (742k expansions) for a path the port's only approach tile
+  // walled off. In a plan's view (`leavingClear`), own belt pieces queued for pickup on tiles the layout no longer claims
+  // are clearable ground: `stepBuild` adopts their clear jobs and stamps only after they are gone (`adoptLeaving`).
+  let leavingTiles: Record<number, LuaEntity> | undefined
+  const leaving = (): Record<number, LuaEntity> => (leavingTiles ??= leavingPieces(faction!, surface))
   // (No faction: `canBlast` is false.)
   if (name === undefined && reserved === undefined && others.length === 0 && evictable === undefined && !poles && !fill) return base
   const raw = (x: number, y: number): number => {
@@ -383,6 +412,10 @@ export function claimView(name: string | undefined, surface: string, base: Terra
       // B37: the faction's own pole-line poles (built or ghosts) are clearable ground: the layout's pole tag carries
       // the eviction cost, and a plan that takes the tile evicts the line.
       if (poles && b === OWN && isPoleTag(layout!.occ[k])) return FREE
+      if (leavingClear && b === OWN && faction !== undefined && leaving()[k] !== undefined && (layout === undefined || (layout.occ[k] === undefined && layout.routeOcc[k] === undefined))) {
+        // Pre-soak review D5: another faction's claim still wins.
+        return others.length > 0 && claimed(others, k) ? FOREIGN : TREE
+      }
       if (evictable !== undefined && evictable[k] && (layout === undefined || (layout.occ[k] === undefined && layout.routeOcc[k] === undefined))) {
         if (b === FREE || b === TREE || b === ROCK || b === OWN) return TREE
       }
@@ -966,6 +999,14 @@ export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, spe
     const b = t.bounding_box
     blocked.push({ x1: b.left_top.x, y1: b.left_top.y, x2: b.right_bottom.x, y2: b.right_bottom.y })
   }
+  // Pre-soak review D7 (fx1 seed 11 g85): another build's pieces queued for pickup block an early piece too.
+  for (const id of activeOfKind(faction.board, "clear")) {
+    const j = faction.board.jobs[id]
+    const t = j.payload.kind === "clear" && j.status !== "done" && j.status !== "failed" ? j.payload.target : undefined
+    if (t === undefined || !t.valid || LEAVING_TYPES.indexOf(t.type) < 0) continue
+    const b = t.bounding_box
+    blocked.push({ x1: b.left_top.x, y1: b.left_top.y, x2: b.right_bottom.x, y2: b.right_bottom.y })
+  }
   const out: JobId[] = []
   for (const spec of specs) {
     const proto = prototypes.entity[spec.name]
@@ -1121,6 +1162,19 @@ export function stepBuild(entry: PlannerEntry): void {
     // eff1 seed 11: a reworked route's pieces (`extraAdd`) too: a tier swap that failed left the old piece there.
     const own = [...partEntities(layout, built), ...(b.extraAdd ?? [])].filter((e) => tapped[tkey(math.floor(e.x), math.floor(e.y))] !== true || prototypes.entity[e.name]?.type !== "transport-belt")
     let staleQueued = false
+    // Pre-soak review D1/D1b (fx1 seed 11 g85): a piece queued for pickup under one of the plan's specs is not the plan's
+    // piece, even with the same name and facing (the live-twin reuse would adopt it, then its pickup would leave a hole;
+    // a module ghost over it is refused). Its clear job is this build's: the stamp waits until it is gone.
+    const goingAt = leavingPieces(faction, surface.name)
+    for (const e of own) {
+      for (const k of specTiles(e)) {
+        const going = goingAt[k]
+        const open = going !== undefined && going.valid ? (clearJobFor(faction, going) as JobId | undefined) : undefined
+        if (open === undefined) continue
+        if (b.clearJobs.indexOf(open) < 0) b.clearJobs.push(open)
+        staleQueued = true
+      }
+    }
     for (const e of staleUnderSpecs(surface, entry.force, own)) {
       const open = clearJobFor(faction, e) as JobId | undefined
       if (open !== undefined) {
