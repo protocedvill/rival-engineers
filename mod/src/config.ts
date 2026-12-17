@@ -15,6 +15,8 @@ export interface Config {
   maxRepaths: number
   /** Ticks without progress before mining, crafting or pick-up fails. */
   actionStallTicks: number
+  /** A dead crew member is replaced by a new character at the faction's spawn after this many seconds (0 = never). */
+  crewRespawnSeconds: number
   debugTeleportWhenStuck: boolean
   debugInstantCraft: boolean
   /** Debug only: multiplies build, reach and resource reach. 1 = player parity. */

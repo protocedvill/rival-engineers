@@ -49,6 +49,15 @@ data.extend([
   },
   {
     type: "int-setting",
+    name: Settings.crewRespawnSeconds,
+    setting_type: "runtime-global",
+    default_value: 10,
+    minimum_value: 0,
+    maximum_value: 3600,
+    order: "b-b",
+  },
+  {
+    type: "int-setting",
     name: Settings.actionStallTicks,
     setting_type: "runtime-global",
     default_value: 1200,

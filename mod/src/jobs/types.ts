@@ -54,6 +54,8 @@ export interface FactionState {
    */
   deconOrders?: { job: JobId; target: LuaEntity }[]
   name: string
+  /** Where the crew spawned; dead members respawn here (crew respawn, user in-session 2026-12-17). */
+  spawn?: MapPosition
   /** The surface the faction lives on (name). */
   surface: string
   /** The faction's LuaForce name. */
@@ -158,6 +160,9 @@ export interface CrewMember {
   /** M7c.8: the board's change count when that plan found nothing. */
   idleBoard?: number
   dead: boolean
+  /** Crew respawn (user, in-session 2026-12-17): the tick the member died, and the member that replaced it. */
+  diedTick?: number
+  replacedBy?: number
   stats: CrewStats
   /** M6: walk failures in a row (no path, or a stuck/unreachable re-path loop); the member is boxed in at TRAPPED_NO_PATHS. */
   noPaths?: number

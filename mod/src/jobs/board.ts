@@ -233,6 +233,11 @@ export function claim(board: Board<unknown>, ids: number[], member: number, tick
   return true
 }
 
+/** B381: bumped by every change to any board's active list (a job added, done, failed or dropped). */
+export function activeChanges(): number {
+  return activeEpoch
+}
+
 function removeActive(board: Board<unknown>, id: number): void {
   const index = board.active.indexOf(id)
   if (index >= 0) board.active.splice(index, 1)

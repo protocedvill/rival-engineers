@@ -81,6 +81,8 @@ export function createFaction(name: string, options: CreateFactionOptions = {}):
     const count = options.crew ?? getConfig().crewSize
     for (let i = 0; i < count; i++) {
       const member = spawnCrew(faction, options.position)
+      // D104: dead members respawn where the crew actually appeared (review: not the requested spot, which may be water).
+      if (i === 0) faction.spawn = { x: member.character.position.x, y: member.character.position.y }
       const items = options.starterItems
       if (items) for (const item in items) member.character.insert({ name: item, count: items[item] })
     }

@@ -2,6 +2,7 @@
 export const Settings = {
   factionCount: "rival-engineers-faction-count",
   crewSize: "rival-engineers-crew-size",
+  crewRespawnSeconds: "rival-engineers-crew-respawn-seconds",
   controllerStepsPerTick: "rival-engineers-controller-steps-per-tick",
   stuckTicks: "rival-engineers-stuck-ticks",
   maxRepaths: "rival-engineers-max-repaths",

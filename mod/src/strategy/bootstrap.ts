@@ -1718,7 +1718,9 @@ function canGather(ctx: Ctx, item: string): boolean {
 }
 
 function gather(ctx: Ctx, item: string, short: number, into: LuaEntity | undefined): void {
-  const cap = ctx.faction.crew.length
+  // Crew respawn: dead members stay in the crew list (their stats), so count the living.
+  let cap = 0
+  for (const id of ctx.faction.crew) if (!storage.crew[id].dead) cap++
   // Which resource gives this item?
   let resource: string | undefined
   for (const p of ctx.brain.patches) {

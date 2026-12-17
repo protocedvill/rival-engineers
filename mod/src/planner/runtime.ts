@@ -23,7 +23,7 @@ import { allParts, BuildParts, EntitySpec, layoutTiles, partEntities, partTiles,
 import { beltTiers, BeltTier, tierByBelt } from "./capacity"
 import { buildGraph, FactoryGraph } from "./graph"
 import { claimed, otherClaims, otherOreFields } from "../world/claims"
-import { CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, OWN, Rect, ROCK, isWet, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
+import { boxTiles, CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, OWN, Rect, ROCK, isWet, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
 import { findModule, isPoleTag, LayoutState } from "./layout"
 import { newPlanJob, PlanJob, PlanRequest, stepPlan } from "./plan"
 import { LayoutPolicy, selectPolicy } from "./policy"
@@ -75,6 +75,13 @@ export interface BuildState {
   upgradeJobs?: JobId[]
   clearAfterUpgrade?: LuaEntity[]
   upgraded?: boolean
+  /**
+   * B380 (`fx4` seed 11): route specs the stamp left out because one of this build's swaps was still open on their tiles
+   * (the build no longer waits for every swap before stamping). The build finishes once those swaps are done. A swap
+   * that failed leaves its old piece, at the old tier: with no open swap it reads as stale (B381), so a repair replaces it
+   * when its flow needs it. (Settling it here was tried; review: it could finish with holes or ghost over live belts.)
+   */
+  swapSkipped?: EntitySpec[]
 }
 
 export interface PlannerEntry {
@@ -714,6 +721,40 @@ function createSpec(surface: LuaSurface, force: string, e: EntitySpec, ghost: bo
   return created
 }
 
+/** B380: the tiles under a build's open swaps, and the specs the stamp left out because of them. */
+export interface SwapSkip {
+  tiles: Record<number, boolean>
+  skipped: EntitySpec[]
+  seen: Record<string, boolean>
+}
+
+/** B380: whether `spec` stands on a tile an open swap still holds; if so, it is recorded as skipped (once). */
+function skipSwapping(skip: SwapSkip, spec: EntitySpec): boolean {
+  for (const k of specTiles(spec)) {
+    if (skip.tiles[k] === true) {
+      const key = `${spec.name}@${spec.x},${spec.y}@${spec.dir}@${spec.ioType ?? ""}`
+      if (skip.seen[key] !== true) {
+        skip.seen[key] = true
+        skip.skipped.push(spec)
+      }
+      return true
+    }
+  }
+  return false
+}
+
+/** B380: the tiles of the pieces this build's unfinished swaps (upgrade jobs) are still to replace; undefined when none. */
+function openSwapTiles(faction: FactionState, b: BuildState): Record<number, boolean> | undefined {
+  let out: Record<number, boolean> | undefined
+  for (const id of b.upgradeJobs ?? []) {
+    const j = getJob(faction.board, id)
+    if (j === undefined || j.status === "done" || j.status === "failed" || j.payload.kind !== "upgrade" || !j.payload.target.valid) continue
+    const box = j.payload.target.bounding_box
+    for (const t of boxTiles(box.left_top, box.right_bottom, box.orientation)) (out ??= {})[tkey(t.x, t.y)] = true
+  }
+  return out
+}
+
 export interface StampResult {
   entities: LuaEntity[]
   failed: string[]
@@ -722,7 +763,7 @@ export interface StampResult {
 }
 
 /** Creates some parts of a layout (modules, routes, poles) as real entities or as ghosts. */
-export function stampParts(surface: LuaSurface, force: string, layout: LayoutState, parts: BuildParts, ghost: boolean, skipBelts?: Record<number, boolean>): StampResult {
+export function stampParts(surface: LuaSurface, force: string, layout: LayoutState, parts: BuildParts, ghost: boolean, skipBelts?: Record<number, boolean>, skipAny?: SwapSkip): StampResult {
   const entities: LuaEntity[] = []
   const failed: string[] = []
   const failedSpecs: EntitySpec[] = []
@@ -744,6 +785,7 @@ export function stampParts(surface: LuaSurface, force: string, layout: LayoutSta
   const routes: BuildParts = { modules: [], routes: parts.routes, poles: [] }
   for (const spec of partEntities(layout, routes)) {
     if (skipBelts?.[tkey(math.floor(spec.x), math.floor(spec.y))] === true && prototypes.entity[spec.name]?.type === "transport-belt") continue
+    if (skipAny !== undefined && skipSwapping(skipAny, spec)) continue
     if (ghost && liveTwin(surface, force, spec)) continue
     const e = createSpec(surface, force, spec, ghost)
     if (e === undefined) {
@@ -777,7 +819,7 @@ export function stampParts(surface: LuaSurface, force: string, layout: LayoutSta
 }
 
 /** Creates a layout's modules and routes as real entities or as ghosts. */
-export function stampLayout(surface: LuaSurface, force: string, layout: LayoutState, ghost: boolean, skipBelts?: Record<number, boolean>): StampResult {
+export function stampLayout(surface: LuaSurface, force: string, layout: LayoutState, ghost: boolean, skipBelts?: Record<number, boolean>, skipAny?: SwapSkip): StampResult {
   const entities: LuaEntity[] = []
   const failed: string[] = []
   const failedSpecs: EntitySpec[] = []
@@ -795,6 +837,7 @@ export function stampLayout(surface: LuaSurface, force: string, layout: LayoutSt
   }
   for (const spec of routeEntities(layout)) {
     if (skipBelts?.[tkey(math.floor(spec.x), math.floor(spec.y))] === true && prototypes.entity[spec.name]?.type === "transport-belt") continue
+    if (skipAny !== undefined && skipSwapping(skipAny, spec)) continue
     if (ghost && liveTwin(surface, force, spec)) continue
     const e = createSpec(surface, force, spec, ghost)
     if (e === undefined) {
@@ -1109,7 +1152,11 @@ export function stepBuild(entry: PlannerEntry): void {
   }
   if (b.phase === "clear") {
     // Pre-soak review D3: pieces appended after the swaps (a resumed adoption) are still picked up.
-    if (b.upgradeJobs !== undefined && (b.upgraded !== true || (b.clearAfterUpgrade ?? []).length > 0)) {
+    // B380 (`fx4` seed 11, 5.7-6.4 h): only removals wait for the swaps. g105 upgraded ~1,190 belt pieces in place with
+    // nothing to pick up, and the whole build (a new coal fuel route among it) waited for every swap; the fast belts came
+    // from a stock row starved of iron, whose smelters waited for that coal. With nothing deferred, the build goes on and
+    // the swaps finish as board jobs.
+    if (b.upgradeJobs !== undefined && (b.clearAfterUpgrade ?? []).length > 0) {
       if (anyUnfinished(faction, b.upgradeJobs)) return
       for (const e of b.clearAfterUpgrade ?? []) if (e.valid && clearJobFor(faction, e) === undefined) b.clearJobs.push(addClearJob(faction, e, b.priority))
       b.upgraded = true
@@ -1160,7 +1207,10 @@ export function stepBuild(entry: PlannerEntry): void {
     // row and the robot line, and every repair failed after. The plan's belts on those tiles are left to the tap.
     const tapped = newerSplitterTiles(entry, layout, built)
     // eff1 seed 11: a reworked route's pieces (`extraAdd`) too: a tier swap that failed left the old piece there.
-    const own = [...partEntities(layout, built), ...(b.extraAdd ?? [])].filter((e) => tapped[tkey(math.floor(e.x), math.floor(e.y))] !== true || prototypes.entity[e.name]?.type !== "transport-belt")
+    // B380: a piece an open swap of this build still has to replace is not stale: the stamp leaves its tiles alone.
+    const swapTiles = b.upgradeJobs !== undefined ? openSwapTiles(faction, b) : undefined
+    const onSwap = (e: EntitySpec): boolean => swapTiles !== undefined && specTiles(e).some((k) => swapTiles[k] === true)
+    const own = [...partEntities(layout, built), ...(b.extraAdd ?? [])].filter((e) => (tapped[tkey(math.floor(e.x), math.floor(e.y))] !== true || prototypes.entity[e.name]?.type !== "transport-belt") && !onSwap(e))
     let staleQueued = false
     // Pre-soak review D1/D1b (fx1 seed 11 g85): a piece queued for pickup under one of the plan's specs is not the plan's
     // piece, even with the same name and facing (the live-twin reuse would adopt it, then its pickup would leave a hole;
@@ -1186,7 +1236,8 @@ export function stepBuild(entry: PlannerEntry): void {
       log(`[rival-engineers] plan ${entry.id}: picking up its own stale belt pieces before stamping`)
       return
     }
-    const r = b.parts !== undefined ? stampParts(surface, entry.force, layout, b.parts, true, tapped) : stampLayout(surface, entry.force, layout, true, tapped)
+    const skip: SwapSkip | undefined = swapTiles !== undefined ? { tiles: swapTiles, skipped: [], seen: {} } : undefined
+    const r = b.parts !== undefined ? stampParts(surface, entry.force, layout, b.parts, true, tapped, skip) : stampLayout(surface, entry.force, layout, true, tapped, skip)
     for (const f of r.failed) b.failed.push(`ghost ${f}`)
     b.failedSpecs = r.failedSpecs
     if (r.failed.length > 0) {
@@ -1212,6 +1263,7 @@ export function stepBuild(entry: PlannerEntry): void {
       for (const g of stamped) if (g.valid) have[`${g.ghost_name}@${g.position.x},${g.position.y}`] = true
       for (const s of b.extraAdd) {
         if (have[`${s.name}@${s.x},${s.y}`]) continue
+        if (skip !== undefined && skipSwapping(skip, s)) continue
         if (findEntities(surface, { name: s.name, position: { x: s.x, y: s.y }, force: entry.force, limit: 1 }).length > 0) continue
         have[`${s.name}@${s.x},${s.y}`] = true
         const e = createSpec(surface, entry.force, s, true)
@@ -1220,6 +1272,7 @@ export function stepBuild(entry: PlannerEntry): void {
       }
     }
     b.ghosts = stamped
+    if (skip !== undefined && skip.skipped.length > 0) b.swapSkipped = skip.skipped
     for (const g of stamped) {
       const id = addPlaceJob(faction, g, { fuel: b.fuel, priority: b.priority })
       if (id !== undefined) b.placeJobs.push(id)
@@ -1231,8 +1284,19 @@ export function stepBuild(entry: PlannerEntry): void {
   }
   if (b.phase === "place") {
     if (anyUnfinished(faction, b.placeJobs)) return
+    if (b.swapSkipped !== undefined && !skippedSwapsDone(entry, faction, b)) return
     b.phase = "done"
   }
+}
+
+/** B380: true once the swaps the stamp left tiles for are finished; failed ones are reported (their pieces stay). */
+function skippedSwapsDone(entry: PlannerEntry, faction: FactionState, b: BuildState): boolean {
+  if (b.upgradeJobs !== undefined && anyUnfinished(faction, b.upgradeJobs)) return false
+  let failed = 0
+  for (const id of b.upgradeJobs ?? []) if (getJob(faction.board, id)?.status === "failed") failed++
+  if (failed > 0) log(`[rival-engineers] plan ${entry.id}: ${failed} in-place swap(s) failed; their pieces stay at the old tier until a repair replaces them (B380)`)
+  b.swapSkipped = undefined
+  return true
 }
 
 // ---------------------------------------------------------------------------------------------------------

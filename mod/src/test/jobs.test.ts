@@ -675,6 +675,59 @@ describe("job board", () => {
     })
   })
 
+  // B380 (fx4 seed 11, 5.7-6.4 h): a build with ~1,190 open swaps held its new coal route until every swap was done. The
+  // build now stamps its other pieces at once and leaves the tiles of open swaps alone (their yellow belts keep running,
+  // never read as stale); it finishes only after the swaps. A swap that failed leaves its old piece standing (a repair
+  // replaces it when the flow needs it).
+  test("B380: a build places its new pieces while its swaps are open, never picks up a belt waiting for its swap, and finishes after them", () => {
+    const lab = createLab(32)
+    const faction = createFaction(newFactionName("swap-go-on"), { position: at(lab, -10, 8), crew: 1 })
+    stockpile(lab, faction, -8, 10, { "transport-belt": 1 })
+    const s = lab.surface
+    const force = faction.force
+    const y = math.floor(at(lab, 0, -6).y) + 0.5
+    const x0 = math.floor(at(lab, 0, 0).x) + 0.5
+    const east = defines.direction.east
+    const line: LuaEntity[] = []
+    for (const dx of [0, 1, 2]) line.push(s.create_entity({ name: "transport-belt", position: { x: x0 + dx, y }, direction: east, force })!)
+    const ids = line.map((e) => addUpgradeJob(faction, e, "fast-transport-belt")!)
+    // As the rework does: the reworked route's new (fast) pieces are in `extraAdd`, on the tiles of the swaps.
+    const fast = [0, 1, 2].map((dx) => ({ name: "fast-transport-belt", x: x0 + dx, y, dir: east, owner: "route:rework" }))
+    const fresh = { name: "transport-belt", x: x0, y: y + 4, dir: east, owner: "route:new" }
+    const b: BuildState = { phase: "clear", faction: faction.name, clearJobs: [], placeJobs: [], failed: [], parts: { modules: [], routes: [], poles: [] }, extraAdd: [...fast, fresh], upgradeJobs: ids }
+    const entry = { id: "swap-go-on", surface: s.name, force: game.forces[force].name, terrain: "", phase: "done", build: b, job: { layout: newLayout() } } as unknown as PlannerEntry
+    let stocked = false
+    let failedOne = false
+    async(3600 * 3)
+    on_tick(() => {
+      stepBuild(entry)
+      const open = ids.filter((id) => getJob(faction.board, id)?.status !== "done" && getJob(faction.board, id)?.status !== "failed").length
+      if (!stocked) {
+        // No fast belt exists yet: every swap is open. The yellow line stands and the new belt gets built regardless.
+        for (const e of line) assert(e.valid, "a belt waiting for its swap is never picked up")
+        assert(b.phase !== "done", "the build does not finish while its swaps are open")
+        const built = s.find_entities_filtered({ name: "transport-belt", position: { x: fresh.x, y: fresh.y }, force, limit: 1 })[0]
+        if (built === undefined) return
+        assert(open === 3, `the swaps are still open (${open})`)
+        // The swap of the first piece fails (as when its piece is gone or blocked); the other two get their belts.
+        failJob(faction.board, ids[0], "test", game.tick)
+        failedOne = true
+        stockpile(lab, faction, -6, 10, { "fast-transport-belt": 3 })
+        stocked = true
+        return
+      }
+      if (b.phase !== "done") return
+      assert(failedOne && open === 0, `the build finished after its swaps (${open} open)`)
+      for (let i = 0; i < fast.length; i++) {
+        const p = fast[i]
+        const e = s.find_entities_filtered({ position: { x: p.x, y: p.y }, force, type: "transport-belt", limit: 1 })[0]
+        const want = i === 0 ? "transport-belt" : "fast-transport-belt"
+        assert(e !== undefined && e.name === want, `${want} at ${p.x},${p.y} (${e?.name ?? "none"})`)
+      }
+      done()
+    })
+  })
+
   // fx1 seed 11 (g85), pre-soak review D1: a plan whose piece lands on a belt another build is picking up (same name,
   // same facing) must not take that belt as its own: the stamp waits for the pickup, then places its own.
   test("fx1 seed 11: a plan's build waits for a belt queued for pickup under its piece", () => {
@@ -863,6 +916,45 @@ describe("job board", () => {
       const audit = auditClaims(faction.board)
       assert(audit === undefined, audit)
       log(`[m2] death: killed holding ${held.length} claims; survivor finished (${survivor.stats.jobsDone} jobs)`)
+    })
+  })
+
+  // Crew respawn (user, in-session 2026-12-17: "Respawning dead crewmates is fine on a cooldown, just like in the actual
+  // game"). B377: members killed by cars were never replaced (dv1 seed 222 ran on two of four for the rest of the game).
+  test("crew respawn: a dead member is replaced at the faction's spawn after crew-respawn-seconds, and the new one works", () => {
+    setConfigOverride("crewRespawnSeconds", 2)
+    const lab = createLab(32)
+    const spawn = at(lab, 0, 12)
+    const faction = createFaction(newFactionName("respawn"), { position: spawn, crew: 1 })
+    const victim = storage.crew[faction.crew[0]]
+    const layout = smeltingLayout(lab, faction.force, 0, 0)
+    stockpile(lab, faction, 0.5, 8.5, layout.bill, 15)
+    let killedAt: number | undefined
+    on_tick((tick) => {
+      if (killedAt === undefined) {
+        if (victim.stats.jobsDone < 2) return
+        killedAt = tick
+        victim.character.die()
+        return
+      }
+      if (tick < killedAt + 120) {
+        assert(victim.replacedBy === undefined, `respawned before the delay (${tick - killedAt} ticks)`)
+        return
+      }
+      if (tick < killedAt + 125) return
+      assert(victim.dead && victim.replacedBy !== undefined, "the dead member was replaced after the delay")
+    })
+    planGhosts(faction, { fuel: FUEL })
+    awaitBoard(faction, 8000, () => {
+      assert(killedAt !== undefined && victim.replacedBy !== undefined, "the member died and was replaced")
+      const fresh = storage.crew[victim.replacedBy!]
+      assert(fresh !== undefined && !fresh.dead && fresh.character.valid, "the new member is alive")
+      assert(faction.crew.length === 2 && faction.crew.indexOf(fresh.id) >= 0, `the crew lists both (${faction.crew.length})`)
+      assert(fresh.stats.jobsDone > 0, "the new member finished the build")
+      assert(faction.board.counters.failures === 0, describeBoard(faction))
+      assertPlannedBuilt(lab, layout, faction.force)
+      const sp = faction.spawn
+      assert(sp !== undefined && math.abs(sp.x - spawn.x) <= 2 && math.abs(sp.y - spawn.y) <= 2, "the faction keeps its spawn (where the crew appeared)")
     })
   })
 

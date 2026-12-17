@@ -29,7 +29,7 @@ import {
   Board,
   activeOfKind,
 } from "./board"
-import { addPlaceJob, clearJobFor, factionSurface } from "./faction"
+import { addPlaceJob, clearJobFor, factionSurface, spawnCrew } from "./faction"
 import { Holding, reserveAt, takeable, unreserveAt } from "./supply"
 import { recordCrewPlan, recordCrewSupply } from "./crew-diagnostics"
 
@@ -276,6 +276,7 @@ function stepFaction(faction: FactionState, config: Config, tick: number): void 
       if (!faction.paused && !waiting) planNext(faction, member, config, tick)
     }
   }
+  respawnDead(faction, config, tick)
   if (!faction.paused) preemptForUrgent(faction, config, tick)
   // Idle accounting (M2 acceptance): a member is idle on a tick when it holds no claim while ready jobs exist. Whether
   // any job is ready is looked up only for a member without a claim (it scanned every active job every tick).
@@ -311,6 +312,7 @@ function stepFaction(faction: FactionState, config: Config, tick: number): void 
 
 function onDeath(faction: FactionState, member: CrewMember, tick: number): void {
   member.dead = true
+  member.diedTick = tick
   const board = faction.board
   for (const jobId of member.claims) {
     const job = board.jobs[jobId]
@@ -318,11 +320,60 @@ function onDeath(faction: FactionState, member: CrewMember, tick: number): void 
     if (isSelfJob(job) && job.status === "claimed") failJob(board, jobId, "crew-invalid", tick, member.id)
   }
   releaseAllOf(board, member.id, tick, "crew-invalid")
+  // Crew respawn: equip jobs are for this member only; the member that replaces it gets its own.
+  for (const id of [...board.active]) {
+    const job = board.jobs[id]
+    if (job !== undefined && job.payload.kind === "equip" && job.payload.member === member.id && job.status !== "done" && job.status !== "failed") failJob(board, id, "crew-invalid", tick)
+  }
   for (const ca of member.actions) unreserve(faction, ca.reserve)
   member.claims = []
   member.actions = []
   member.spot = undefined
   cancelAll(member.controller)
+}
+
+/**
+ * Crew respawn (user, in-session 2026-12-17: "Respawning dead crewmates is fine on a cooldown, just like in the actual
+ * game"). B377: crew members died (cars, dv1 seed 222) and were never replaced, so a 4-member crew ran on 2 for the rest of
+ * the game. Like a player's respawn, a new engineer appears at the faction's spawn `crew-respawn-seconds` after a death,
+ * with an empty inventory (the old one stays in the corpse). A member that died before this existed (no `diedTick`)
+ * counts from the tick it is first seen.
+ */
+/** D104: how far from the spawn a respawning member may appear (agent value). */
+const RESPAWN_SEARCH_TILES = 64
+
+function respawnDead(faction: FactionState, config: Config, tick: number): void {
+  if (config.crewRespawnSeconds <= 0) return
+  let due: CrewMember[] | undefined
+  for (const id of faction.crew) {
+    const m = storage.crew[id]
+    if (!m.dead || m.replacedBy !== undefined) continue
+    m.diedTick ??= tick
+    if (tick >= m.diedTick + config.crewRespawnSeconds * 60) (due ??= []).push(m)
+  }
+  if (due === undefined) return
+  for (const m of due) {
+    // Review: a base built over the spawn may leave no free spot near it; try again after another delay.
+    const at = factionSurface(faction).find_non_colliding_position("character", respawnPosition(faction), RESPAWN_SEARCH_TILES, 0.5)
+    if (at === undefined) {
+      m.diedTick = tick
+      log(`[rival-engineers] faction ${faction.name}: crew member ${m.id} cannot respawn: no free spot within ${RESPAWN_SEARCH_TILES} tiles of the spawn`)
+      continue
+    }
+    const fresh = spawnCrew(faction, at)
+    m.replacedBy = fresh.id
+    log(`[rival-engineers] faction ${faction.name}: crew member ${m.id} respawned as ${fresh.id} at ${string.format("%.1f,%.1f", fresh.character.position.x, fresh.character.position.y)} (died tick ${m.diedTick ?? "?"})`)
+  }
+}
+
+/** The faction's spawn; for a save made before it was recorded, a living member's position, else the force's spawn. */
+function respawnPosition(faction: FactionState): MapPosition {
+  if (faction.spawn !== undefined) return faction.spawn
+  for (const id of faction.crew) {
+    const m = storage.crew[id]
+    if (!m.dead && m.character.valid) return m.character.position
+  }
+  return game.forces[faction.force].get_spawn_position(faction.surface)
 }
 
 // ---------------------------------------------------------------------------------------------------

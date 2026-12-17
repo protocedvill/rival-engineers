@@ -26,7 +26,7 @@ import { getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBe
 import { FactoryGoal, growNode, growNow, reroute, startFactory, upgradeUnfinished } from "../strategy/factory"
 import { getConfig } from "../config"
 import { goalId } from "../shared/ids"
-import { addClearJob, addPlaceJob, addStockpile } from "../jobs/faction"
+import { addClearJob, addPlaceJob, addStockpile, addUpgradeJob } from "../jobs/faction"
 import { failJob, getJob } from "../jobs/board"
 
 // M5a.2: factions sharing ground. A faction never plans on another faction's claim (its reserved tiles) or ghosts; a
@@ -1071,6 +1071,65 @@ describe("faction conflicts", () => {
     assert(view.block(x, y) === TREE, `a belt being picked up is clearable (${view.block(x, y)})`)
     assert(view.block(x + 1, y) === OWN, "a belt staying is still a wall")
     assert(claimView(a.name, s.name, base).block(x, y) === OWN, "outside a plan's view (growths, reroutes) it stays a wall")
+  })
+
+  // B382 (fx4 seed 11, 10.1 h): repair g167's tap splitter over the coal trunk's live belt. An older live plan's layout
+  // copy still listed that belt, so it read as planned and the blocker as "none": 10 rounds placed nothing.
+  test("B382: the tapped belt under a tap's splitter is stale even when an older layout plans it", () => {
+    const lab = createLab(24)
+    const a = faction(lab, "tap-belt", -10, 10)
+    const s = lab.surface
+    const layout = newLayout()
+    const x = math.floor(at(lab, 0, 0).x)
+    const y = math.floor(at(lab, 0, 0).y)
+    const north = defines.direction.north
+    const trunk = s.create_entity({ name: "transport-belt", position: { x: x + 0.5, y: y + 0.5 }, direction: north, force: a.force })!
+    // Every key planned: as when another live plan's older layout lists the trunk's belt on this tile.
+    const everything = setmetatable({}, { __index: () => true }) as Record<string, boolean>
+    const spec = { name: "splitter", x: x + 1, y: y + 0.5, dir: north, owner: "route:tap" }
+    const k = ghostBlockerKind(s, a, layout, spec, () => everything)
+    assert(k.kind === "stale", `the tapped belt is stale (${k.kind}, ${k.blocker ?? "-"})`)
+    const d = applyDiff(s, a, [], [spec], {}, layout, () => everything)
+    assert(d.failed.length === 1, `the splitter waits for the belt (${d.failed.join("; ")})`)
+    let picks = 0
+    for (const id of a.board.active) {
+      const j = a.board.jobs[id]
+      if (j.payload.kind === "clear" && j.payload.target === trunk) picks++
+    }
+    assert(picks === 1, `the trunk belt is queued for pickup (${picks})`)
+    // A belt facing another way is not the tapped one: it is still what the older plan wants (not touched here).
+    const side = s.create_entity({ name: "transport-belt", position: { x: x + 4.5, y: y + 0.5 }, direction: defines.direction.east, force: a.force })!
+    const k2 = ghostBlockerKind(s, a, layout, { name: "splitter", x: x + 5, y: y + 0.5, dir: north, owner: "route:tap2" }, () => everything)
+    assert(k2.kind !== "stale" || side.direction === north, `a crossing belt is not taken for the tapped one (${k2.kind})`)
+  })
+
+  // B381 (fx4 seed 555555, 6.6-8.3 h): a tier rework queued 665 in-place swaps on a mine's ore routes; the layout said
+  // fast while the yellow belts waited for fast belts. A repair read them as stale and picked them up, cutting the iron
+  // trunk. A piece with an open swap into the planned one is that piece on its way.
+  test("B381: a belt with an open swap into the planned piece is neither stale nor missing", () => {
+    const lab = createLab(24)
+    const a = faction(lab, "swap-pending", -10, 10)
+    const s = lab.surface
+    const layout = newLayout()
+    const x = math.floor(at(lab, 0, 0).x) + 0.5
+    const y = math.floor(at(lab, 0, 0).y) + 0.5
+    const east = defines.direction.east
+    const waiting = s.create_entity({ name: "transport-belt", position: { x, y }, direction: east, force: a.force })!
+    const swap = addUpgradeJob(a, waiting, "fast-transport-belt")!
+    const spec = { name: "fast-transport-belt", x, y, dir: east, owner: "m:swap" }
+    const d = applyDiff(s, a, [], [spec], {}, layout)
+    assert(d.failed.length === 0 && d.ghosts.length === 0 && d.clearJobs.length === 0, `counts as built: failed ${d.failed.join("; ")}, ${d.ghosts.length} ghosts, ${d.clearJobs.length} clears`)
+    for (const id of a.board.active) {
+      const j = a.board.jobs[id]
+      assert(!(j.payload.kind === "clear" && j.payload.target === waiting), "the belt waiting for its swap is not picked up")
+    }
+    assert(waiting.valid, "the yellow belt stands")
+    // Without the swap (failed), the slower tier is stale again: the old rule.
+    failJob(a.board, swap, "test", game.tick)
+    after_ticks(1, () => {
+      const d2 = applyDiff(s, a, [], [spec], {}, layout)
+      assert(d2.failed.length === 1 && d2.failed[0].indexOf("stale") >= 0, `without its swap it is stale: ${d2.failed.join("; ")}`)
+    })
   })
 
   // fx1 seed 11 (g79 -> g87): a better tier standing where a piece is planned is that piece, built. The repair placed

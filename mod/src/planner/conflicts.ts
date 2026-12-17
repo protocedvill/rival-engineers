@@ -6,7 +6,7 @@
 
 import { LuaEntity, LuaSurface } from "factorio:runtime"
 import { addClearJob, addPlaceJob } from "../jobs/faction"
-import { getJob } from "../jobs/board"
+import { activeChanges, activeOfKind, getJob } from "../jobs/board"
 import { FactionState } from "../jobs/types"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { registerBuffer } from "../modules/buffers"
@@ -79,6 +79,7 @@ const ROUTE_TYPES = [...BELT_TYPES, "pipe", "pipe-to-ground", "pump"]
 export function staleBeltsUnder(surface: LuaSurface, force: string, e: EntitySpec): LuaEntity[] {
   const out: LuaEntity[] = []
   const seen: Record<number, boolean> = {}
+  const swaps = pendingSwaps(force)
   for (const k of specTiles(e)) {
     const x = keyX(k)
     const y = keyY(k)
@@ -87,10 +88,51 @@ export function staleBeltsUnder(surface: LuaSurface, force: string, e: EntitySpe
       seen[b.unit_number] = true
       // The planned piece itself (B52's misdirected check handles a wrong direction of the same name).
       if (b.name === e.name && b.position.x === e.x && b.position.y === e.y) continue
+      // B381: the piece an open swap is turning into the planned one (a tier rework's yellow belt waiting for its fast
+      // belt) is that piece on its way, not stale.
+      if (swappingInto(swaps, b, e)) continue
       out.push(b)
     }
   }
   return out
+}
+
+/**
+ * B381 (`fx4` seed 555555, 6.6-8.3 h): goal g90 reworked mine n46's eight ore routes to fast belts with 665 in-place swaps
+ * (upgrade jobs) while fast belts were scarce. The layout said fast; the ground was still mostly yellow. Repair g101 read
+ * the yellow belts under the layout's fast specs as stale and picked them up, cutting the live iron trunk; rebuilding it
+ * needed belts made from the iron that no longer arrived, and science stayed near 0 for 5 game-hours. Every stale or
+ * missing check now treats a piece with an open swap into the planned piece as that piece.
+ */
+// Review: keyed by the boards' change count, not the tick (swaps added or ended earlier in the same tick count at once).
+// Derived data only (rebuilt after a load).
+const swapCache = new LuaTable<string, { epoch: number; into: Record<number, string> }>()
+
+/** B381: open in-place swaps of the faction owning `force`: the name each piece (by unit number) is becoming. */
+export function pendingSwaps(force: string): Record<number, string> {
+  const c = swapCache.get(force)
+  const epoch = activeChanges()
+  if (c !== undefined && c.epoch === epoch) return c.into
+  const into: Record<number, string> = {}
+  for (const [, f] of pairs(storage.factions ?? {})) {
+    if (f.force !== force) continue
+    for (const id of activeOfKind(f.board, "upgrade")) {
+      const j = f.board.jobs[id]
+      if (j === undefined || j.status === "done" || j.status === "failed" || j.payload.kind !== "upgrade" || !j.payload.target.valid) continue
+      const n = j.payload.target.unit_number
+      if (n !== undefined) into[n] = j.payload.name
+    }
+  }
+  swapCache.set(force, { epoch, into })
+  return into
+}
+
+/** B381: whether `b` has an open swap into the piece `e` plans at its position (same facing for directed pieces). */
+function swappingInto(swaps: Record<number, string>, b: LuaEntity, e: EntitySpec): boolean {
+  if (b.unit_number === undefined || swaps[b.unit_number] !== e.name) return false
+  if (b.position.x !== e.x || b.position.y !== e.y) return false
+  if (b.supports_direction && b.direction !== e.dir) return false
+  return e.ioType === undefined || b.type !== "underground-belt" || b.belt_to_ground_type === e.ioType
 }
 
 /**
@@ -148,13 +190,18 @@ function ownBuilt(surface: LuaSurface, force: string, e: EntitySpec): LuaEntity 
   const exact = findEntities(surface, { name: e.name, position: { x: e.x, y: e.y }, force, limit: 1 })[0]
   if (exact !== undefined) return exact
   const better = betterTiers(e.name)
-  if (better.length === 0) return undefined
-  for (const b of findEntities(surface, { name: better, position: { x: e.x, y: e.y }, force })) {
+  for (const b of better.length > 0 ? findEntities(surface, { name: better, position: { x: e.x, y: e.y }, force }) : []) {
     if (b.position.x !== e.x || b.position.y !== e.y) continue
     if (keyDir(b.name, b.direction) !== keyDir(e.name, e.dir)) continue
     if (b.type === "underground-belt" && e.ioType !== undefined && b.belt_to_ground_type !== e.ioType) continue
     return b
   }
+  // B381: a piece an open swap is turning into this one is it, on its way (neither missing nor stale). Only belt pieces
+  // are swapped by tier reworks (review: skip the extra lookup for everything else).
+  if (BELT_TYPES.indexOf(prototypes.entity[e.name]?.type ?? "") < 0) return undefined
+  const swaps = pendingSwaps(force)
+  if (next(swaps)[0] === undefined) return undefined
+  for (const b of findEntities(surface, { position: { x: e.x, y: e.y }, type: ROUTE_TYPES, force })) if (swappingInto(swaps, b, e)) return b
   return undefined
 }
 
@@ -370,6 +417,12 @@ export function ghostBlockerKind(surface: LuaSurface, faction: FactionState, lay
     if (foreign.length > 0) return { kind: "foreign", at: { x, y }, blocker: `${foreign[0].name} of ${foreign[0].force.name}` }
     for (const b of findEntities(surface, { area, force: faction.force })) {
       if (b.type === "entity-ghost" || b.type === "character" || b.type === "item-entity" || b.type === "item-request-proxy") continue
+      // B382 (fx4 seed 11, 10.1 h): a tap's splitter replaces the tapped route's belt (layout.ts). An older live plan's
+      // layout copy still lists that belt, so it read as planned, the blocker as "none", and repair g167 retried 10 rounds
+      // and gave up while n51's coal stayed cut. A splitter never shares its footprint with a belt of its own direction.
+      // Review: only for a splitter the faction's current layout plans (an older copy's tap, since dropped, must not cut
+      // the live belt).
+      if (b.type === "transport-belt" && prototypes.entity[e.name]?.type === "splitter" && b.direction === e.dir && currentlyPlanned(faction, e)) return { kind: "stale", at: { x, y }, blocker: b.name }
       // Keyed by the entity's own centre tile (a multi-tile machine covering this tile from a neighbour counts too).
       const bx = math.floor(b.position.x)
       const by = math.floor(b.position.y)
@@ -380,6 +433,17 @@ export function ghostBlockerKind(surface: LuaSurface, faction: FactionState, lay
     }
   }
   return { kind: "none", at: { x: math.floor(e.x), y: math.floor(e.y) } }
+}
+
+/** B382: whether the faction's current layout plans route piece `e` (true when the faction has no factory layout). */
+function currentlyPlanned(faction: FactionState, e: EntitySpec): boolean {
+  const layout = storage.factories?.[faction.name]?.layout
+  if (layout === undefined) return true
+  const routes: RouteId[] = []
+  for (const [id] of pairs(layout.routes)) routes.push(id as RouteId)
+  const want = specKey(e)
+  for (const p of partEntities(layout, { modules: [], routes, poles: [] })) if (specKey(p) === want) return true
+  return false
 }
 
 /** B345: `e` is a standing part of one of the faction's retired or failed bootstrap sites (picked up in time). */

@@ -2336,7 +2336,8 @@ enough (a car needs 8 engine units, made only in an assembler; the equip jobs ru
 | `CLEAR_TICKS` (B377) | `character/drive.ts` | 40 ticks | Speed-scaled part of the stopping lane (braking from ~0.22 tiles/tick took ~6.5 tiles in the test) | no |
 | `HOLD_TILES` (B377) | `character/drive.ts` | 8 tiles | No throttle while a character is this close in the lane (stops the brake/throttle creep) | no |
 | `CLEAR_HALF_WIDTH` (B377) | `character/drive.ts` | 1.6 tiles | Half width of the lane (car ~1.4 wide + a character) | no |
-| `UNSTACK_TILES` (B378) | `character/walk.ts` | 3 tiles | Furthest a member stacked on another character steps to a free spot (proposed teleport) | no |
+| `UNSTACK_TILES` (B378) | `character/walk.ts` | 3 tiles | Furthest a member stacked on another character teleports to a free spot (teleport approved, D105; the distance is the agent's value) | no |
+| `crew-respawn-seconds` (D104) | `settings.ts` | 10 s | Delay before a dead member is replaced at the faction's spawn; a guess near a player's respawn wait in multiplayer freeplay (the user asked for "a cooldown", no value) | yes |
 
 
 
@@ -2365,13 +2366,14 @@ enough (a car needs 8 engine units, made only in an assembler; the equip jobs ru
   reversing. Deaths are now logged with their cause (`CHARACTER DIED`). No deaths in fx3 so far.
 - **Fixed (B378, c4832a7): stacked members.** Characters walk through each other, so two members sent to one spot stand on
   top of each other, and then neither can path (a character on the start blocks the request) or walk apart. fx2 seed 11
-  had two stuck from 3.7 h to the end. The walker steps to a free startable spot after a failed path (**proposed**: a short
-  teleport, only for this state). Seen working in fx3 seed 222 (members that drove from the same spot).
+  had two stuck from 3.7 h to the end. The walker steps to a free startable spot after a failed path (a short teleport, only for this state: approved as D105 by the user
+  in-session 2026-12-17). Seen working in fx3 seed 222 (members that drove from the same spot).
 - **Fixed (B379, d41fcd8): stalled repairs collided with newer ones.** fx3 seed 11: a 9-route coal reroute counted as
   stalled while the crew was busy, newer repairs placed pieces of the same routes, and two game-hours in it failed at its
   stamp with its old pieces gone (science 53 -> 3/min). A new repair now ends a stalled repair holding its pieces (its
   pick-ups go on). Cause partly unconfirmed (no progress record at the moment); fx4 logs `hands its pieces over`.
-- **Open (proposed):** replace dead crew members (none are replaced today).
+- **Done (D104, user approved in-session 2026-12-17):** dead crew members respawn at the faction's spawn after
+  `crew-respawn-seconds` (default 10, agent value), with an empty inventory like a player's respawn. T2 jobs "crew respawn".
 - **Open:** a re-place repair takes over only its edge's routes while the whole stalled repair ends (the rest is re-placed
   later as missing); stalled growths can collide the same way (ending one must also settle its node).
 - **Open:** many goals building at once (nine at 8.8 h on fx2 seed 11, 1,972 place jobs) put an urgent repair route in the
@@ -2383,3 +2385,47 @@ enough (a car needs 8 engine units, made only in an assembler; the equip jobs ru
   Which condition of the oil family reuse (design.ts, `providerShort`/`providerCaps`/lubricant) rejected it is not known;
   needs a design capture (`design_debug`) if fx4 seed 222 repeats it.
 - `strategy/factory.ts` is at 182 of its 185 main-chunk locals.
+### fx4 results and the mid-game collapses (2026-12-17)
+
+**fx4** (`m7-fixed10` on d41fcd8, `-j 2`, partial: 5 of 10 seeds finished; Claude Code stopped the sweep on low memory
+while the session was idle). **0/5 passed.**
+
+| Seed | Techs (of 89) | Science | End |
+|---|---|---|---|
+| 11 | 88 (research-speed-4 at 94%) | sustained 30/30/31 at 7.5 h, then ~0-5/min from 8 h to 13 h | 16 h |
+| 3333 | all 89 | never sustained 30: ~45 at 8.5 h, 0-5/min from 9.5 h to 12.5 h | 16 h |
+| 555555 | 87 | ~30 at 6-7.5 h, 2-10/min from 8 h | 16 h |
+| 1212121 | 76 | blue automated only at 8.2 h; `EMPTY BUILT MODULE` n6 (coal>power) | 16 h |
+| 222 | 73 | fail-fast at 8.5 h: 8 plan failures in a row on a ~720-tile crude pipe (same as fx3) | 8.5 h |
+
+Rates are science-pack producers' measured output from the graph dumps (`out/soak/fx4/seed-*/graphs`), averaged over 30
+game-min. Every seed reached 30-50/min and then lost it for 4-5 game-hours, so the gate is the collapses, not the build
+rate. No crew member died in any finished fx4 seed (B377); the B379 handover fired on seeds 11 and 555555.
+
+Fixed (on `m7-dev`, not soaked yet):
+
+- **B380** (seed 11, 5.7-6.4 h): a build with ~1,190 in-place swaps held its new coal route until every swap was done.
+  The first fix from 2026-12-10 (uncommitted then) would have cut live lines: the stale check picked up yellow belts still
+  waiting for their swap (T2 "B380" fails on it). The build now stamps everything but the tiles of its open swaps, and
+  finishes only after them; a failed swap's piece is picked up and placed afterwards.
+- **B381** (seed 555555, 6.6-8.3 h; also on 3333 and 1212121): a tier rework of mine n46's eight ore routes queued 665
+  swaps; repairs read the yellow belts waiting for fast ones as stale and picked them up, cutting the iron trunk. The
+  rebuild then needed belts made from that iron: 35 belt place jobs with no belts anywhere at 16 h. A piece with an open
+  swap into the planned one now counts as that piece in every stale/missing check (`conflicts.ts` `ownBuilt`).
+- **B382** (seed 11, 10.1 h): a repair's tap splitter on the coal trunk could never be placed (an older live plan's
+  layout still listed the tapped belt, so nothing read as the blocker); 10 rounds, then BUILD STUCK, with n51/n81
+  unfuelled. A belt of the splitter's direction under a splitter is now stale.
+- **D104** (user approved in-session 2026-12-17): dead crew members respawn at the faction's spawn after
+  `crew-respawn-seconds` (default 10, agent value), empty-handed like a player.
+- **D105** (user approved in-session 2026-12-17): B378's short teleport for stacked members is approved (an exception to
+  D2); no code change.
+
+Open:
+
+- **Seed 222 oil (fx3 and fx4):** every D103 rebuild of the short oil complex failed with its petroleum pipes sealed in
+  ("search exhausted, 8 expansions"), then the design planned a complex on a crude field ~720 tiles out. D99's spare
+  reuse skips a retiring provider, and D103 marks the short complex retiring, so n139's spare is not offered. The D103
+  rebuild plans are not exported as failed-plan inputs, so the sealed start cannot be replayed from fx4; the next sweep
+  runs with `tools/harness/probes/design-dump.lua` to capture the design.
+- **Seed 1212121:** `EMPTY BUILT MODULE: n6 (coal>power)` and blue automated only at 8.2 h: not diagnosed yet.
+- **Seed 3333 / 11 late collapses:** B381/B382 explain part of them; the rest is to be read from the next sweep.
