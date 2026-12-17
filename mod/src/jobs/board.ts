@@ -1,6 +1,7 @@
 // Job Board scheduling logic (SPEC §5.2): pure data and functions, no Factorio globals, so T1 unit tests
 import { jobId } from "../shared/ids"
 import type { JobId } from "../shared/ids"
+import { cache as registerCache } from "../cache-registry"
 // can run it outside the game (mod/unit/board.test.ts). The runtime side (mod/src/jobs/crew.ts) owns the
 // entities and controller actions; it keeps them in each job's `payload`.
 //
@@ -107,7 +108,7 @@ export const CLAIM_LOG_KEPT = 512
  * session-only cache key: a load starts a new Lua state, so the caches below are rebuilt from storage.
  */
 let activeEpoch = 0
-const kindLists = new Map<Board<unknown>, { epoch: number; kind: string; ids: number[] }>()
+const kindLists = registerCache("board.kindLists", new Map<Board<unknown>, { epoch: number; kind: string; ids: number[] }>())
 
 export function newBoard<P>(): Board<P> {
   return {

@@ -59,6 +59,7 @@ import * as AR from "./adoption-runtime"
 import * as EX from "./explore"
 import * as GH from "./goal-holds"
 import type { LatePoleState } from "./late-pole"
+import { cache as registerCache } from "../cache-registry"
 export type { GoalStatus } from "./goal-lifecycle"
 
 // The M5 strategy layer (SPEC §5.5, §5.8): takes over from the burner bootstrap once the first-electricity materials
@@ -309,7 +310,7 @@ declare global {
   }
 }
 
-const designCache: Record<string, { key: string; design: Design; dctx?: DesignContext; target?: unknown }> = {}
+const designCache: Record<string, { key: string; design: Design; dctx?: DesignContext; target?: unknown }> = registerCache("factory.designCache", {})
 
 const UPKEEP_INTERVAL = 300
 /**

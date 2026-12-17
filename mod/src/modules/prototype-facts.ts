@@ -3,6 +3,7 @@
 
 import { LuaEntityPrototype } from "factorio:runtime"
 import { EntityFacts, ProtoFacts, RecipeFacts } from "./facts"
+import { cache as registerCache } from "../cache-registry"
 
 function vec(v: unknown): { x: number; y: number } | undefined {
   if (v === undefined || v === null) return undefined
@@ -19,8 +20,8 @@ function tryCall<T>(f: () => T): T | undefined {
   return ok ? v : undefined
 }
 
-const entityCache: Record<string, EntityFacts | false> = {}
-const recipeCache: Record<string, RecipeFacts | false> = {}
+const entityCache: Record<string, EntityFacts | false> = registerCache("prototype-facts.entityCache", {})
+const recipeCache: Record<string, RecipeFacts | false> = registerCache("prototype-facts.recipeCache", {})
 let unlocks: Record<string, string> | undefined
 const recipeForItemCache: Record<string, string | false> = {}
 // Perf: the design asks these per node and per edge every redesign; each was a prototype API read. `false` stands for

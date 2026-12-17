@@ -474,6 +474,22 @@ class FailFast:
         return reason
 
 
+RSS_SAMPLE_SECONDS = 60
+
+
+def process_memory_mb(pid):
+    """The process's resident and swapped memory in MiB (Linux /proc), or (None, None) when unreadable."""
+    try:
+        fields = {}
+        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+            key, _, value = line.partition(":")
+            if key in ("VmRSS", "VmSwap"):
+                fields[key] = int(value.split()[0]) // 1024
+        return fields.get("VmRSS"), fields.get("VmSwap", 0)
+    except (OSError, ValueError):
+        return None, None
+
+
 def run_seed(cfg, seed, out_dir, port=None, from_save=None, status=None):
     run = cfg["run"]
     run_dir = setup_dir(cfg, seed)
@@ -516,9 +532,20 @@ def run_seed(cfg, seed, out_dir, port=None, from_save=None, status=None):
         if status:
             status("running", pid=proc.pid, startedAt=utc_now())
         disk_checked = 0.0
+        rss_sampled = 0.0
+        rss_csv = open(out_dir / "rss.csv", "w")
+        rss_csv.write("wall_s,game_tick,rss_mb,swap_mb\n")
         while proc.poll() is None:
             time.sleep(1)
             failed_fast = watch.poll()
+            # Soak memory (2026-12-17): the game's resident and swapped memory each minute, against the game tick, to
+            # line up with the memory-census probe's `[probe-memory-*]` lines.
+            if time.time() - rss_sampled >= RSS_SAMPLE_SECONDS:
+                rss_sampled = time.time()
+                rss, swap = process_memory_mb(proc.pid)
+                if rss is not None:
+                    rss_csv.write(f"{time.time() - started:.0f},{watch.tick if watch.tick is not None else ''},{rss},{swap}\n")
+                    rss_csv.flush()
             # A full disk truncates telemetry and saves mid-write (b328r/b329, 2026-12-05: telemetry.json written
             # empty, the save failed, the run's results lost). Stop while there is still room to finish cleanly.
             if not failed_fast and time.time() - disk_checked >= DISK_CHECK_SECONDS:
@@ -544,6 +571,7 @@ def run_seed(cfg, seed, out_dir, port=None, from_save=None, status=None):
                 except subprocess.TimeoutExpired:
                     proc.kill()
                 break
+        rss_csv.close()
     wall = time.time() - started
     shutil.copy(data / "factorio-current.log", out_dir / "factorio-current.log")
     if (script_out / "frames").exists():

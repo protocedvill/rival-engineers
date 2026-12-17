@@ -4,6 +4,7 @@ import { countWork } from "../work"
 import { forgetPathRequest, getPathRequest } from "./pathing"
 import { distance } from "./steering"
 import { ActionStats, DriveState, WalkState } from "./types"
+import { cache as registerCache } from "../cache-registry"
 
 // User request 2026-12-08: crew members drive on long trips, as a player would. A member carries its vehicle in its
 // inventory; when a walk is long it asks the pathfinder for a route the vehicle fits, places the vehicle beside itself,
@@ -68,7 +69,7 @@ const OPEN_SAMPLE_TILES = 4
 const OPEN_SEARCH_TILES = 80
 
 /** Collision layers per vehicle prototype (Codex review: one cache for whichever vehicle came first could desync). */
-const carLayersByName: Record<string, string[]> = {}
+const carLayersByName: Record<string, string[]> = registerCache("drive.carLayersByName", {})
 
 /** Whether the vehicle's route square fits at `p` (no entity or tile it collides with): open ground, as a player sees it. */
 function openGround(character: LuaEntity, p: MapPosition, config: Config): boolean {

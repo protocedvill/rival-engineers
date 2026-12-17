@@ -23,6 +23,7 @@ import { DX, DY, keyX, keyY, opposite, tkey } from "./grid"
 import { fluidExtent, fluidTile, unionFluidBounds } from "./fluids"
 import type { FluidBounds } from "./fluids"
 import { proveSealFromGoal, SealOutcome, SealProof } from "./route-seal"
+import { cache as registerCache } from "../cache-registry"
 
 /** M7 B120: weighted A* keeps remote oil routes bounded when many near-equivalent pipe layouts exist. */
 const PIPE_HEURISTIC_WEIGHT = 4
@@ -688,7 +689,7 @@ function crossesItself(steps: PipeStep[]): boolean {
 }
 
 /** Scratch marks for `markHeld` (not in `storage`: a stamp is only compared within one expansion). */
-const pipeHeld: Record<number, number> = {}
+const pipeHeld: Record<number, number> = registerCache("pipe-router.pipeHeld", {})
 let pipeHeldStamp = 0
 
 /**

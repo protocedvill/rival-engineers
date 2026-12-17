@@ -1,4 +1,5 @@
 import { rawHoldings, reservedAt } from "./jobs/supply"
+import { memoryCensus } from "./memory-census"
 import { LuaEntity, MapPosition } from "factorio:runtime"
 import { moduleId } from "./shared/ids"
 import { spawnFaction, SpawnFactionOptions } from "./autospawn"
@@ -172,6 +173,8 @@ export function registerRemoteInterface(): void {
     },
     /** Cross-layer goal → planner → build → Job Board links plus stable blocker codes and invariant violations. */
     diagnostics: (name: string) => factionDiagnostics(name),
+    /** Debug (soak memory): sizes of the mod's saved state by part, and its Lua heap if allowed (`memory-census.ts`). */
+    memory_census: (deep?: number, limit?: number) => memoryCensus(deep, limit),
     /** Debug probe: the latest design's edges and nodes whose role contains `filter`, and its goals. */
     design_debug: (name: string, filter?: string) => factoryDesignDebug(name, filter),
     /** Debug probe (M7c.8): the live graph's belt and fluid edges matching `filter`, with their measured flow. */

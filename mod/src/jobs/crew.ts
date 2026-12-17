@@ -47,6 +47,7 @@ import { tkey } from "../planner/grid"
 import { carryAllowance, parseLoadout, vehicleCarry } from "../strategy/loadout"
 import { wornBy } from "../character/equipment"
 import * as TR from "./take-rank"
+import { cache as registerCache } from "../cache-registry"
 
 // Crew runtime (SPEC §5.2): every tick, each crew member of each faction turns its claimed jobs into
 // Character Controller actions and watches them finish. An idle member claims the highest-priority ready
@@ -186,7 +187,7 @@ function mayPreemptFor(board: FactionState["board"], member: CrewMember, job: Cr
  * for each ready refuel; with ~800 of those and a list as long, `indexOf` cost ~1M comparisons a tick (seed 11, 30 min).
  * A derived cache only (not in `storage`): after a load it is rebuilt from the list.
  */
-const seenSets: Record<number, { list: number[]; set: Record<number, boolean> }> = {}
+const seenSets: Record<number, { list: number[]; set: Record<number, boolean> }> = registerCache("crew.seenSets", {})
 
 function seenSet(member: CrewMember): Record<number, boolean> {
   const list = member.planSeen

@@ -14,6 +14,7 @@ import type { FactoryState } from "./factory"
 import * as CS from "./constraints"
 import * as SW from "./stock-wait"
 import { prototypeFacts } from "../modules/prototype-facts"
+import { cache as registerCache } from "../cache-registry"
 
 // Read-only views of a faction's factory (split out of factory.ts, whose main chunk hit Lua's 200-local limit): the
 // D38 temporary cells and the mall's chests as supply sources for the bootstrap economy, and the telemetry / graph
@@ -154,7 +155,7 @@ export function repairBuffers(factionName: string): void {
 }
 
 /** Perf: entity prototype types by name (prototype data, fixed for a session: a non-persistent memo; "" for none). */
-const entityTypes: Record<string, string> = {}
+const entityTypes: Record<string, string> = registerCache("factory-report.entityTypes", {})
 
 function entityType(name: string): string {
   let t = entityTypes[name]

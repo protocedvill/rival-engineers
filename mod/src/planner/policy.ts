@@ -1,3 +1,4 @@
+import { cache as registerCache } from "../cache-registry"
 // LayoutPolicy (SPEC §5.3): how a faction lays out its base at a given stage. Policies are data plus small
 // registered strategy functions (packing scorers), selected per faction through config (§5.7: `layout-policy`,
 // `auto` by default), so new ones can be added without touching the planner and A/B-tested in soak runs.
@@ -228,8 +229,8 @@ export interface CandidateFeatures {
 
 export type PackingScorer = (this: void, f: CandidateFeatures, policy: LayoutPolicy) => number
 
-const packings: Record<string, PackingScorer> = {}
-const policies: Record<string, LayoutPolicy> = {}
+const packings: Record<string, PackingScorer> = registerCache("policy.packings", {})
+const policies: Record<string, LayoutPolicy> = registerCache("policy.policies", {})
 const policyOrder: string[] = []
 
 export function registerPacking(name: string, scorer: PackingScorer): void {

@@ -40,6 +40,12 @@ export interface TerrainView {
    */
   islandMemo?(): Record<number, boolean>
   /**
+   * Soak memory (2026-12-17): whether the tile's chunk is scanned and holds no water. Such a tile is never on an island
+   * (its chunk alone is 1024 connected land tiles, more than `ISLAND_MAX_TILES`), so `islands` answers it without a
+   * flood or a memo entry. Only a view whose water is exactly the terrain's may offer it (like `islandMemo`).
+   */
+  landChunk?(x: number, y: number): boolean
+  /**
    * B371: whether the tile is real water. A view may read land as water (B243: an island no member can reach), but an
    * offshore pump needs real water in front of it: the game refuses it over an island tile. Absent: `block` is WATER.
    */

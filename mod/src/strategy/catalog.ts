@@ -1,11 +1,12 @@
 import { LuaForce, LuaRecipePrototype } from "factorio:runtime"
 import { Catalog } from "./types"
+import { cache as registerCache } from "../cache-registry"
 
 // Prototype index for the burner bootstrap (SPEC §5.5: read from prototypes, no hardcoded vanilla names).
 // Everything here is derived from prototypes and the force's enabled recipes, so it is rebuilt freely.
 
 /** Recipes producing `item`, by name (prototype data is fixed for a session, so this is safe to memoise). */
-const recipesFor: Record<string, string[]> = {}
+const recipesFor: Record<string, string[]> = registerCache("catalog.recipesFor", {})
 
 function recipeNamesProducing(item: string): string[] {
   let names = recipesFor[item]

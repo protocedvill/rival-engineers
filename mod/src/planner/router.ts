@@ -24,8 +24,9 @@ import type { ModuleDef } from "../modules/types"
 import { LayoutPolicy } from "./policy"
 import { joinTiles, tunnelSite } from "./tunnel"
 import { proveSealFromGoal, SealOutcome } from "./route-seal"
+import { cache as registerCache } from "../cache-registry"
 
-const movesPortsCache: Record<string, boolean> = {}
+const movesPortsCache: Record<string, boolean> = registerCache("router.movesPortsCache", {})
 
 /**
  * B344 (D97): whether growing module `id` at its tail moves one of its belt or pipe ports (a tail-fed module), by its
@@ -1143,7 +1144,7 @@ const BELT_CROSS_DEPTH = 24
  * for each of an expansion's ~10 moves was 55% of a slow plan's time. The marks are scratch (not in `storage`): a stamp
  * is only compared within one expansion.
  */
-const heldMark: Record<number, number> = {}
+const heldMark: Record<number, number> = registerCache("router.heldMark", {})
 let heldStamp = 0
 
 /**

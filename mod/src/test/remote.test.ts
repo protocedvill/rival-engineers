@@ -26,6 +26,21 @@ function buildDemoLine(lab: Lab, force: LuaForce, dy: number): void {
 }
 
 describe("remote interface", () => {
+  test("memory_census sizes the mod's saved state by part", () => {
+    const c = remote.call("rival-engineers", "memory_census", 3, 3) as {
+      tick: number
+      luaKiB?: number
+      luaError?: string
+      total: { bytes: number; tables: number }
+      parts: { key: string; part: { bytes: number }; top?: { key: string }[] }[]
+    }
+    log(`[memory-census test] lua ${c.luaKiB ?? c.luaError} KiB; total ${c.total.bytes} bytes in ${c.total.tables} tables; parts ${c.parts.map((p) => `${p.key}=${p.part.bytes}`).join(" ")}`)
+    assert(c.luaKiB !== undefined || c.luaError !== undefined, "the Lua heap or why it is not readable")
+    assert(c.total.tables > 0 && c.parts.length > 0, "storage has parts")
+    for (let i = 1; i < c.parts.length; i++) assert(c.parts[i - 1].part.bytes >= c.parts[i].part.bytes, "biggest first")
+    assert(c.parts[0].top !== undefined, "the biggest part is split one level further")
+  })
+
   test("dump_entities writes entities in an area", () => {
     const lab = createLab(8)
     lab.surface.create_entity({ name: "stone-furnace", position: at(lab, 0, 0), force: "player" })

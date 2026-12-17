@@ -6,6 +6,7 @@
 import { LuaEntity, LuaSurface, MapPosition } from "factorio:runtime"
 import { boxTiles, CLIFF, FOREIGN, keyX, keyY, OWN, Rect, ROCK, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
 import { findEntities } from "../work"
+import { cache as registerCache } from "../cache-registry"
 
 export interface ChunkScan {
   /** Tile index (ly × 32 + lx) → obstacle class; absent = free. */
@@ -13,6 +14,8 @@ export interface ChunkScan {
   /** Tile index → resource index (TerrainState.resources), absent = none. */
   ore: Record<number, number>
   tick: number
+  /** Whether any tile is water (absent on scans saved before 2026-12-17: computed on first use). */
+  water?: boolean
 }
 
 export interface TerrainState {
@@ -178,10 +181,24 @@ export function scanChunk(t: TerrainState, surface: LuaSurface, cx: number, cy: 
     // M7 (seed 11 g113): a diagonal cliff's box is turned (`orientation`): its tiles are the turned rectangle's.
     for (const p of boxTiles(box.left_top, box.right_bottom, box.orientation)) set(p.x, p.y, b)
   }
+  scan.water = hasWater(scan)
   const prev = t.chunks[tkey(cx, cy)]
   if (prev === undefined || landChanged(prev, scan)) t.waterRev = (t.waterRev ?? 0) + 1
   t.chunks[tkey(cx, cy)] = scan
   t.scans++
+}
+
+function hasWater(scan: ChunkScan): boolean {
+  for (const [, b] of pairs(scan.block)) if (b === WATER) return true
+  return false
+}
+
+/** Soak memory: the tile's chunk is scanned and has no water (`TerrainView.landChunk`). */
+function landChunk(t: TerrainState, x: number, y: number): boolean {
+  const c = t.chunks[tkey(math.floor(x / 32), math.floor(y / 32))]
+  if (c === undefined) return false
+  c.water ??= hasWater(c)
+  return !c.water
 }
 
 /** Water, unscanned or land: all the island check reads of a tile. */
@@ -200,7 +217,7 @@ function landChanged(a: ChunkScan, b: ChunkScan): boolean {
  * only on which tiles are water or unscanned, and the memo gives the same answers in any order of queries, so it
  * stays exact until `waterRev` changes. Never saved: after a load it starts empty and gives the same answers.
  */
-const islandMemos: Record<string, { t: TerrainState; rev: number; known: Record<number, boolean> }> = {}
+const islandMemos: Record<string, { t: TerrainState; rev: number; known: Record<number, boolean> }> = registerCache("terrain.islandMemos", {})
 
 function islandMemo(t: TerrainState): Record<number, boolean> {
   const rev = t.waterRev ?? 0
@@ -316,6 +333,7 @@ export function terrainView(t: TerrainState): TerrainView {
       return out
     },
     islandMemo: () => islandMemo(t),
+    landChunk: (x, y) => landChunk(t, x, y),
     stamp: (rect) => {
       let n = 0
       let last = 0

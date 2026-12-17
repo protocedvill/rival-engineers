@@ -33,6 +33,7 @@ import { countWork, findEntities } from "../work"
 import { blastItemFor, canBlastFor, canFillFor, fillItemFor, fillReachTiles, obstacleTypes } from "../character/cliffs"
 import { takeable } from "../jobs/supply"
 import { expandRecipe, handRecipe } from "../strategy/catalog"
+import { cache as registerCache } from "../cache-registry"
 
 export interface BuildState {
   /**
@@ -605,6 +606,8 @@ export function waterUnderSpecs(surface: LuaSurface, specs: EntitySpec[]): MapPo
  * memo) every step (Codex review).
  */
 export const ISLAND_MAX_TILES = 256
+// `TerrainView.landChunk` relies on it: a chunk of land (1024 tiles) is always more than an island.
+assert(ISLAND_MAX_TILES < 1024, "ISLAND_MAX_TILES must stay under a chunk's 1024 tiles")
 
 /**
  * Whether a land tile is on an island: a 4-connected flood fill over everything but water closes within
@@ -613,7 +616,11 @@ export const ISLAND_MAX_TILES = 256
  */
 export function islands(base: TerrainView): (this: void, x: number, y: number) => boolean {
   const known: Record<number, boolean> = base.islandMemo?.() ?? {}
+  // Soak memory (2026-12-17): the memo held an entry for nearly every land tile the planner read (~55 MB 30 game-minutes
+  // into seed 11). A tile in a scanned chunk without water is mainland (ISLAND_MAX_TILES < 1024): no flood, no entry.
+  const land = base.landChunk !== undefined ? (x: number, y: number): boolean => base.landChunk!(x, y) : undefined
   return (x, y) => {
+    if (land !== undefined && land(x, y)) return false
     const k0 = tkey(x, y)
     const hit = known[k0]
     if (hit !== undefined) return hit
@@ -637,7 +644,7 @@ export function islands(base: TerrainView): (this: void, x: number, y: number) =
         if (seen[k]) continue
         const b = base.block(nx, ny)
         if (b === WATER) continue
-        if (b === UNKNOWN || known[k] === false) {
+        if (b === UNKNOWN || known[k] === false || (land !== undefined && land(nx, ny))) {
           island = false
           break
         }
@@ -653,7 +660,7 @@ export function islands(base: TerrainView): (this: void, x: number, y: number) =
 }
 
 /** Offsets within `r` of a tile, nearest first (cached per radius). */
-const discs: Record<number, [number, number][]> = {}
+const discs: Record<number, [number, number][]> = registerCache("runtime.discs", {})
 function fillDisc(r: number): [number, number][] {
   const hit = discs[r]
   if (hit !== undefined) return hit

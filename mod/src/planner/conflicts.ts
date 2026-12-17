@@ -20,6 +20,7 @@ import { keepBridges, rehomeKeptPoles, removePoleLines, removePoles } from "./po
 import { destroyEntity, markDirty } from "./terrain"
 import { findEntities } from "../work"
 import { recordDiagnostic } from "../diagnostic-events"
+import { cache as registerCache } from "../cache-registry"
 
 export interface PartConflict {
   kind: "route" | "module" | "pole"
@@ -106,7 +107,7 @@ export function staleBeltsUnder(surface: LuaSurface, force: string, e: EntitySpe
  */
 // Review: keyed by the boards' change count, not the tick (swaps added or ended earlier in the same tick count at once).
 // Derived data only (rebuilt after a load).
-const swapCache = new LuaTable<string, { epoch: number; into: Record<number, string> }>()
+const swapCache = registerCache("conflicts.swapCache", new LuaTable<string, { epoch: number; into: Record<number, string> }>())
 
 /** B381: open in-place swaps of the faction owning `force`: the name each piece (by unit number) is becoming. */
 export function pendingSwaps(force: string): Record<number, string> {
@@ -171,7 +172,7 @@ export function specTiles(e: EntitySpec): number[] {
  * stale and is picked up (pre-soak review D1: B52's misdirected check looks the spec's own name up only).
  * Prototypes are fixed for a session, so the cache is not game state (§5.6).
  */
-const tierChains: Record<string, string[]> = {}
+const tierChains: Record<string, string[]> = registerCache("conflicts.tierChains", {})
 function betterTiers(name: string): string[] {
   const known = tierChains[name]
   if (known !== undefined) return known

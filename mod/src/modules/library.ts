@@ -9,14 +9,15 @@ import { finalizeModule } from "./build"
 import { generate, GeneratorName } from "./generators"
 import { prototypeFacts } from "./prototype-facts"
 import { CuratedModuleFile, ModuleDef } from "./types"
+import { cache as registerCache } from "../cache-registry"
 
 /** @noSelf */
 declare function require(this: void, module: string): unknown
 
 // Factorio only allows `require` while control.lua is being parsed, so the data loads with this file.
 const curatedFiles = require("modules.curated_data") as Record<string, CuratedModuleFile>
-const curatedCache: Record<string, ModuleDef> = {}
-const generatedCache: Record<string, ModuleDef> = {}
+const curatedCache: Record<string, ModuleDef> = registerCache("library.curatedCache", {})
+const generatedCache: Record<string, ModuleDef> = registerCache("library.generatedCache", {})
 
 function files(): Record<string, CuratedModuleFile> {
   return curatedFiles

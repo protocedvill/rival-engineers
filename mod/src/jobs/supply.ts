@@ -1,6 +1,7 @@
 import * as TR from "./take-rank"
 import { LuaEntity } from "factorio:runtime"
 import { FactionState } from "./types"
+import { cache as registerCache } from "../cache-registry"
 
 // B32: supply points. When a crew member needs an item for a job (craft, place, fuel, research feed...), its haul
 // takes it straight from wherever the faction holds it: the depot (stockpiles) and the supply points the brain
@@ -49,7 +50,7 @@ export function setSupplies(faction: FactionState, points: SupplyPoint[]): void 
 
 // Per-tick cache of raw holdings for the crew: idle members plan every tick and each plan reads every source. Only
 // valid within one tick (the controller, which moves items, steps after the crew), so it never outlives a save.
-const cache: Record<string, { tick: number; list: Holding[] }> = {}
+const cache: Record<string, { tick: number; list: Holding[] }> = registerCache("supply.cache", {})
 
 function addInventory(out: Holding[], entity: LuaEntity, inv: defines.inventory, kind: SupplyKind, only?: string, keep?: number): void {
   const inventory = entity.get_inventory(inv)

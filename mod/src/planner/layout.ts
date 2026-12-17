@@ -10,6 +10,7 @@ import type { ConnectionId, LayoutClaimTag, ModuleId, PoleId, PoleLineId, RouteI
 import { claimInteractionTile, claimMineTile, claimModuleTile, claimPoleTile, claimRouteTile, claimSoftTile, releaseInteractionTile, releaseMineClaims, releaseModuleTile, releasePoleTile, releaseReservation, releaseRouteTile, releaseSoftClaims, reserveFreeTile, reserveTile } from "./claims"
 import { isPoleTag, moduleTag, poleTag, portTag } from "./claim-tags"
 import { CLIFF, DX, DY, FOREIGN, keyX, keyY, OWN, Rect, rectContains, TerrainView, tkey, UNKNOWN, Vec, WATER } from "./grid"
+import { cache as registerCache } from "../cache-registry"
 
 export { isPoleTag, portTag }
 /** Re-exported for the strategy layer, which already imports this module as a namespace. */
@@ -678,8 +679,8 @@ export function unmarkModule(state: LayoutState, m: PlacedModule, facts: ProtoFa
  * Perf: line keys by coordinate. Building a string costs ~2 µs in Factorio's Lua and the router asks for one per
  * expansion and per underground candidate. A pure memo of the same strings (never saved; the same answer whenever asked).
  */
-const H_LINES: Record<number, string> = {}
-const V_LINES: Record<number, string> = {}
+const H_LINES: Record<number, string> = registerCache("layout.H_LINES", {})
+const V_LINES: Record<number, string> = registerCache("layout.V_LINES", {})
 /** Lua 5.3+ (T1) only: a float coordinate prints as `43.0`, and the memo (keyed by value) must not mix it with `43`. */
 const mathType = (math as unknown as { type?: (this: void, x: number) => string }).type
 

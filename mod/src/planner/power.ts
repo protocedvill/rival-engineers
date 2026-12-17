@@ -15,6 +15,7 @@ import { claimPoleTile, poleClaimConflict, releasePoleTile } from "./claims"
 import { FREE, ROCK, TerrainView, tkey, TREE, WATER } from "./grid"
 import { bumpLayout, LayoutState, PlannedPole } from "./layout"
 import { LayoutPolicy } from "./policy"
+import { cache as registerCache } from "../cache-registry"
 
 interface PoleNode {
   owner: string
@@ -115,7 +116,7 @@ function offsets(reach: number): { dx: number; dy: number; d: number }[] {
   return out
 }
 
-const OFFSET_CACHE: Record<string, { dx: number; dy: number; d: number }[]> = {}
+const OFFSET_CACHE: Record<string, { dx: number; dy: number; d: number }[]> = registerCache("power.OFFSET_CACHE", {})
 function offsetsFor(reach: number): { dx: number; dy: number; d: number }[] {
   const k = tostring(reach)
   let o = OFFSET_CACHE[k]
