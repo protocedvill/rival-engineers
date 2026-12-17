@@ -2427,5 +2427,10 @@ Open:
   reuse skips a retiring provider, and D103 marks the short complex retiring, so n139's spare is not offered. The D103
   rebuild plans are not exported as failed-plan inputs, so the sealed start cannot be replayed from fx4; the next sweep
   runs with `tools/harness/probes/design-dump.lua` to capture the design.
-- **Seed 1212121:** `EMPTY BUILT MODULE: n6 (coal>power)` and blue automated only at 8.2 h: not diagnosed yet.
+- **Seed 1212121:** science collapsed from 4.5 h, 6.5-8 h and from 10 h. At 7.5 h every remaining tech waited on blue:
+  advanced-circuit row n139 was 100% short of electronic circuits while their maker n72 made 1.1-2.4/s and the repairs
+  said "none reaches n139 -> nothing missing" (6.9-9.4 h). The route (a tap splitter on n72's line to the lab stock, then
+  295 belts) is fully built in the frame dumps, which do not record belt contents: a jammed lane or a starved tap is
+  the open question; inspect from a snapshot if fx5 repeats it. `EMPTY BUILT MODULE: n6` was a worked-out coal mine
+  moving to the next part of its patch (D55): its drills were picked up while the module still read as built.
 - **Seed 3333 / 11 late collapses:** B381/B382 explain part of them; the rest is to be read from the next sweep.
