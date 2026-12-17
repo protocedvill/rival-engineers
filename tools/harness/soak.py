@@ -527,13 +527,12 @@ def run_seed(cfg, seed, out_dir, port=None, from_save=None, status=None):
     done = False
     capped = False
     exit_reason = "process-exit"
-    with open(log_path, "w") as log:
+    with open(log_path, "w") as log, open(out_dir / "rss.csv", "w") as rss_csv:
         proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         if status:
             status("running", pid=proc.pid, startedAt=utc_now())
         disk_checked = 0.0
         rss_sampled = 0.0
-        rss_csv = open(out_dir / "rss.csv", "w")
         rss_csv.write("wall_s,game_tick,rss_mb,swap_mb\n")
         while proc.poll() is None:
             time.sleep(1)
@@ -544,8 +543,11 @@ def run_seed(cfg, seed, out_dir, port=None, from_save=None, status=None):
                 rss_sampled = time.time()
                 rss, swap = process_memory_mb(proc.pid)
                 if rss is not None:
-                    rss_csv.write(f"{time.time() - started:.0f},{watch.tick if watch.tick is not None else ''},{rss},{swap}\n")
-                    rss_csv.flush()
+                    try:  # review: a full disk must reach the disk guard below, not abort the run
+                        rss_csv.write(f"{time.time() - started:.0f},{watch.tick if watch.tick is not None else ''},{rss},{swap}\n")
+                        rss_csv.flush()
+                    except OSError:
+                        pass
             # A full disk truncates telemetry and saves mid-write (b328r/b329, 2026-12-05: telemetry.json written
             # empty, the save failed, the run's results lost). Stop while there is still room to finish cleanly.
             if not failed_fast and time.time() - disk_checked >= DISK_CHECK_SECONDS:
@@ -571,7 +573,6 @@ def run_seed(cfg, seed, out_dir, port=None, from_save=None, status=None):
                 except subprocess.TimeoutExpired:
                     proc.kill()
                 break
-        rss_csv.close()
     wall = time.time() - started
     shutil.copy(data / "factorio-current.log", out_dir / "factorio-current.log")
     if (script_out / "frames").exists():

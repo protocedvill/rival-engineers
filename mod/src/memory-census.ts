@@ -96,6 +96,8 @@ function measuredKiB(v: unknown): number | undefined {
 function children(tbl: LuaTable<AnyNotNil, unknown>, limit: number): { key: string; part: CensusPart }[] {
   const out: { key: string; part: CensusPart }[] = []
   for (const [k, v] of pairs(tbl)) {
+    // Review: only table children can be big; a plain value needs no walk of its own.
+    if (type(v) !== "table") continue
     const part = newPart()
     sizeOf(v, { tables: new LuaTable(), strings: new LuaTable() }, part)
     out.push({ key: tostring(k), part })
