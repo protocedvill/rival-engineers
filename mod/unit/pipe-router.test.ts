@@ -3,7 +3,7 @@ import { asciiTerrain, DX, DY, FREE, OWN, tkey, UNKNOWN } from "../src/planner/g
 import { fluidExtent, fluidTile, joinedFluidBounds } from "../src/planner/fluids"
 import { fluidSegments, overlongTaps } from "../src/planner/plan"
 import { LayoutState, RouteStep } from "../src/planner/layout"
-import { newPipeSearch, PipeRequest, PipeResult, PipeStep, provePipeSeal, routePipe, stepPipeSearch } from "../src/planner/pipe-router"
+import { newPipeSearch, PipeRequest, PipeResult, PipeStep, provePipeSeal, routePipe, stepPipeSearch, unknownFrontier } from "../src/planner/pipe-router"
 
 // T1: M7b pipe router. One fluid from a pipe-out port to a pipe-in port, preferring pipe-to-ground pairs, never letting
 // a plain pipe touch another fluid, with a pump at least every pipeline extent.
@@ -435,6 +435,41 @@ test("pre-soak review: joined fluid bounds of no lines is empty (no nil index)",
   let n = 0
   for (const [_k] of pairs(boxes)) n++
   eq(n, 0, "no segments")
+})
+
+
+/**
+ * B383 (`fx5` seed 222): a remote crude line was scanned only along a straight corridor and a lake ~100 tiles wide sat
+ * across it; the way around lay in unknown ground. The failed search names the unknown chunks beside what it reached,
+ * and once they are scanned a fresh search finds the way round.
+ */
+function lakeAcross(scanned: boolean): string[] {
+  const rows: string[] = []
+  for (let y = 0; y < 96; y++) {
+    let row = ""
+    for (let x = 0; x < 160; x++) {
+      const lake = x >= 60 && x <= 99 && y >= 16 && y <= 79
+      const corridor = y >= 32 && y <= 63
+      row += lake ? "~" : corridor || scanned ? "." : "?"
+    }
+    rows.push(row)
+  }
+  return rows
+}
+
+test("pipe router: B383 a search stopped by unknown ground names its chunks, and routes once they are scanned", () => {
+  const blocked = asciiTerrain(lakeAcross(false))
+  const req = request(lakeAcross(false), { x: 2, y: 48, dir: 1 }, { x: 157, y: 48, dir: 1 }, { budget: 400000, ...COARSE })
+  const s = newPipeSearch(req)
+  while (s.status === "running") stepPipeSearch(s, req, 5000)
+  eq(s.status, "failed", "no way round the lake on known ground")
+  const chunks = unknownFrontier(s, (x, y) => blocked.block(x, y) === UNKNOWN, 128)
+  ok(chunks.length > 0, "the unknown chunks beside the reached ground are named")
+  ok(chunks.some((c) => c.x >= 0 && (c.y === 0 || c.y === 2)), "chunks of the unknown bands round the lake among them")
+  const open = request(lakeAcross(true), { x: 2, y: 48, dir: 1 }, { x: 157, y: 48, dir: 1 }, { budget: 400000, ...COARSE })
+  const again = newPipeSearch(s.p)
+  while (again.status === "running") stepPipeSearch(again, open, 5000)
+  eq(again.status, "found", "a fresh search over the scanned ground goes round the lake")
 })
 
 run("pipe-router")

@@ -943,6 +943,35 @@ export function proveStartEnclosed(s: PipeSearch, unknown: (this: void, x: numbe
   return { side: "start", tiles, edge: false }
 }
 
+/**
+ * B383 (`fx5` seed 222, `fx4` seed 222): the chunks of unknown (unscanned) ground beside the tiles a failed search
+ * reached from the start (its tile nodes, or the components of a dead coarse pass), at most `cap`. A remote line is
+ * scanned only along a straight corridor (`requestCorridor`); when a lake sits across it, the way around lies in
+ * unknown ground and the search fails "no pipe path" on ground nobody has looked at.
+ */
+export function unknownFrontier(s: PipeSearch, unknown: (this: void, x: number, y: number) => boolean, cap: number): { x: number; y: number }[] {
+  const out: { x: number; y: number }[] = []
+  const seen: Record<number, boolean> = {}
+  const visit = (x: number, y: number): boolean => {
+    for (let d = 0; d < 4; d++) {
+      const ux = x + DX[d]
+      const uy = y + DY[d]
+      if (!unknown(ux, uy)) continue
+      const cx = math.floor(ux / 32)
+      const cy = math.floor(uy / 32)
+      const k = tkey(cx, cy)
+      if (seen[k]) continue
+      seen[k] = true
+      out.push({ x: cx, y: cy })
+      if (out.length >= cap) return true
+    }
+    return false
+  }
+  if (s.coarseDead !== undefined) coarseDeadTiles(s, visit)
+  for (let i = 0; i < s.nx.length && out.length < cap; i++) if (visit(s.nx[i], s.ny[i])) break
+  return out
+}
+
 /** B364: calls `f` on each tile of the components a dead coarse pass reached from the start, until it returns true. */
 function coarseDeadTiles(s: PipeSearch, f: (this: void, x: number, y: number) => boolean): void {
   const dead = s.coarseDead

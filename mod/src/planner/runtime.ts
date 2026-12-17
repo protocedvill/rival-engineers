@@ -86,6 +86,9 @@ export interface BuildState {
 
 export interface PlannerEntry {
   id: string
+  /** B383: waiting for the unknown ground a pipe search asked for (`PlanJob.wantGround`) to be scanned. */
+  groundWait?: { x: number; y: number }[]
+  groundSince?: number
   surface: string
   force: string
   faction?: string
@@ -460,6 +463,7 @@ export function stepEntry(entry: PlannerEntry, budget?: number): void {
       const tier = tierByBelt(all, entry.belt) ?? all[0]
       const base = entry.baseFaction !== undefined ? storage.factories?.[entry.baseFaction]?.layout : undefined
       entry.job = newPlanJob(entry.request, tier, base, all)
+      entry.job.scanGround = true
       entry.phase = "plan"
     }
     return
@@ -470,6 +474,29 @@ export function stepEntry(entry: PlannerEntry, budget?: number): void {
     PF.partStart(PF.PART_PLANNER_SCAN)
     stepTerrain(t, c.terrainChunksPerTick)
     PF.partStop(PF.PART_PLANNER_SCAN)
+    // B383: the plan asked for unknown ground its pipe search reached: scan it (no D62 filter, like `requestCorridor`)
+    // and hold the plan until it is.
+    const want = entry.job!.wantGround
+    if (want !== undefined) {
+      // Review: tiles off the map read UNKNOWN in scanned chunks too; when nothing asked for is new, scanning cannot help:
+      // no more rounds (the search already restarted runs once more on the same ground).
+      const fresh = want.filter((ch) => t.chunks[tkey(ch.x, ch.y)] === undefined)
+      if (fresh.length === 0) entry.job!.scanGround = false
+      for (const ch of fresh) requestArea(t, { x: ch.x * 32, y: ch.y * 32, w: 32, h: 32 })
+      entry.job!.wantGround = undefined
+      entry.groundWait = fresh
+      entry.groundSince = game.tick
+      log(`[rival-engineers] plan ${entry.id}: a pipe search reached unknown ground; scanning ${fresh.length} chunks, then searching again (B383)`)
+    }
+    if (entry.groundWait !== undefined) {
+      // Only the chunks asked for (the faction terrain's queue also holds routine rescans).
+      // Review guard: a chunk that never gets scanned must not hold the plan for good (GROUND_WAIT_TICKS, agent value).
+      if (game.tick - (entry.groundSince ?? game.tick) < GROUND_WAIT_TICKS) {
+        for (const ch of entry.groundWait) if (t.chunks[tkey(ch.x, ch.y)] === undefined) return
+      }
+      entry.groundWait = undefined
+      entry.groundSince = undefined
+    }
     const st = entry.job!.stats
     const w0 = st.work
     const c0 = st.candidates ?? 0
@@ -492,6 +519,9 @@ export function stepEntry(entry: PlannerEntry, budget?: number): void {
   }
   if (entry.build !== undefined && entry.build.phase !== "done") stepBuild(entry)
 }
+
+/** B383: the longest a plan waits for the unknown ground its pipe search asked for (1 game-minute; agent value). */
+const GROUND_WAIT_TICKS = 3600
 
 /** Plans still planning after this many ticks have their input captured in soaks (`plans/slow/`). */
 const SLOW_PLAN_TICKS = 3600

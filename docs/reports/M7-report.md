@@ -2337,6 +2337,9 @@ enough (a car needs 8 engine units, made only in an assembler; the equip jobs ru
 | `HOLD_TILES` (B377) | `character/drive.ts` | 8 tiles | No throttle while a character is this close in the lane (stops the brake/throttle creep) | no |
 | `CLEAR_HALF_WIDTH` (B377) | `character/drive.ts` | 1.6 tiles | Half width of the lane (car ~1.4 wide + a character) | no |
 | `UNSTACK_TILES` (B378) | `character/walk.ts` | 3 tiles | Furthest a member stacked on another character teleports to a free spot (teleport approved, D105; the distance is the agent's value) | no |
+| `PIPE_GROUND_ROUNDS` (B383) | `planner/plan.ts` | 6 | Rounds per plan of scanning the unknown ground a failed pipe search reached, then searching again; each round reaches about a chunk further (seed 222's lake is over 170 tiles tall against a 96-tile corridor) | no |
+| `PIPE_GROUND_CHUNKS` (B383) | `planner/plan.ts` | 128 | Most chunks scanned per round (seed 222 asked for 18) | no |
+| `GROUND_WAIT_TICKS` (B383) | `planner/runtime.ts` | 3600 (1 game-min) | Longest a plan waits for those chunks; a guard against a chunk that never gets scanned | no |
 | `crew-respawn-seconds` (D104) | `settings.ts` | 10 s | Delay before a dead member is replaced at the faction's spawn; a guess near a player's respawn wait in multiplayer freeplay (the user asked for "a cooldown", no value) | yes |
 
 

@@ -19,7 +19,7 @@ import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed,
 import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicFront, organicPolicy } from "./policy"
 import { BuiltPole, newPoleJob, PoleJob, stepPoles } from "./power"
 import { exposeTap, minTileCost, newSearch, proveBeltSeal, retargetSearch, RouteRequest, Search, searchResult, stepSearch, tileCost, underPassable } from "./router"
-import { newPipeSearch, pipeFailureNotes, provePipeSeal, proveStartEnclosed, stepPipeSearch } from "./pipe-router"
+import { newPipeSearch, pipeFailureNotes, provePipeSeal, proveStartEnclosed, stepPipeSearch, unknownFrontier } from "./pipe-router"
 import type { PipeCallbacks, PipeSearch, PipeStep } from "./pipe-router"
 import type { RouteFailure } from "./route-failure"
 import { planTrace, traceEvent, traceRouteFailure } from "./trace"
@@ -244,6 +244,14 @@ export interface PlanJob {
   deferred?: Record<string, number>
   /** M7: the fluid connection being routed (its search runs over several steps). */
   pipe?: PipeJob
+  /**
+   * B383: chunks of unknown ground a failed pipe search reached; the runtime scans them (generating them if needed) and
+   * holds the plan until they are scanned, then the search starts over. `groundRounds` counts the rounds so far.
+   */
+  wantGround?: { x: number; y: number }[]
+  groundRounds?: number
+  /** B383 review: only a job the runtime steps (it scans what `wantGround` asks for) may ask; comparison and growth jobs may not. */
+  scanGround?: boolean
   current?: { conn: string; search: Search; rip: boolean; avoid: Record<number, boolean>; noSplit?: Record<number, boolean>; retries: number; winScale?: number; mergeGoals?: NonNullable<RouteRequest["mergeGoals"]>; mergeTry?: number; work?: number }
   failures: Record<string, string>
   /** D69: the same failures, typed (the factory decides from `kind`, never from the text). */
@@ -952,6 +960,22 @@ function pipeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy:
         if (enclosed !== undefined && planTrace.searches !== undefined) planTrace.searches(`pipe ${pj.conn}: start side ${enclosed.edge ? "reached unknown ground" : "enclosed"} (${enclosed.tiles} tiles)`)
       }
     }
+    // B383: a search that reached unknown ground asks for it to be scanned and starts over (fresh tile costs) once it
+    // is, instead of failing on ground nobody looked at. Bounded by PIPE_GROUND_ROUNDS per plan.
+    // Review: a goal-side seal proof counts unknown ground as blocked, so it is no proof while the search reached unknown
+    // ground; a start-side one is (the search itself flooded that side).
+    if (job.scanGround === true && (s.sealed === undefined || s.sealed.edge === true || s.sealed.side === "goal") && (job.groundRounds ?? 0) < PIPE_GROUND_ROUNDS) {
+      const chunks = unknownFrontier(s, (x, y) => terrain.block(x, y) === UNKNOWN, PIPE_GROUND_CHUNKS)
+      if (chunks.length > 0) {
+        job.groundRounds = (job.groundRounds ?? 0) + 1
+        job.wantGround = chunks
+        if (pj.retried === true) s.p.budget /= PIPE_BUDGET_RETRY
+        pj.search = newPipeSearch(s.p)
+        pj.retried = undefined
+        if (planTrace.searches !== undefined) planTrace.searches(`pipe ${pj.conn}: reached unknown ground; scanning ${chunks.length} chunks, then searching again (round ${job.groundRounds})`)
+        return used
+      }
+    }
     // B157 phase 2: only a reachable-but-expensive goal gets the one budget retry; a sealed one goes to the remedies.
     if (s.sealed === undefined && s.reason === "budget exhausted" && pj.retried !== true) {
       pj.retried = true
@@ -1074,6 +1098,9 @@ export function pumpPoleSpot(
 const PIPE_BUDGET = 200000
 /** B157: multiplier for the one resumed search after `budget exhausted` (a 2× budget; one retry only). */
 const PIPE_BUDGET_RETRY = 2
+/** B383: rounds of scanning unknown ground a failed pipe search reached, per plan, and chunks per round (agent values). */
+const PIPE_GROUND_ROUNDS = 6
+const PIPE_GROUND_CHUNKS = 128
 
 /** The fluid route whose pipe-to-ground span on `axis` covers (x, y), if any. */
 function pipeSpanAt(layout: LayoutState, x: number, y: number, axis: number): string | undefined {
