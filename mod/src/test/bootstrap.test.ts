@@ -417,6 +417,35 @@ describe("burner bootstrap", () => {
     })
   })
 
+  // fx8 (rx8 5387208): the only brick site's burner drill was destroyed (a crew car) and never rebuilt: bricks stopped
+  // and the seed failed fast. The site's part is built again from its death ghost, and the site reads it back.
+  test("fx8: a site part destroyed in play is built again and the site re-links it", () => {
+    const lab = createLab(40)
+    ore(lab, "stone", 6, -8, 12, 4)
+    setConfigOverride("bootstrapSites", "stone=1")
+    setConfigOverride("firstElectricityItems", "")
+    const faction = labFaction(lab, "rebuild-site", { "burner-mining-drill": 2, "wooden-chest": 2, wood: 4, coal: 30 })
+    const brain = faction.brain!
+    let site: Site | undefined
+    let dead: LuaEntity | undefined
+    until(20000, () => {
+      if (site === undefined) {
+        for (const s of brain.sites) if (s.kind === "chest" && s.status === "built") site = s
+        if (site === undefined) return false
+        dead = site.parts[0].built!
+        dead.die()
+        return false
+      }
+      if (site.status !== "built") return false
+      const drill = site.parts[0].built
+      if (drill === undefined || !drill.valid) return false
+      assert(drill !== dead, "a new drill")
+      assert(drill.name === "burner-mining-drill", `rebuilt ${drill.name}`)
+      log(`[fx8] site ${site.id}'s drill destroyed and rebuilt by tick ${game.tick}`)
+      return true
+    })
+  })
+
   test("B15: a patch the factory reserved near the hub still gets a site on its far ore", () => {
     const lab = createLab(40)
     ore(lab, "stone", 2, -16, 36, 12)

@@ -235,7 +235,7 @@ export function specKey(e: EntitySpec): string {
 }
 
 /** The tile key part a ghost would have as a planned spec (its direction and underground end included). */
-function ghostKey(gh: LuaEntity): string {
+export function ghostKey(gh: LuaEntity): string {
   // `belt_to_ground_type` errors on any entity that is not an underground belt.
   const io = gh.ghost_name === "underground-belt" ? gh.belt_to_ground_type : undefined
   const name = gh.ghost_name ?? gh.name

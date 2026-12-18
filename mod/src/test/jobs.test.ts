@@ -1,4 +1,6 @@
 import { newLayout } from "../planner/layout"
+import { routeId } from "../shared/ids"
+import { tkey } from "../planner/grid"
 import { LuaEntity, LuaProfiler, MapPosition } from "factorio:runtime"
 import { clearConfigOverrides, getConfig, setConfigOverride } from "../config"
 import { Board, CLAIM_LOG_KEPT } from "../jobs/board"
@@ -472,20 +474,28 @@ describe("job board", () => {
   // B327 (b326 seed 44444, goal g104): make-before-break pole ghosts stood on water with no fill job, and every ghost
   // round failed cannot-place for 2.5 game-hours. A round now queues fills from its leftover ghosts' own specs: the fill
   // must leave the ghost in place, and the pole then builds on the new land.
-  // fx8: a destroyed faction building (a crew car ran into it) left a ghost no job built: rx8 5387208's brick-site drill,
-  // fx8 11's assembler-2. Its ghost now gets a place job, so the crew builds it again (jobs/rebuild.ts).
-  test("fx8: a destroyed faction building is built again from its ghost", () => {
+  // fx8: a destroyed faction building (a crew car ran into it) left a ghost no job built (or none before construction
+  // robotics): rx8 5387208's brick-site drill, fx8 11's assembler-2. A ghost some live plan owns now gets a place job, so
+  // the crew builds it again; one no plan owns (a part a plan dropped) is removed (jobs/rebuild.ts).
+  test("fx8: a destroyed faction building is built again from its ghost if a plan still has it", () => {
     const lab = createLab(32)
     const faction = createFaction(newFactionName("rebuild"), { position: at(lab, 0, 8), crew: 1, starterItems: {} })
-    stockpile(lab, faction, 4.5, 8.5, { "assembling-machine-1": 1, "stone-furnace": 1 })
-    const machine = lab.surface.create_entity({ name: "assembling-machine-1", position: at(lab, -4.5, 0.5), force: faction.force })!
+    stockpile(lab, faction, 4.5, 8.5, { "transport-belt": 1, "stone-furnace": 1 })
+    const bx = math.floor(lab.origin.x) - 4
+    const by = math.floor(lab.origin.y)
+    // The faction's layout plans one belt (a route step); the furnace is in no plan.
+    const layout = newLayout()
+    const id = routeId("route:rebuild")
+    layout.routes[id] = { id, item: "iron-ore", steps: [{ kind: "belt", x: bx, y: by, dir: 0 }], tiles: [tkey(bx, by)], spans: [], belt: "transport-belt", underground: "underground-belt", splitter: "splitter", length: 1, undergrounds: 0, cost: 1 } as never
+    layout.routeOrder.push(id)
+    storage.factories ??= {}
+    storage.factories[faction.name] = { layout } as never
+    const belt = lab.surface.create_entity({ name: "transport-belt", position: { x: bx + 0.5, y: by + 0.5 }, direction: defines.direction.north, force: faction.force })!
     const furnace = lab.surface.create_entity({ name: "stone-furnace", position: at(lab, 4, 0), force: faction.force })!
     const before = faction.board.counters.added
-    machine.die()
+    belt.die()
     furnace.die()
-    const ghosts = ghostCount(lab, faction.force)
-    assert(ghosts === 2, `the engine left ${ghosts} ghosts (ghost-on-death)`)
-    // on_post_entity_died arrives after the call that killed them, not inside it.
+    // on_post_entity_died may arrive after the call that killed them: wait for the place job.
     async(3000)
     let jobs = false
     on_tick(() => {
@@ -494,11 +504,12 @@ describe("job board", () => {
         return
       }
       if (faction.board.active.length > 0) return
+      delete storage.factories![faction.name]
       assert(faction.board.counters.failures === 0, describeBoard(faction))
-      const rebuilt = lab.surface.find_entities_filtered({ name: ["assembling-machine-1", "stone-furnace"], force: faction.force })
-      assert(rebuilt.length === 2, `rebuilt ${rebuilt.length} of 2`)
-      assert(ghostCount(lab, faction.force) === 0, "no ghosts left")
-      // A burner's fuel job comes from the brain's catalog fuel (this bare test faction has no brain).
+      const rebuilt = lab.surface.find_entities_filtered({ name: "transport-belt", force: faction.force })
+      assert(rebuilt.length === 1, `the planned belt was rebuilt (${rebuilt.length})`)
+      assert(lab.surface.find_entities_filtered({ name: "stone-furnace", force: faction.force }).length === 0, "the unplanned furnace was not")
+      assert(ghostCount(lab, faction.force) === 0, "no ghosts left (the unplanned one removed)")
       done()
       return false
     })
