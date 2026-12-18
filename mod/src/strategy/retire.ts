@@ -119,3 +119,17 @@ export function pruneRetiring(records: Record<string, RetireRecord>, roles: stri
   for (const role of dropped) delete records[role]
   return dropped
 }
+
+/**
+ * Item 5 (fx7 seed 222, n115): the rate a mine drains its patch at. Its consumers can take at most what its belts plan
+ * (`planned`), and its drills can mine at most `drillRates` (one entry per drill still on ore, `mining_speed /
+ * mining_time` items/s; mining productivity adds output without depleting the patch). The D67 lead read the planned
+ * rate alone (14.66/s on a 7-drill mine making 3.5/s), so it saw a quarter of the minutes left and retired the mine
+ * early. A plan with no belt rate falls back to the drills.
+ */
+export function mineDrainRate(planned: number, drillRates: number[]): number {
+  let drills = 0
+  for (const r of drillRates) drills += r
+  if (planned <= 0) return drills
+  return drillRates.length > 0 ? math.min(planned, drills) : planned
+}

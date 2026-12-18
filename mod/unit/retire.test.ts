@@ -1,5 +1,5 @@
 import { eq, run, test } from "./harness"
-import { beginRetire, pruneRetiring, replacement, RetireFeed, RetireRecord, shouldRebuild, shouldRetire } from "../src/strategy/retire"
+import { beginRetire, mineDrainRate, pruneRetiring, replacement, RetireFeed, RetireRecord, shouldRebuild, shouldRetire } from "../src/strategy/retire"
 
 // T1: D76 retirement (replaces goalpost 1's verified handover). A retiring provider keeps producing until its drills run
 // dry or every consumer port it feeds is also fed by a built provider that did not feed that port when it began.
@@ -95,6 +95,14 @@ test("D103: only the designated built successor counts on every port", () => {
   eq(shouldRetire(r, true, feeds), false, "no mine anchor cannot make a D103 module dry")
   eq(replacement(r, [...feeds, feed("oil~2", "plastic.in"), feed("oil~3", "sulfur.in")]), undefined)
   eq(replacement(r, [...feeds, feed("oil~2", "plastic.in"), feed("oil~2", "sulfur.in")]), "oil~2")
+})
+
+test("retire: a mine drains its patch at what its drills mine, not at its planned belt rate (fx7 222 n115)", () => {
+  const sevenDrills = [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]
+  eq(mineDrainRate(14.66, sevenDrills), 3.5, "7 electric drills on iron cap the 14.66/s planned")
+  eq(mineDrainRate(2, sevenDrills), 2, "consumers taking less than the drills mine")
+  eq(mineDrainRate(0, sevenDrills), 3.5, "no belt rate: the drills")
+  eq(mineDrainRate(5, []), 5, "no drill on ore read: the planned rate")
 })
 
 run("retire")

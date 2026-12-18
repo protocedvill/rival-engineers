@@ -113,10 +113,14 @@ export function checkMineOre(ctx: FuelCtx, busy: boolean): string | undefined {
     const drills = findEntities(ctx.surface, { type: "mining-drill", force: ctx.faction.force, area })
     if (drills.length === 0) continue
     const left = oreLeft(ctx.surface, drills, resource)
+    // Item 5: the patch drains at most at what the drills still on ore mine.
+    const miningTime = prototypes.entity[resource]?.mineable_properties.mining_time || 1
+    const drillRates: number[] = []
+    for (const d of drills) if (d.status !== defines.entity_status.no_minable_resources) drillRates.push((prototypes.entity[d.name]?.mining_speed ?? 0) / miningTime)
     // M7c: the design reads it to keep new consumers off a mine that runs out soon (stage.ts `oreRunsOut`).
     f.oreLeft ??= {}
-    f.oreLeft[n.role] = { amount: left.amount, minMinutes: lead * MINE_TAP_LIFE_LEADS }
-    const full = LG.rateIn(n.capacity.outputs, n.item ?? resource)
+    f.oreLeft[n.role] = { amount: left.amount, minMinutes: lead * MINE_TAP_LIFE_LEADS, drillRate: RE.mineDrainRate(0, drillRates) }
+    const full = RE.mineDrainRate(LG.rateIn(n.capacity.outputs, n.item ?? resource), drillRates)
     const was = before[n.role]
     const short = (o: { amount: number; minMinutes: number } | undefined): boolean => o !== undefined && full > 0 && o.amount / full / 60 < o.minMinutes
     if (short(f.oreLeft[n.role]) && !short(was)) {
@@ -126,9 +130,10 @@ export function checkMineOre(ctx: FuelCtx, busy: boolean): string | undefined {
     let used = false
     for (const g of f.goals) if (g.status === "building" || g.status === "planning") for (const e of g.edges) if (e.from === n.role) used = true
     if (used) continue
-    let rate = 0
-    for (const e of LG.edgesFrom(f.graph, id)) if (e.kind === "belt") rate += e.plannedRate
-    if (rate <= 0) rate = LG.rateIn(n.capacity.outputs, n.item ?? resource)
+    let planned = 0
+    for (const e of LG.edgesFrom(f.graph, id)) if (e.kind === "belt") planned += e.plannedRate
+    if (planned <= 0) planned = LG.rateIn(n.capacity.outputs, n.item ?? resource)
+    const rate = RE.mineDrainRate(planned, drillRates)
     const minutes = rate > 0 ? left.amount / rate / 60 : math.huge
     if (!left.dry && minutes >= lead) continue
     // D67: a dry mine that feeds no power is D55's (claim more of its patch first, else relocate).

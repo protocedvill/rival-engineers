@@ -297,7 +297,7 @@ export interface FactoryState extends LatePoleState {
    * M7c: ore left under each built mine's drills (by role, refreshed by the ore check every game-minute) and the fewest
    * minutes of it at full output that still let new consumers tap it.
    */
-  oreLeft?: Record<string, { amount: number; minMinutes: number }>
+  oreLeft?: Record<string, { amount: number; minMinutes: number; drillRate?: number }>
 }
 
 /** The only legal status mutation boundary for an existing goal. Constructors set their initial status directly. */
