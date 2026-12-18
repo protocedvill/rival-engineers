@@ -7,7 +7,7 @@ import { onPathRequestFinished } from "./character/pathing"
 import { onEntityChanged } from "./planner/terrain"
 import { invalidateConfig } from "./config"
 import { onBufferBuilt } from "./modules/buffers"
-import { FORCE_PREFIX } from "./jobs/faction"
+import { logEntityDamaged, logEntityDeath } from "./death-log"
 import { registerRemoteInterface } from "./remote"
 import { registerReview } from "./review/index"
 import { initStorage } from "./storage-init"
@@ -47,21 +47,15 @@ for (const ev of [
     const entity = (e as { entity?: LuaEntity }).entity
     // dv1 seed 222: crew members died with nothing in the log (4 of 19 soaks lost one). Say what killed it.
     // fx8: faction buildings died too (remnants in 6 of 9 seeds, none logged): say what killed those as well.
-    if (ev === defines.events.on_entity_died && entity !== undefined && entity.valid && (entity.type === "character" || string.sub(entity.force.name, 1, FORCE_PREFIX.length) === FORCE_PREFIX)) logEntityDeath(e as OnEntityDiedEvent)
+    if (ev === defines.events.on_entity_died && entity !== undefined) logEntityDeath(e as OnEntityDiedEvent)
     onEntityChanged(entity)
     // D42: a buffer chest built from its ghost gets its slot limit.
     // M7d.5: construction robots build buffer chests too.
     if (ev === defines.events.script_raised_revive || ev === defines.events.script_raised_built || ev === defines.events.on_built_entity || ev === defines.events.on_robot_built_entity) onBufferBuilt(entity)
   })
 }
-/** dv1 seed 222 / fx8: a character's or faction building's death, with its cause and damage type (diagnostic only). */
-function logEntityDeath(e: OnEntityDiedEvent): void {
-  const c = e.cause
-  const cause = c !== undefined && c.valid ? `${c.name} (${c.type}${c.type === "car" && c.get_driver() !== undefined ? ", driven" : ""})` : "unknown"
-  const p = e.entity.position
-  const what = e.entity.type === "character" ? "CHARACTER DIED" : `ENTITY DIED ${e.entity.name}`
-  log(`[rival-engineers] ${what}: ${e.entity.force.name} at ${string.format("%.1f,%.1f", p.x, p.y)} tick ${e.tick}: cause ${cause}, damage ${e.damage_type?.name ?? "-"}`)
-}
+// fx8: damage to faction buildings (diagnostic, death-log.ts).
+script.on_event(defines.events.on_entity_damaged, (e) => logEntityDamaged(e))
 
 registerRemoteInterface()
 registerReview()

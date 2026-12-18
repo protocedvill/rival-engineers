@@ -267,6 +267,9 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
   members sent to one spot end up stacked, every path request of both fails, and they cannot walk apart either (engine test
   "B378 finding"). `walk.ts` `unstack` steps one aside. **A car hurts or kills a character it runs into** (B377): a
   vehicle path avoids members standing when it is planned, not one who steps in later (`drive.ts` `laneAhead`).
+  **It also damages buildings of its own force**: a crew-driven car at 0.34 tiles/tick took an assembler-1 from 300 to 158
+  health in one hit (enough to destroy an inserter, pole or burner drill outright; T2 car-proto "fx8 finding"). A
+  destroyed entity leaves `*-remnants` and, with ghost-on-death, a ghost no job builds; `death-log.ts` logs deaths and damage.
 - **Machine status alone misreads a module behind its own inserters**: the generated smelter column's inserters are
   electric; without power its furnaces just say `no_ingredients`. Measurement samples a module's inserters for power and
   fuel too (`measured.inserters`). Mining drills and labs have no output counter (`products_finished` errors on drills).

@@ -53,6 +53,30 @@ describe("proto: player-less character drives a car", () => {
     })
   })
 
+  // fx8 (2026-12-18): faction buildings died in 6 of 9 seeds with no enemies on the map (assemblers, inserters, poles,
+  // a burner drill). Does a crew-driven car hurt a building of its own force that it runs into?
+  test("fx8 finding: a crew-driven car running into a building of its own force damages it", () => {
+    const lab = createLab(96)
+    const driver = spawnEngineer(lab, -80, 0)
+    const machine = lab.surface.create_entity({ name: "assembling-machine-1", position: at(lab, -40, 0), force: "player" })!
+    const car = enter(lab, driver, -78, 0)
+    car.orientation = 0.25 // east, straight at the machine
+    const hp = machine.health ?? 0
+    let first: number | undefined
+    let speed = 0
+    everyTickFor(299, () => {
+      if (car.valid) {
+        car.riding_state = { acceleration: defines.riding.acceleration.accelerating, direction: defines.riding.direction.straight }
+        if (first === undefined) speed = math.max(speed, car.speed ?? 0)
+      }
+      if (first === undefined && (!machine.valid || (machine.health ?? 0) < hp)) first = game.tick
+    })
+    after_ticks(300, () => {
+      log(`[car-proto] building impact: machine ${machine.valid ? "standing" : "destroyed"} at ${machine.valid ? machine.health : 0}/${hp} health (first hit tick ${first}, peak car speed before it ${speed} tiles/tick), car health ${car.valid ? car.health : "-"}`)
+      assert(first !== undefined, "the machine took damage")
+    })
+  })
+
   // dv1 seed 222: the crew's own drive brakes for a member who steps into its lane (through the controller's walk action).
   test("a crew member's drive does not run over a member who steps onto its route, nor reverse into one behind", () => {
     const lab = createLab(128)
