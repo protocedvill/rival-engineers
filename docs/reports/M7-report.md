@@ -2484,3 +2484,17 @@ every rotation in a lab run, the crude segment is under the pipeline extent, and
 recorded shows what stood at the port, so the commit only adds a diagnostic: a belt repair that finds nothing missing now
 logs the port's belts and lanes, any entity on its tiles, and the nearby inserters and machines with their contents.
 The next soak that hits this stall will say what holds it.
+
+### fx7 seed 11 water (2026-12-18)
+
+On `fx7` seed 11, blue science ran at ~21/min to 10 h, then fell to 1-2/min. From 11.3 h every module fed by the
+offshore pump n78 (three oil complexes, the sulfur and acid plants) was starved of water, and the reconciler did nothing
+about it. **B390**: a water-starved node's trace stopped at "boilers without water" (an M5b rule from before piped water),
+and an offshore pump is never measured, so even a traced water pipe found no cause. Now a node fed over a water edge
+traces it, and a fluid edge from an unmeasured source that delivers nothing is repaired. The break itself lies outside the
+frame dump and is not known; the repair's B389 snapshot will show it next time.
+
+fx7 seed 222 collapsed from 7.5 h on iron: its mines are small (n115: 7 drills, 3.5/s) on patches that last a few
+game-hours, and the base had ~8 ore/s at 9 h against ~20/s needed. Two new mines waited behind "every merge target ... is
+on a route another goal is still building", and the oil-complex rebuilds (D103) failed every attempt on a walled-in
+petroleum port ("search exhausted, 8 expansions"). Plan captures stopped after ~g98, so those can't be replayed.

@@ -535,6 +535,32 @@ test("B349: a pipe never 'fills': a flat-out well field whose other consumer ove
   eq(mk(false).remedies.filter((x) => x.kind === "grow" && x.node === "wells").length, 0, "a belt of the same numbers is still filling")
 })
 
+test("B390: a module starved of piped water traces its water edge (a broken pipe is repaired), boilers without one do not", () => {
+  // fx7 seed 11 (11-13 h): three oil complexes starved of water from the offshore pump n78; every trace said "boilers
+  // without water" and nothing was repaired.
+  const g = newGraph()
+  // An offshore pump is never measured (no machine status, no output counter), and both ends of its pipe read empty.
+  // (TSTL drops `measured: undefined` from an object literal: clear it after.)
+  node(g, "pump", "module", "water", 100, st({}), 0).measured = undefined
+  node(g, "complex", "module", "petroleum-gas", 10, st({ starved: 1 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "petroleum-gas", perSecond: 0 }], machines: 2, states: st({ starved: 1 }), missing: { water: 1 } },
+  })
+  node(g, "boilers", "module", "steam", 10, st({ starved: 1 }), 0, {
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "steam", perSecond: 0 }], machines: 2, states: st({ starved: 1 }), missing: { water: 1 } },
+  })
+  belt(g, "water", "pump", "complex", "water", 20, { rate: 0, from: 0, to: 0 })
+  const s = newReconcileState()
+  let r = reconcile(g, s, { tick: TICK, params: P, isFuel, isFluid: (i) => i === "water" })
+  r = reconcile(g, s, { tick: TICK, params: P, isFuel, isFluid: (i) => i === "water" })
+  ok(g.nodes.complex.cause !== undefined && g.nodes.complex.cause.what !== "no water", `traced past "no water": ${g.nodes.complex.cause?.what} ${g.nodes.complex.cause?.why} status ${g.nodes.complex.status}`)
+  ok(r.remedies.some((x) => x.kind === "repair" && x.edge === "water"), `the water pipe is repaired (${g.nodes.complex.status}: ${g.nodes.complex.cause?.what} ${g.nodes.complex.cause?.why}): ${r.remedies.map((x) => `${x.kind}:${x.edge ?? x.node}`).join(",")}`)
+  eq(g.nodes.boilers.cause?.what, "no water", "boilers with no water edge keep their own cause")
+  // DeepSeek review: a pump built a moment ago (awaiting its first sample) is not a broken pipe.
+  g.nodes.pump.builtTick = TICK - 60
+  const r2 = reconcile(g, newReconcileState(), { tick: TICK, params: P, isFuel, isFluid: (i) => i === "water" })
+  eq(r2.remedies.filter((x) => x.kind === "repair" && x.edge === "water").length, 0, "no repair for a producer just built")
+})
+
 test("B99: a consumer fed by a node folded into a shared mine is traced through that mine (backed up, nothing arrives → repair)", () => {
   // Soak vps-b97b-7625436: cluster 3's coal came from n41, an alias of the power plant's whole-patch coal mine n15. n41
   // has no machines of its own, so it was never measured ("unknown") and the unfuelled smelter never got a remedy;

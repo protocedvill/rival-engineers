@@ -415,6 +415,15 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       if (prod.lifecycle !== "built") return { kind: "building", id: prod.id, what: "under construction", why: `${item} comes from ${label(prod)}, still being built` }
       const v = edgeVerdict(e, t.input.tick, p)
       if (v === "stale" || staleForStatus(e, prod, n)) return wantProbe(t, e)
+      // B390 (fx7 seed 11, 11-13 h): an offshore pump has no machine status and no output counter, so it is never measured
+      // and nothing above or below judges its pipe (`made` is 0). Its water is endless: with nothing arriving at a starved
+      // consumer whose port is not full, the pipe is the only suspect. DeepSeek review: only a producer still unmeasured a
+      // probe age after it was built (not one awaiting its first sample), and only on a real reading of the edge.
+      const unreadable = prod.measured === undefined && t.input.tick - (prod.builtTick ?? t.input.tick) > p.probeMaxAge
+      if (t.input.isFluid?.(item) === true && unreadable && e.measuredRate !== undefined && e.measuredRate <= 0 && (e.measuredFull?.to ?? 0) < p.portFull) {
+        remedy(t, { key: `repair:${e.id}`, kind: "repair", edge: e.id, why: `nothing of ${item} reaches ${label(n)} from ${label(prod)} (a source the meter cannot read): a pipe broken?` })
+        return { kind: "edge", id: e.id, what: "broken", why: `${e.role}: no ${item} arrives from ${label(prod)}` }
+      }
       if (v === "full" && t.input.isFluid?.(item) !== true) {
         const why = `${e.role} carries ${fmt(e.measuredRate)}/s, its belt's capacity (${fmt(e.capacityRate)}/s): undersized for ${fmt(e.plannedRate)}/s planned`
         // B60 group remedy: a shared trunk is undersized as a group. Growing one producer would not widen the belt it
@@ -579,7 +588,10 @@ function trace(t: TraceCtx, n: LogicalNode, depth: number): RootCause {
   if (n.status === "starved") {
     const items = missingItems(t, n)
     if (items[0] === "depleted") return depleted(t, n)
-    if (items[0] === "water") return { kind: "node", id: n.id, what: "no water", why: `${label(n)}: boilers without water` }
+    // B390 (fx7 seed 11, 11-13 h): only boilers with their own offshore pump lack water with no edge to trace. Three oil
+    // complexes and the sulfur and acid plants starved of water piped from n78 for hours, and every trace stopped here
+    // ("boilers without water") with no remedy. A module fed by a water edge traces that edge like any other input.
+    if (items[0] === "water" && !edgesInto(t.g, n.id).some((e) => e.item === "water")) return { kind: "node", id: n.id, what: "no water", why: `${label(n)}: boilers without water` }
     return traceInputs(t, n, items, depth)
   }
   if (n.status === "unfuelled") {
