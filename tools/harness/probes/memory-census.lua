@@ -35,6 +35,9 @@ local function census()
   log("[probe-memory-engine] tick=" .. game.tick .. " " .. serpent.line(engine))
   local ok, mod = pcall(remote.call, "rival-engineers", "memory_census", 6, 6)
   log("[probe-memory-mod] tick=" .. game.tick .. " " .. (ok and serpent.line(mod) or tostring(mod)))
+  -- Which field of the planner's state holds it (remote memory_drill, de31a87+; an older build logs an error).
+  local dok, drill = pcall(remote.call, "rival-engineers", "memory_drill", "planner", 7, 4)
+  log("[probe-memory-drill] tick=" .. game.tick .. " " .. (dok and serpent.line(drill) or tostring(drill)))
 end
 
 script.on_nth_tick(108000, function(e)
