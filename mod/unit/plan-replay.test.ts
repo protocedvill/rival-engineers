@@ -1084,6 +1084,41 @@ replay("eff3-seed11-g147-installed", { expect: "done" })
 // line per route search: where the work goes). Its test names hold the file name, so `-t` can pick one.
 for (const [f] of string.gmatch(os.getenv("REPLAY_ADHOC") ?? "", "([^,]+)")) replay(f, { expect: "any" })
 
+// B388 (`fx6` seed 222, g118 x4, fail-fast at 8.5 h): the crude pipe search ran over many ticks while another plan's B383
+// round scanned the unknown ground it had read (cached as blocked). When it failed, no unknown chunk was left beside it,
+// so B383 asked for nothing and the plan failed on ground that was known by then. Here the unknown ground turns known
+// when the first crude search has failed; the plan searches again, fresh, and routes.
+test("B388: a pipe search whose unknown ground was scanned while it ran searches again", () => {
+  const fx = load("fx6-s222-g118a1-pipe")
+  const tier = tierByBelt(fx.tiers, fx.belt) ?? fx.tiers[0]
+  const job = newPlanJob(fx.request, tier, fx.base, fx.tiers)
+  job.scanGround = true
+  const view = fixtureView(fx)
+  let scanned = false
+  const terrain: TerrainView = {
+    block: (x, y) => {
+      // Scanned by the time the failed crude search is handled (and from then on).
+      if (!scanned && job.pipe !== undefined && job.pipe.search.status === "failed" && string.find(job.pipe.conn, "in-crude-oil", 1, true)[0] !== undefined) scanned = true
+      const b = view.block(x, y)
+      return scanned && b === UNKNOWN ? FREE : b
+    },
+    ore: (x, y) => view.ore(x, y),
+  }
+  if (os.getenv("REPLAY_SEARCHES") !== undefined) planTrace.searches = (line) => print(`  SEARCH ${line}`)
+  let steps = 0
+  while (!stepPlan(job, terrain, F, fx.policy, 2000) && steps < 20000) {
+    steps++
+  }
+  planTrace.searches = undefined
+  ok(scanned, "the first crude search failed on the unknown ground")
+  const why: string[] = []
+  for (const [k, v] of pairs(job.failures)) why.push(`${k as string}: ${v as string}`)
+  ok(job.phase === "done", `plan done (${job.phase}: ${why.join("; ")})`)
+  ok(job.wantGround === undefined, "no scan asked: the ground is known")
+  // Without B388 the stale nodes "proved" the start enclosed (39,444 tiles) and the oil complex was placed again.
+  ok(job.stats.replacements === 0, `no module placed again (${job.stats.replacements})`)
+})
+
 // B279 (acc6 seed 3333, g66): a plan past `planner-max-plan-work` units fails, its failure says why.
 test("B279: a plan that uses up the per-plan work cap fails", () => {
   const fx = load("m6a2-seed222-mall-iron")

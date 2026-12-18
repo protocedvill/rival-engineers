@@ -606,6 +606,11 @@ export interface PipeJob {
   work?: number
   /** B157: a `budget exhausted` search was resumed once with a larger budget. */
   retried?: boolean
+  /**
+   * B388: per chunk, a tile the search read as unknown ground (its cost is cached for the search's life). The search
+   * steps over many ticks while the runtime scans; ground scanned under it stays blocked in its cache (`staleUnknown`).
+   */
+  unknownSeen?: Record<number, number>
 }
 
 /** The pump's tile and the pipe tiles immediately before and after it: its pole may not stand on the line it powers. */
@@ -638,7 +643,15 @@ function pipeCallbacks(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, po
   }
   return {
     // B324 (Codex review): pipes avoid their connection's bad-build tiles too.
-    cost: (x, y) => (avoided[tkey(x, y)] === true ? -1 : tileCost(job.layout, routeTerrain, policy, pj.costReq, false, x, y)),
+    cost: (x, y) => {
+      if (avoided[tkey(x, y)] === true) return -1
+      if (terrain.block(x, y) === UNKNOWN) {
+        const ck = tkey(math.floor(x / 32), math.floor(y / 32))
+        pj.unknownSeen ??= {}
+        pj.unknownSeen[ck] ??= tkey(x, y)
+      }
+      return tileCost(job.layout, routeTerrain, policy, pj.costReq, false, x, y)
+    },
     under: (x, y, axis) => underPassable(job.layout, terrain, policy, x, y, "pipe") && pipeSpanAt(job.layout, x, y, axis) === undefined,
     fluidNear: (x, y) => pj.fluids[tkey(x, y)] === true,
     pole: (x, y, dir) => pumpPoleSpot(job.layout, terrain, policy, pj.costReq, { kind: "pump", x, y, dir }, pumpLineTiles(x, y, dir), reach) !== undefined,
@@ -942,6 +955,20 @@ function pipeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy:
   const c = connection(job, pj.conn)
   const f = c.fluid!
   if (s.status === "failed") {
+    // B388 (`fx6` seed 222, g118 x4, fail-fast): the search steps over many ticks; ground it read as unknown (cached as
+    // blocked) was scanned meanwhile by another plan's B383 round. Judged on today's terrain, its failure meant nothing:
+    // no unknown chunk was left beside it (B383 asked for nothing), and the start-side proof below read its stale nodes
+    // as enclosed. Search again, fresh, before any proof (bounded by PIPE_GROUND_ROUNDS with B383's rounds).
+    const stale = staleUnknown(pj, terrain)
+    if (stale > 0 && (job.groundRounds ?? 0) < PIPE_GROUND_ROUNDS) {
+      job.groundRounds = (job.groundRounds ?? 0) + 1
+      if (pj.retried === true) s.p.budget /= PIPE_BUDGET_RETRY
+      pj.search = newPipeSearch(s.p)
+      pj.retried = undefined
+      pj.unknownSeen = undefined
+      if (planTrace.searches !== undefined) planTrace.searches(`pipe ${pj.conn}: ${stale} chunks it read as unknown were scanned meanwhile; searching again (round ${job.groundRounds})`)
+      return used
+    }
     const cb = pipeCallbacks(job, terrain, facts, policy, pj)
     // B156: prove the seal first. It is bounded (`sealCheck` states) and decisive: a sealed port is not helped by a
     // bigger search budget, and the proof is what re-placement/relocation consumes.
@@ -972,6 +999,7 @@ function pipeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy:
         if (pj.retried === true) s.p.budget /= PIPE_BUDGET_RETRY
         pj.search = newPipeSearch(s.p)
         pj.retried = undefined
+        pj.unknownSeen = undefined
         if (planTrace.searches !== undefined) planTrace.searches(`pipe ${pj.conn}: reached unknown ground; scanning ${chunks.length} chunks, then searching again (round ${job.groundRounds})`)
         return used
       }
@@ -1096,6 +1124,13 @@ export function pumpPoleSpot(
 
 /** Expansions one fluid route may take (agent guess; a 600-tile line needs a few thousand). */
 const PIPE_BUDGET = 200000
+/** B388: how many chunks the pipe search read as unknown are known ground now. */
+function staleUnknown(pj: PipeJob, terrain: TerrainView): number {
+  let n = 0
+  for (const [, k] of pairs(pj.unknownSeen ?? {})) if (terrain.block(keyX(k), keyY(k)) !== UNKNOWN) n++
+  return n
+}
+
 /** B157: multiplier for the one resumed search after `budget exhausted` (a 2× budget; one retry only). */
 const PIPE_BUDGET_RETRY = 2
 /** B383: rounds of scanning unknown ground a failed pipe search reached, per plan, and chunks per round (agent values). */

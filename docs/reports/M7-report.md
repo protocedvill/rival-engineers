@@ -2465,3 +2465,12 @@ Open:
 - **Seed 11:** mines placed on small patch remnants (n80 built at 4.63 h, worked out at 5.58 h on 6 ore tiles); the
   orphan sweep removed fresh g112 underground ghosts as "no live plan owns it" (not investigated).
 - **Seed 1212121**'s open n139 finding (fx4) may be the B385 pattern (a starved tap after in-place swaps).
+
+### fx6 seed 222 (2026-12-18)
+
+**fx6** seed 222 (ebfe03d) failed fast at 8.5 h on the same remote crude pipe as fx3-fx5, although B383 was in: all four
+g118 attempts ran out of search budget and no B383 round ran. **B388** (on `m7-dev`, not soaked yet): the pipe search
+caches tile costs for its life, the ground it read as unknown was scanned while it ran, and by the time it failed no
+unknown ground was left for B383 to ask for. A failed pipe search that read ground as unknown which is known now starts
+again, fresh. Replays of remote-pipe captures stop at the capture box's edge (ground outside reads unknown), so they
+understate what the game's search saw.
