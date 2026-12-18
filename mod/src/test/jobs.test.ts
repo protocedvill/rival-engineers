@@ -472,6 +472,38 @@ describe("job board", () => {
   // B327 (b326 seed 44444, goal g104): make-before-break pole ghosts stood on water with no fill job, and every ghost
   // round failed cannot-place for 2.5 game-hours. A round now queues fills from its leftover ghosts' own specs: the fill
   // must leave the ghost in place, and the pole then builds on the new land.
+  // fx8: a destroyed faction building (a crew car ran into it) left a ghost no job built: rx8 5387208's brick-site drill,
+  // fx8 11's assembler-2. Its ghost now gets a place job, so the crew builds it again (jobs/rebuild.ts).
+  test("fx8: a destroyed faction building is built again from its ghost", () => {
+    const lab = createLab(32)
+    const faction = createFaction(newFactionName("rebuild"), { position: at(lab, 0, 8), crew: 1, starterItems: {} })
+    stockpile(lab, faction, 4.5, 8.5, { "assembling-machine-1": 1, "stone-furnace": 1 })
+    const machine = lab.surface.create_entity({ name: "assembling-machine-1", position: at(lab, -4.5, 0.5), force: faction.force })!
+    const furnace = lab.surface.create_entity({ name: "stone-furnace", position: at(lab, 4, 0), force: faction.force })!
+    const before = faction.board.counters.added
+    machine.die()
+    furnace.die()
+    const ghosts = ghostCount(lab, faction.force)
+    assert(ghosts === 2, `the engine left ${ghosts} ghosts (ghost-on-death)`)
+    // on_post_entity_died arrives after the call that killed them, not inside it.
+    async(3000)
+    let jobs = false
+    on_tick(() => {
+      if (!jobs) {
+        jobs = faction.board.counters.added > before
+        return
+      }
+      if (faction.board.active.length > 0) return
+      assert(faction.board.counters.failures === 0, describeBoard(faction))
+      const rebuilt = lab.surface.find_entities_filtered({ name: ["assembling-machine-1", "stone-furnace"], force: faction.force })
+      assert(rebuilt.length === 2, `rebuilt ${rebuilt.length} of 2`)
+      assert(ghostCount(lab, faction.force) === 0, "no ghosts left")
+      // A burner's fuel job comes from the brain's catalog fuel (this bare test faction has no brain).
+      done()
+      return false
+    })
+  })
+
   test("B327: water under a leftover pole ghost is filled from the ghost's spec, then the pole builds", () => {
     const lab = createLab(32)
     const s = lab.surface

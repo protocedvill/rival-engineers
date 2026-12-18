@@ -243,8 +243,52 @@ function laneAhead(car: LuaEntity, driver: LuaEntity, speed: number, back = fals
     if (along <= 0 || along > reach || math.abs(dx * hy - dy * hx) > CLEAR_HALF_WIDTH) continue
     if (near === undefined || along < near) near = along
   }
+  // fx8: a building of the driver's force that the car's body would hit within the stopping distance (a car at speed
+  // takes 142 of an assembler-1's 300 health in one hit: T2 car-proto "fx8 finding"; buildings died in 6 of 9 seeds).
+  // The path goes around buildings; this catches the car leaving it (a wide turn, a reverse). A building does not step
+  // aside: from standstill the car holds, and the stuck logic reverses or ends the drive (the member walks on).
+  const hit = buildingAhead(car, driver, hx, hy, stop)
+  if (hit !== undefined && (near === undefined || hit < near)) return speed > 0 ? "brake" : "hold"
   if (near === undefined) return undefined
   return near <= stop && speed > 0 ? "brake" : "hold"
+}
+
+/**
+ * fx8: the gap along heading (`hx`, `hy`) from the car's nose to the nearest entity of the driver's force that the car
+ * collides with (the car prototype's collision mask, so belts and other ground pieces are ignored) and that its body,
+ * driven straight on, would hit within `reach` tiles; undefined when there is none. Entities beside the body but not
+ * reaching past its nose are left out (a path may pass close along a row of machines).
+ */
+function buildingAhead(car: LuaEntity, driver: LuaEntity, hx: number, hy: number, reach: number): number | undefined {
+  // The prototype's box is in the car's own frame: x across, y along.
+  const box = car.prototype.collision_box
+  const halfWidth = (box.right_bottom.x - box.left_top.x) / 2
+  const nose = (box.right_bottom.y - box.left_top.y) / 2
+  const p = car.position
+  const fx = p.x + hx * (nose + reach)
+  const fy = p.y + hy * (nose + reach)
+  const pad = halfWidth + 3
+  const area = { left_top: { x: math.min(p.x, fx) - pad, y: math.min(p.y, fy) - pad }, right_bottom: { x: math.max(p.x, fx) + pad, y: math.max(p.y, fy) + pad } }
+  let near: number | undefined
+  for (const e of car.surface.find_entities_filtered({ area, force: driver.force, collision_mask: car.prototype.collision_mask.layers as never })) {
+    if (e === car || e.type === "character" || e.type === "car" || e.type === "entity-ghost") continue
+    const bb = e.bounding_box
+    const ex = (bb.left_top.x + bb.right_bottom.x) / 2 - p.x
+    const ey = (bb.left_top.y + bb.right_bottom.y) / 2 - p.y
+    // Half extents of the entity across and along the lane (its box is axis-aligned).
+    const w = (bb.right_bottom.x - bb.left_top.x) / 2
+    const h = (bb.right_bottom.y - bb.left_top.y) / 2
+    const rAlong = math.abs(hx) * w + math.abs(hy) * h
+    const rAcross = math.abs(hy) * w + math.abs(hx) * h
+    const proj = ex * hx + ey * hy
+    if (proj + rAlong <= nose) continue
+    const gap = proj - rAlong - nose
+    if (gap > reach) continue
+    if (math.abs(ex * hy - ey * hx) - rAcross >= halfWidth) continue
+    const d = math.max(gap, 0)
+    if (near === undefined || d < near) near = d
+  }
+  return near
 }
 
 export function stepDrive(character: LuaEntity, walk: WalkState, stats: ActionStats, config: Config, tick: number): "running" {

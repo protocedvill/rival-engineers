@@ -48,12 +48,16 @@ function makeNeutral(force: LuaForce): void {
 }
 
 /**
+ * The faction force's modifiers, applied at creation and at every think (so a resumed save gets them too).
+ * fx8: a destroyed building leaves a ghost from the start (vanilla turns this on with construction robotics), so the
+ * crew can build it again with its recipe and settings (jobs/rebuild.ts); the layout already plans that entity.
  * Benchmark only (parity-breaking, never in acceptance runs): the crew's force hand-crafts `benchmarkCraftingMultiplier`
  * times as fast (the engine's force-wide manual-crafting modifier, so it covers every character of the force including
  * one spawned later). Movement is handled by the walker's path teleport (`character/walk.ts`): a running-speed modifier
  * big enough for a benchmark makes the waypoint stepper skip waypoints and turn back.
  */
-export function applyBenchmarkModifiers(force: LuaForce, config: Config): void {
+export function applyForceModifiers(force: LuaForce, config: Config): void {
+  if (!force.create_ghost_on_entity_death) force.create_ghost_on_entity_death = true
   const craft = math.max(0, config.benchmarkCraftingMultiplier - 1)
   if (force.manual_crafting_speed_modifier !== craft) force.manual_crafting_speed_modifier = craft
 }
@@ -63,7 +67,7 @@ export function createFaction(name: string, options: CreateFactionOptions = {}):
   const forceName = FORCE_PREFIX + name
   const force = game.forces[forceName] ?? game.create_force(forceName)
   makeNeutral(force)
-  applyBenchmarkModifiers(force, getConfig())
+  applyForceModifiers(force, getConfig())
   const faction: FactionState = {
     name,
     surface: options.surface ?? game.surfaces[1].name,

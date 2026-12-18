@@ -123,6 +123,43 @@ describe("proto: player-less character drives a car", () => {
     })
   })
 
+  // fx8: a car at speed damages a building of its own force (finding above). A crew drive brakes for one in its lane
+  // and still gets the member to the goal (stuck, it ends the drive and the member walks on).
+  test("fx8: a crew member's drive does not run into a building of its own force in its lane", () => {
+    const lab = createLab(128)
+    const driver = spawnEngineer(lab, -110, 0)
+    driver.get_main_inventory()!.insert({ name: "car", count: 1 })
+    driver.get_main_inventory()!.insert({ name: "coal", count: 20 })
+    const ctrl = createController(driver)
+    enqueue(ctrl, { kind: "walk", goal: at(lab, 110, 0), radius: 1 })
+    let machine: LuaEntity | undefined
+    let hp = 0
+    let hit = false
+    let drove = false
+    everyTickFor(3500, () => {
+      if (machine !== undefined && (!machine.valid || (machine.health ?? 0) < hp)) hit = true
+      const car = driver.valid ? driver.vehicle : undefined
+      if (car === undefined) return
+      drove = true
+      // The route was planned on open ground; a machine stands in the lane once the car is at speed (the car leaving
+      // its path in a wide turn meets a building the same way).
+      if (machine === undefined && (car.speed ?? 0) > 0.2) {
+        const a = car.orientation * 2 * math.pi
+        machine = lab.surface.create_entity({ name: "assembling-machine-1", position: { x: car.position.x + 16 * math.sin(a), y: car.position.y - 16 * math.cos(a) }, force: driver.force })
+        hp = machine?.health ?? 0
+      }
+    })
+    after_ticks(3500, () => {
+      log(`[car-proto] building lane: machine ${machine === undefined ? "never placed" : machine.valid ? `${machine.health}/${hp}` : "destroyed"}, driver at ${driver.position.x - at(lab, 0, 0).x}`)
+      assert(drove, "the member drove (the test needs a drive)")
+      assert(machine !== undefined, "a machine was placed in the lane")
+      assert(!hit, "the machine in the lane was not hit")
+      const g = at(lab, 110, 0)
+      assert(math.abs(driver.position.x - g.x) <= 2 && math.abs(driver.position.y - g.y) <= 2, `driver reached the goal (at ${driver.position.x - g.x},${driver.position.y - g.y})`)
+      destroyController(ctrl)
+    })
+  })
+
   test("the driver reaches and builds from the seat", () => {
     const lab = createLab()
     const character = spawnEngineer(lab, 0, 0)

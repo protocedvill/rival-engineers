@@ -8,6 +8,7 @@ import { onEntityChanged } from "./planner/terrain"
 import { invalidateConfig } from "./config"
 import { onBufferBuilt } from "./modules/buffers"
 import { logEntityDamaged, logEntityDeath } from "./death-log"
+import { onPostEntityDied } from "./jobs/rebuild"
 import { registerRemoteInterface } from "./remote"
 import { registerReview } from "./review/index"
 import { initStorage } from "./storage-init"
@@ -56,6 +57,8 @@ for (const ev of [
 }
 // fx8: damage to faction buildings (diagnostic, death-log.ts).
 script.on_event(defines.events.on_entity_damaged, (e) => logEntityDamaged(e))
+// fx8: a destroyed faction building is built again from its ghost (jobs/rebuild.ts).
+script.on_event(defines.events.on_post_entity_died, (e) => onPostEntityDied(e))
 
 registerRemoteInterface()
 registerReview()

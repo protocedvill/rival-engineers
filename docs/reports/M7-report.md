@@ -2218,6 +2218,9 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 | `GROUND_CAP`, `GROUND_SCAN_CAP` | `character/walk.ts` | 2000 chunks requested, 4000 scanned per round | bounds map growth and the one-tick scan (pre-soak review F1/F2); the seed-3333 lake detour needed ~900 | no (agent guess) |
 | `GROUND_WAIT_TICKS`, `GROUND_CHECK_TICKS` | `character/walk.ts` | 3 × 3600, 60 | the walk waits until its chunks exist (at most 3 game-min), checking once a second | no (agent guess; generation speed not measured) |
 | `GROUND_COOLDOWN_TICKS` | `character/walk.ts` | 36000 (10 game-min) | game-wide spacing of first rounds, so failing walks cannot each generate thousands of chunks | no (agent guess) |
+| `REBUILD_FUEL_COUNT` (B392) | `jobs/rebuild.ts` | 5 | fuel put into a rebuilt burner entity; the same 5 a factory build gives its burners (`factory.ts` `buildOpts`) | no (agent value, copied from builds) |
+| `NEAR_TILES` (fx8 diagnostic) | `death-log.ts` | 16 | radius searched for crew and cars when a faction building dies or is damaged; diagnostic only, decides nothing | no (agent guess) |
+| `DAMAGE_LOG_TICKS` (fx8 diagnostic) | `death-log.ts` | 3600 (1 game-min) | a damaged building is logged again only after this long, so a car scraping along a row does not flood the log; diagnostic only | no (agent guess) |
 
 **Decided (user, in-session 2026-12-07, D99):** a short provider's excess goes to built providers of the item with spare
 before any parallel provider. Asked why crude struggles, the answer was: (1) consumers stay tied to their first field
@@ -2507,3 +2510,27 @@ and `router.heldMark` 56 MB. The growth started with goal g68 (production, 2 mod
 was still planning at 6.1 h. The census only splits `storage.planner` one level (`entries`), so which part of the plan
 job holds it is still unknown. A debug remote `memory_drill` (follows the biggest child down several levels) now goes
 into the probe's half-hourly census for the later fx7 seeds.
+
+### fx8 findings (2026-12-18)
+
+**fx8** (`m7-fixed10` on da6604b, `-j 4`) and **rx8** (`m7-random20`, `-j 3`), with the memory census, run side by side on
+the desktop (30 GB). Partial at this writing; none passed so far. Seed 44444 was stopped at ~6.1 h (4.2 GB, the B394
+search) so the pending fixed seeds could start. B391 (D67 drain at the drills' rate; review: net of mining
+productivity) is on `m7-dev` (691fea5) but not in these sweeps.
+
+- **Destroyed buildings (B392, fixed on `m7-wt`):** 6 of 9 seeds lost faction buildings with no enemies on the map, and
+  nothing rebuilt them; rx8 5387208 failed fast because its only brick site's drill died at ~3.8 h. A crew-driven car at
+  speed takes 142 of an assembler-1's 300 health in one hit (T2). Cars now brake for buildings in their lane, a destroyed
+  building's ghost gets a place job, faction forces leave ghosts from the start, and every death or damage is logged with
+  the crew and cars nearby.
+- **Iron supply (B393, open, item 1):** seed 222's replacement iron mines asked for 24 drills where the known patches
+  hold far less (26,712 candidates, 0 feasible), and the fallback loaded the demand onto a 3.5/s mine (the 14.66/s of
+  B391). The fix belongs in the design's mine sizing; proposed, not changed.
+- **Planner memory (B394, open, item 3):** one route search to the labs' blue input that ends in "no path" floods its
+  whole reachable area: 240 MB at 6 h in game; the capture replays it in 32 s.
+- **B395** (power death spiral, rx8 2229258) and **B396** (an empty circuit route, rx8 8646103) are open.
+- **Item 6 (captures "stop after g98") is not a bug:** fx8 seed 222 has captures through g242 (159 adopted plans); a
+  text-sorted `ls` lists g98 and g9 last.
+- **Planning arena:** all 578 scored values identical across d41fcd8, ebfe03d, ab1c7c9, da6604b and B391; the fresh-map
+  arena on 13 seeds (3333 and 12 random) gave 647/195/56 goals succeeded/failed/blocked and 442.9M work on d41fcd8,
+  da6604b and B391 alike (only the order of parts in a failure message varies, per Lua process).
