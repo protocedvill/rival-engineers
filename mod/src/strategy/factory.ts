@@ -21,6 +21,7 @@ import type { PlanDelta } from "../planner/plan-delta"
 import { recordDiagnostic } from "../diagnostic-events"
 import * as IDS from "../shared/ids"
 import { abandonParts, applyDiff, checkBuild, cloggedBelts, obstaclesFor, oldPieces, routeCheck } from "../planner/conflicts"
+import type { BuildCheck } from "../planner/conflicts"
 import { planReroute } from "../planner/reroute"
 import { CompareOptions, CompareResult, ConnectionRequest, logisticsFirst, ModuleRequest, overlongTaps, PlanEvidence, PlanRequest, portFedByOther } from "../planner/plan"
 import { sealedInputs } from "../planner/placement"
@@ -2112,6 +2113,22 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
     // connection rescues nothing while the wider plan routes (seed 1376111: 265k work, vs 50k spent failing).
     if (contest === undefined) {
       let widened = false
+      // B387: a built consumer's port that failed for good in rip mode without a seal proof is widened the same way.
+      const failedSubjects: Record<string, boolean> = {}
+      for (const x of failures) failedSubjects[x.key] = true
+      // A plan stopped by the work cap (B279, the only "plan" failure key) failed every connection it had not routed yet.
+      if (failedSubjects["plan"] === true && entry.job !== undefined) {
+        for (const ev of entry.job.evidence ?? []) {
+          if (ev.kind === "route" && entry.job.layout.routes[IDS.routeId(`route:${ev.subject}`)] === undefined) failedSubjects[ev.subject] = true
+        }
+      }
+      for (const port of FR.unprovenWalledGoals(f.layout, entry.job?.evidence ?? [], failedSubjects)) {
+        const n = f.graph.nodes[port.module]
+        if (n === undefined || CS.has(f.constraints, "noFeed", CS.portKey(n.role, port.port))) continue
+        if (!CS.add((f.constraints ??= {}), "wideJoin", CS.portKey(n.role, port.port))) continue
+        widened = true
+        log(`[rival-engineers] faction ${ctx.faction.name}: ${n.role} has its ${port.port} port walled in without a seal proof (goal ${g.id}, B387); its plans will use a wider route window`)
+      }
       for (const ev of entry.job?.evidence ?? []) {
         // B157: a pipe failure carries the same evidence shape, but `wideJoin` only widens a belt window; the pipe
         // retry works inside its own plan, so do not queue a no-op constraint (and a misleading log).
@@ -3663,6 +3680,62 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       say(`its routes do not reach their port in the layout: goal ${g.id} reroutes ${tree.length} routes in place (${plan.remove.length} entities to pick up, ${plan.add.length} to build, ${early.length} of them before the pick-up) (B83, B88, B360)`)
       return true
     }
+    /**
+     * The pieces `check` found wrong (missing, misdirected, stale, intruders) and `clogged`'s belts are re-placed by a
+     * repair goal (or it waits for the goal still placing them, B180). B385: the shared-port repair uses it too.
+     */
+    const repairPieces = (check: BuildCheck, clogged: { spec: EntitySpec; entity: LuaEntity }[]): void => {
+      // B52: a belt facing the wrong way is picked up first, then placed as planned (a ghost on the live one never revives).
+      // B56: so are the faction's own stale belt pieces standing where a missing route piece goes.
+      // B180: pieces another goal is still placing are its own to place: re-placing them too raced it for the same tiles.
+      const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
+      const busy = [...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec), ...clogged.map((c) => c.spec)].find((x) => placing[x.owner] !== undefined)
+      if (busy !== undefined) {
+        say(`waits for ${placing[busy.owner]} to finish placing ${busy.owner} (B180)`)
+        return
+      }
+      handOver([...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec), ...clogged.map((c) => c.spec)].map((x) => x.owner))
+      const clearJobs: IDS.JobId[] = []
+      // B370 (`b368` seed 3333, 9.6-10.1 h): a clear job another goal already scheduled is waited for too. A repair that only
+      // added jobs for entities without one went straight to placing over a stale splitter the previous repair's job had
+      // not picked up yet; two repairs in a row placed nothing for 10 rounds each and steel had no iron for 30 game-min.
+      for (const w of check.misdirected) clearJobs.push(JF.claimClearJob(ctx.faction, w.entity, ctx.config.factoryBuildPriority))
+      for (const s of check.stale) for (const e of s.entities) clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
+      // B306: a ghost intruder has nothing to mine: it is removed at once. B310: the log below reads the first one's
+      // position, so it is taken before (reading a destroyed ghost killed the game: b309r seed 44444, 7.7 h).
+      const firstIntruder = check.intruders.length > 0 ? `${check.intruders[0].position.x},${check.intruders[0].position.y}` : ""
+      for (const e of check.intruders) if (e.type === "entity-ghost") e.destroy()
+      else clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
+      for (const c of clogged) clearJobs.push(JF.claimClearJob(ctx.faction, c.entity, ctx.config.factoryBuildPriority))
+      // B345: bootstrap sites (live or retired) standing where the pieces go make way first, as for a reroute (B296).
+      const under: Record<number, boolean> = {}
+      for (const sp of [...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec)]) under[tkey(math.floor(sp.x), math.floor(sp.y))] = true
+      for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${r.edge ?? r.key} (B345)`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
+      const g: FactoryGoal = {
+        id: IDS.goalId(`g${f.nextGoal++}`),
+        kind: "repair",
+        status: "building",
+        nodes: [],
+        edges: [],
+        techs: [],
+        attempts: 1,
+        radius: 0,
+        createdTick: ctx.tick,
+        plannedTick: ctx.tick,
+        placed: 0,
+        rounds: 0,
+        reason: r.why,
+        // B101: the missing pieces too go through the clear phase (trees in their way are cleared before their ghosts).
+        growBuild: { phase: "clear", clearJobs, add: [...check.misdirected.map((w) => w.spec), ...check.stale.map((s) => s.spec), ...check.missing, ...clogged.map((c) => c.spec)], ghosts: [], placeJobs: [] },
+      }
+      f.goals.push(g)
+      let turned = check.misdirected.length > 0 ? `, turns ${check.misdirected.length} facing the wrong way (first ${check.misdirected[0].spec.name} at ${check.misdirected[0].spec.x},${check.misdirected[0].spec.y})` : ""
+      if (check.stale.length > 0) turned += `, picks up stale belts under ${check.stale.length} (first ${check.stale[0].spec.name} at ${check.stale[0].spec.x},${check.stale[0].spec.y} over ${check.stale[0].entities[0].name})`
+      if (check.intruders.length > 0) turned += `, picks up ${check.intruders.length} underground(s) inside its underground spans (first at ${firstIntruder}) (B95)`
+      if (clogged.length > 0) turned += `, empties ${clogged.length} belt(s) of ${clogged[0].spec.owner} holding a foreign item or another input on both lanes (first at ${clogged[0].spec.x},${clogged[0].spec.y}) (B107, B124)`
+      if (check.orphans.length > 0) turned += `, ${check.orphans.length} of them ghosts no job builds (first ${check.orphans[0].name} at ${check.orphans[0].x},${check.orphans[0].y})`
+      say(`goal ${g.id} re-places ${check.missing.length} entities${turned}`)
+    }
     // B140: several feeds share one consumer port. Reroute the whole merge tree once instead of repairing each feed
     // into "nothing missing".
     if (r.key.indexOf("shared:") === 0) {
@@ -3677,6 +3750,17 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         const o = f.graph.edges[id]
         if (o === undefined || o.kind !== "belt" || o.to !== rep.to || o.toPort !== rep.toPort || o.item !== rep.item) continue
         for (const rid of o.physical) if (f.layout.routes[rid] !== undefined && routes.indexOf(IDS.routeId(rid)) < 0) routes.push(IDS.routeId(rid))
+      }
+      // B385 (`fx5` seed 11, 6.8-8.2 h): every feed of n60's ore port read full at its producer and empty at n60. Old
+      // underground ends a tier rework had swapped fast stood inside the merged trunk's underground spans and took their
+      // pairing. This remedy only rerouted the tree in place: the layout was right, so the reroutes placed nothing (g127: 0
+      // entities) while the edge check that finds such intruders (B95) never ran for a shared port. The merge tree's
+      // pieces are checked against the world first, as one edge's would be.
+      const rc = routeCheck(f.layout, routes)
+      const world = checkBuild(ctx.surface, ctx.faction.force, f.layout, { modules: [], routes: rc.routes, poles: [] }, rc.only, ctx.faction)
+      if (world.missing.length > 0 || world.misdirected.length > 0 || world.stale.length > 0 || world.intruders.length > 0) {
+        repairPieces(world, [])
+        return
       }
       // B340 (b338r seed 3333, 13.2-14.3 h): copper plates on both lanes of two science lines' iron feeds held their ports
       // full while the assemblers starved; the shared-port remedy rerouted the same 10 routes in place five times (0 to
@@ -3881,56 +3965,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         return
       }
     }
-    // B52: a belt facing the wrong way is picked up first, then placed as planned (a ghost on the live one never revives).
-    // B56: so are the faction's own stale belt pieces standing where a missing route piece goes.
-    // B180: pieces another goal is still placing are its own to place: re-placing them too raced it for the same tiles.
-    const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
-    const busy = [...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec), ...clogged.map((c) => c.spec)].find((x) => placing[x.owner] !== undefined)
-    if (busy !== undefined) {
-      say(`waits for ${placing[busy.owner]} to finish placing ${busy.owner} (B180)`)
-      return
-    }
-    handOver([...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec), ...clogged.map((c) => c.spec)].map((x) => x.owner))
-    const clearJobs: IDS.JobId[] = []
-    // B370 (`b368` seed 3333, 9.6-10.1 h): a clear job another goal already scheduled is waited for too. A repair that only
-    // added jobs for entities without one went straight to placing over a stale splitter the previous repair's job had
-    // not picked up yet; two repairs in a row placed nothing for 10 rounds each and steel had no iron for 30 game-min.
-    for (const w of check.misdirected) clearJobs.push(JF.claimClearJob(ctx.faction, w.entity, ctx.config.factoryBuildPriority))
-    for (const s of check.stale) for (const e of s.entities) clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
-    // B306: a ghost intruder has nothing to mine: it is removed at once. B310: the log below reads the first one's
-    // position, so it is taken before (reading a destroyed ghost killed the game: b309r seed 44444, 7.7 h).
-    const firstIntruder = check.intruders.length > 0 ? `${check.intruders[0].position.x},${check.intruders[0].position.y}` : ""
-    for (const e of check.intruders) if (e.type === "entity-ghost") e.destroy()
-    else clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
-    for (const c of clogged) clearJobs.push(JF.claimClearJob(ctx.faction, c.entity, ctx.config.factoryBuildPriority))
-    // B345: bootstrap sites (live or retired) standing where the pieces go make way first, as for a reroute (B296).
-    const under: Record<number, boolean> = {}
-    for (const sp of [...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec)]) under[tkey(math.floor(sp.x), math.floor(sp.y))] = true
-    for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${r.edge ?? r.key} (B345)`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
-    const g: FactoryGoal = {
-      id: IDS.goalId(`g${f.nextGoal++}`),
-      kind: "repair",
-      status: "building",
-      nodes: [],
-      edges: [],
-      techs: [],
-      attempts: 1,
-      radius: 0,
-      createdTick: ctx.tick,
-      plannedTick: ctx.tick,
-      placed: 0,
-      rounds: 0,
-      reason: r.why,
-      // B101: the missing pieces too go through the clear phase (trees in their way are cleared before their ghosts).
-      growBuild: { phase: "clear", clearJobs, add: [...check.misdirected.map((w) => w.spec), ...check.stale.map((s) => s.spec), ...check.missing, ...clogged.map((c) => c.spec)], ghosts: [], placeJobs: [] },
-    }
-    f.goals.push(g)
-    let turned = check.misdirected.length > 0 ? `, turns ${check.misdirected.length} facing the wrong way (first ${check.misdirected[0].spec.name} at ${check.misdirected[0].spec.x},${check.misdirected[0].spec.y})` : ""
-    if (check.stale.length > 0) turned += `, picks up stale belts under ${check.stale.length} (first ${check.stale[0].spec.name} at ${check.stale[0].spec.x},${check.stale[0].spec.y} over ${check.stale[0].entities[0].name})`
-    if (check.intruders.length > 0) turned += `, picks up ${check.intruders.length} underground(s) inside its underground spans (first at ${firstIntruder}) (B95)`
-    if (clogged.length > 0) turned += `, empties ${clogged.length} belt(s) of ${clogged[0].spec.owner} holding a foreign item or another input on both lanes (first at ${clogged[0].spec.x},${clogged[0].spec.y}) (B107, B124)`
-    if (check.orphans.length > 0) turned += `, ${check.orphans.length} of them ghosts no job builds (first ${check.orphans[0].name} at ${check.orphans[0].x},${check.orphans[0].y})`
-    say(`goal ${g.id} re-places ${check.missing.length} entities${turned}`)
+    repairPieces(check, clogged)
   },
 }
 

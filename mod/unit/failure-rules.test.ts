@@ -1,5 +1,5 @@
 import { eq, run, test } from "./harness"
-import { escalateWidenedSeals, unexpandableProvider, FailedPlanFacts, idleProviderMoves, learnFromFailure, noFeedPorts, retryCannotHelp, SealEvidence, strongestReplan, unreachableFuel, unroutableFields } from "../src/strategy/failure-rules"
+import { escalateWidenedSeals, unexpandableProvider, unprovenWalledGoals, FailedPlanFacts, idleProviderMoves, learnFromFailure, noFeedPorts, retryCannotHelp, SealEvidence, strongestReplan, unreachableFuel, unroutableFields } from "../src/strategy/failure-rules"
 import { EAST, ModuleDef, Port, WEST } from "../src/modules/types"
 import { IDENTITY } from "../src/modules/geometry"
 import { asciiTerrain } from "../src/planner/grid"
@@ -166,6 +166,28 @@ test("B281: a goal seal cut by the window edge on an already widened port is esc
   eq(bare[1].sealed?.side ?? "", "goal", "it gets a goal seal")
   eq(bare[1].sealed?.edge ?? true, false, "counted as enclosure")
   eq(bare[2].sealed === undefined, true, "a port not widened yet")
+})
+
+test("B387: a built port that failed for good in rip mode without a seal proof is widened (then B281 can seal it)", () => {
+  const state = newLayout()
+  place(state, box("labs", 3, 3, [{ id: "in-blue", kind: "belt-in", pos: { x: 1.5, y: 0.5 }, dir: EAST as 0, item: "chemical-science-pack" }]), 10, 10)
+  const built = { module: moduleId("labs"), port: "in-blue" }
+  const fresh = { module: moduleId("n78"), port: "in-sulfur" }
+  const ev = [
+    { kind: "route", subject: "blue>labs", rip: false, reason: "no path", goal: built },
+    { kind: "route", subject: "blue>labs", rip: true, reason: "no path", goal: built },
+    { kind: "route", subject: "blue>labs", rip: true, reason: "no path", goal: built },
+    { kind: "route", subject: "sulfur>n78", rip: true, reason: "no path", goal: fresh },
+    { kind: "route", subject: "red>labs", rip: true, reason: "no path", goal: { module: moduleId("labs"), port: "in-red" } },
+    { kind: "route", subject: "proved>labs", rip: true, reason: "no path", goal: built, sealed: { side: "goal", port: built } },
+    { kind: "route", subject: "pipe>labs", mode: "pipe", rip: true, reason: "no path", goal: built },
+  ]
+  const keys = (failed: Record<string, boolean>): string => unprovenWalledGoals(state, ev, failed).map((p) => `${p.module}.${p.port}`).join(",")
+  eq(keys({ "blue>labs": true }), "labs.in-blue", "once, for the finally failed rip-mode subject into a built module")
+  eq(keys({ "sulfur>n78": true }), "", "not a module of the plan (it is placed again instead)")
+  eq(keys({ "red>labs": false }), "", "not a subject that later routed")
+  eq(keys({ "proved>labs": true }), "", "a proved seal goes through B63 as before")
+  eq(keys({ "pipe>labs": true }), "", "not a pipe")
 })
 
 test("B283: a lab array with no expansion unit is an unexpandable provider (a parallel lab array is planned)", () => {

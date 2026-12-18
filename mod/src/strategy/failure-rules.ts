@@ -253,6 +253,32 @@ export function escalateWidenedSeals(
 }
 
 /**
+ * B387 (fx5 seed 44444, labs' blue input, 5.3-7.7 h): a belt route into a built module's input port that failed for
+ * good in rip mode while the seal check never proved anything (its relaxed floods always met: the pocket in front of the
+ * port opened only where a belt would feed a neighbour). Without a proof the port was never widened (B63), so B281 never
+ * treated it as enclosed, and g64, g66 (3 attempts) and g68 failed the same way for 2.4 game-hours with no blue science.
+ * Such a port gets the wider window like a proved one; failing again there, B281 treats it as sealed. Only subjects the
+ * plan finally failed count (`failed`): evidence also keeps rungs that later recovered. Returns the goal ports.
+ */
+export function unprovenWalledGoals(
+  layout: LayoutState,
+  evidence: { kind: string; subject: string; mode?: string; rip?: boolean; reason?: string; sealed?: unknown; goal?: PortRef }[],
+  failed: Record<string, boolean>,
+): PortRef[] {
+  const out: PortRef[] = []
+  const seen: Record<string, boolean> = {}
+  for (const ev of evidence) {
+    if (ev.kind !== "route" || ev.mode === "pipe" || ev.rip !== true || ev.sealed !== undefined || ev.goal === undefined) continue
+    if (ev.reason !== "no path" || failed[ev.subject] !== true || findModule(layout, ev.goal.module) === undefined) continue
+    const key = `${ev.goal.module}.${ev.goal.port}`
+    if (seen[key] === true) continue
+    seen[key] = true
+    out.push(ev.goal)
+  }
+  return out
+}
+
+/**
  * B60/B283: a built node whose growth has no expansion unit is an unexpandable provider (`providerShort`): the design
  * keeps it and plans a parallel one for the rest. Lab arrays count too (B247 plans `labs/2`); `acc7b` seed 222 skipped
  * them and stayed at 6 of 34 labs.

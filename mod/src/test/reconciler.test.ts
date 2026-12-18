@@ -395,6 +395,8 @@ describe("M5b reconciler", () => {
   test("B278: a shared-port reroute in place re-places a route piece the world lost (the layout still lists it)", () => {
     // acc6 seed 44444: B102's belt back under a picked-up splitter failed; three reroutes of the copper ore port diffed the
     // old layout against the new one, so the lost belt was "unchanged" and never placed again.
+    // B385: the shared-port remedy now checks the merge tree against the world first, so a lost piece is re-placed by a
+    // plain repair before any reroute is tried; the lost belt must be rebuilt either way.
     const c = chainLab()
     const s = c.lab.surface
     const route = c.f.layout.routes["route:ore"]
@@ -416,6 +418,39 @@ describe("M5b reconciler", () => {
     assert(goal !== undefined, `a repair goal: ${serpent.line(said)}`)
     const add = goal.growBuild?.add ?? []
     assert(add.some((e) => e.name === "transport-belt" && math.floor(e.x) === step.x && math.floor(e.y) === step.y), `the lost belt at ${step.x},${step.y} is rebuilt: ${serpent.line(add.map((e) => `${e.name}@${e.x},${e.y}`))} (${serpent.line(said)})`)
+  })
+
+  test("B385: a shared port's repair picks up an underground standing inside the merge tree's underground span", () => {
+    // `fx5` seed 11 (6.8-8.2 h): old underground ends a tier rework had swapped fast stood inside n60's ore trunk's spans
+    // and took their pairing. The shared-port remedy only rerouted in place (0 entities placed) and never looked.
+    const c = chainLab()
+    const s = c.lab.surface
+    const route = c.f.layout.routes["route:ore"]
+    // Three straight belts in a row (not the ends, which carry the port's turn): the outer two become an underground pair.
+    let i = -1
+    for (let k = 1; k + 3 < route.steps.length; k++) {
+      const [a, b, d] = [route.steps[k], route.steps[k + 1], route.steps[k + 2]]
+      if (a.kind !== "belt" || b.kind !== "belt" || d.kind !== "belt" || a.dir !== b.dir || b.dir !== d.dir) continue
+      if (route.steps[k - 1].dir !== a.dir) continue
+      i = k
+      break
+    }
+    assert(i >= 0, "a straight run of three belts")
+    const [a, mid, b] = [route.steps[i], route.steps[i + 1], route.steps[i + 2]]
+    for (const st of [a, mid, b]) for (const e of s.find_entities_filtered({ position: { x: st.x + 0.5, y: st.y + 0.5 }, type: "transport-belt" })) e.destroy()
+    const dir = a.dir * 4
+    route.steps.splice(i, 3, { kind: "ug-in", x: a.x, y: a.y, dir: a.dir }, { kind: "ug-out", x: b.x, y: b.y, dir: b.dir })
+    route.tiles = route.tiles.filter((k) => k !== tkey(mid.x, mid.y))
+    s.create_entity({ name: route.underground, position: { x: a.x + 0.5, y: a.y + 0.5 }, direction: dir as never, type: "input", force: c.faction.force } as never)
+    s.create_entity({ name: route.underground, position: { x: b.x + 0.5, y: b.y + 0.5 }, direction: dir as never, type: "output", force: c.faction.force } as never)
+    // The leftover: an underground of the same tier and facing between them, which no route of the layout lists.
+    const intruder = s.create_entity({ name: route.underground, position: { x: mid.x + 0.5, y: mid.y + 0.5 }, direction: dir as never, type: "output", force: c.faction.force } as never)!
+    assert(intruder !== undefined && intruder.valid, "the intruder stands")
+    const said = remedyNow(c.faction, c.f, { key: "shared:ore", kind: "repair", edge: "ore", why: "B385 test" })
+    const goal = c.f.goals.filter((x) => x.kind === "repair")[0]
+    assert(goal !== undefined, `a repair goal: ${serpent.line(said)}`)
+    const targets = (goal.growBuild?.clearJobs ?? []).map((id) => c.faction.board.jobs[id]?.payload).filter((p) => p?.kind === "clear").map((p) => (p as { target: LuaEntity }).target)
+    assert(targets.some((t) => t.valid && t === intruder), `the intruder is picked up: ${serpent.line(said)}`)
   })
 
   test("B360: a reroute places its new plain belts and poles beside the old line first; pieces on old tiles and undergrounds wait", () => {

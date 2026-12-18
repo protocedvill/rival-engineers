@@ -639,6 +639,28 @@ describe("job board", () => {
     })
   })
 
+  // B385 (`fx5` seed 11, 6.4-8.3 h): a tier rework's open swaps turned old underground ends fast after a growth had
+  // rerouted their route and scheduled them to be picked up; the pick-up jobs then pointed at entities that were gone, and
+  // the fast ends stayed inside the new route's underground spans. A piece that is being picked up is not swapped.
+  test("B385: an open swap whose piece is being picked up fails, and the piece is picked up", () => {
+    const lab = createLab(24)
+    const faction = createFaction(newFactionName("swap-pickup"), { position: at(lab, -8, 6), crew: 1 })
+    stockpile(lab, faction, -6, 8, { "fast-transport-belt": 2 })
+    const s = lab.surface
+    const force = faction.force
+    const p = { x: math.floor(at(lab, 4, -4).x) + 0.5, y: math.floor(at(lab, 4, -4).y) + 0.5 }
+    const old = s.create_entity({ name: "transport-belt", position: p, direction: defines.direction.east, force })!
+    const swap = addUpgradeJob(faction, old, "fast-transport-belt")!
+    const pick = addClearJob(faction, old)
+    awaitBoard(faction, 3600, () => {
+      const j = getJob(faction.board, swap)
+      assert(j?.status === "failed" && j.reason === "picked-up", `swap job: ${j?.status} (${j?.reason})`)
+      assert(getJob(faction.board, pick)?.status === "done", `pick-up job: ${getJob(faction.board, pick)?.status}`)
+      const left = s.find_entities_filtered({ position: p, type: "transport-belt", force })
+      assert(left.length === 0, `nothing stands at the piece's tile: ${left.map((e) => e.name).join(", ")}`)
+    })
+  })
+
   // eff6 seed 3333 (g94, 9.2 h): a rework's removed piece (a trunk tile its new tap's splitter replaces) was picked up
   // at once while 592 swaps ran one belt at a time: the trunk stayed cut ~20 game-min. It is picked up after the swaps.
   test("eff6 seed 3333: a rework picks up its removed pieces only after its in-place swaps", () => {

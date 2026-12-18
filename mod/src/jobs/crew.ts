@@ -954,14 +954,48 @@ function robotWork(faction: FactionState, tick: number, config: Config): ((this:
   }
 }
 
+/**
+ * B385: unit numbers of the entities active clear jobs will pick up, or undefined when no swap (upgrade) job is open
+ * (nothing to check against, so the board is not walked twice).
+ */
+function pickUpTargets(faction: FactionState): Record<number, boolean> | undefined {
+  const board = faction.board
+  let swaps = false
+  for (const id of board.active) {
+    const job = board.jobs[id]
+    if (job.status === "open" && job.payload.kind === "upgrade") {
+      swaps = true
+      break
+    }
+  }
+  if (!swaps) return undefined
+  const out: Record<number, boolean> = {}
+  for (const id of board.active) {
+    const job = board.jobs[id]
+    if (job.payload.kind !== "clear" || job.status === "done" || job.status === "failed") continue
+    const t = job.payload.target
+    if (t.valid && t.unit_number !== undefined) out[t.unit_number] = true
+  }
+  return out
+}
+
 /** Fails ready jobs whose targets are gone, so nobody claims them. */
 function dropDeadJobs(faction: FactionState, tick: number): void {
   const board = faction.board
   sweepOrders(faction)
+  const pickedUp = pickUpTargets(faction)
   for (const id of [...board.active]) {
     const job = board.jobs[id]
     if (job.status !== "open") continue
     const payload = job.payload
+    // B385 (`fx5` seed 11, 6.4-8.3 h): a tier rework's open swap turned three old underground ends of n61's ore route
+    // fast after growth g112 had rerouted that route and scheduled them to be picked up. The pick-up jobs then pointed at
+    // entities that were gone, the fast ends stayed inside the new route's underground spans and took its pairing, and the
+    // steel smelter n60 got no ore for 1.4 game-hours. A piece that is being picked up is not swapped.
+    if (payload.kind === "upgrade" && pickedUp !== undefined && payload.target.valid && payload.target.unit_number !== undefined && pickedUp[payload.target.unit_number] === true) {
+      failJob(board, id, "picked-up", tick)
+      continue
+    }
     let gone: string | undefined
     // M7c.8: an open self-job can never be claimed again (saves from before the pollActions fix hold thousands).
     if (isSelfJob(job)) gone = "orphan-self-job"

@@ -218,6 +218,32 @@ test("B97: a built parallel provider whose group lost its first member keeps its
   ok(d.edges.some((e) => e.from === "coal>power" && e.to === "power" && e.merge === true), "which joins the kept belt")
 })
 
+test("B386: a retiring parallel member's share gets a replacement; the healthy first member keeps its consumers", () => {
+  // `fx5` seed 3333 (8.7-10.2 h): the copper mine `~2` of the red-science line was worked out. Only a retiring first
+  // member got a replacement (D76): `~2`'s share fell back on the first mine, which could not grow, and no replacement
+  // was planned until that mine retired too, 1.4 game-hours later.
+  const d = design(ctx({
+    enabled: ELECTRIC,
+    providerCaps: { "coal>power": 0.03, "coal>power~2": 0.03 },
+    providerFeeds: { "coal>power": { "power.in-fuel": true }, "coal>power~2": { "power.in-fuel": true } },
+    retiring: { "coal>power~2": true },
+  }), { item: RED, perSecond: 1 })
+  const first = byRole(d.nodes, "coal>power")
+  ok(first !== undefined, `the first mine stays: ${d.nodes.filter((n) => n.item === "coal").map((n) => `${n.role}=${n.need}`).join(",")}`)
+  ok(first!.need <= 0.03 + 1e-9, `the first mine is not asked to grow past its capacity (${first!.need})`)
+  const repl = d.nodes.find((n) => n.item === "coal" && n.role !== "coal>power" && n.role !== "coal>power~2" && d.edges.some((e) => e.from === n.role && e.to === "power"))
+  ok(repl !== undefined, `a replacement provider feeds the steam block: ${d.nodes.filter((n) => n.item === "coal").map((n) => n.role).join(",")}`)
+  eq(repl!.newSite, true, "on a site of its own")
+  ok(d.edges.some((e) => e.from === repl!.role && e.to === "power" && e.merge === true), "merging into the belts the retiring mine still feeds")
+  // Without a retiring member nothing changes: the first member is asked for the rest (B97 keeps ~2's share).
+  const calm = design(ctx({
+    enabled: ELECTRIC,
+    providerCaps: { "coal>power": 0.03, "coal>power~2": 0.03 },
+    providerFeeds: { "coal>power": { "power.in-fuel": true }, "coal>power~2": { "power.in-fuel": true } },
+  }), { item: RED, perSecond: 1 })
+  ok(!calm.nodes.some((n) => n.item === "coal" && n.newSite === true), `no replacement without a retiring member: ${calm.nodes.filter((n) => n.item === "coal").map((n) => n.role).join(",")}`)
+})
+
 test("B97: on the sharing path too, a built provider feeding the shared role's consumers keeps them first", () => {
   // Sweep 3e1c4d7 seed 7625436: the iron group was planned as a shared role (~3) for all three consumers, and the
   // built ~2 that fed the same ports dropped out of the design.

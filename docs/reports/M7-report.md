@@ -2437,3 +2437,31 @@ Open:
   the open question; inspect from a snapshot if fx5 repeats it. `EMPTY BUILT MODULE: n6` was a worked-out coal mine
   moving to the next part of its patch (D55): its drills were picked up while the module still read as built.
 - **Seed 3333 / 11 late collapses:** B381/B382 explain part of them; the rest is to be read from the next sweep.
+
+### fx5 findings (2026-12-18)
+
+**fx5** (`m7-fixed10` on ebfe03d with B380-B384, `-j 2`, partial: Claude Code stopped it after 5 seeds to start fx6 on the
+memory-census build; seeds 11 and 3333 ran 16 h, 555555 13 h, 222 fail-fast at 8.5 h, 44444 stopped at 7.7 h). None
+passed. Fixed on `m7-dev` (not soaked yet; BUGS B385-B387):
+
+- **B385** (seed 11, collapse from ~7 h): in-place tier swaps on an ore route were still open when a relocation rerouted
+  it; the swaps turned old underground ends into fast ones that the reroute's clear jobs no longer targeted, and they
+  stole the new route's underground pairing. The shared-port repair only rerouted. Open swaps on a piece being picked
+  up now fail, and the shared-port repair checks the world (missing, stale, misdirected, intruders) first.
+- **B386** (seed 3333): a worked-out second member of the copper-mine family got no replacement for 1.4 game-h, until
+  the family's first member retired too. D76 now also counts a retiring family member that feeds the design's consumers.
+- **B387** (seed 44444, no blue science by 7.7 h): the labs' blue input sat in a pocket the router could not enter, but
+  the seal check never proved it closed, so the wider-window (B63) and enclosure (B281) rules never acted; 5 plans failed
+  at ~0.5 game-h each. A built port that fails for good in rip mode without proof is now widened like a proved one.
+
+Open:
+
+- **Seed 555555** (engine row n63 short of iron from ~7.3 h): not a routing fault. n45's iron side-loads onto n15's
+  trunk upstream of n63's tap (checked with `landsDownstream` on the 4.8 h and 7.0 h layouts), but both iron smelters ran
+  flat out and the trunk's earlier taps took the plates first; n45 was grown only at 8.57 h. Slow supply growth for a
+  shared trunk, to read again in fx6.
+- **Seed 3333:** a repair's tap splitter replaced two trunk belts on the circuit line and cut it for ~20 game-min
+  (9.3-9.67 h); it recovered by itself.
+- **Seed 11:** mines placed on small patch remnants (n80 built at 4.63 h, worked out at 5.58 h on 6 ore tiles); the
+  orphan sweep removed fresh g112 underground ghosts as "no live plan owns it" (not investigated).
+- **Seed 1212121**'s open n139 finding (fx4) may be the B385 pattern (a starved tap after in-place swaps).

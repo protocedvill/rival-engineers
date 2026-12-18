@@ -988,6 +988,26 @@ function familyRoles(ctx: DesignContext, family: string): string[] {
   return familyIndex.byFamily[family] ?? []
 }
 
+/**
+ * B386 (`fx5` seed 3333, 8.7-10.2 h): whether a retiring parallel member of `role`'s family (`role~2`, ...) feeds one of
+ * `consumers`' ports. The copper mine `~2` of the red-science line was worked out; only a retiring first member got a
+ * replacement (D76), so its share fell back on the first mine, which had no ore left to grow over. No replacement was
+ * planned until that mine retired as well, 1.4 game-hours later, and science stopped. Such a member's consumers get a
+ * replacement as for the first member; the family's healthy built members keep what they feed (B97). Returns the ports
+ * of `consumers` that retiring members feed (the replacement merges there), or undefined when none does.
+ */
+function retiringFamilyFeeds(ctx: DesignContext, role: string, consumers: Demand[]): Record<string, boolean> | undefined {
+  if (ctx.retiring === undefined || ctx.providerFeeds === undefined) return undefined
+  let out: Record<string, boolean> | undefined
+  for (const r of familyRoles(ctx, roleFamily(role))) {
+    if (r === role || ctx.retiring[r] !== true) continue
+    const feeds = ctx.providerFeeds[r]
+    if (feeds === undefined) continue
+    for (const c of consumers) if (feeds[`${c.to}.${c.toPort}`] === true) (out ??= {})[`${c.to}.${c.toPort}`] = true
+  }
+  return out
+}
+
 /** B199: what is left of a built provider's capacity after the walks so far. */
 function builtLeft(w: Walk, role: string): number | undefined {
   const cap = w.ctx.providerCaps?.[role]
@@ -1130,9 +1150,14 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   if (role === undefined || role === "") role = `${item}${w.suffix}`
   // D76: the retiring provider's role is still in the graph, so reusing it would make the diff think its replacement
   // already exists. Plan the replacement under a fresh parallel role, merging into the belt the old provider still feeds.
-  if (sharedRole === undefined && ctx.retiring !== undefined && ctx.retiring[role] === true) {
-    const ports: Record<string, boolean> = {}
-    for (const c of consumers) ports[`${c.to}.${c.toPort}`] = true
+  const familyPorts = sharedRole === undefined && ctx.retiring !== undefined && ctx.retiring[role] !== true ? retiringFamilyFeeds(ctx, role, consumers) : undefined
+  if (sharedRole === undefined && ctx.retiring !== undefined && (ctx.retiring[role] === true || familyPorts !== undefined)) {
+    // B386 (review): for a retiring later member, only the ports it fed; the healthy members keep theirs (B97 below).
+    let ports: Record<string, boolean> | undefined = familyPorts
+    if (ports === undefined) {
+      ports = {}
+      for (const c of consumers) ports[`${c.to}.${c.toPort}`] = true
+    }
     mergePorts = mergePorts ?? ports
     role = parallelRole(w, role, true)
     // B81: a replacement never shares the provider it replaces. Folded into the retiring whole-patch mine (D52), it was
