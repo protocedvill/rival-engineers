@@ -2507,3 +2507,13 @@ and `router.heldMark` 56 MB. The growth started with goal g68 (production, 2 mod
 was still planning at 6.1 h. The census only splits `storage.planner` one level (`entries`), so which part of the plan
 job holds it is still unknown. A debug remote `memory_drill` (follows the biggest child down several levels) now goes
 into the probe's half-hourly census for the later fx7 seeds.
+
+### fx7 seed 555555 with B389/B390 (2026-12-18)
+
+Seed 555555 ran 70a3ea4 and finished 16 h without passing (red and green 30-34/min at 7 h, 5-9/min of each pack by 13 h).
+The new logging fired. B390 queued water repairs for three water-starved consumers of the offshore pump n67 (each waited
+for a goal still placing its route). The B389 snapshot appeared 250 times, and most snapshots show both lanes at the port
+empty ("-|-"): the route stands and nothing arrives, so these "repairs" are supply shortages miscalled as broken routes
+(the trace's "nothing arrives while the producer makes X/s" fires on a producer whose output goes elsewhere). One
+snapshot found an unbuilt **ghost** belt on the port's outside tile (935,-53, iron plates into the gear row n?) while the
+repair said "nothing missing": the build check counts a ghost as a standing piece. Both are open (next ids B392/B393; B391 went to the ore-left estimate).
