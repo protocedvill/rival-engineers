@@ -103,6 +103,8 @@ test("retire: a mine drains its patch at what its drills mine, not at its planne
   eq(mineDrainRate(2, sevenDrills), 2, "consumers taking less than the drills mine")
   eq(mineDrainRate(0, sevenDrills), 3.5, "no belt rate: the drills")
   eq(mineDrainRate(5, []), 5, "no drill on ore read: the planned rate")
+  eq(mineDrainRate(2.4, sevenDrills, 0.2), 2, "consumers taking 2.4 items/s with +20% mining productivity drain 2 ore/s")
+  eq(mineDrainRate(14.66, sevenDrills, 0.2), 3.5, "productivity never lifts the drain above what the drills mine")
 })
 
 run("retire")

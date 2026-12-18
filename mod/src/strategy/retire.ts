@@ -121,15 +121,17 @@ export function pruneRetiring(records: Record<string, RetireRecord>, roles: stri
 }
 
 /**
- * Item 5 (fx7 seed 222, n115): the rate a mine drains its patch at. Its consumers can take at most what its belts plan
- * (`planned`), and its drills can mine at most `drillRates` (one entry per drill still on ore, `mining_speed /
- * mining_time` items/s; mining productivity adds output without depleting the patch). The D67 lead read the planned
- * rate alone (14.66/s on a 7-drill mine making 3.5/s), so it saw a quarter of the minutes left and retired the mine
- * early. A plan with no belt rate falls back to the drills.
+ * B391 (fx7 seed 222, n115): the ore a mine drains from its patch per second. Its consumers take at most `planned` items/s
+ * (its belts' planned rate), which costs `planned / (1 + productivity)` ore/s, since mining productivity adds output
+ * without depleting the patch; its drills mine at most `drillRates` ore/s (one entry per drill still on ore,
+ * `mining_speed / mining_time`). The D67 lead read the planned rate alone (14.66/s on a 7-drill mine making 3.5/s), so it
+ * saw a quarter of the minutes left and retired the mine early. A mine with no planned rate drains at its drills' rate;
+ * one with no drill on ore read keeps the planned drain (every drill dry is handled apart, D55).
  */
-export function mineDrainRate(planned: number, drillRates: number[]): number {
+export function mineDrainRate(planned: number, drillRates: number[], productivity = 0): number {
   let drills = 0
   for (const r of drillRates) drills += r
-  if (planned <= 0) return drills
-  return drillRates.length > 0 ? math.min(planned, drills) : planned
+  const consumed = planned > 0 ? planned / (1 + math.max(0, productivity)) : 0
+  if (consumed <= 0) return drills
+  return drillRates.length > 0 ? math.min(consumed, drills) : consumed
 }

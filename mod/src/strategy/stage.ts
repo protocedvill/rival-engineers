@@ -257,9 +257,9 @@ export function oreRunsOut(f: FactoryState, role: string): boolean {
   if (o === undefined) return false
   const n = nodeByRole(f.graph, role)
   if (n === undefined || n.item === undefined) return false
-  // Item 5: no faster than its drills mine (`drillRate`, recorded by fuel.ts `checkMineOre`).
-  const planned = rateIn(n.capacity.outputs, n.item)
-  const rate = o.drillRate !== undefined && o.drillRate > 0 ? math.min(planned, o.drillRate) : planned
+  // B391: the drain at full output as fuel.ts `checkMineOre` last computed it (capped by the drills, net of
+  // productivity); a save from before B391 has none until the next check.
+  const rate = o.fullDrain ?? rateIn(n.capacity.outputs, n.item)
   return rate > 0 && o.amount / rate / 60 < o.minMinutes
 }
 
