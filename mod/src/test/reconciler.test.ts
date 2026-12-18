@@ -11,8 +11,9 @@ import { portOutsideTile } from "../modules/geometry"
 import { worldPos } from "../modules/stamp"
 import { EAST, ModuleDef, NORTH, SOUTH } from "../modules/types"
 import { beltTiers } from "../planner/capacity"
+import { portSnapshot } from "../planner/conflicts"
 import { tkey, Vec } from "../planner/grid"
-import { commitModule, findModule, LayoutState, newLayout, PlacedModule } from "../planner/layout"
+import { commitModule, findModule, findPort, LayoutState, newLayout, PlacedModule, portTile } from "../planner/layout"
 import { addEdge, addNode, LogicalGraph, LogicalNode, NodeKind } from "../planner/logical"
 import { newRoutingJob, runJob } from "../planner/plan"
 import { selectPolicy } from "../planner/policy"
@@ -930,5 +931,23 @@ describe("M5b reconciler", () => {
       assert((c.missing["heavy-oil"] ?? 0) === (a.missing["heavy-oil"] ?? 0) && (c.missing["light-oil"] ?? 0) === (a.missing["light-oil"] ?? 0), "its own heavy and light oil are not missing")
       done()
     })
+  })
+  test("B389: a belt port's snapshot names what stands at it (belts, inserters, machines and a vehicle on its tiles)", () => {
+    // fx6 seed 1212121 (4.8-15 h): a plastic plant starved of coal for ten game-hours while coal waited at its port, and
+    // 26 repairs said "nothing missing" with nothing to tell why. The snapshot goes into that message.
+    const c = chainLab()
+    const s = c.lab.surface
+    const layout = c.f.layout
+    const at0 = portSnapshot(s, c.faction.force, layout, "gears", "in-iron-plate")
+    log(at0)
+    assert(string.find(at0, "transport-belt", 1, true)[0] !== undefined, `a belt on the port: ${at0}`)
+    assert(string.find(at0, "inserter at", 1, true)[0] !== undefined, `the module's inserters: ${at0}`)
+    assert(string.find(at0, "(iron-gear-wheel)", 1, true)[0] !== undefined, `the assembler's recipe: ${at0}`)
+    // A car parked on the port's inside tile shows up, though it is no layout piece.
+    const t = portTile(c.gears, findPort(c.gears, "in-iron-plate")!)
+    assert(s.create_entity({ name: "car", position: { x: t.x + 0.5, y: t.y + 0.5 }, force: c.faction.force }) !== undefined, "car placed")
+    const at1 = portSnapshot(s, c.faction.force, layout, "gears", "in-iron-plate")
+    assert(string.find(at1, `in ${t.x},${t.y}: car`, 1, true)[0] !== undefined, `the car: ${at1}`)
+    assert(portSnapshot(s, c.faction.force, layout, "gears", "no-such-port") === "port not in the layout", "unknown port")
   })
 })

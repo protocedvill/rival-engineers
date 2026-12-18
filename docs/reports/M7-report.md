@@ -2474,3 +2474,13 @@ caches tile costs for its life, the ground it read as unknown was scanned while 
 unknown ground was left for B383 to ask for. A failed pipe search that read ground as unknown which is known now starts
 again, fresh. Replays of remote-pipe captures stop at the capture box's edge (ground outside reads unknown), so they
 understate what the game's search saw.
+
+### fx6 seed 1212121 (2026-12-18)
+
+Seed 1212121 collapsed several times from 6.5 h. Red and green packs backed up because the labs lacked blue ones. Its only
+plastic plant n144 stopped at 4.75 h and never ran again. **B389** (open): its coal, crude and plastic all went to 0/s,
+the pumpjacks sat blocked behind a full pipe, and 26 unclog repairs found "nothing missing". The module itself delivers at
+every rotation in a lab run, the crude segment is under the pipeline extent, and no car was left on the port. Nothing
+recorded shows what stood at the port, so the commit only adds a diagnostic: a belt repair that finds nothing missing now
+logs the port's belts and lanes, any entity on its tiles, and the nearby inserters and machines with their contents.
+The next soak that hits this stall will say what holds it.

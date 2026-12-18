@@ -15,7 +15,7 @@ import { foreignEntitiesOn } from "../world/claims"
 import { allParts, BuildParts, entityDiff, EntitySpec, partEntities, partTiles, routeEntities } from "./build-list"
 import type { JobId, RouteId } from "../shared/ids"
 import { ccw, DX, DY, keyX, keyY, tkey, Vec } from "./grid"
-import { dependentRoutes, findModule, findPort, LayoutState, portTile, pumpPoleLine, removeModule, ripRoute } from "./layout"
+import { dependentRoutes, findModule, findPort, LayoutState, portOutside, portTile, pumpPoleLine, removeModule, ripRoute } from "./layout"
 import { keepBridges, rehomeKeptPoles, removePoleLines, removePoles } from "./power"
 import { destroyEntity, markDirty } from "./terrain"
 import { findEntities } from "../work"
@@ -617,6 +617,65 @@ function lineItems(e: LuaEntity, line: number): Record<string, boolean> {
   const out: Record<string, boolean> = {}
   for (const it of e.get_transport_line(line).get_contents()) out[it.name] = true
   return out
+}
+
+/**
+ * B389 (fx6 seed 1212121, 4.8-15 h): what stands at a belt-in port when a repair finds nothing missing and nothing
+ * clogged, for the log: the belts on the port's outside and inside tiles (each lane's items), and the inserters and
+ * machines of the module near the port (status, held items, recipe). The plastic plant n144 starved of coal for ten
+ * game-hours with coal waiting at its port; 26 repairs said "nothing missing" and the frame dumps did not reach it.
+ */
+export function portSnapshot(surface: LuaSurface, force: string, layout: LayoutState, module: string, port: string): string {
+  const m = findModule(layout, module)
+  const p = m !== undefined ? findPort(m, port) : undefined
+  if (m === undefined || p === undefined) return "port not in the layout"
+  const statusName: Record<number, string> = {}
+  for (const [k, v] of pairs(defines.entity_status)) statusName[v as unknown as number] = k as string
+  const lanes = (e: LuaEntity): string => {
+    const out: string[] = []
+    for (const line of [1, 2]) {
+      const items: string[] = []
+      for (const c of e.get_transport_line(line).get_contents()) items.push(`${c.name}x${c.count}`)
+      out.push(items.length > 0 ? items.join("+") : "-")
+    }
+    return out.join("|")
+  }
+  const parts: string[] = []
+  const inner = portTile(m, p)
+  const outer = portOutside(m, p)
+  for (const [label, t] of [["out", outer], ["in", inner]] as [string, Vec][]) {
+    // Any force: a vehicle or another force's entity on the tile counts (an inserter takes from a parked car's trunk).
+    const es = findEntities(surface, { position: { x: t.x + 0.5, y: t.y + 0.5 } }).filter((e) => e.type !== "resource")
+    if (es.length === 0) parts.push(`${label} ${t.x},${t.y}: empty`)
+    for (const e of es) parts.push(`${label} ${t.x},${t.y}: ${e.name} dir ${e.direction}${BELT_TYPES.indexOf(e.type) >= 0 ? ` ${lanes(e)}` : ""}`)
+  }
+  const near = findEntities(surface, { area: [[inner.x - 3, inner.y - 3], [inner.x + 4, inner.y + 4]], type: ["inserter", "assembling-machine", "furnace", "lab"], force })
+  for (const e of near) {
+    const st = e.status !== undefined ? statusName[e.status as unknown as number] ?? `${e.status}` : "-"
+    if (e.type === "inserter") {
+      const held = e.held_stack.valid_for_read ? `${e.held_stack.name}x${e.held_stack.count}` : "nothing"
+      parts.push(`${e.name} at ${e.position.x},${e.position.y} dir ${e.direction} ${st} holds ${held} from ${e.pickup_target?.name ?? "ground"}`)
+    } else {
+      let r: string | undefined
+      if (e.type !== "lab") {
+        const [recipe] = e.get_recipe()
+        r = recipe?.name
+      }
+      // DeepSeek review: each machine type has its own inventories; outputs count too (a full output stops a machine).
+      const held: string[] = []
+      const invs =
+        e.type === "furnace" ? [defines.inventory.furnace_source, defines.inventory.furnace_result]
+        : e.type === "lab" ? [defines.inventory.lab_input]
+        : [defines.inventory.crafter_input, defines.inventory.crafter_output]
+      for (const id of invs) {
+        const inv = e.get_inventory(id)
+        if (inv !== undefined) for (const c of inv.get_contents()) held.push(`${c.name}x${c.count}`)
+      }
+      for (const [name, amount] of pairs(e.get_fluid_contents())) held.push(`${name}x${math.floor(amount)}`)
+      parts.push(`${e.name} at ${e.position.x},${e.position.y} ${st}${r !== undefined ? ` (${r})` : ""} has ${held.length > 0 ? held.join("+") : "nothing"}`)
+    }
+  }
+  return parts.join("; ")
 }
 
 /**

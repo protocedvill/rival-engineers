@@ -20,7 +20,7 @@ import { preparePlanDelta } from "../planner/plan-delta"
 import type { PlanDelta } from "../planner/plan-delta"
 import { recordDiagnostic } from "../diagnostic-events"
 import * as IDS from "../shared/ids"
-import { abandonParts, applyDiff, checkBuild, cloggedBelts, obstaclesFor, oldPieces, routeCheck } from "../planner/conflicts"
+import { abandonParts, applyDiff, checkBuild, cloggedBelts, obstaclesFor, oldPieces, portSnapshot, routeCheck } from "../planner/conflicts"
 import type { BuildCheck } from "../planner/conflicts"
 import { planReroute } from "../planner/reroute"
 import { CompareOptions, CompareResult, ConnectionRequest, logisticsFirst, ModuleRequest, overlongTaps, PlanEvidence, PlanRequest, portFedByOther } from "../planner/plan"
@@ -3961,7 +3961,14 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         return
       }
       if (clogged.length === 0) {
-        say(check.conflicts.length > 0 ? `blocked: ${check.conflicts[0].blocker}` : e.kind === "power" ? `nothing missing (${off ? "the layout's poles do not reach it" : island ? "its poles reach the grid's, but the game wired none: the next plan joins it (B210)" : "the layout's poles reach it"})` : "nothing missing")
+        // B389: a belt edge with nothing missing and nothing clogged says what stands at the port (fx6 seed 1212121: the
+        // plastic plant starved of coal for ten game-hours, 26 times "nothing missing", out of the frame dumps' reach).
+        let at = ""
+        if (e.kind === "belt" && e.toPort !== undefined && check.conflicts.length === 0) {
+          const inLayout = (id: string): boolean => LO.findModule(f.layout, id) !== undefined
+          at = `; at the port: ${portSnapshot(ctx.surface, ctx.faction.force, f.layout, LG.connectModule(f.graph, e.to, inLayout) ?? e.to, e.toPort)}`
+        }
+        say(check.conflicts.length > 0 ? `blocked: ${check.conflicts[0].blocker}` : e.kind === "power" ? `nothing missing (${off ? "the layout's poles do not reach it" : island ? "its poles reach the grid's, but the game wired none: the next plan joins it (B210)" : "the layout's poles reach it"})` : `nothing missing${at}`)
         return
       }
     }
