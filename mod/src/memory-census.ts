@@ -186,3 +186,35 @@ export function memoryCensus(deep = 6, limit = 6): MemoryCensus {
   census.caches = caches.filter((c) => c.part.bytes > 0)
   return census
 }
+
+/**
+ * Debug (fx7 seed 44444): which field of a big part holds its memory. From `storage.<path>` (dotted keys), each level
+ * lists the `limit` biggest table children and descends into the biggest, `levels` times (planner → entries → a job →
+ * its search → ...). Read-only, like `memoryCensus`. Each level walks only the subtree it descends into.
+ */
+export function memoryDrill(path = "planner", levels = 6, limit = 6): { path: string; top: { key: string; part: CensusPart }[] }[] {
+  const out: { path: string; top: { key: string; part: CensusPart }[] }[] = []
+  let at: unknown = storage
+  let where = "storage"
+  for (const key of path.split(".")) {
+    if (type(at) !== "table") return out
+    at = (at as LuaTable<AnyNotNil, unknown>).get(key)
+    where = `${where}.${key}`
+  }
+  for (let i = 0; i < levels && type(at) === "table"; i++) {
+    // DeepSeek review: keep the biggest child's value itself (its key's string form may not be unique: 1 and "1").
+    const sized: { key: string; part: CensusPart; value: unknown }[] = []
+    for (const [k, v] of pairs(at as LuaTable<AnyNotNil, unknown>)) {
+      if (type(v) !== "table") continue
+      const part = newPart()
+      sizeOf(v, { tables: new LuaTable(), strings: new LuaTable() }, part)
+      sized.push({ key: tostring(k), part, value: v })
+    }
+    sized.sort((a, b) => b.part.bytes - a.part.bytes)
+    out.push({ path: where, top: sized.slice(0, limit).map((x) => ({ key: x.key, part: x.part })) })
+    if (sized.length === 0) break
+    at = sized[0].value
+    where = `${where}.${sized[0].key}`
+  }
+  return out
+}

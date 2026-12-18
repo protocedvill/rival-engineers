@@ -41,6 +41,22 @@ describe("remote interface", () => {
     assert(c.parts[0].top !== undefined, "the biggest part is split one level further")
   })
 
+  test("memory_drill follows the biggest child of a storage part down its levels", () => {
+    const st = storage as unknown as Record<string, unknown>
+    st.testScratch = { big: { inner: { a: [1, 2, 3, 4, 5, 6, 7, 8], b: [1] } }, small: { x: 1 } }
+    try {
+      const d = remote.call("rival-engineers", "memory_drill", "testScratch", 4, 3) as { path: string; top: { key: string; part: { bytes: number } }[] }[]
+      log(`[memory-drill test] ${d.map((l) => `${l.path}: ${l.top.map((t) => t.key).join(",")}`).join(" | ")}`)
+      assert(d.length >= 3, `three levels: ${d.length}`)
+      assert(d[0].path === "storage.testScratch" && d[0].top[0].key === "big", `level 0: ${d[0].top[0]?.key}`)
+      assert(d[1].path === "storage.testScratch.big" && d[1].top[0].key === "inner", `level 1: ${d[1].path}`)
+      assert(d[2].top[0].key === "a", `level 2: the bigger array first (${d[2].top[0]?.key})`)
+      assert((remote.call("rival-engineers", "memory_drill", "no.such.part", 3, 3) as unknown[]).length === 0, "a missing path gives nothing")
+    } finally {
+      st.testScratch = undefined
+    }
+  })
+
   test("dump_entities writes entities in an area", () => {
     const lab = createLab(8)
     lab.surface.create_entity({ name: "stone-furnace", position: at(lab, 0, 0), force: "player" })

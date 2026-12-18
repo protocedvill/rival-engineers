@@ -2498,3 +2498,12 @@ fx7 seed 222 collapsed from 7.5 h on iron: its mines are small (n115: 7 drills, 
 game-hours, and the base had ~8 ore/s at 9 h against ~20/s needed. Two new mines waited behind "every merge target ... is
 on a route another goal is still building", and the oil-complex rebuilds (D103) failed every attempt on a walled-in
 petroleum port ("search exhausted, 8 expansions"). Plan captures stopped after ~g98, so those can't be replayed.
+
+### fx7 seed 44444 memory (2026-12-18)
+
+Seed 44444 grew again as in fx6: RSS 1.9 GB at 5.7 h, 3.4-3.6 GB at 6.1 h with 1.4 GB of RAM left, and I stopped it at
+365 game-min. Its 6.0 h census: Lua heap 825 MB, 711 MB live, of which the planner's state was 608 MB (90 MB at 5.5 h)
+and `router.heldMark` 56 MB. The growth started with goal g68 (production, 2 modules, 8 connections, radius 112), which
+was still planning at 6.1 h. The census only splits `storage.planner` one level (`entries`), so which part of the plan
+job holds it is still unknown. A debug remote `memory_drill` (follows the biggest child down several levels) now goes
+into the probe's half-hourly census for the later fx7 seeds.
