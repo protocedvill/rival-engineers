@@ -7,7 +7,11 @@ import { hasWater, repairStartingLake } from "../world/spawn"
 import { fieldModule, moduleWells } from "../strategy/oil"
 import { generatedModule } from "../modules/library"
 import { ModuleDef } from "../modules/types"
+import { tkey } from "../planner/grid"
 import type { Rect } from "../planner/grid"
+import { claimBlocked } from "../planner/runtime"
+import { badBuildRects, recordBadBuild } from "../planner/bad-build"
+import type { BadBuildHost } from "../planner/bad-build"
 import { at, createLab } from "./lab"
 import { exploreStep } from "../strategy/explore"
 import type { ExploreCtx, ExploreHooks } from "../strategy/explore"
@@ -181,6 +185,54 @@ describe("oil fields", () => {
     const taken = { [`${math.floor(lab.origin.x)},${math.floor(lab.origin.y)}`]: true }
     const second = find(taken, [firstRect])
     assert(second === undefined, "the leftover well is inside the first field's box: no second field there")
+  })
+
+  test("B400: a module's reserved margin ring keeps a fixed field box off it", () => {
+    // rx9 seed 5387208, g81/g82 (8 plans): a one-well field's box covered the margin ring the faction reserves around
+    // the next field's module (`brain.reserved`, `factoryReserveTiles`). Nothing stood there, so `layField` saw no
+    // structure, but the plan's view reads the ring as own ground and `placeFixed` failed "structure at -1062,777".
+    const lab = createLab(24)
+    const s = lab.surface
+    for (const w of [at(lab, 0.5, 0.5), at(lab, 0.5, 6.5)]) s.create_entity({ name: "crude-oil", position: w, amount: 300000 })
+    const region = { x: math.floor(lab.origin.x) - 24, y: math.floor(lab.origin.y) - 24, w: 48, h: 48 }
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const name = `b400-${ox}`
+    const reserved: Record<number, boolean> = {}
+    // The top row of a ring around a module just south of the field: on the field box's last row (oy + 9).
+    for (let x = ox - 12; x <= ox + 12; x++) reserved[tkey(x, oy + 9)] = true
+    storage.factions[name] = { surface: s.name, brain: { reserved, sites: [] } } as never
+    const find = (c?: (this: void, x: number, y: number) => boolean) => fieldModule(s, region, () => true, lab.origin, "crude-oil", 1, "pumpjack", (params) => generatedModule("pumpjack-field", params), undefined, [], c)
+    try {
+      assert(wellCount(find()) === 2, "without the claims both wells are in the field")
+      const f = find(claimBlocked(name, s.name))
+      assert(wellCount(f) === 1, `the well next to the reserved ring is left out (${wellCount(f)})`)
+      assert(f!.at.y + f!.def.footprint.h <= oy + 9, `the box ends above the ring (${f!.at.y + f!.def.footprint.h} <= ${oy + 9})`)
+      assert(!claimBlocked(name, s.name)(ox + 20, oy + 9), "unreserved ground is free")
+    } finally {
+      delete storage.factions[name]
+    }
+  })
+
+  test("B400: a fixed-spot failure's tile moves the role's next field choice off it", () => {
+    // The same goal retried the same fixed spot 4 times, and the next goal for the role 4 more. The factory records the
+    // blocking tile as a bad build for the role (B144) and passes its rects to `fieldModule`.
+    const lab = createLab(24)
+    const s = lab.surface
+    const wells = [at(lab, 0.5, 0.5), at(lab, 0.5, 6.5)]
+    for (const w of wells) s.create_entity({ name: "crude-oil", position: w, amount: 300000 })
+    const region = { x: math.floor(lab.origin.x) - 24, y: math.floor(lab.origin.y) - 24, w: 48, h: 48 }
+    const find = (avoid: Rect[]) => fieldModule(s, region, () => true, lab.origin, "crude-oil", 1, "pumpjack", (params) => generatedModule("pumpjack-field", params), undefined, avoid)
+    const first = find([])
+    assert(wellCount(first) === 2, "both wells at first")
+    const host: BadBuildHost = {}
+    // The first plan failed at the box's south-west corner tile.
+    const tile = { x: first!.at.x, y: first!.at.y + first!.def.footprint.h - 1 }
+    recordBadBuild(host, ["crude-oil>oil-complex"], [tile], 0, "structure")
+    const again = find(badBuildRects(host, ["crude-oil>oil-complex"], 1))
+    assert(wellCount(again) === 1, `the well next to the bad tile is left out (${wellCount(again)})`)
+    assert(again!.at.y + again!.def.footprint.h <= tile.y - 1, "the new box keeps off the bad tile's square")
+    assert(badBuildRects(host, ["another-role"], 1).length === 0, "other roles are unaffected")
   })
 
   // B297 (`acc11` seed 11): an outpost radar's powered square with none of the searched resource sends the search to the

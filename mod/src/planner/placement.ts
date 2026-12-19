@@ -1809,11 +1809,18 @@ function finishTrace(s: PlacementSearch, state: LayoutState, terrain: TerrainVie
 }
 
 /** Places synchronously (tests, tools). */
+/** B400: why a fixed-spot module cannot go at its spot, and the first tile that blocks it. */
+export interface FixedSpotBlock {
+  reason: string
+  at: Vec
+}
+
 /**
  * M7b: a module generated for one spot (a pumpjack field on its wells) is placed exactly at `origin` if every footprint
- * tile is placeable and unclaimed, without a search. Returns the module, or the reason it cannot go there.
+ * tile is placeable and unclaimed, without a search. Returns the module, or the reason it cannot go there and the first
+ * tile that blocks it (B400: the factory chooses the field again away from that tile).
  */
-export function placeFixed(state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, id: string, def: ModuleDef, origin: Vec, facts: ProtoFacts): PlacedModule | string {
+export function placeFixed(state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, id: string, def: ModuleDef, origin: Vec, facts: ProtoFacts): PlacedModule | FixedSpotBlock {
   const td = tdefOf(def, IDENTITY)
   // B119: the module is generated around what stands there (a pumpjack field's pipes go around cliffs): only its
   // entities' tiles need placeable ground; elsewhere in the box only other structures block.
@@ -1826,14 +1833,14 @@ export function placeFixed(state: LayoutState, terrain: TerrainView, policy: Lay
     for (let y = origin.y; y < origin.y + def.footprint.h; y++) {
       const b = terrain.block(x, y)
       if (!under[tkey(x, y)]) {
-        if (b === OWN || b === FOREIGN) return `structure at ${x},${y}`
+        if (b === OWN || b === FOREIGN) return { reason: `structure at ${x},${y}`, at: { x, y } }
       } else {
-        if (b === TREE && policy.obstacles.trees !== "clear") return `tree at ${x},${y}`
-        if (b === ROCK && policy.obstacles.rocks !== "clear") return `rock at ${x},${y}`
-        if (b !== FREE && b !== TREE && b !== ROCK) return `blocked (${describeTile(state, terrain, x, y)}) at ${x},${y}`
+        if (b === TREE && policy.obstacles.trees !== "clear") return { reason: `tree at ${x},${y}`, at: { x, y } }
+        if (b === ROCK && policy.obstacles.rocks !== "clear") return { reason: `rock at ${x},${y}`, at: { x, y } }
+        if (b !== FREE && b !== TREE && b !== ROCK) return { reason: `blocked (${describeTile(state, terrain, x, y)}) at ${x},${y}`, at: { x, y } }
       }
       const c = placementClaimConflict(state, tkey(x, y), id)
-      if (c !== undefined) return `${c.code} at ${x},${y}`
+      if (c !== undefined) return { reason: `${c.code} at ${x},${y}`, at: { x, y } }
     }
   }
   return { id: moduleId(id), canonical: def, def: td.def, transform: IDENTITY, origin: { x: origin.x, y: origin.y }, rect: { x: origin.x, y: origin.y, w: def.footprint.w, h: def.footprint.h } }

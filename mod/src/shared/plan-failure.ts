@@ -34,10 +34,12 @@ export interface PlanFailure {
   reason: string
   /** The ore or site the search wanted (see the kinds). */
   what?: string
+  /** B400: the tile that kept a fixed-spot module (`ModuleRequest.at`) off its spot. */
+  at?: { x: number; y: number }
 }
 
-export function planFailure(kind: PlanFailureKind, reason: string, what?: string): PlanFailure {
-  return { kind, reason, what }
+export function planFailure(kind: PlanFailureKind, reason: string, what?: string, at?: { x: number; y: number }): PlanFailure {
+  return { kind, reason, what, at }
 }
 
 /** Whether `x` is a failure rather than the result it stands in for (results never carry `kind` + `reason`). */
