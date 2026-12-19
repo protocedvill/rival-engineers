@@ -1,5 +1,5 @@
 import { BoundingBox, LuaEntity, LuaForce, LuaInventory, LuaSurface, MapPosition } from "factorio:runtime"
-import { tkey as TILEKEY } from "../planner/grid"
+import { tkey } from "../planner/grid"
 import { keyTaken, pruneFailedKeys } from "../jobs/keys"
 import { Config, getConfig } from "../config"
 import { addJob, failJob, ItemCount, Job, JobSpec } from "../jobs/board"
@@ -23,6 +23,7 @@ import { countEntities, findEntities } from "../work"
 import { destroyEntity, markDirty } from "../planner/terrain"
 import * as LD from "./loadout"
 import { wornBy } from "../character/equipment"
+import * as HF from "./hand-fed"
 
 // The burner bootstrap (SPEC §5.5, §8 M3): a first, simple strategy layer. Each faction's brain runs every
 // `brain-interval-ticks` and turns goals into Job Board jobs; the crew does everything physically.
@@ -234,6 +235,8 @@ interface Ctx {
   shortfalls: Record<string, { demand: number; stock: number; pending: number; action: string }>
   /** D61: raw materials of poles being crafted this think: gathered at the power priority. */
   powerItems: Record<string, boolean>
+  /** B399: resources a site goal found no placeable patch of this think, with the home zone already explored. */
+  patchless: Record<string, boolean>
 }
 
 function think(faction: FactionState, brain: BrainState, config: Config, tick: number): void {
@@ -250,6 +253,7 @@ function think(faction: FactionState, brain: BrainState, config: Config, tick: n
     demand: {},
     order: [],
     powerItems: {},
+    patchless: {},
     oreInbound: {},
     shortfalls: {},
     gathers: 0,
@@ -372,10 +376,6 @@ function vehicleCrew(ctx: Ctx): void {
 
 // ---------------------------------------------------------------------------------------------------
 // Sites
-
-function tkey(x: number, y: number): number {
-  return TILEKEY(x, y)
-}
 
 const UNIT: Record<number, [number, number]> = { 0: [0, -1], 4: [1, 0], 8: [0, 1], 12: [-1, 0] }
 
@@ -1050,7 +1050,25 @@ function planSite(ctx: Ctx, goal: Extract<Goal, { kind: "site" }>): Site | undef
     const patch = bestPatch(ctx.brain.patches, resource, ctx.brain.hub ?? ctx.brain.base, 8, ctx.brain.badPatches)
     if (!patch) {
       exploreFarther(ctx, resource)
-      return undefined
+      if (goal.site !== "smelt" || !ctx.patchless[resource]) return undefined
+      // B399 (rx8 seed 3891760): no patch is left to put a drill on, but the depot may hold the ore: a lone furnace near
+      // the hub, fed by hand (`feedSmelt`), once the depot holds the ore for one product.
+      const s = HF.smeltOf(ctx.brain.catalog, resource)
+      if (s === undefined) return undefined
+      if ((ctx.depotStock[s.raw] ?? 0) < s.per) {
+        ctx.waiting.push(`no ${s.raw} in stock for a hand-fed furnace`)
+        return undefined
+      }
+      const catalog = ctx.brain.catalog
+      const others = otherClaims(ctx.faction.name, ctx.faction.surface)
+      const spot = HF.handFedSpot(ctx.surface, ctx.force, catalog.furnace, ctx.brain.hub ?? ctx.brain.base, DEPOT_SEARCH_RADIUS, (x, y) => ctx.brain.reserved[tkey(x, y)] === true || claimed(others, tkey(x, y)) || keyActive(ctx, `res:${x},${y}`))
+      if (spot === undefined) {
+        ctx.waiting.push(`no spot for a hand-fed ${s.product} furnace`)
+        return undefined
+      }
+      const site = createSite(ctx, "smelt", [partAt(catalog.furnace, catalog.furnaceItem, spot, defines.direction.north, false)], resource)
+      if (site !== undefined) log(`[rival-engineers] faction ${ctx.faction.name}: site ${site.id}: a hand-fed furnace for ${s.product} at ${spot.x},${spot.y} (no placeable ${resource} patch in the home zone; ${ctx.depotStock[s.raw]} ${s.raw} in stock)`)
+      return site
     }
     const parts = findSiteSpot(ctx, patch, goal.site)
     if (parts) return createSite(ctx, goal.site, parts, resource, patch.id)
@@ -1068,6 +1086,7 @@ function exploreFarther(ctx: Ctx, resource: string): void {
   }
   if (brain.exploreRadius >= ctx.config.scanRadius * EXPLORE_MAX) {
     ctx.waiting.push(`no ${resource} within ${brain.exploreRadius} tiles`)
+    ctx.patchless[resource] = true
     return
   }
   brain.exploreRadius += EXPLORE_STEP
@@ -1125,9 +1144,10 @@ function addPending(ctx: Ctx, item: string, count: number): void {
   ctx.pending[item] = (ctx.pending[item] ?? 0) + count
 }
 
-/** B38: a job feeding depot ore into a bootstrap furnace (`maintain`); not furnace fuel. */
+/** B38: a job feeding depot ore into a bootstrap furnace (`maintain`; B399: a building material's ore, `feedSmelt`); not furnace fuel. */
 function isOreFeed(ctx: Ctx, p: JobPayload): boolean {
-  return p.kind === "fuel" && p.item !== ctx.brain.catalog.fuel && p.target !== undefined && p.target.valid && p.target.type === "furnace" && ctx.brain.catalog.smelts[p.item] !== undefined
+  if (p.kind !== "fuel" || p.item === ctx.brain.catalog.fuel || p.target === undefined || !p.target.valid || p.target.type !== "furnace") return false
+  return ctx.brain.catalog.smelts[p.item] !== undefined || HF.isMaterialRaw(ctx.brain.catalog, p.item)
 }
 
 /** Demand and pending output from every active job. */
@@ -1231,7 +1251,11 @@ function maintain(ctx: Ctx): void {
     claimedOre[p.item] = (claimedOre[p.item] ?? 0) + p.count
     if (job.status === "open") (feeds[p.item] ??= []).push(id)
   }
-  for (const ore in catalog.smelts) {
+  // B399: a building material's ore is fed on demand (`feedSmelt`), never as leftovers, but its feeds are cancelled alike.
+  const ores: string[] = []
+  for (const ore in catalog.smelts) ores.push(ore)
+  for (const ore in claimedOre) if (catalog.smelts[ore] === undefined) ores.push(ore)
+  for (const ore of ores) {
     const inDepot = ctx.depotStock[ore] ?? 0
     let claimed = claimedOre[ore] ?? 0
     for (const id of [...(feeds[ore] ?? [])].reverse()) {
@@ -1241,7 +1265,7 @@ function maintain(ctx: Ctx): void {
       failJob(ctx.faction.board, id, "feed: the depot no longer holds the ore", ctx.tick)
     }
     const free = inDepot - claimed
-    if (free <= 0) continue
+    if (free <= 0 || catalog.smelts[ore] === undefined) continue
     for (const furnace of furnacesFor(ctx, ore)) {
       const key = `feed:${furnace.unit_number}`
       if (keyActive(ctx, key)) continue
@@ -1428,6 +1452,45 @@ function brickSite(ctx: Ctx, resource: string): boolean {
   return true
 }
 
+/**
+ * B399: feeds ore the depot holds (beyond the feeds already open) into the built furnaces smelting it, up to the ore
+ * `short` products take, counting what is already on its way (open feeds and gathers, the furnaces' sources). Returns that inbound and
+ * the ore still missing.
+ */
+function feedSmelt(ctx: Ctx, s: { raw: string; product: string; per: number }, short: number): { inbound: number; need: number } {
+  const raw = s.raw
+  const furnaces = furnacesFor(ctx, raw)
+  let inbound = ctx.oreInbound[raw] ?? 0
+  for (const f of furnaces) {
+    inbound += f.get_inventory(defines.inventory.furnace_source)!.get_item_count(raw)
+    // Review (B399): products the stock does not count yet are on their way too, as the ore they took: one in the
+    // making, and a result under the crew's take minimum (supply points count from it up).
+    const made = f.get_inventory(defines.inventory.furnace_result)!.get_item_count(s.product)
+    inbound += ((made < ctx.config.supplyMinTake ? made : 0) + (f.is_crafting() ? 1 : 0)) * s.per
+  }
+  let need = math.ceil(short * s.per) - inbound
+  let free = (ctx.depotStock[raw] ?? 0) - (ctx.oreInbound[raw] ?? 0)
+  for (const furnace of furnaces) {
+    if (need <= 0 || free <= 0) break
+    const key = `feed:${furnace.unit_number}`
+    if (keyActive(ctx, key) || furnace.status === defines.entity_status.full_output) continue
+    const count = math.min(sourceRoom(furnace, raw), need, free)
+    if (count <= 0) continue
+    addKeyed(ctx, key, {
+      kind: "fuel",
+      pos: furnace.position,
+      materials: [{ item: raw, count }],
+      priority: PRIORITY.feed,
+      payload: { kind: "fuel", item: raw, count, target: furnace, partial: true },
+    })
+    ctx.oreInbound[raw] = (ctx.oreInbound[raw] ?? 0) + count
+    inbound += count
+    need -= count
+    free -= count
+  }
+  return { inbound, need }
+}
+
 function produce(ctx: Ctx, item: string, short: number): void {
   const note = (action: string): void => {
     const f = ctx.shortfalls[item]
@@ -1460,9 +1523,23 @@ function produce(ctx: Ctx, item: string, short: number): void {
   catalog.materialSmelts ??= buildCatalog(ctx.force, requiredResources(getConfig())).materialSmelts ?? {}
   const material = catalog.materialSmelts[item]
   if (material !== undefined) {
-    if (brickSite(ctx, material)) return note(`smelt site for ${item} on ${material}`)
-    ctx.waiting.push(`no smelt site for ${item}`)
-    return note(`no smelt site for ${item}`)
+    brickSite(ctx, material)
+    // B399: the ore in stock goes into the furnaces making it (a hand-fed one where no patch was left), as for plates.
+    const s = HF.smeltOf(catalog, material)
+    if (s === undefined) return note(`smelt site for ${item} on ${material}`)
+    const fed = feedSmelt(ctx, s, short)
+    if (fed.need <= 0) return note(`smelt: ${fed.inbound} ${s.raw} on its way into furnaces`)
+    const furnaces = furnacesFor(ctx, s.raw).filter((f) => f.status !== defines.entity_status.full_output)
+    if (furnaces.length > 0 && canGather(ctx, s.raw)) {
+      gather(ctx, s.raw, fed.need, furnaces[0])
+      return note(`smelt: hand-mine ${fed.need} ${s.raw} (${fed.inbound} on its way)`)
+    }
+    // Neither a site nor a patch for one, and no ore in stock to hand-feed: the factory's no-source stock row is the way.
+    if (ctx.patchless[material] && (ctx.depotStock[s.raw] ?? 0) < s.per) {
+      ctx.waiting.push(`no ${s.raw} for ${item}`)
+      return note(NO_SOURCE)
+    }
+    return note(`smelt site for ${item} on ${material}`)
   }
   const ore = catalog.oreOf[item]
   if (ore !== undefined) {

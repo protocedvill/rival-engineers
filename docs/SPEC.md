@@ -1176,6 +1176,16 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   when the crew is idle; (c) leave the order and size first-cluster blocks for the final target. Any of these changes the
   planning order, so nothing is built until the user decides.
   **Decided (D94, user in-session 2026-12-05): option (a).**
+- **P74, building materials when every patch of their ore is taken (agent proposal, not approved; B399):** `rx8` seed
+  3891760 failed fast at 6.7 h: its oil refineries waited for 30 stone bricks with 1777 stone in the depot. The bootstrap
+  makes bricks only with a drill + furnace site on a stone patch in the home zone (M7c.8), and both patches there were
+  taken (bootstrap chest sites on the 26-tile one, the factory's stone mine on the 204-tile one); the next stone lies
+  441 tiles from the hub, outside the 384-tile home square. Implemented on `m7-b399` as the fix: a smelt goal with no
+  placeable patch left plans a lone furnace near the hub that the crew feeds from the depot, only as much ore as the
+  shortfall needs (the hand-feeding plates already had, B38); with no ore in stock either, the shortfall reads "no
+  source", which gives the factory a stock row for the material (m7-b222). Open for the user: whether a building
+  material should rather come from the factory (a brick smelter fed by its stone mine) as soon as anything needs it,
+  instead of from bootstrap sites.
 
 ## 12. References
 

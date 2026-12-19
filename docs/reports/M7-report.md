@@ -2223,6 +2223,7 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 | `REBUILD_FUEL_COUNT` (B392) | `jobs/rebuild.ts` | 5 | fuel put into a rebuilt burner entity; the same 5 a factory build gives its burners (`factory.ts` `buildOpts`) | no (agent value, copied from builds) |
 | `NEAR_TILES` (fx8 diagnostic) | `death-log.ts` | 16 | radius searched for crew and cars when a faction building dies or is damaged; diagnostic only, decides nothing | no (agent guess) |
 | `DAMAGE_LOG_TICKS` (fx8 diagnostic) | `death-log.ts` | 3600 (1 game-min) | a damaged building is logged again only after this long, so a car scraping along a row does not flood the log; diagnostic only | no (agent guess) |
+| Hand-fed furnace spot (B399) | `strategy/hand-fed.ts` `handFedSpot`, `bootstrap.ts` `planSite` | within `DEPOT_SEARCH_RADIUS` (64) tiles of the hub, 1 free tile of margin | where a lone hand-fed furnace goes when no patch of its ore can take a smelt site; reuses the depot's search radius and the 1-tile margin every bootstrap site reserves | no (agent values, reused) |
 
 **Decided (user, in-session 2026-12-07, D99):** a short provider's excess goes to built providers of the item with spare
 before any parallel provider. Asked why crude struggles, the answer was: (1) consumers stay tied to their first field
