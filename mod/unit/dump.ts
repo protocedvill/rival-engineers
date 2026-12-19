@@ -41,6 +41,7 @@ export function replayMetrics(name: string, job: PlanJob, passed: boolean): Reco
     searches: job.stats.searches,
     ripups: job.stats.ripups,
     replacements: job.stats.replacements,
+    moves: job.stats.moves ?? 0,
     routeTiles: newRouteLength(job.layout, job.baseRoutes),
     failures: why.join("; "),
   }

@@ -2223,6 +2223,7 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 | `REBUILD_FUEL_COUNT` (B392) | `jobs/rebuild.ts` | 5 | fuel put into a rebuilt burner entity; the same 5 a factory build gives its burners (`factory.ts` `buildOpts`) | no (agent value, copied from builds) |
 | `NEAR_TILES` (fx8 diagnostic) | `death-log.ts` | 16 | radius searched for crew and cars when a faction building dies or is damaged; diagnostic only, decides nothing | no (agent guess) |
 | `DAMAGE_LOG_TICKS` (fx8 diagnostic) | `death-log.ts` | 3600 (1 game-min) | a damaged building is logged again only after this long, so a car scraping along a row does not flood the log; diagnostic only | no (agent guess) |
+| `router.moveFixed` (B394) | `planner/policy.ts` `RouterWeights.moveFixed` (early-compact) | 50 per tile of a built route (on top of `rip` 25) | proposed: the move pass, run once after a connection's rip pass fails, may rip built point-to-point belts and splitter taps, which the plan routes again and the adoption rebuilds; twice a planned route's rip cost so it crosses as few built tiles as it can. 0 turns the move pass off | no (agent guess) |
 
 **Decided (user, in-session 2026-12-07, D99):** a short provider's excess goes to built providers of the item with spare
 before any parallel provider. Asked why crude struggles, the answer was: (1) consumers stay tied to their first field

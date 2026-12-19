@@ -1,12 +1,13 @@
 // Pure boundary between a completed planner job and the runtime adapter that adopts it.
 
-import { BuildParts, entityDiff, EntitySpec, partEntities, partTiles } from "./build-list"
+import { BuildParts, diffKey, entityDiff, EntitySpec, partEntities, partTiles } from "./build-list"
+import { tkey } from "./grid"
 import type { ProtoFacts } from "../modules/facts"
 import { adoptLegacyCellGrowth } from "./grow"
 import { cloneLayout } from "./plan"
 import { checkClaimOwners } from "./claims"
 import { checkLayoutIndexes, layoutRevision } from "./layout"
-import type { LayoutState } from "./layout"
+import type { LayoutState, Route } from "./layout"
 import type { ModuleId, PoleId, RouteId } from "../shared/ids"
 
 /** The planner fields needed to prepare adoption. Kept narrow so fixtures need not construct a whole running job. */
@@ -92,6 +93,18 @@ export type PreparePlanDeltaResult = { status: "ready"; delta: PlanDelta } | Pla
  * the layouts' canonical arrays, so saves and diagnostics are deterministic. Old jobs without a source revision keep
  * their legacy adoption behaviour, but still receive structural validation.
  */
+/** Whether two routes have the same steps (kind, tile and direction each; a splitter's second tile too). */
+function sameSteps(a: Route, b: Route): boolean {
+  if (a.steps === b.steps) return true
+  if (a.steps.length !== b.steps.length) return false
+  for (let i = 0; i < a.steps.length; i++) {
+    const p = a.steps[i]
+    const q = b.steps[i]
+    if (p.kind !== q.kind || p.x !== q.x || p.y !== q.y || p.dir !== q.dir || p.x2 !== q.x2 || p.y2 !== q.y2) return false
+  }
+  return true
+}
+
 export function preparePlanDelta(input: PlanDeltaInput, current: LayoutState): PreparePlanDeltaResult {
   const currentRevision = layoutRevision(current)
   if (input.sourceRevision !== undefined && input.sourceRevision !== currentRevision) {
@@ -202,7 +215,8 @@ export function preparePlanDelta(input: PlanDeltaInput, current: LayoutState): P
     const now = input.layout.routes[id]
     const was = current.routes[id]
     if (!input.baseRoutes[id] || was === undefined) continue
-    if (now.belt === was.belt && now.length === was.length && (now.tunnels?.length ?? 0) <= (was.tunnels?.length ?? 0)) continue
+    // B394: a built route a move pass routed again keeps its id; its new steps may even match the old length.
+    if (now.belt === was.belt && now.length === was.length && (now.tunnels?.length ?? 0) <= (was.tunnels?.length ?? 0) && sameSteps(now, was)) continue
     const own = (l: LayoutState): EntitySpec[] => partEntities(l, { modules: [], routes: [id], poles: [] }).filter((e) => e.owner === id)
     const d = entityDiff(own(current), own(input.layout))
     reworked.push({ route: id, remove: d.remove, add: d.add })
@@ -211,6 +225,30 @@ export function preparePlanDelta(input: PlanDeltaInput, current: LayoutState): P
       takenSeen[tile] = true
       takenTiles.push(tile)
     }
+  }
+
+  // B394: a built splitter tap a move pass routed again may tap its trunk elsewhere. The trunk's own pieces change
+  // only there: its belt comes back where the old splitter stood and goes under the new one. Only those tiles: a new
+  // tap of this plan on the same trunk is cleared by the build itself (B19).
+  const splitAt: Record<string, Record<number, boolean>> = {}
+  for (const rw of reworked) {
+    for (const r of [current.routes[rw.route], input.layout.routes[rw.route]]) {
+      const s0 = r?.steps[0]
+      if (r === undefined || r.tapOf === undefined || s0 === undefined || s0.kind !== "splitter") continue
+      ;(splitAt[r.tapOf] ??= {})[tkey(s0.x, s0.y)] = true
+    }
+  }
+  for (const id of input.layout.routeOrder) {
+    const tiles = splitAt[id]
+    if (tiles === undefined || !input.baseRoutes[id] || current.routes[id] === undefined) continue
+    const own = (l: LayoutState): EntitySpec[] => partEntities(l, { modules: [], routes: [id], poles: [] }).filter((e) => e.owner === id && tiles[tkey(math.floor(e.x), math.floor(e.y))])
+    const d = entityDiff(own(current), own(input.layout))
+    if (d.remove.length === 0 && d.add.length === 0) continue
+    const rw = reworked.find((r) => r.route === id)
+    if (rw !== undefined) {
+      rw.remove.push(...d.remove.filter((e) => !rw.remove.some((o) => diffKey(o) === diffKey(e))))
+      rw.add.push(...d.add.filter((e) => !rw.add.some((o) => diffKey(o) === diffKey(e))))
+    } else reworked.push({ route: id, remove: d.remove, add: d.add })
   }
 
   return {

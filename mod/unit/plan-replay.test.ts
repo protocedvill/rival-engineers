@@ -105,6 +105,8 @@ interface ReplayOptions {
   failureIncludes?: string
   /** Text forbidden in a failed replay's certificate. */
   failureExcludes?: string
+  /** B394: built routes the plan must have moved (`PlanStats.moves`), at least. */
+  moves?: number
   /** B188: a failed route of this connection must carry a start-side seal proof (what relocates a built provider). */
   sealedStart?: string
   /** Requests that represent route-reassignment providers and must use an independent mine site. */
@@ -254,6 +256,7 @@ function replay(name: string, opts: ReplayOptions = {}): void {
     ok(job.phase === expected, `plan ${expected} (${job.phase}: ${why.join("; ")})`)
     if (opts.failureIncludes !== undefined) ok(string.find(why.join("; "), opts.failureIncludes, 1, true)[0] !== undefined, `failure includes ${opts.failureIncludes}: ${why.join("; ")}`)
     if (opts.failureExcludes !== undefined) ok(string.find(why.join("; "), opts.failureExcludes, 1, true)[0] === undefined, `failure excludes ${opts.failureExcludes}: ${why.join("; ")}`)
+    if (opts.moves !== undefined) ok((job.stats.moves ?? 0) >= opts.moves, `built routes moved: ${job.stats.moves ?? 0} (at least ${opts.moves})`)
     if (opts.sealedStart !== undefined) {
       const proof = (job.evidence ?? []).find((e) => e.kind === "route" && e.subject === opts.sealedStart && e.sealed?.side === "start" && e.sealed.edge !== true)
       ok(proof !== undefined, `${opts.sealedStart}: a start-side seal proof`)
@@ -1080,6 +1083,13 @@ replay("acc10b-seed44444-g109-rim", { expect: "done" })
 // eff3 seed 11 g147 (9.3 h): the design asked again for two connections whose routes the base layout still held port to
 // port; each search met its own installed copy at the port, and the false seal tore down three working modules.
 replay("eff3-seed11-g147-installed", { expect: "done" })
+// B394 (fx8 seed 44444 g68, ~6 h): the labs' blue input (-655,620) sat in a pocket whose only way in crossed the built
+// tap `iron-plate>...>stock:steam-engine.in-iron-plate` where no tunnel fits; every rip pass failed "no path" over windows
+// up to 577x433 (hours and 240 MB in game), and the plan re-placed the blue-pack row instead. The move pass moves that tap
+// (it taps its trunk again elsewhere) and the blue route goes in at window 1. The plan then fails on poles: the plan's
+// new routes evict the pole line to the oil complex (n67, n72, n74), and the capture's ground east of x -458 is unknown,
+// so it cannot be laid again here (a separate problem).
+replay("fx8-s44444-g68-walled", { expect: "any", failureExcludes: "labs.in-chemical-science-pack", moves: 1 })
 // REPLAY_ADHOC=<file>[,<file>...]: replay soak captures by absolute path, reporting only (with REPLAY_SEARCHES=1, a
 // line per route search: where the work goes). Its test names hold the file name, so `-t` can pick one.
 for (const [f] of string.gmatch(os.getenv("REPLAY_ADHOC") ?? "", "([^,]+)")) replay(f, { expect: "any" })

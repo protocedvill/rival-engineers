@@ -13,6 +13,7 @@ import { dirIndex, DX, DY, FREE, keyX, keyY, manhattan, Rect, isWet, opposite, T
 import { mergeGoals } from "./merge"
 import { tunnelRoute, tunnelSite } from "./tunnel"
 import type { MergeGoal } from "./merge"
+import * as MV from "./move"
 import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, routesLand, RouteStep, tapTree, unmarkModule } from "./layout"
 import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch"
 import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
@@ -170,6 +171,8 @@ export interface PlanStats {
   maxStepWork: number
   /** Tunnel crossings made (`tunnel.ts`): other routes' runs turned into underground pairs. */
   tunnels?: number
+  /** B394: built routes a move pass ripped (and routed again). */
+  moves?: number
 }
 
 export type PlanEvidence =
@@ -252,7 +255,22 @@ export interface PlanJob {
   groundRounds?: number
   /** B383 review: only a job the runtime steps (it scans what `wantGround` asks for) may ask; comparison and growth jobs may not. */
   scanGround?: boolean
-  current?: { conn: string; search: Search; rip: boolean; avoid: Record<number, boolean>; noSplit?: Record<number, boolean>; retries: number; winScale?: number; mergeGoals?: NonNullable<RouteRequest["mergeGoals"]>; mergeTry?: number; work?: number }
+  /**
+   * `move`: the current search is a B394 move pass (`RouteRequest.move`).
+   */
+  current?: { conn: string; search: Search; rip: boolean; avoid: Record<number, boolean>; noSplit?: Record<number, boolean>; retries: number; winScale?: number; mergeGoals?: NonNullable<RouteRequest["mergeGoals"]>; mergeTry?: number; work?: number; move?: boolean }
+  /**
+   * B394: built routes a move pass ripped, to be routed again: their connection (not in the request) by connection id,
+   * and the connection whose route moved them (a moved route that cannot be routed again fails that one).
+   */
+  moved?: Record<string, ConnectionRequest>
+  movedFor?: Record<string, string>
+  /**
+   * B394: each moved route as it was (put back if it cannot be routed again), and connections that may not start a move
+   * pass (they had theirs, or their move was undone).
+   */
+  movedRoute?: Record<string, Route>
+  noMove?: Record<string, boolean>
   failures: Record<string, string>
   /** D69: the same failures, typed (the factory decides from `kind`, never from the text). */
   failed?: Record<string, PlanFailure>
@@ -552,6 +570,8 @@ function startRouting(job: PlanJob): void {
 
 function connection(job: PlanJob, id: string): ConnectionRequest {
   for (const c of job.request.connections) if (c.id === id) return c
+  const moved = job.moved?.[id]
+  if (moved !== undefined) return moved
   error(`unknown connection ${id}`)
 }
 
@@ -1197,13 +1217,25 @@ function tunnelOption(job: PlanJob, policy: LayoutPolicy, maxUnderground: number
   return { cost, busy: busyRoutes(job) }
 }
 
-/** Records a failure of `key` (a connection, `module:<id>` or `power:<owner>`): its text and, D69, its kind. */
-function fail(job: PlanJob, key: string, failure: PlanFailure | string): void {
+/**
+ * Records a failure of `key` (a connection, `module:<id>` or `power:<owner>`): its text and, D69, its kind. Returns the
+ * text. B394: a built route a move pass ripped that cannot be routed again fails the connection that moved it (the
+ * strategy knows only the goal's own connections, and that one's port is what stays walled).
+ */
+function fail(job: PlanJob, key: string, failure: PlanFailure | string): string {
   let f = typeof failure === "string" ? planFailure("other", failure) : failure
+  const mover = job.movedFor?.[key]
+  if (mover !== undefined) {
+    if (MV.undoMove(job, key, mover)) return `${f.reason} (the move is undone)`
+    f = planFailure(f.kind, `the built route ${key} it moved could not be routed again (${f.reason})`)
+    key = mover
+  }
   if (job.busyFiltered?.[key] === true && f.kind !== "busy") f = planFailure("busy", `${f.reason} (with candidates on a route another goal is still building left out)`)
   job.failures[key] = f.reason
   ;(job.failed ??= {})[key] = f
+  return f.reason
 }
+
 
 /**
  * B324: the connection's avoided tiles plus its `routeAvoid` rectangles (a copy when there are any). Codex review: never
@@ -1299,6 +1331,9 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
     windowMargin: winScale,
     tunnel: tunnelOption(job, policy, tier.maxUnderground),
   }
+  // B394: a moved built route never rips the route that moved it.
+  const mover = job.movedFor?.[c.id]
+  if (mover !== undefined) req.keep = { [`route:${mover}`]: true }
   if (c.from !== undefined) {
     const from = resolve(job, c.from)
     const fm = findModule(job.layout, from.module)
@@ -2077,6 +2112,7 @@ function restartRoute(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy, 
     job.current = undefined
     return
   }
+  if (cur.move === true && rip) req.move = MV.moveOption(job, policy, req)
   cur.rip = rip
   cur.search = newSearch(job.layout, terrain, policy, req, rip, retry)
   job.stats.searches++
@@ -2084,8 +2120,8 @@ function restartRoute(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy, 
 
 /** Gives up on the current connection with `reason` (traced). */
 function failRoute(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy, cur: CurrentRoute, reason: string): void {
-  fail(job, cur.conn, reason)
-  traceRouteFailure(job.layout, terrain, policy, cur.conn, job.failures[cur.conn], job.compareProbe ? "compare" : "plan")
+  const why = fail(job, cur.conn, reason)
+  traceRouteFailure(job.layout, terrain, policy, cur.conn, why, job.compareProbe ? "compare" : "plan")
   job.current = undefined
 }
 
@@ -2099,6 +2135,8 @@ function searchFailed(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, pol
     if (proof.proof !== undefined) cur.search.sealed = proof.proof
   }
   routeEvidence(job, cur.conn, cur.search, cur.rip, cur.winScale)
+  // B394: a failed move pass goes on as a failed rip pass (wider windows, then re-placement).
+  cur.move = false
   // B60: the nearest merge point may be inside the built factory. Try the other free sides of the existing route
   // before the general rip/widen retries (a new coal mine can approach a different part of the same trunk).
   if (cur.mergeGoals !== undefined && (cur.mergeTry ?? 0) + 1 < cur.mergeGoals.length) {
@@ -2125,6 +2163,16 @@ function searchFailed(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, pol
   // only after the rip pass fails too does the window widen (×3, then ×9): region retries widen placement, never
   // these route windows. Comparison branches probe cheap: their work is capped against the real plan's.
   // Seal check: an end boxed in well inside the window stays boxed in a wider one (only rip mode can open it).
+  // B394 (`fx8` seed 44444 g68): every rip pass of the labs' blue input failed "no path" over a 577x433 window; the only
+  // way into its port's pocket was through a built route (the plan's own A* reached the pocket's edge everywhere). Before
+  // the wider windows, one move pass at this window may rip a built route too, which the plan then routes again.
+  if (cur.rip && MV.canMove(job, policy, cur)) {
+    ;(job.noMove ??= {})[cur.conn] = true
+    cur.move = true
+    // A request that can no longer be made fails the connection (`restartRoute`): handled either way.
+    restartRoute(job, terrain, policy, cur, true, true)
+    return
+  }
   if (cur.rip && widenSearch(job, terrain, policy, cur, c)) return
   // M7 (B): every merge goal failed, and a sibling from the same source is still queued: it may join a trunk above this
   // port, which then covers this one. Try that first (once), before rip mode.
@@ -2142,6 +2190,13 @@ function searchFailed(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, pol
     // search's starts: a tap's side tile only another rippable route blocks.
     if (cur.search.reason === "no path" && cur.search.ripHit !== true) {
       cur.rip = true
+      // B394: a built route may still be what blocks it: its move pass (as below).
+      if (MV.canMove(job, policy, cur)) {
+        ;(job.noMove ??= {})[cur.conn] = true
+        cur.move = true
+        restartRoute(job, terrain, policy, cur, true, true)
+        return
+      }
       if (widenSearch(job, terrain, policy, cur, c)) return
       replaceOrFail(job, terrain, facts, policy, cur, c)
       return
@@ -2260,8 +2315,8 @@ function searchFound(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, poli
     if (n >= policy.router.maxRipups) {
       routeEvidence(job, cur.conn, cur.search, cur.rip, cur.winScale, `blocked by ${vr.conn} after ${n} ripups`)
       if (!tryReplace(job, c, facts, policy)) {
-        fail(job, cur.conn, `blocked by ${vr.conn} (ripped ${n} times already)`)
-        traceRouteFailure(job.layout, terrain, policy, cur.conn, job.failures[cur.conn], job.compareProbe ? "compare" : "plan")
+        const why = fail(job, cur.conn, `blocked by ${vr.conn} (ripped ${n} times already)`)
+        traceRouteFailure(job.layout, terrain, policy, cur.conn, why, job.compareProbe ? "compare" : "plan")
       }
       job.current = undefined
       return
@@ -2272,14 +2327,28 @@ function searchFound(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, poli
     if (vr !== undefined) (job.ripPairs ??= {})[`${cur.conn}>${vr.conn}`] = true
   }
   if (planTrace.searches !== undefined && res.victims.length > 0) planTrace.searches(`  rips ${res.victims.join(" ")}`)
+  // B394: a built route only a move pass rips (`RouteRequest.move`): the plan routes it again from its own ports, first,
+  // before another connection takes the ground it needs.
+  const moving: string[] = []
+  for (const v of res.victims) {
+    const vr = job.layout.routes[v]
+    if (vr === undefined || vr.fixed !== true) continue
+    ;(job.moved ??= {})[vr.conn] = { id: vr.conn, from: vr.from, to: vr.to, belt: vr.belt }
+    ;(job.movedFor ??= {})[vr.conn] = cur.conn
+    ;(job.movedRoute ??= {})[vr.conn] = vr
+    job.stats.moves = (job.stats.moves ?? 0) + 1
+    moving.push(vr.conn)
+    if (planTrace.sink !== undefined) traceEvent(`B394: ${cur.conn} moves the built route ${v} (routed again)`)
+  }
   for (const v of res.victims) {
     for (const removed of ripRoute(job.layout, routeId(v))) {
       const conn = removed.substring("route:".length)
       job.ripCount[conn] = (job.ripCount[conn] ?? 0) + 1
       job.stats.ripups++
-      if (job.queue.indexOf(conn) < 0) job.queue.push(conn)
+      if (job.queue.indexOf(conn) < 0 && moving.indexOf(conn) < 0) job.queue.push(conn)
     }
   }
+  if (moving.length > 0) job.queue = [...moving, ...job.queue.filter((q) => moving.indexOf(q) < 0)]
   // The crossed runs become underground pairs, freeing the tiles this route takes (a ripped run needs none).
   for (const t of res.tunnels ?? []) {
     const on = job.layout.routeOcc[tkey(t.x, t.y)]
@@ -2369,6 +2438,10 @@ function altJob(job: PlanJob, request: PlanRequest, tier: BeltTier, tiers: BeltT
   alt.compareProbe = true
   for (const [k, v] of pairs(job.alias)) alt.alias[k as string] = v as string
   alt.baseRoutes = job.baseRoutes
+  // B394: a built route this plan moved is no longer fixed in the copy; ripped there, it is routed again the same way.
+  if (job.moved !== undefined) alt.moved = { ...job.moved }
+  if (job.movedFor !== undefined) alt.movedFor = { ...job.movedFor }
+  if (job.movedRoute !== undefined) alt.movedRoute = { ...job.movedRoute }
   return alt
 }
 

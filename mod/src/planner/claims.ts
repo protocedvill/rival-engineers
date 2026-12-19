@@ -69,7 +69,7 @@ export function claimsAt(state: LayoutState, key: number): SpatialClaim[] {
 }
 
 /** Claim rules for a belt route. Returns nothing on the common free/allowed path, avoiding diagnostic allocations. */
-export function routeClaimConflict(state: LayoutState, key: number, ownReservations: Record<string, boolean>, fromModule: string | undefined, toModule: string, ripRoutes: boolean): ClaimConflict | undefined {
+export function routeClaimConflict(state: LayoutState, key: number, ownReservations: Record<string, boolean>, fromModule: string | undefined, toModule: string, ripRoutes: boolean, moveFixed = false): ClaimConflict | undefined {
   const occ = state.occ[key]
   if (occ !== undefined && !isPoleTag(occ)) return conflict("occupied", occupancyClaim(occ))
   const reserved = state.reserved[key]
@@ -77,7 +77,8 @@ export function routeClaimConflict(state: LayoutState, key: number, ownReservati
   const mine = state.mine?.[key]
   if (mine !== undefined && mine !== fromModule && mine !== toModule) return conflict("mine-claimed", { kind: "mine-growth", owner: mine, strength: "hard", index: "mine" })
   const route = state.routeOcc[key]
-  if (route !== undefined && (!ripRoutes || state.routes[route]?.fixed)) {
+  // B394: a move pass (`moveFixed`) may rip this built route too; the plan routes it again.
+  if (route !== undefined && (!ripRoutes || (state.routes[route]?.fixed && !moveFixed))) {
     return conflict("routed", { kind: "route", owner: route, strength: state.routes[route]?.fixed ? "hard" : "evictable", index: "routeOcc" })
   }
   return undefined

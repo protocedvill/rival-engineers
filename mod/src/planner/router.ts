@@ -98,6 +98,17 @@ export interface RouteRequest {
    * conversion when they commit the route (`plan.ts`) set it.
    */
   tunnel?: { cost: number; busy?: Record<string, boolean> }
+  /**
+   * B394 (user, 2026-12-19: "allow moving / undergrounding of blockers"): a move pass. In rip mode the search may also
+   * rip these built (`fixed`) routes, at `cost` more per tile (or underground span) than a planned route; the plan
+   * routes each one it rips again (`plan.ts` `moveOption`). Only callers that do so set it.
+   */
+  move?: { cost: number; routes: Record<string, boolean> }
+  /**
+   * B394: routes this search may not rip (a moved built route's search keeps the route that moved it, or the two rip
+   * each other in turn until one gives up: replay `m7-seed11-blue-wide`).
+   */
+  keep?: Record<string, boolean>
 }
 
 interface TapStart {
@@ -302,18 +313,20 @@ export function tileCost(state: LayoutState, terrain: TerrainView, policy: Layou
   // B37: a pole line's tile costs `obstacles.poleEvict` (commitRoute evicts the line; the plan's pole step re-poles).
   const o = state.occ[k]
   const pole = isPoleTag(o)
-  if (routeClaimConflict(state, k, req.own, req.from?.module, req.to.module, rip) !== undefined) return -1
+  const occupant = state.routeOcc[k]
+  const moving = rip && occupant !== undefined && req.move?.routes[occupant] === true && state.routes[occupant]?.fixed === true
+  if (routeClaimConflict(state, k, req.own, req.from?.module, req.to.module, rip, moving) !== undefined) return -1
   // B33: a tile the route used twice is blocked on the retry. As an extra cost (`rip`) the retry found the same
   // self-crossing path whenever every detour cost more (seed 222's copper feed with undergrounds, three retries).
   if (req.avoid?.[k]) return -1
   const r = state.reserved[k]
   const w = policy.router
   let extra = pole ? policy.obstacles.poleEvict ?? 0 : 0
-  const occupant = state.routeOcc[k]
   // B58: a splitter tap may not rip up a route it could tap. Its trunk is the branch's only feed; if the search
   // crosses it here, it is ripped, the tap is committed alone and the re-routed trunk can cover the splitter.
   if (occupant !== undefined && rip && req.taps !== undefined && req.taps.indexOf(occupant) >= 0) return -1
-  if (occupant !== undefined) extra += w.rip // The claim query admitted only a rippable route.
+  if (occupant !== undefined && req.keep?.[occupant] === true) return -1
+  if (occupant !== undefined) extra += w.rip + (moving ? req.move!.cost : 0) // The claim query admitted only a rippable route.
   const b = terrain.block(x, y)
   if (b === TREE) {
     if (policy.obstacles.trees !== "clear") return -1
@@ -608,7 +621,7 @@ function sealSpanOk(s: Search, state: LayoutState, x: number, y: number, ex: num
   for (const sp of list) {
     if (sp.a <= b && a <= sp.b) {
       if (!s.rip && state.routes[sp.route]?.fixed !== true) s.ripHit = true
-      if (!s.rip || state.routes[sp.route]?.fixed) return false
+      if (!s.rip || (state.routes[sp.route]?.fixed && s.req.move?.routes[sp.route] !== true) || s.req.keep?.[sp.route] === true) return false
     }
   }
   return true
@@ -746,7 +759,7 @@ function spanListOk(s: Search, state: LayoutState, list: { a: number; b: number;
   for (const sp of list) {
     if (sp.a <= b && a <= sp.b) {
       if (!s.rip && state.routes[sp.route]?.fixed !== true) s.ripHit = true
-      if (!s.rip || state.routes[sp.route]?.fixed) return false
+      if (!s.rip || (state.routes[sp.route]?.fixed && s.req.move?.routes[sp.route] !== true) || s.req.keep?.[sp.route] === true) return false
     }
   }
   return true
@@ -1357,17 +1370,23 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
         const b = d % 2 === 1 ? math.max(x, ex) : math.max(y, ey)
         let hit = false
         let fixed = false
+        let moved = false
         for (const sp of spans) {
           if (sp.a > b || a > sp.b) continue
           hit = true
-          if (state.routes[sp.route]?.fixed) fixed = true
+          // B394: a move pass may rip a built route's span too (`RouteRequest.move`).
+          if (state.routes[sp.route]?.fixed) {
+            if (s.rip && req.move?.routes[sp.route] === true) moved = true
+            else fixed = true
+          }
           // B58: never run a branch's span through the trunk it taps for the same reason as `tileCost`.
           if (req.taps !== undefined && req.taps.indexOf(sp.route) >= 0) fixed = true
+          if (req.keep?.[sp.route] === true) fixed = true
         }
         if (hit) {
           if (!s.rip && !fixed) s.ripHit = true
           if (!s.rip || fixed) continue
-          extra = w.rip
+          extra = w.rip + (moved ? req.move!.cost : 0)
         }
       }
       if (wide && heldMark[(ey - s.y0) * s.w + (ex - s.x0)] === held) continue
