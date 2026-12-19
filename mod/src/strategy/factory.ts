@@ -1755,7 +1755,11 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
   const f = ctx.f
   g.attempts++
   const modules: ModuleRequest[] = []
-  for (const n of g.nodes) modules.push({ id: n.id, def: makeModule(n.generator, n.params), newSite: n.newSite, need: n.need })
+  for (const n of g.nodes) {
+    // B393: a mine that fits no known patch at its designed size tries smaller ones (merged by the next design, B60).
+    const fallbacks = DS.mineFallbackParams(prototypeFacts, n.generator, n.params).map((p) => makeModule(n.generator, p))
+    modules.push({ id: n.id, def: makeModule(n.generator, n.params), newSite: n.newSite, need: n.need, fallbacks: fallbacks.length > 0 ? fallbacks : undefined })
+  }
   const connections: ConnectionRequest[] = []
   // B78: a node folded into another module (a shared mine) connects through that module's ports. New nodes of this
   // goal are not in the layout yet: they keep their own ids.

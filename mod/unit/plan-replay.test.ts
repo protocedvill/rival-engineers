@@ -25,6 +25,7 @@ import { planTrace } from "../src/planner/trace"
 import { ok, run, test } from "./harness"
 import { vanillaFacts as F } from "./vanilla-facts"
 import { generate, GeneratorName } from "../src/modules/generators"
+import { mineFallbackParams } from "../src/strategy/design"
 
 interface PlanInput {
   id: string
@@ -1156,6 +1157,28 @@ test("B364: a new oil complex leaves the built one's petroleum lane a way out a 
   print(`  b364: n188 at ${n188.rect.x},${n188.rect.y}; petroleum lane ${out === undefined ? "sealed" : "leads out"}`)
   ok(out !== undefined, "the petroleum lane leads out with pipe spans respected")
   ok(n188.rect.x + n188.rect.w <= 189, `n188 keeps clear of the corridor (right edge ${n188.rect.x + n188.rect.w})`)
+})
+
+// B393 (`fx8` seed 222, 36 min after the mall's iron mine worked out): g107's 24-drill iron mine (12x2) failed "no
+// feasible position (2 of 2 patches tried)": all 26,712 candidates failed ore coverage (26,708) or growth ore (4) on
+// the free remains of the known patches, and D68 piled the demand on a 3.5/s mine. Smaller mines fit (the user,
+// 2026-12-18: "393, can fall back to multiple mines that merge together"); the capture predates `fallbacks`, so the
+// test adds them as `planGoal` does now.
+test("B393: a mine no patch holds at its size falls back to a smaller mine (seed 222 g107)", () => {
+  const fx = load("b393-s222-g107-mine-fallback")
+  const tier = tierByBelt(fx.tiers, fx.belt) ?? fx.tiers[0]
+  const before = newPlanJob(fx.request, tier, fx.base, fx.tiers)
+  runJob(before, fixtureView(fx), F, fx.policy, 10000000)
+  ok(before.phase === "failed", `without fallbacks the 12x2 fits nowhere (${before.phase})`)
+  const again = load("b393-s222-g107-mine-fallback")
+  const mreq = again.request.modules.find((m) => m.id === "n152")!
+  mreq.fallbacks = mineFallbackParams(F, "mining-outpost", mreq.def.params ?? {}).map((p) => generate(F, "mining-outpost", p))
+  const job = newPlanJob(again.request, tier, again.base, again.tiers)
+  runJob(job, fixtureView(again), F, again.policy, 10000000)
+  ok(job.phase === "done", `plan done (${job.phase}: ${Object.values(job.failures).join("; ")})`)
+  const m = findModule(job.layout, "n152")!
+  print(`  b393: n152 ${m.canonical.id} at ${m.rect.x},${m.rect.y}`)
+  ok(m.canonical.params?.rows !== 12 && m.canonical.anchor?.resource === "iron-ore", "a smaller iron mine")
 })
 
 run("plan-replay")

@@ -121,7 +121,7 @@ export function spareForNode(p: LogicalNode, used: number, potential?: number): 
   return room - used
 }
 
-export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryState | undefined, stage: number, force = false): { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; draw?: Record<string, number> } | undefined {
+export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryState | undefined, stage: number, force = false): { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; draw?: Record<string, number> } | undefined {
   const from = ctx.config.factorySharedProviders
   if (from <= 0 || stage + 1 < from || (!force && !splittersEnabled(ctx.force))) return undefined
   const keep: Record<string, string> = {}
@@ -192,7 +192,8 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
       spare[p.item][p.role] = room + grow
     }
   }
-  return { keep, spare, fallback: fallbackProducers(f), split: CS.flags(f?.constraints, "providerSplit"), blocked: CS.flags(f?.constraints, "providerNoTap"), draw }
+  const fallback = fallbackProducers(f)
+  return { keep, spare, fallback, fallbackRoom: fallbackRoom(f, fallback), split: CS.flags(f?.constraints, "providerSplit"), blocked: CS.flags(f?.constraints, "providerNoTap"), draw }
 }
 
 /** B265: whether node `id` has a belt edge out (any consumer, built or planned). */
@@ -290,6 +291,23 @@ export function fallbackProducers(f: FactoryState | undefined, extra: string[] =
     if (list.length === 0) continue
     out ??= {}
     out[item] = list.map((x) => x.role)
+  }
+  return out
+}
+
+/**
+ * B393: what each D68 fallback producer can still take (role → items/s): its spare full-speed output over its draw plus
+ * its growth in place, the same capacity `hasCapacity` admits it on. The design taps it only that far.
+ */
+export function fallbackRoom(f: FactoryState | undefined, fallback: Record<string, string[]> | undefined): Record<string, number> | undefined {
+  if (f === undefined || fallback === undefined) return undefined
+  const out: Record<string, number> = {}
+  for (const [item, roles] of pairs(fallback)) {
+    for (const role of roles) {
+      const n = nodeByRole(f.graph, role)
+      if (n === undefined) continue
+      out[role] = math.max(0, spareCapacity(f.graph, n.id)) + growableInPlace(f, n.id, item as string)
+    }
   }
   return out
 }

@@ -9,7 +9,7 @@ import { cloneLayout, ConnectionRequest, ModuleRequest, newPlanJob, PlanJob, run
 import { PlanDelta, preparePlanDelta } from "../src/planner/plan-delta"
 import { removePoleLines } from "../src/planner/power"
 import { connectionId, moduleId } from "../src/shared/ids"
-import { buildMaterials, design, Design, DesignContext, DesignEdge, DesignNode, DesignTarget, diffDesign, GoalSpec, goalsFrom, robotStock } from "../src/strategy/design"
+import { buildMaterials, design, Design, DesignContext, DesignEdge, DesignNode, DesignTarget, diffDesign, GoalSpec, goalsFrom, mineFallbackParams, robotStock } from "../src/strategy/design"
 import { unexpandableProvider } from "../src/strategy/failure-rules"
 import { ArenaMap, DEFAULT_SEED, MAP_CENTER, MAP_REGION, newArenaMap } from "./arena-map"
 import { DEFAULT_PLAN, parseStages, SIM_BASES, STOCK_FROM_STAGE, STAGES_FROM_TOML } from "./arena-sim"
@@ -310,7 +310,9 @@ function runGoal(spec: GoalSpec, ctx: DesignContext, step: number, index: number
       if (field === undefined) return fail(`no unused oil field for ${n.role}`, "blocked")
       modules.push(field)
     } else {
-      modules.push({ id: ids[n.role], def: ctx.make(n.generator, n.params), newSite: n.newSite, need: n.need })
+      // B393: smaller mine sizes, as factory.ts `planGoal` gives them.
+      const fallbacks = mineFallbackParams(ctx.facts, n.generator, n.params).map((p) => ctx.make(n.generator, p))
+      modules.push({ id: ids[n.role], def: ctx.make(n.generator, n.params), newSite: n.newSite, need: n.need, fallbacks: fallbacks.length > 0 ? fallbacks : undefined })
     }
   }
 

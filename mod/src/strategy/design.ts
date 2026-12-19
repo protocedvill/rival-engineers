@@ -169,12 +169,13 @@ export interface DesignContext {
    * (`spare`: item → producer role → planned output minus what its edges carry), else share one new producer per cluster
    * (`item*>first consumer`). Absent: point-to-point.
    * `fallback` (P36 (b), proposed): item → built producer roles, nearest first, that new consumers tap when a new producer
-   * of the item could not be placed (the first one takes them all and grows). `blocked` is an exact
+   * of the item could not be placed (the first one takes them all and grows). B393: `fallbackRoom` (role → items/s it
+   * can still take: spare full-speed output plus growth in place) caps what each takes; absent, no cap. `blocked` is an exact
    * `provider=>consumer.port` deny-list: the historical assignment stays visible, but the design must not preserve it.
    * `draw` (M7c, user-approved 2026-11-01): `item@consumer role@port` → the rate a built consumer was measured taking;
    * a demand counts at least that (consumers with room take what they can, not what was planned).
    */
-  sharing?: { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; draw?: Record<string, number> }
+  sharing?: { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; draw?: Record<string, number> }
   /**
    * M6/B66: built steam blocks that can't grow any more (their expansion keeps failing, e.g. the shore is taken), in
    * role order from `power` (`power`, `power#2`, ...), with what each can supply. Each keeps that capacity and the
@@ -774,6 +775,27 @@ function sizes(ctx: DesignContext, gen: GeneratorName, item: string, need: numbe
   }
   // B205 (user, 2026-11-12): medium poles everywhere once researched (a solar field has them anyway).
   if (ctx.pole !== undefined && gen !== "solar-field") for (const p of out) p.pole = ctx.pole
+  return out
+}
+
+/**
+ * B393 (user direction in-session 2026-12-18: "393, can fall back to multiple mines that merge together"): the smaller
+ * sizes of a mining outpost, largest first, in the steps `sizes` offers (electric drills: two rows at a time, then one
+ * side; burner drills: a row at a time). The planner tries them when no known patch holds the designed size (fx8 seed
+ * 222 g107: a 24-drill mine fitted on neither patch's remains while 12-drill mines did); the design then plans a
+ * parallel provider for what the smaller mine cannot make, which merges into the same consumers (B60).
+ */
+export function mineFallbackParams(facts: ProtoFacts, generator: string, params: Record<string, unknown>): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = []
+  if (generator !== "mining-outpost" || typeof params.rows !== "number") return out
+  const rows = params.rows
+  const sides = typeof params.sides === "number" ? params.sides : 2
+  if (sides !== 2) return out
+  const drill = typeof params.drill === "string" ? params.drill : "electric-mining-drill"
+  const big = facts.entity(drill)?.tileW === 3
+  const step = big ? 2 : 1
+  for (let r = rows - step; r >= step; r -= step) out.push({ ...params, rows: r })
+  if (big && rows >= 2) out.push({ ...params, rows: 2, sides: 1 })
   return out
 }
 
@@ -1454,26 +1476,41 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
   producers.sort()
   // P36 (b): no room for a new producer of this item: the nearest built one takes the new consumers (and grows),
   // a steam block too (a built producer never makes it wait).
-  const fb = shared.fallback?.[item]?.[0]
-  if (fb !== undefined && fresh.length > 0) {
-    if (byProducer[fb] === undefined) {
-      byProducer[fb] = []
-      producers.push(fb)
+  // B393 (fx8 seed 222, 2171 s): only what fits its capacity (D68: "tap first is best as long as there is capacity").
+  // A 3.5/s mine with ~1.3/s spare took the mall's whole 12.5/s and starved everything it fed; a demand that fits no
+  // fallback producer stays fresh: its new producer is planned, and when that cannot be placed either, D62 explores.
+  const fallbacks = shared.fallback?.[item] ?? []
+  const fb = fallbacks[0]
+  const fallbackTake = (d: Demand): boolean => {
+    for (const p of fallbacks) {
+      const cap = shared.fallbackRoom?.[p]
+      const booked = w.bookedRates[spareKey(item, p)] ?? 0
+      if (cap !== undefined && d.rate > cap - booked + EPS) continue
+      if (byProducer[p] === undefined) {
+        byProducer[p] = []
+        producers.push(p)
+      }
+      byProducer[p].push(d)
+      if (cap !== undefined) w.bookedRates[spareKey(item, p)] = booked + d.rate
+      return true
     }
-    for (const d of fresh) byProducer[fb].push(d)
+    return false
+  }
+  if (fb !== undefined && fresh.length > 0) {
+    const rest: Demand[] = []
+    for (const d of fresh) if (!fallbackTake(d)) rest.push(d)
     fresh.length = 0
+    for (const d of rest) fresh.push(d)
   }
   // D68 (user, 2026-10-28): the consumers of a group split into parallel providers (B61) tap the fallback producer too,
-  // instead of a parallel provider per consumer that may find no free patch at all (vps-b80d 1264816).
+  // instead of a parallel provider per consumer that may find no free patch at all (vps-b80d 1264816). B393: as far as
+  // its capacity goes; the rest stay with their split provider.
   if (fb !== undefined) {
     for (const p of [...producers]) {
       if (p === fb || shared.split?.[p] !== true) continue
-      if (byProducer[fb] === undefined) {
-        byProducer[fb] = []
-        producers.push(fb)
-      }
-      for (const d of byProducer[p]) byProducer[fb].push(d)
-      byProducer[p] = []
+      const keep: Demand[] = []
+      for (const d of byProducer[p]) if (!fallbackTake(d)) keep.push(d)
+      byProducer[p] = keep
     }
   }
   // New steam blocks can share one outpost without waiting on production. Existing feeds retain their fallback.
