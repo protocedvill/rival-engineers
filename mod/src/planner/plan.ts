@@ -761,14 +761,18 @@ function newPipeJob(job: PlanJob, policy: LayoutPolicy, c: ConnectionRequest, fa
       }
     }
   }
-  // B147 (seed 11 g154): and every pipe on a module's edge, but the ones in this route's own ports' segments. A plain
-  // pipe joins every neighbour: a crude line laid along an oil complex's top edge joined its water manifold, the crude
-  // flowed down the new water line, and its last pipe could never be placed (Factorio refuses to mix fluids).
+  // B147 (seed 11 g154): and every pipe on a module's edge. A plain pipe joins every neighbour: a crude line laid along an
+  // oil complex's top edge joined its water manifold, the crude flowed down the new water line, and its last pipe could
+  // never be placed (Factorio refuses to mix fluids).
+  // B398 (`fx8` seed 11, 11.3 h): this route's own ports' pipes too. They were exempt, and the water tap into oil complex
+  // n130 ran two plain pipes beside the complex's water manifold on its way to a B362 pump arrival: the manifold joined
+  // the line before the pump, so the trunk's segment took in the whole complex (x 880..1204, 325 tiles, past the 320-tile
+  // extent; the game marked its pipes `pipeline_overextended`) and every water consumer on it starved for the rest of
+  // the run. The search counts a port's segment at the start or the arrival only, so the route meets its own ports'
+  // pipes there and nowhere else: the start's first piece and the arrival's last piece pass `pipeClear` with the port's
+  // pipe as their back or next tile, and an underground end or a pump joins only along its axis.
   for (const m of job.layout.modules) {
-    const own = m.id === fm.id ? FL.defPortSegment(m.def, fp).tiles : m.id === tm.id ? FL.defPortSegment(m.def, tp).tiles : {}
-    for (const face of FL.modulePipeRim(m.def)) {
-      if (!own[face.inside]) fluids[tkey(m.origin.x + keyX(face.inside), m.origin.y + keyY(face.inside))] = true
-    }
+    for (const face of FL.modulePipeRim(m.def)) fluids[tkey(m.origin.x + keyX(face.inside), m.origin.y + keyY(face.inside))] = true
   }
   // B217 (m7-b215 seed 11 g62): and every machine fluid connection that opens outside its module (a steam-engine
   // column's end). The water route of a steam block ran a plain pipe onto the top engine's steam connection: its last
@@ -941,6 +945,23 @@ export function overlongTaps(layout: LayoutState, rids: string[]): RouteId[] {
     }
   }
   return out
+}
+
+/**
+ * B248/B398: `overlongTaps` with the largest extent among their segments (0 when there are none). The B248 repair picks
+ * the taps with it, and checks its own reroute with it: taps left in a segment past the extent mean the reroute fixes
+ * nothing.
+ */
+export function overlongSegment(layout: LayoutState, rids: string[]): { taps: RouteId[]; extent: number } {
+  const taps = overlongTaps(layout, rids)
+  let extent = 0
+  const seen: Record<string, Record<string, number[]>> = {}
+  for (const id of taps) {
+    const fluid = layout.routes[id].fluid!.name
+    seen[fluid] ??= fluidSegments(layout, fluid)
+    for (const v of seen[fluid][id] ?? []) extent = math.max(extent, v)
+  }
+  return { taps, extent }
 }
 
 function pipeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, budget: number): number {

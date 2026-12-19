@@ -2,10 +2,11 @@ import { rerootOutputs } from "../src/planner/orphans"
 import { ModuleDef, EAST, NORTH, Port, SOUTH } from "../src/modules/types"
 import { routeEntities } from "../src/planner/build-list"
 import { asciiTerrain, DX, DY, tkey } from "../src/planner/grid"
-import { checkLayout, commitModule, dependentRoutes, findModule, fluidJoinIndex, LayoutState, newLayout, PlacedModule, portTag, routesLand } from "../src/planner/layout"
+import type { RouteStep } from "../src/planner/layout"
+import { checkLayout, commitModule, commitRoute, dependentRoutes, findModule, fluidJoinIndex, LayoutState, newLayout, PlacedModule, portTag, routesLand } from "../src/planner/layout"
 import { laneLeadsOut, layoutLaneGround, portLaneEnd, sealedInputs } from "../src/planner/placement"
 import { defPortSegment, fluidExtent } from "../src/planner/fluids"
-import { ConnectionRequest, newPlanJob, newRoutingJob, PlanRequest, pumpPoleSpot, runJob } from "../src/planner/plan"
+import { ConnectionRequest, fluidSegments, newPlanJob, newRoutingJob, overlongSegment, overlongTaps, PlanRequest, pumpPoleSpot, runJob } from "../src/planner/plan"
 import { selectPolicy } from "../src/planner/policy"
 import { planReroute } from "../src/planner/reroute"
 import { rerootInputs } from "../src/planner/orphans"
@@ -504,6 +505,89 @@ test("fluid route: a 1000-tile line places pumps across the pipeline extent", ()
   for (const st of job.layout.routes["route:far-crude"].steps) if (st.kind === "pump") pumps++
   ok(pumps >= 3, `pumps on a ~1000-tile line (${pumps})`)
   eq(checkLayout(job.layout, terrain, () => 10).problems.length, 0)
+})
+
+/**
+ * B398 (`fx8` seed 11, 11.3 h): one offshore pump fed seven water consumers through a trunk and its taps. The tap into
+ * oil complex n130 ran plain pipes beside the complex's water manifold before its B362 pump arrival, so the manifold
+ * joined the trunk's segment ahead of the pump (x 880..1204: 325 tiles past the 320 extent) and nothing flowed. The same
+ * shape, scaled to a 19-tile extent: a trunk from a source to `a`, a tap to `b`, whose water manifold runs down its west
+ * edge, a two-tile corridor along that edge (the trunk: plain pipes x 5..7). Joined to the manifold the tap's segment spans 20 columns; kept apart, 19.
+ */
+const B398_FLUID = { ...FLUID, name: "water", extent: 19 }
+function b398Setup(): { terrain: ReturnType<typeof asciiTerrain>; job: ReturnType<typeof runJob>; manifold: Record<number, boolean>; b: PlacedModule } {
+  const rows = field(40, 26)
+  for (let y = 9; y <= 18; y++) rows[y] = string.rep("#", 22) + rows[y].substring(22)
+  const terrain = asciiTerrain(rows)
+  const state = newLayout()
+  const well = box("w398", 3, 3, [{ id: "out", kind: "pipe-out", pos: { x: 2.5, y: 1.5 }, dir: EAST as 0, item: "water" }])
+  const a = box("a398", 3, 3, [{ id: "in", kind: "pipe-in", pos: { x: 1.5, y: 0.5 }, dir: SOUTH as 0, item: "water" }])
+  const bDef = box("b398", 3, 12, [{ id: "in", kind: "pipe-in", pos: { x: 0.5, y: 11.5 }, dir: EAST as 0, item: "water" }])
+  for (let y = 0; y < 12; y++) bDef.entities.push({ name: "pipe", x: 0.5, y: y + 0.5 })
+  place(state, well, 2, 3)
+  place(state, a, 6, 6)
+  const b = place(state, bDef, 24, 9)
+  const manifold: Record<number, boolean> = {}
+  for (let y = 9; y <= 20; y++) manifold[tkey(24, y)] = true
+  const trunk: ConnectionRequest = { id: connectionId("w-a398"), from: { module: "w398", port: "out" }, to: { module: "a398", port: "in" }, fluid: B398_FLUID }
+  const tap: ConnectionRequest = { id: connectionId("w-b398"), from: { module: "w398", port: "out" }, to: { module: "b398", port: "in" }, fluid: B398_FLUID }
+  const job = runJob(newRoutingJob(request([well, a, bDef], [trunk, tap], 40, 26), YELLOW, state), terrain, F, policy)
+  return { terrain, job, manifold, b }
+}
+
+function maxSegment(layout: LayoutState): number {
+  let most = 0
+  for (const [, extents] of pairs(fluidSegments(layout, "water"))) for (const v of extents) most = math.max(most, v)
+  return most
+}
+
+/** Plain pipes of route `rid` beside a manifold pipe, other than through the port at the goal tile. */
+function touches(layout: LayoutState, rid: string, manifold: Record<number, boolean>, goal: { x: number; y: number }): string[] {
+  const out: string[] = []
+  for (const st of layout.routes[rid].steps) {
+    if (st.kind !== "pipe" || (st.x === goal.x && st.y === goal.y)) continue
+    for (let d = 0; d < 4; d++) if (manifold[tkey(st.x + DX[d], st.y + DY[d])]) out.push(`${st.x},${st.y}`)
+  }
+  return out
+}
+
+test("B398: a tap never runs beside its goal's manifold before a pump arrival", () => {
+  const { job, manifold } = b398Setup()
+  eq(job.phase, "done", `phase: ${Object.values(job.failures ?? {}).join("; ")}`)
+  const tap = job.layout.routes["route:w-b398"]
+  ok(tap !== undefined && tap.tapOf === "route:w-a398", "the second line taps the trunk")
+  ok(tap.steps.some((st) => st.kind === "pump"), "the 20-column join needs a pump")
+  eq(touches(job.layout, "route:w-b398", manifold, { x: 23, y: 20 }).join(" "), "", "no plain pipe beside the manifold")
+  ok(maxSegment(job.layout) <= 19, `every segment within the extent (${maxSegment(job.layout)})`)
+  eq(checkLayout(job.layout, asciiTerrain(field(40, 26)), () => 10).problems.length, 0)
+})
+
+test("B398: the B248 repair reroutes a tap joined to its goal's manifold, and its check sees the fault gone", () => {
+  const { terrain, job, manifold } = b398Setup()
+  eq(job.phase, "done", `phase: ${Object.values(job.failures ?? {}).join("; ")}`)
+  // The soak's shape: down the corridor beside the manifold, round to a pump arrival at the goal tile (23, 20).
+  const steps: RouteStep[] = [{ kind: "pipe", x: 6, y: 3, dir: 1 }]
+  for (let x = 7; x <= 23; x++) steps.push({ kind: "pipe", x, y: 3, dir: x === 23 ? 2 : 1 })
+  for (let y = 4; y <= 19; y++) steps.push({ kind: "pipe", x: 23, y, dir: y === 19 ? 3 : 2 })
+  steps.push({ kind: "pipe", x: 22, y: 19, dir: 3 }, { kind: "pipe", x: 21, y: 19, dir: 2 }, { kind: "pipe", x: 21, y: 20, dir: 1 }, { kind: "pump", x: 22, y: 20, dir: 1 })
+  const good = job.layout.routes["route:w-b398"]
+  const tiles: number[] = []
+  for (const st of steps) {
+    tiles.push(tkey(st.x, st.y))
+    if (st.kind === "pump") tiles.push(tkey(st.x + DX[st.dir], st.y + DY[st.dir]))
+  }
+  commitRoute(job.layout, { ...good, steps, tiles, spans: [], length: steps.length, undergrounds: 0 })
+  ok(touches(job.layout, "route:w-b398", manifold, { x: 23, y: 20 }).length > 0, "the bad tap runs beside the manifold")
+  eq(maxSegment(job.layout), 20, "joined to the manifold ahead of its pump: 20 columns")
+  const long = overlongTaps(job.layout, ["route:w-a398", "route:w-b398"])
+  eq(long.join(","), "route:w-b398", "the repair picks the tap")
+  const before = overlongSegment(job.layout, long)
+  ok(before.taps.length === 1 && before.extent === 20, "a reroute leaving this layout would not be built")
+  const plan = planReroute(job.layout, terrain, F, policy, YELLOW, long, { x: 0, y: 0, w: 40, h: 26 })
+  ok(plan.ok, `reroute: ${plan.reason}`)
+  eq(touches(plan.layout, "route:w-b398", manifold, { x: 23, y: 20 }).join(" "), "", "rerouted apart from the manifold")
+  ok(maxSegment(plan.layout) <= 19, `within the extent (${maxSegment(plan.layout)})`)
+  eq(overlongSegment(plan.layout, plan.routes).taps.length, 0, "the repair's check sees the fault gone")
 })
 
 run("fluid-route")

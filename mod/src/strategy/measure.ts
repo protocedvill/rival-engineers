@@ -844,3 +844,21 @@ export function describeMachines(meter: MeterState, node: string): string {
   parts.sort()
   return parts.join(" ")
 }
+
+/**
+ * B398 (`fx8` seed 11): the first built pipe of fluid routes `rids` the game marks `pipeline_overextended` (its segment's
+ * bounding rectangle is past the pipeline extent: it carries nothing), as "pipe at x,y"; undefined when none is.
+ */
+export function overextendedPipe(surface: LuaSurface, force: string | LuaForce, layout: LayoutState, rids: string[]): string | undefined {
+  for (const rid of rids) {
+    const r = layout.routes[rid]
+    if (r?.fluid === undefined) continue
+    for (const st of r.steps) {
+      if (st.kind === "pump") continue
+      for (const e of findEntities(surface, { position: { x: st.x + 0.5, y: st.y + 0.5 }, type: ["pipe", "pipe-to-ground"], force })) {
+        if (e.status === defines.entity_status.pipeline_overextended) return `${e.name} at ${st.x},${st.y}`
+      }
+    }
+  }
+  return undefined
+}
