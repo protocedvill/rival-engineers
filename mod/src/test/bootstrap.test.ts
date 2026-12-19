@@ -446,6 +446,46 @@ describe("burner bootstrap", () => {
     })
   })
 
+  // B399 (rx8 seed 3891760, 6.7 h): the refineries waited for 30 stone bricks with 1777 stone in the depot: every stone
+  // patch in the home zone was taken (the factory's stone mine, bootstrap chest sites), so the brick site goal never
+  // found a spot. The crew puts down a furnace near the hub and feeds it the stone it holds, only what the bricks need.
+  function handFedBricks(tag: string, taken: boolean): void {
+    const lab = createLab(40)
+    // Other tests' labs leave stone within the bootstrap's exploration (3 scans of 40 tiles, in 64-tile steps).
+    for (const e of lab.surface.find_entities_filtered({ name: "stone", area: [at(lab, -200, -200), at(lab, 200, 200)] })) e.destroy()
+    if (taken) ore(lab, "stone", 6, -12, 8, 6)
+    // stone=0: stone is a bootstrap resource (its brick recipe is in the catalog) with no site of its own.
+    setConfigOverride("bootstrapSites", "stone=0")
+    setConfigOverride("firstElectricityItems", "")
+    const faction = labFaction(lab, tag, { "wooden-chest": 2, "stone-furnace": 1, stone: 50, coal: 30 })
+    const brain = faction.brain!
+    if (taken) {
+      // The factory's mine covers the whole patch (and its margin).
+      const o = at(lab, 0, 0)
+      for (let x = 4; x < 16; x++) for (let y = -14; y < -4; y++) brain.reserved[tkey(math.floor(o.x) + x, math.floor(o.y) + y)] = true
+    }
+    brain.goals.push({ kind: "items", items: { "stone-brick": 10 }, label: "b399-bricks" })
+    until(20000, () => {
+      const goal = brain.goals[brain.goals.length - 1]
+      if (!goal.done) return false
+      let site: Site | undefined
+      for (const s of brain.sites) if (s.kind === "smelt" && s.resource === "stone") site = s
+      assert(site !== undefined && site.status === "built", "a smelt site for stone is built")
+      assert(site!.parts.length === 1 && site!.parts[0].entity === "stone-furnace", `a lone furnace: ${site!.parts.length} parts`)
+      let stone = 0
+      for (const id of faction.crew) stone += storage.crew[id].character.get_main_inventory()!.get_item_count("stone")
+      for (const chest of faction.stockpiles) if (chest.valid) stone += chest.get_item_count("stone")
+      // Each of the 2 members started with 50. 10 bricks take 20 stone (80 left in the run that pinned it; review: bricks
+      // under the crew's take minimum count as made, which first over-fed 10): the rest stays for the crew's own crafts.
+      assert(stone >= 76, `stone left in stock: ${stone} of 100`)
+      log(`[b399] ${tag}: hand-fed furnace site ${site!.id} made the bricks by tick ${game.tick}, ${stone} stone left`)
+      return true
+    })
+  }
+
+  test("B399: with stone in stock and no stone patch, a hand-fed furnace makes bricks", () => handFedBricks("hand-fed", false))
+  test("B399: with stone in stock and every stone patch taken, a hand-fed furnace makes bricks", () => handFedBricks("hand-fed-taken", true))
+
   test("B15: a patch the factory reserved near the hub still gets a site on its far ore", () => {
     const lab = createLab(40)
     ore(lab, "stone", 2, -16, 36, 12)
