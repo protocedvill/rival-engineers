@@ -959,4 +959,36 @@ test("B96: a shared producer's other belts carry the rest of its output: not 'fi
   eq(r.remedies.length > 0 && r.remedies[0].kind === "grow" && r.remedies[0].node === "smelt", true, "grow the shared smelter")
 })
 
+test("B395: a steam block whose electric coal mine it powers is dark: an undersized mine grows; a big enough one waits for hand-fuelling", () => {
+  // rx8 seed 2229258 (7.5-16 h): power n1 unfuelled; its coal came from n6 (worked out, retiring) and n57 (1/s built,
+  // 3.17/s planned for n1), whose drills n1 powers. Every trace ran n1 -> n57 -> n1 and stopped at "cycle or depth limit".
+  const build = (n57cap: number) => {
+    const g = newGraph()
+    node(g, "power", "power", "electricity", 1e7, st({ starved: 0.67, unfuelled: 0.33 }), 0)
+    node(g, "coal-old", "outpost", "coal", 0.24, st({ starved: 0.78, unpowered: 0.22 }), 0, {
+      measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "coal", perSecond: 0 }], machines: 9, states: st({ starved: 0.78, unpowered: 0.22 }), missing: { depleted: 0.78 }, estimated: true },
+    })
+    node(g, "coal-new", "outpost", "coal", 3.17, st({ unpowered: 1 }), 0, { capacity: { inputs: [], outputs: [{ item: "coal", perSecond: n57cap }] } })
+    belt(g, "old>power", "coal-old", "power", "coal", 0.24, { rate: 0, from: 0, to: 0 })
+    belt(g, "new>power", "coal-new", "power", "coal", 3.17, { rate: 0, from: 0, to: 0 })
+    addEdge(g, { id: "p-old", role: "p-old", kind: "power", item: "electricity", from: moduleId("power"), to: moduleId("coal-old"), plannedRate: 1e5, physical: [] })
+    addEdge(g, { id: "p-new", role: "p-new", kind: "power", item: "electricity", from: moduleId("power"), to: moduleId("coal-new"), plannedRate: 1e5, physical: [] })
+    return g
+  }
+  const g = build(1)
+  const s = newReconcileState()
+  const r = reconcile(g, s, { tick: TICK, params: P, isFuel, retiring: (n) => n.id === "coal-old" })
+  eq(g.nodes.power.status, "unfuelled", "the steam block is unfuelled")
+  eq(g.nodes["coal-new"].status, "unpowered", "its coal mine is unpowered")
+  eq(g.nodes.power.cause!.what, "undersized", g.nodes.power.cause!.why)
+  eq(g.nodes.power.cause!.id, "coal-new", "the undersized mine is the cause")
+  eq(g.nodes["coal-new"].cause!.what, "undersized", `traced from the mine too: ${g.nodes["coal-new"].cause!.why}`)
+  ok(r.remedies.some((x) => x.kind === "grow" && x.node === "coal-new"), "grow the mine")
+  const g2 = build(4)
+  const r2 = reconcile(g2, newReconcileState(), { tick: TICK, params: P, isFuel, retiring: (n) => n.id === "coal-old" })
+  eq(g2.nodes.power.cause!.what, "power spiral", g2.nodes.power.cause!.why)
+  ok(r2.remedies.some((x) => x.kind === "upkeep" && x.node === "power"), "the crew refuels the boilers")
+  ok(!r2.remedies.some((x) => x.kind === "grow"), "a big enough mine is not grown")
+})
+
 run("reconcile")

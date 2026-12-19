@@ -1176,6 +1176,33 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   when the crew is idle; (c) leave the order and size first-cluster blocks for the final target. Any of these changes the
   planning order, so nothing is built until the user decides.
   **Decided (D94, user in-session 2026-12-05): option (a).**
+- **P74, steam fuel that does not depend on the grid it powers (proposed by the agent, B395, 2026-12-19; not decided):**
+  `rx8` seed 2229258 died at 7.5-8.3 h: both steam blocks burned coal from electric mines on their own grid. The main
+  coal mine n6 wore out (retiring, no replacement built); the design had moved the rest of the boilers' coal (3.93/s
+  planned) to n57, a 2x1 mine built for 1/s. Short of coal, the grid browned out, the electric drills slowed, less coal
+  came, and every machine went dark by 8.3 h. Such a loop has no stable point below full supply. The B395 fix grows
+  an undersized fuel mine in that loop (or queues the crew's hand restart), but a grown mine is still powered by a dead
+  grid until the boilers get coal by hand, and the crew's hand-mining (one gather per member, "no coal within 384
+  tiles" while a coal belt stood backed up at the mall) never restarted it in 8 game-hours. Options for the user:
+  (a) the coal a steam block burns comes from burner drills (self-fed), or from electric mines with at least one burner
+  pair feeding the boilers' belt so the grid can restart itself; (b) power fuel gets a capacity margin: the design
+  never assigns a steam block coal beyond the providers' built capacity (it grows or adds one first); (c) the crew's
+  D54 hand restart may take coal from any own belt or buffer (the mall's coal line, a backed-up mine's belt), not only
+  from what it mines. (b) and (c) are agent-preferred together; (a) costs more drills. Nothing is built until the user
+  decides.
+- **P75, splitter taps to stock rows take only surplus (proposed by the agent, B396, 2026-12-19; not decided):**
+  `rx8` seed 8646103, 9-16 h: the advanced-circuit block n95 (blue science) starved while the circuit block n96 made
+  0.3-0.5/s. Its 209-tile trunk is intact (every planned entity built, B389's snapshot showed empty port belts), but
+  it carries seven splitter taps: two at its head (785,-65 to the robot-frame row n144, 785,-62 to the
+  `assembling-machine-1>stock:assembling-machine-2` row n148, which feeds three more stock rows) and taps to
+  `stock:storage-chest` and the electric-engine row. A tap's splitter splits 50/50 whatever the plan (n95 planned
+  0.55/s, the stock rows 0.017-0.069/s each), and a stock row takes everything until its chests fill, so n95 got at
+  most an eighth of a short supply (consumption from 9 h: n148 0.1-0.2/s, n126 0.07-0.33/s, n170 0.08/s, n95
+  0-0.07/s). Options for the user: (a) a tap whose consumer is a stock row (or any consumer planned at a small share of
+  the trunk) gets splitter output priority on the trunk side, so it takes only what the trunk leaves (its row fills
+  while the trunk backs up); (b) also the reverse for D88's robot chain (robot rows ahead of science while robots are
+  missing); (c) leave splitters even and size the provider for the whole tree. (a) is agent-preferred; it changes
+  supply order (stock rows wait while science runs short), so nothing is built until the user decides.
 
 ## 12. References
 

@@ -458,6 +458,10 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
         if (passive === undefined || passive.what !== "depleted") passive = dep
         continue
       }
+      if (prod.status === "unpowered") {
+        const spiral = powerSpiral(t, item, prod)
+        if (spiral !== undefined) return spiral
+      }
       if (prod.status === "starved" || prod.status === "unfuelled" || prod.status === "unpowered") return trace(t, prod, depth + 1)
       // B348 (b346r seed 3333, 11-13 h): a producer neither flat out nor starved enough to be called starved, but whose
       // machines spend part of the time short of an input, is held back by that input. The blue chain's circuit block
@@ -574,6 +578,35 @@ function missingItems(t: TraceCtx, n: LogicalNode): string[] {
  * D52/B21: a worked-out outpost expands in place over the rest of its patch (its growth area is already claimed);
  * D55: a whole-patch mine re-claims the next free part of its patch, and with none left it is relocated.
  */
+/**
+ * B395 (rx8 seed 2229258, 7.5-16 h): a producer, unpowered, of something the very power node it hangs on needs (its
+ * fuel). Both steam blocks went dark: their coal mines were electric, so a fuel shortfall browned out the grid, the
+ * drills slowed, less coal came, and the grid died (a spiral). Each trace ran power → coal mine → power and stopped at
+ * "cycle or depth limit" with no remedy for 8 game-hours. The coal mine n57 (1/s built) was planned to give 3.18/s: a
+ * producer whose belts are planned for more than it can make is undersized whatever its power, so it grows (B60 gives a
+ * parallel provider when it cannot). One that is big enough just waits for the crew to refuel the boilers by hand (D54).
+ * Undefined when `prod`'s power node is not on the path being traced.
+ */
+function powerSpiral(t: TraceCtx, item: string, prod: LogicalNode): RootCause | undefined {
+  // DeepSeek review: any of its power edges may come from the node on the path, not only the first.
+  let pw: LogicalNode | undefined
+  for (const e of edgesInto(t.g, prod.id)) {
+    const from = e.kind === "power" && e.from !== undefined ? t.g.nodes[e.from] : undefined
+    if (from !== undefined && t.seen[from.id] === true) pw = from
+  }
+  if (pw === undefined) return undefined
+  const made = rateIn(prod.capacity.outputs, item)
+  let planned = 0
+  for (const o of beltsFrom(t.g, prod)) if (o.kind === "belt" && o.item === item) planned += o.plannedRate
+  if (planned > made + 1e-6) {
+    const why = `${label(prod)} is planned to give ${fmt(planned)}/s of ${item} but makes at most ${fmt(made)}/s, and ${label(pw)}, which powers it, depends on that ${item}: short, it browns the grid out and stops itself`
+    remedy(t, { key: `grow:${prod.id}`, kind: "grow", node: prod.id, why })
+    return { kind: "node", id: prod.id, what: "undersized", why }
+  }
+  remedy(t, { key: `upkeep:${pw.id}`, kind: "upkeep", node: pw.id, why: `${label(prod)} has no power from ${label(pw)}, which needs its ${item}: the crew refuels by hand (D54)` })
+  return { kind: "node", id: pw.id, what: "power spiral", why: `${label(pw)} and ${label(prod)} wait on each other (power for ${item}): the crew restarts them by hand (D54)` }
+}
+
 function depleted(t: TraceCtx, n: LogicalNode): RootCause {
   if (t.input.retiring?.(n) === true) return { kind: "node", id: n.id, what: "depleted", why: `${label(n)}: the ore under its drills is used up; its replacement is under way (retiring)` }
   if (n.kind === "outpost") remedy(t, { key: `deplete:${n.id}`, kind: "deplete", node: n.id, why: `${label(n)}: the ore under its drills is used up; expand over the rest of the patch, else relocate` })
