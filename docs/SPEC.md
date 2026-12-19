@@ -1176,7 +1176,7 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   when the crew is idle; (c) leave the order and size first-cluster blocks for the final target. Any of these changes the
   planning order, so nothing is built until the user decides.
   **Decided (D94, user in-session 2026-12-05): option (a).**
-- **P74, steam fuel that does not depend on the grid it powers (proposed by the agent, B395, 2026-12-19; not decided):**
+- **P74, steam fuel that does not depend on the grid it powers (proposed by the agent, B395, 2026-12-19; decided by the user in-session 2026-12-19: "p74 just (c), and a buffer is fine": option (c), the crew's hand restart may take coal from any own belt or buffer; (a) and (b) are not built):**
   `rx8` seed 2229258 died at 7.5-8.3 h: both steam blocks burned coal from electric mines on their own grid. The main
   coal mine n6 wore out (retiring, no replacement built); the design had moved the rest of the boilers' coal (3.93/s
   planned) to n57, a 2x1 mine built for 1/s. Short of coal, the grid browned out, the electric drills slowed, less coal
@@ -1190,7 +1190,7 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   D54 hand restart may take coal from any own belt or buffer (the mall's coal line, a backed-up mine's belt), not only
   from what it mines. (b) and (c) are agent-preferred together; (a) costs more drills. Nothing is built until the user
   decides.
-- **P75, splitter taps to stock rows take only surplus (proposed by the agent, B396, 2026-12-19; not decided):**
+- **P75, splitter taps to stock rows take only surplus (proposed by the agent, B396, 2026-12-19; declined by the user in-session 2026-12-19: "if everything is sized correctly there shouldn't be any problems, no need for this": splitters stay even, option (c), and the fix for B396 is to size the provider for the whole tree):**
   `rx8` seed 8646103, 9-16 h: the advanced-circuit block n95 (blue science) starved while the circuit block n96 made
   0.3-0.5/s. Its 209-tile trunk is intact (every planned entity built, B389's snapshot showed empty port belts), but
   it carries seven splitter taps: two at its head (785,-65 to the robot-frame row n144, 785,-62 to the
@@ -1214,7 +1214,8 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   material should rather come from the factory (a brick smelter fed by its stone mine) as soon as anything needs it,
   instead of from bootstrap sites.
 - **P77, mines that fit the patches (B393; direction user-approved in-session 2026-12-18: "393, can fall back to
-  multiple mines that merge together"; the mechanism below is the agent's, not yet reviewed by the user):** `fx8` seed
+  multiple mines that merge together"; the mechanism below is the agent's, not yet reviewed by the user; proposals (a)
+  and (b) approved by the user in-session 2026-12-19: "p77 sure"):** `fx8` seed
   222: a 24-drill iron mine fitted on neither known patch's free remains while 10x2, 6x2 and smaller mines did, and D68
   piled 12.5/s on a 3.5/s mine. **Implemented (`m7-b393`):** a mine that no known patch holds at its designed size tries
   each smaller size (the design's own size steps) on every patch, largest first; the smaller mine is adopted at its
