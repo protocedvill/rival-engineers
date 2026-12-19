@@ -1213,6 +1213,20 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   source", which gives the factory a stock row for the material (m7-b222). Open for the user: whether a building
   material should rather come from the factory (a brick smelter fed by its stone mine) as soon as anything needs it,
   instead of from bootstrap sites.
+- **P77, mines that fit the patches (B393; direction user-approved in-session 2026-12-18: "393, can fall back to
+  multiple mines that merge together"; the mechanism below is the agent's, not yet reviewed by the user):** `fx8` seed
+  222: a 24-drill iron mine fitted on neither known patch's free remains while 10x2, 6x2 and smaller mines did, and D68
+  piled 12.5/s on a 3.5/s mine. **Implemented (`m7-b393`):** a mine that no known patch holds at its designed size tries
+  each smaller size (the design's own size steps) on every patch, largest first; the smaller mine is adopted at its
+  real capacity and the next design plans a parallel provider for the rest (B60 merge), so several mines merge into
+  one supply. D68's fallback taps a built producer only as far as its capacity (spare plus growth in place); the rest
+  gets a new producer, and D62 explores when that cannot be placed. **Proposed, not changed:** (a) P71's free-ore
+  estimate counts the ore of every free patch with at least the smallest built mine's ore tiles; it does not check that
+  a mine fits there, nor how fast the ore could be mined. With the size fallback, a patch holding even the smallest mine
+  is usable, so the count is closer to right, but a field of small remains can hold many minutes of ore at a rate far
+  below the demand. Option: compare the rate the free patches could deliver (a placement search per patch at the
+  smallest size, or tiles / drill area as an estimate) with the demand, and explore ahead when it falls short. (b) A
+  D68 tap could take part of a demand (split it, the rest merged from a new producer) instead of whole demands only.
 
 ## 12. References
 

@@ -37,6 +37,8 @@ export interface ModuleRequest {
   need?: number
   /** Route-reassignment provider: place an independent module instead of completing another logical provider's mine. */
   newSite?: boolean
+  /** B393: smaller variants of a mine, largest first, tried when no known patch holds `def` (`PlacementRequest`). */
+  fallbacks?: ModuleDef[]
   /**
    * With an expand-first policy: satisfy this request by growing a compatible placed module (same generator, recipe
    * and resource) by this many units, if there is room, instead of placing a new one.
@@ -1451,7 +1453,7 @@ function replaceStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, poli
   const id = moduleId(job.replaceQueue[0])
   if (job.placement === undefined) {
     const mreq = moduleRequest(job, id)
-    job.placement = newPlacement({ id, def: mreq.def, targets: targetsFor(job, id), center: job.request.center, region: job.request.region, avoid: [...(job.avoid[id] ?? []), ...(job.request.avoid ?? [])], softExempt: partnersOf(job, id), dead: job.request.deadPatches })
+    job.placement = newPlacement({ id, def: mreq.def, targets: targetsFor(job, id), center: job.request.center, region: job.request.region, avoid: [...(job.avoid[id] ?? []), ...(job.request.avoid ?? [])], softExempt: partnersOf(job, id), dead: job.request.deadPatches, fallbacks: mreq.fallbacks })
   }
   const s = job.placement
   let used = searchPlacement(job, s, terrain, policy, budget)
@@ -1668,7 +1670,7 @@ function placeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy
         if (t !== undefined) center = { x: t.x, y: t.y }
       }
     }
-    job.placement = newPlacement({ id, def: mreq.def, targets, center, region: job.request.region, avoid: job.request.avoid, softExempt: partnersOf(job, id), dead: job.request.deadPatches })
+    job.placement = newPlacement({ id, def: mreq.def, targets, center, region: job.request.region, avoid: job.request.avoid, softExempt: partnersOf(job, id), dead: job.request.deadPatches, fallbacks: mreq.fallbacks })
   }
   const s = job.placement
   let used = searchPlacement(job, s, terrain, policy, budget)

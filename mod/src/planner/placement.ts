@@ -23,7 +23,7 @@ import { defPipeFluids, fluidConflicts, fluidRouteMap, modulePipeRim, pipeFaceKe
 import { CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, manhattan, OWN, Rect, rectContains, ROCK, isWet, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
 import { commitModule, dependentRoutes, findModule, isPoleTag, Route, growthEnd, growthStrip, LayoutState, layoutMargins, lineKey, markModule, PlacedModule, pipeLine, portApproach, portOutside, portTag, portTile, spanConflicts, unmarkModule } from "./layout"
 import { CandidateFeatures, LayoutPolicy, packingScorer, placementTerms } from "./policy"
-import { CandidateTrace, describeTile, newPlacementAcc, noteFeasible, noteReject, PlacementAcc, planTrace, RejectTrace } from "./trace"
+import { CandidateTrace, describeTile, newPlacementAcc, noteFeasible, noteReject, PlacementAcc, planTrace, RejectTrace, traceEvent } from "./trace"
 import { claimPart, connectedPatch, materializeMinePlan, planWholePatch } from "./mine-plan"
 
 export interface PlacementRequest {
@@ -44,8 +44,17 @@ export interface PlacementRequest {
    * Their ports sit at their growing end, where a partner belongs; growth reroutes their connection anyway.
    */
   softExempt?: Record<string, boolean>
-  /** D57: patches (`patchKey`) a mine found no room on, with the terrain stamp they were searched under. */
+  /**
+   * D57: patches a mine found no room on, with the terrain stamp they were searched under: `patchKey` (no mine of any
+   * size: its site is useless) or `deadKey` (no room for that module def).
+   */
   dead?: Record<string, string>
+  /**
+   * B393 (user direction in-session 2026-12-18: "can fall back to multiple mines that merge together"): smaller
+   * variants of a mine, largest first. When no known patch holds `def`, the search tries each in turn on every patch
+   * before it fails; the design plans a parallel provider for what the smaller mine cannot make (B60).
+   */
+  fallbacks?: ModuleDef[]
 }
 
 /** D57: a connected patch of free ore a new mine may use. */
@@ -91,6 +100,8 @@ export interface PlacementSearch {
   deadFound?: Record<string, string>
   /** D57: patches tried (searched or skipped as remembered dead). */
   patchesTried?: number
+  /** B393: the request's `fallbacks` already switched to (0: still the requested def). */
+  fallbackIdx?: number
   radiusIdx: number
   tdefs: TDef[]
   /** Window (world) and the summed-area tables over it, (w + 1) × (h + 1). */
@@ -281,6 +292,14 @@ export function patchKey(resource: string, p: { x1: number; y1: number; x2: numb
   return `${resource}:${p.x1},${p.y1},${p.x2},${p.y2}`
 }
 
+/**
+ * B393: the D57 memory key of a patch with no room for module `def`. A patch too small for one size may still hold a
+ * smaller one (the fallbacks), so "no room" is remembered per def; a plain `patchKey` entry still means no mine at all.
+ */
+export function deadKey(patch: string, def: ModuleDef): string {
+  return `${patch}|${def.id}`
+}
+
 /** Tiles closer than this (Chebyshev) belong to one patch, as in `world/resources.ts`. */
 const PATCH_JOIN = 2
 
@@ -395,8 +414,15 @@ function nextPatch(s: PlacementSearch, state: LayoutState, terrain: TerrainView,
     s.patchIdx = s.patchIdx! + 1
     s.patchesTried = (s.patchesTried ?? 0) + 1
     used++
-    const dead = s.req.dead?.[p.key]
-    if (dead !== undefined && terrain.stamp !== undefined && dead === terrain.stamp(patchArea(p, maxDim(s)))) continue
+    if (terrain.stamp !== undefined) {
+      // Review: each entry against the current stamp (a stale plain entry must not hide a current per-def one).
+      const plain = s.req.dead?.[p.key]
+      const sized = s.req.dead?.[deadKey(p.key, s.req.def)]
+      if (plain !== undefined || sized !== undefined) {
+        const stamp = terrain.stamp(patchArea(p, maxDim(s)))
+        if (plain === stamp || sized === stamp) continue
+      }
+    }
     // Module centres anywhere over the patch's box (and half a footprint past it).
     const r = math.ceil(math.max(p.x2 - p.x1 + 1, p.y2 - p.y1 + 1) / 2) + 1
     s.patch = { ...p, r }
@@ -405,12 +431,40 @@ function nextPatch(s: PlacementSearch, state: LayoutState, terrain: TerrainView,
     startWindow(s, state, policy)
     return used
   }
+  // B393 (fx8 seed 222 g107): no known patch holds the mine at this size (every candidate of a 24-drill strip failed
+  // ore coverage on the remains of two patches, while smaller mines fitted). Try the next smaller one on every patch.
+  const fallbacks = s.req.fallbacks ?? []
+  const fi = s.fallbackIdx ?? 0
+  if (fi < fallbacks.length) {
+    useFallback(s, fallbacks[fi])
+    s.fallbackIdx = fi + 1
+    if (planTrace.sink !== undefined) traceEvent(`module ${s.req.id}: B393 no patch holds the mine; trying ${fallbacks[fi].id}`)
+    return used + 1
+  }
   s.phase = "failed"
   const ore = s.req.def.anchor?.resource
-  s.failure = list.length === 0 ? planFailure("no-patch", `no free ${ore ?? "ore"} patch in the region`, ore) : planFailure("no-position", `no feasible position (${s.patchesTried ?? 0} of ${list.length} patches tried)`, ore)
+  const sizes = fallbacks.length > 0 ? `, ${fallbacks.length + 1} mine sizes` : ""
+  s.failure = list.length === 0 ? planFailure("no-patch", `no free ${ore ?? "ore"} patch in the region${sizes}`, ore) : planFailure("no-position", `no feasible position (${s.patchesTried ?? 0} of ${list.length} patches tried${sizes})`, ore)
   s.reason = s.failure.reason
   if (s.trace !== undefined) finishTrace(s, state, terrain, policy)
   return used
+}
+
+/** B393: the search starts over with a smaller variant of its mine: every patch again, at the new size. */
+function useFallback(s: PlacementSearch, def: ModuleDef): void {
+  s.req = { ...s.req, def }
+  s.tdefs = transformsOf(def).map((t) => tdefOf(def, t))
+  s.patches = undefined
+  s.patchIdx = undefined
+  s.patch = undefined
+  s.patchesTried = 0
+  s.target = undefined
+  s.radiusIdx = 0
+  s.best = undefined
+  s.crowded = undefined
+  s.egress = undefined
+  s.egressOk = undefined
+  s.phase = "site"
 }
 
 /**
@@ -426,7 +480,7 @@ function noteDeadPatch(s: PlacementSearch, state: LayoutState, terrain: TerrainV
     if (m.rect.x < area.x + area.w && area.x < m.rect.x + m.rect.w && m.rect.y < area.y + area.h && area.y < m.rect.y + m.rect.h) return
   }
   s.deadFound ??= {}
-  s.deadFound[p.key] = terrain.stamp(area)
+  s.deadFound[deadKey(p.key, s.req.def)] = terrain.stamp(area)
 }
 
 /**

@@ -2358,6 +2358,22 @@ test("round 3: cross-walk mine flows fit their common trunk", () => {
   eq(d.errors.length, 0, d.errors.join(", "))
 })
 
+// B393 (fx8 seed 222, 2171 s): D68's fallback put the mall's whole 12.5/s of ore on a 3.5/s mine with ~1.3/s spare
+// (planned draw 14.66/s); it starved and iron collapsed. The fallback producer takes only what fits its room.
+test("B393: a D68 fallback producer takes only the demand its capacity holds; the rest gets a new producer", () => {
+  const role = "iron-ore>old"
+  const base = { enabled: ELECTRIC, researched: { "logistics-2": true } }
+  const all = design(ctx({ ...base, sharing: { keep: {}, spare: {}, fallback: { "iron-ore": [role] } } }), { item: "iron-plate", perSecond: 8 })
+  near(all.edges.filter((e) => e.from === role).reduce((sum, e) => sum + e.rate, 0), 8, 1e-6, "no room given: it takes every new consumer (as before)")
+  const d = design(ctx({ ...base, sharing: { keep: {}, spare: {}, fallback: { "iron-ore": [role] }, fallbackRoom: { [role]: 1.3 } } }), { item: "iron-plate", perSecond: 8 })
+  eq(d.errors.length, 0, d.errors.join(", "))
+  const tapped = d.edges.filter((e) => e.from === role).reduce((sum, e) => sum + e.rate, 0)
+  ok(tapped <= 1.3 + 1e-6, `the fallback takes at most its room (${tapped})`)
+  const fresh = d.edges.filter((e) => e.item === "iron-ore" && e.from !== role).reduce((sum, e) => sum + e.rate, 0)
+  near(fresh + tapped, 8, 1e-6, `a new iron-ore producer carries the rest (${fresh})`)
+  ok(d.nodes.some((n) => n.item === "iron-ore" && n.role !== role && n.kind === "outpost"), "a new iron mine is planned")
+})
+
 test("round 3: a sealed fuel feed limits installed steam assignment", () => {
   const fuel = "coal>power"
   const d = design(ctx({
