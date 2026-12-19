@@ -19,7 +19,7 @@ import { cache as registerCache } from "../cache-registry"
 const ROUTE_HALF = 2
 /** The drive ends this close to the walk's goal (the route's radius); the member walks the rest. */
 const DRIVE_ARRIVE_TILES = 8
-/** Steer toward the first waypoint at least this far ahead: a car cannot turn on the spot. */
+/** Steer toward a waypoint up to this far ahead: a car cannot turn on the spot. */
 const LOOKAHEAD_TILES = 5
 /** Heading error (turns) under which the car drives straight, and over which it slows for the turn. */
 const STRAIGHT_TURNS = 0.02
@@ -34,6 +34,19 @@ const REVERSE_TICKS = 40
 const MAX_REVERSES = 4
 /** A drive that takes longer than this many ticks per route tile has failed (a stuck car crawling back and forth). */
 const MAX_TICKS_PER_TILE = 12
+/**
+ * fx8: the car's braking distance (tiles) from speed `v` (tiles/tick), measured in game (T2 car-proto "fx8 finding: a
+ * car's braking distance"): 0.36, 2.04, 6.21 and 13.34 tiles from 0.1, 0.2, 0.3 and 0.4; this curve fits all four within
+ * 5%. Engine data for the vanilla car (the `crew-vehicle` default); another vehicle brakes differently.
+ */
+function brakingTiles(v: number): number {
+  return 13.34 * math.pow(math.abs(v) / 0.4, 2.6)
+}
+/** Route left (tiles) beyond the braking distance at which the car starts braking for the route's end. */
+const ARRIVE_MARGIN_TILES = 1
+/** The drive has arrived when the car is stopped with this little route left (tiles). */
+const ARRIVED_TILES = 3
+
 /** How far from the member the vehicle may be placed (within its build reach). */
 const PLACE_SEARCH_TILES = 6
 
@@ -198,6 +211,7 @@ function headingError(car: LuaEntity, target: MapPosition): number {
 
 function end(character: LuaEntity, walk: WalkState, config: Config, why?: string): "running" {
   if (why !== undefined) log(string.format("[rival-engineers] drive: %s at %.1f,%.1f after %d ticks; walking on to %.1f,%.1f", why, character.position.x, character.position.y, game.tick - (walk.drive?.asked ?? game.tick), walk.goal.x, walk.goal.y))
+  if (walk.drive?.offRoute !== undefined) log(string.format("[rival-engineers] drive: off route by up to %.2f tiles (%s)", walk.drive.offRoute, walk.drive.offPhase ?? "?"))
   leaveVehicle(character, config)
   const d = walk.drive
   if (d?.requestId !== undefined) forgetPathRequest(d.requestId)
@@ -205,6 +219,75 @@ function end(character: LuaEntity, walk: WalkState, config: Config, why?: string
   walk.phase = "request"
   walk.waypoints = undefined
   return "running"
+}
+
+/** fx8: route length from each waypoint to the route's end. */
+function restLengths(d: DriveState): number[] {
+  const wps = d.waypoints!
+  const rest: number[] = []
+  let sum = 0
+  for (let i = wps.length - 1; i >= 0; i--) {
+    rest[i] = sum
+    if (i > 0) sum += distance(wps[i - 1], wps[i])
+  }
+  return rest
+}
+
+/** fx8: distance from `q` to the segment `a`-`b`. */
+function segmentDistance(q: MapPosition, a: MapPosition, b: MapPosition): number {
+  const vx = b.x - a.x
+  const vy = b.y - a.y
+  const l2 = vx * vx + vy * vy
+  const t = l2 > 0 ? math.max(0, math.min(1, ((q.x - a.x) * vx + (q.y - a.y) * vy) / l2)) : 0
+  const dx = q.x - (a.x + t * vx)
+  const dy = q.y - (a.y + t * vy)
+  return math.sqrt(dx * dx + dy * dy)
+}
+
+/**
+ * fx8: how far the car's centre may stray from its route and its body still stay inside the box the route was planned
+ * for (`ROUTE_HALF`): the box's half-size less the car body's half-diagonal (its box turned any way).
+ */
+function routeSlack(car: LuaEntity): number {
+  const box = car.prototype.collision_box
+  const w = (box.right_bottom.x - box.left_top.x) / 2
+  const h = (box.right_bottom.y - box.left_top.y) / 2
+  return math.max(0, ROUTE_HALF - math.sqrt(w * w + h * h))
+}
+
+/**
+ * fx8: the waypoint to steer at: the farthest one within `LOOKAHEAD_TILES` whose straight line from the car keeps every
+ * waypoint before it within `slack`. A fixed look-ahead cut the corners and jogs the pathfinder made around obstacles
+ * (1-2 tiles off the route, where the body had ~0.8 tiles of room) and ran into buildings.
+ */
+function aimIndex(d: DriveState, p: MapPosition, slack: number): number {
+  const wps = d.waypoints!
+  let aim = d.index
+  for (let j = d.index + 1; j < wps.length && distance(wps[j], p) <= LOOKAHEAD_TILES; j++) {
+    let ok = true
+    for (let k = d.index; k < j && ok; k++) if (segmentDistance(wps[k], p, wps[j]) > slack) ok = false
+    if (!ok) break
+    aim = j
+  }
+  return aim
+}
+
+/** fx8: the distance from `p` to the route near waypoint `index` (the segments the car can be on). */
+function routeOffset(d: DriveState, p: MapPosition): number {
+  const wps = d.waypoints!
+  let best = math.huge
+  const last = math.min(wps.length - 1, d.index + 2)
+  for (let i = math.max(0, d.index - 2 * LOOKAHEAD_TILES); i <= last; i++) best = math.min(best, segmentDistance(p, i === 0 ? d.spot : wps[i - 1], wps[i]))
+  return best
+}
+
+function noteOffset(d: DriveState, stats: ActionStats, p: MapPosition, phase: string): void {
+  const off = routeOffset(d, p)
+  if (off > (d.offRoute ?? 0)) {
+    d.offRoute = off
+    d.offPhase = phase
+  }
+  if (off > (stats.driveOffRoute ?? 0)) stats.driveOffRoute = off
 }
 
 /** One tick of a drive. Always "running": when the drive ends, the walk goes back to its own request phase. */
@@ -245,8 +328,10 @@ function laneAhead(car: LuaEntity, driver: LuaEntity, speed: number, back = fals
   }
   // fx8: a building of the driver's force that the car's body would hit within the stopping distance (a car at speed
   // takes 142 of an assembler-1's 300 health in one hit: T2 car-proto "fx8 finding"; buildings died in 6 of 9 seeds).
-  // The path goes around buildings; this catches the car leaving it (a wide turn, a reverse). A building does not step
-  // aside: from standstill the car holds, and the stuck logic reverses or ends the drive (the member walks on).
+  // The route goes around buildings and the car now keeps to it (route-end braking, line-of-sight aim); this is the
+  // backstop for what the route cannot know: a building placed on it after it was planned, and the ~2 tiles a sharp turn
+  // at turn speed still swings out (car-proto terrain trips). A building does not step aside: from standstill the car
+  // holds, and the stuck logic reverses or ends the drive (the member walks on).
   const hit = buildingAhead(car, driver, hx, hy, stop)
   if (hit !== undefined && (near === undefined || hit < near)) return speed > 0 ? "brake" : "hold"
   if (near === undefined) return undefined
@@ -319,9 +404,10 @@ export function stepDrive(character: LuaEntity, walk: WalkState, stats: ActionSt
       d.length += distance(prev, wp)
       prev = wp
     }
+    d.rest = restLengths(d)
     car.orientation = (math.atan2(d.waypoints[math.min(LOOKAHEAD_TILES, d.waypoints.length - 1)].x - d.spot.x, -(d.waypoints[math.min(LOOKAHEAD_TILES, d.waypoints.length - 1)].y - d.spot.y)) / (2 * math.pi) + 1) % 1
     d.phase = "follow"
-    log(string.format("[rival-engineers] drive: from %.1f,%.1f to %.1f,%.1f, %.0f route tiles (%.0f straight), route after %d ticks", d.spot.x, d.spot.y, d.target.x, d.target.y, d.length, distance(d.spot, d.target), tick - d.asked!))
+    log(string.format("[rival-engineers] drive: from %.1f,%.1f to %.1f,%.1f, %.0f route tiles (%.0f straight) in %d waypoints, route after %d ticks", d.spot.x, d.spot.y, d.target.x, d.target.y, d.length, distance(d.spot, d.target), d.waypoints.length, tick - d.asked!))
     stats.drives = (stats.drives ?? 0) + 1
     stats.driveTiles = (stats.driveTiles ?? 0) + d.length
     return "running"
@@ -332,18 +418,44 @@ export function stepDrive(character: LuaEntity, walk: WalkState, stats: ActionSt
   stats.driveTicks = (stats.driveTicks ?? 0) + 1
   const wps = d.waypoints!
   const p = car.position
-  while (d.index < wps.length - 1 && distance(wps[d.index], p) <= LOOKAHEAD_TILES) d.index++
+  // Progress along the route: a waypoint is passed once the car is nearer the leg after it than the leg that leads to it
+  // (review: a half-plane test against the next leg skipped corners still ahead, unchecked by the aim; one against the
+  // leg before never passed a corner the car had cut on the inside, and the aim turned back to it).
+  const slack = routeSlack(car)
+  while (d.index < wps.length - 1) {
+    const a = wps[d.index]
+    const o = d.index === 0 ? d.spot : wps[d.index - 1]
+    if (distance(a, p) > slack && segmentDistance(p, a, wps[d.index + 1]) >= segmentDistance(p, o, a)) break
+    d.index++
+  }
+  const aim = aimIndex(d, p, slack)
   const speed = car.speed ?? 0
-  if (distance(p, d.target) <= DRIVE_ARRIVE_TILES || (d.index >= wps.length - 1 && distance(p, wps[wps.length - 1]) <= 3)) {
-    car.riding_state = { acceleration: defines.riding.acceleration.braking, direction: defines.riding.direction.straight }
+  // fx8: the route ends where the pathfinder's goal radius starts, often among buildings: the car brakes so that it
+  // stops on its route (it slid up to 12 tiles past the end and into the factory when it braked only at the end), and it
+  // keeps steering along the route while it brakes.
+  if (tick - d.since! > (d.length! + 20) * MAX_TICKS_PER_TILE) return end(character, walk, config, "drive too slow")
+  d.rest ??= restLengths(d)
+  const end1 = wps[wps.length - 1]
+  const before1 = wps.length > 1 ? wps[wps.length - 2] : d.spot
+  // Past the route's end (along its last leg) nothing is left: keep braking rather than turn back at speed.
+  const past = d.index === wps.length - 1 && (p.x - end1.x) * (end1.x - before1.x) + (p.y - end1.y) * (end1.y - before1.y) > 0
+  const left = past ? 0 : distance(p, wps[d.index]) + d.rest[d.index]
+  if (d.reverse === 0 && left <= brakingTiles(speed) + ARRIVE_MARGIN_TILES) {
+    d.stopped = 0
+    noteOffset(d, stats, p, "arrive")
+    const e = headingError(car, wps[aim])
+    const steer = e > STRAIGHT_TURNS ? defines.riding.direction.right : e < -STRAIGHT_TURNS ? defines.riding.direction.left : defines.riding.direction.straight
+    car.riding_state = { acceleration: defines.riding.acceleration.braking, direction: steer }
     if (math.abs(speed) >= 0.01) return "running"
+  }
+  if (left <= ARRIVED_TILES && math.abs(speed) < 0.01) {
     log(string.format("[rival-engineers] drive: arrived at %.1f,%.1f: %.0f route tiles in %d ticks (walking ~%d)", p.x, p.y, d.length!, tick - d.since!, math.floor(d.length! / 0.15)))
     return end(character, walk, config)
   }
-  if (tick - d.since! > (d.length! + 20) * MAX_TICKS_PER_TILE) return end(character, walk, config, "drive too slow")
-  const err = headingError(car, wps[d.index])
+  const err = headingError(car, wps[aim])
   const dir = err > STRAIGHT_TURNS ? defines.riding.direction.right : err < -STRAIGHT_TURNS ? defines.riding.direction.left : defines.riding.direction.straight
   if (d.reverse > 0) {
+    noteOffset(d, stats, p, "reverse")
     d.reverse--
     const back = dir === defines.riding.direction.left ? defines.riding.direction.right : dir === defines.riding.direction.right ? defines.riding.direction.left : dir
     // A reverse (stuck, or held for someone ahead) must not back into a member either.
@@ -360,8 +472,9 @@ export function stepDrive(character: LuaEntity, walk: WalkState, stats: ActionSt
     d.reverse = REVERSE_TICKS
   }
   // Turning is a fixed angle per tick, so the radius grows with speed: slow down for a turn coming up, not only one under way.
-  let ahead = d.index
+  let ahead = aim
   while (ahead < wps.length - 1 && distance(wps[ahead], p) <= LOOKAHEAD_TILES + ANTICIPATE_TILES) ahead++
+  noteOffset(d, stats, p, math.abs(err) > STRAIGHT_TURNS ? "turn" : "straight")
   const lane = laneAhead(car, character, speed)
   const brake = ((math.abs(err) > SHARP_TURNS || math.abs(headingError(car, wps[ahead])) > SHARP_TURNS) && speed > TURN_SPEED) || lane === "brake"
   const acceleration = brake ? defines.riding.acceleration.braking : lane === "hold" ? defines.riding.acceleration.nothing : defines.riding.acceleration.accelerating

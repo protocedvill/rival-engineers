@@ -2218,6 +2218,8 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 | `GROUND_CAP`, `GROUND_SCAN_CAP` | `character/walk.ts` | 2000 chunks requested, 4000 scanned per round | bounds map growth and the one-tick scan (pre-soak review F1/F2); the seed-3333 lake detour needed ~900 | no (agent guess) |
 | `GROUND_WAIT_TICKS`, `GROUND_CHECK_TICKS` | `character/walk.ts` | 3 × 3600, 60 | the walk waits until its chunks exist (at most 3 game-min), checking once a second | no (agent guess; generation speed not measured) |
 | `GROUND_COOLDOWN_TICKS` | `character/walk.ts` | 36000 (10 game-min) | game-wide spacing of first rounds, so failing walks cannot each generate thousands of chunks | no (agent guess) |
+| `ARRIVE_MARGIN_TILES` (B397) | `character/drive.ts` | 1 | route left beyond the braking distance at which the car brakes for the route's end | no (agent guess) |
+| `ARRIVED_TILES` (B397) | `character/drive.ts` | 3 | a stopped car with this little route left has arrived (was an inline 3) | no (agent value, kept from before) |
 | `REBUILD_FUEL_COUNT` (B392) | `jobs/rebuild.ts` | 5 | fuel put into a rebuilt burner entity; the same 5 a factory build gives its burners (`factory.ts` `buildOpts`) | no (agent value, copied from builds) |
 | `NEAR_TILES` (fx8 diagnostic) | `death-log.ts` | 16 | radius searched for crew and cars when a faction building dies or is damaged; diagnostic only, decides nothing | no (agent guess) |
 | `DAMAGE_LOG_TICKS` (fx8 diagnostic) | `death-log.ts` | 3600 (1 game-min) | a damaged building is logged again only after this long, so a car scraping along a row does not flood the log; diagnostic only | no (agent guess) |

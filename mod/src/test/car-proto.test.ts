@@ -160,6 +160,49 @@ describe("proto: player-less character drives a car", () => {
     })
   })
 
+  // fx8: the drive must stop on its route; this measures how far a car slides once it brakes (engine data for drive.ts).
+  test("fx8 finding: a car's braking distance grows with the square of its speed", () => {
+    const lab = createLab(160)
+    const character = spawnEngineer(lab, -150, 0)
+    const car = enter(lab, character, -148, 0)
+    car.orientation = 0.25
+    car.get_fuel_inventory()!.insert({ name: "coal", count: 10 })
+    const targets = [0.1, 0.2, 0.3, 0.4]
+    let k = 0
+    let braking = false
+    let from = 0
+    let v0 = 0
+    let ticks = 0
+    const out: string[] = []
+    async(20000)
+    on_tick(() => {
+      const v = car.speed ?? 0
+      if (!braking) {
+        car.riding_state = { acceleration: defines.riding.acceleration.accelerating, direction: defines.riding.direction.straight }
+        if (v >= targets[k]) {
+          braking = true
+          from = car.position.x
+          v0 = v
+          ticks = 0
+        }
+        return
+      }
+      car.riding_state = { acceleration: defines.riding.acceleration.braking, direction: defines.riding.direction.straight }
+      ticks++
+      if (math.abs(v) > 0.001) return
+      const dist = car.position.x - from
+      out.push(string.format("v0 %.3f: %.2f tiles in %d ticks (v0^2/dist %.4f)", v0, dist, ticks, (v0 * v0) / dist))
+      braking = false
+      k++
+      if (k >= targets.length) {
+        log(`[car-proto] braking: ${out.join("; ")}`)
+        car.set_driver(undefined)
+        done()
+        return false
+      }
+    })
+  })
+
   test("the driver reaches and builds from the seat", () => {
     const lab = createLab()
     const character = spawnEngineer(lab, 0, 0)

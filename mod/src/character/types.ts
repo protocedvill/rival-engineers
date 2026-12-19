@@ -141,10 +141,15 @@ export interface DriveState {
   since?: number
   /** The route's length (tiles). */
   length?: number
+  /** fx8: route length from each waypoint to the route's end (tiles), so the car brakes in time to stop on its route. */
+  rest?: number[]
   /** Ticks stopped in a row; reverse ticks left; reverses so far. */
   stopped: number
   reverse: number
   reverses: number
+  /** fx8: the farthest the car's centre got from its route (tiles), and in which phase (turn, arrive, reverse, lane). */
+  offRoute?: number
+  offPhase?: string
 }
 
 /** Counters reported with the result, for telemetry and tests. */
@@ -160,6 +165,8 @@ export interface ActionStats {
   drives?: number
   driveTiles?: number
   driveTicks?: number
+  /** fx8: the farthest any drive's car centre got from its route (tiles). */
+  driveOffRoute?: number
 }
 
 export interface ActionRecord {
