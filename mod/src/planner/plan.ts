@@ -1612,8 +1612,8 @@ function placeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy
   // M7b: a module generated for one spot goes exactly there, or the plan fails.
   if (mreq.at !== undefined) {
     const m = placeFixed(job.layout, terrain, policy, id, mreq.def, mreq.at, facts)
-    if (typeof m === "string") {
-      fail(job, `module:${id}`, planFailure("no-position", `no room at its fixed spot: ${m}`))
+    if (!("id" in m)) {
+      fail(job, `module:${id}`, planFailure("no-position", `no room at its fixed spot: ${m.reason}`, undefined, m.at))
       job.phase = "failed"
     } else {
       commitPlacement(job.layout, m, facts, policy)

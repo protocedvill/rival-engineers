@@ -1821,13 +1821,16 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
   // B156: a fixed field box must not cover a tile the layout already claims. `layField` shrank only away from module
   // rects, so a field could still cover a port reservation, a route or another module's interaction tile, and
   // `placeFixed` then failed the whole plan at the first one ("occupied at x,y"). Match `placementClaimConflict`:
-  // poles give way, every other claim is hard.
+  // poles give way, every other claim is hard. B400: so is ground the plan's view reads as a structure from claims alone
+  // (a module's reserved margin ring, another faction's claim): `placeFixed` rejects it the same way.
+  const byClaims = RT.claimBlocked(ctx.faction.name, ctx.surface.name)
   function claimed(this: void, x: number, y: number): boolean {
     const k = tkey(x, y)
     const occ = f.layout.occ[k]
     if (occ !== undefined && !LO.isPoleTag(occ)) return true
     if (f.layout.reserved[k] !== undefined || f.layout.routeOcc[k] !== undefined) return true
-    return f.layout.mine !== undefined && f.layout.mine[k] !== undefined
+    if (f.layout.mine !== undefined && f.layout.mine[k] !== undefined) return true
+    return byClaims(x, y)
   }
   // A goal with two crude providers must not lay its second field over the first field's box: only the wells were
   // taken, so both boxes landed on the same patch and the second module failed at its fixed spot (B156).
@@ -1836,7 +1839,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
     if (m.def.generator !== "pumpjack-field") continue
     const n = g.nodes.find((x) => x.id === m.id)!
     const resource = (n.params.resource as string | undefined) ?? "crude-oil"
-    const field = OIL.fieldModule(ctx.surface, region, EX.chunkKnownFor(ctx, g), center, resource, n.need, (n.params.pumpjack as string | undefined) ?? "pumpjack", (params) => makeModule("pumpjack-field", { ...params, pole: n.params.pole }), takenWells, [...moduleRects, ...fieldBoxes], claimed)
+    const field = OIL.fieldModule(ctx.surface, region, EX.chunkKnownFor(ctx, g), center, resource, n.need, (n.params.pumpjack as string | undefined) ?? "pumpjack", (params) => makeModule("pumpjack-field", { ...params, pole: n.params.pole }), takenWells, [...moduleRects, ...fieldBoxes, ...EX.badBuildRects(ctx.faction, [n.role], ctx.tick)], claimed)
     if (field === undefined) {
       transitionGoal(g, "failed")
       g.deferred = true
@@ -2003,6 +2006,13 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
       const m = string.match(k as string, "^module:(.*)$")[0]
       why.push(`${m !== undefined ? `module ${m} (${roles[m] ?? "?"})` : k}: ${v}`)
       failures.push({ key: k as string, failure: entry.job?.failed?.[k as string] ?? { kind: "other", reason: v as string } })
+    }
+    // B400: a fixed-spot module (a pumpjack field on its wells) that found a blocker at its spot: the next field choice for
+    // its role keeps off that tile (`badBuildRects` into `OIL.fieldModule`), so the retry is a different box or field,
+    // not the same spot again.
+    for (const x of failures) {
+      const mid = string.match(x.key, "^module:(.*)$")[0]
+      if (x.failure.at !== undefined && mid !== undefined && roles[mid] !== undefined) EX.recordBadBuild(ctx.faction, [roles[mid]], [x.failure.at], ctx.tick, x.failure.reason)
     }
     const failureFacts: FR.FailedPlanFacts = {
       failures,

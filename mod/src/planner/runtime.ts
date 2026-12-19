@@ -450,6 +450,30 @@ export function claimView(name: string | undefined, surface: string, base: Terra
   }
 }
 
+/**
+ * B400 (rx9 seed 5387208, g81/g82: "no room at its fixed spot: structure at -1062,777", 8 plans): whether `claimView`
+ * makes a free tile a structure (OWN or FOREIGN) from claims alone, with nothing standing there: another faction's claim,
+ * or ground the faction reserves (`brain.reserved`: a module's one-tile margin ring, a bootstrap site) that its layout
+ * does not plan on. The layout's own claims are the caller's (pole tags give way there). Mirrors `claimView`'s `block`
+ * order on free ground, so a fixed field box (`OIL.fieldModule`) keeps off exactly what `placeFixed` will reject.
+ */
+export function claimBlocked(name: string, surface: string): (this: void, x: number, y: number) => boolean {
+  const faction = storage.factions[name]
+  const reserved = faction?.brain?.reserved
+  const others = otherClaims(name, surface)
+  const evictable = evictableTiles(faction?.brain)
+  const layout = storage.factories?.[name]?.layout
+  return (x, y) => {
+    const k = tkey(x, y)
+    const planned = layout !== undefined && (layout.occ[k] !== undefined || layout.routeOcc[k] !== undefined)
+    // An evictable bootstrap site's tile reads as clearable (TREE) before any claim.
+    if (evictable !== undefined && evictable[k] && !planned) return false
+    if (others.length > 0 && claimed(others, k)) return true
+    if (reserved === undefined || !reserved[k]) return false
+    return !(planned || (layout !== undefined && (layout.reserved[k] !== undefined || layout.mine?.[k] !== undefined)))
+  }
+}
+
 /** One tick of one planner job; `budget`: its share of the planner's work this tick (default: all of it). */
 export function stepEntry(entry: PlannerEntry, budget?: number): void {
   const c = getConfig()

@@ -1771,4 +1771,25 @@ test("B28: a re-placed module leaves its old footprint plus the route margin", (
   ok(away.y <= old.y + old.h && old.y + old.h <= away.y + away.h, "the old bottom edge is inside")
 })
 
+test("B400: a fixed-spot module blocked at its spot fails with the blocking tile", () => {
+  // rx9 seed 5387208, g81/g82: a pumpjack field's fixed box covered a built module's reserved margin ring, which the
+  // plan's view reads as own ground ("no room at its fixed spot: structure at -1062,777", 8 plans in a row). The failure
+  // carries the tile, so the factory chooses the field again away from it instead of retrying the same spot.
+  const def: ModuleDef = { ...box("fixed", 5, 5, []), entities: [{ name: "pumpjack", x: 2.5, y: 2.5 }] }
+  const req: PlanRequest = { modules: [{ id: "f1", def, at: { x: 2, y: 2 } }], connections: [], center: { x: 4, y: 4 }, region: { x: 0, y: 0, w: 12, h: 12 } }
+  const rows = Array.from({ length: 12 }, () => ".".repeat(12))
+  const free = planNow(req, YELLOW, asciiTerrain(rows), F, policy())
+  eq(free.phase, "done", "placed on free ground")
+  eq(findModule(free.layout, "f1")!.origin.x, 2, "exactly at its spot")
+  // An own structure on the box's last row, beside the pumpjack (not under it).
+  rows[6] = "......#....."
+  const job = planNow(req, YELLOW, asciiTerrain(rows), F, policy())
+  eq(job.phase, "failed", "blocked")
+  const f = job.failed?.[`module:${moduleId("f1")}`]
+  ok(f !== undefined && f.kind === "no-position", "a no-position failure")
+  eq(f?.at?.x, 6, "blocking tile x")
+  eq(f?.at?.y, 6, "blocking tile y")
+  ok(string.find(f?.reason ?? "", "structure at 6,6", 1, true)[0] !== undefined, `reason names the tile: ${f?.reason}`)
+})
+
 run("planner")
