@@ -23,7 +23,7 @@ import * as IDS from "../shared/ids"
 import { abandonParts, applyDiff, checkBuild, cloggedBelts, obstaclesFor, oldPieces, portSnapshot, routeCheck } from "../planner/conflicts"
 import type { BuildCheck } from "../planner/conflicts"
 import { planReroute } from "../planner/reroute"
-import { CompareOptions, CompareResult, ConnectionRequest, logisticsFirst, ModuleRequest, overlongTaps, PlanEvidence, PlanRequest, portFedByOther } from "../planner/plan"
+import { CompareOptions, CompareResult, ConnectionRequest, logisticsFirst, ModuleRequest, overlongSegment, PlanEvidence, PlanRequest, portFedByOther } from "../planner/plan"
 import { sealedInputs } from "../planner/placement"
 import * as PW from "../planner/power"
 import * as BP from "./built-poles"
@@ -3574,9 +3574,10 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
     /**
      * B88: routes `routes` (and every route tapping them) again in place, to their ports as they are now, as a repair goal:
      * the old pieces the new routes don't reuse are picked up first, then the new ones placed. The graph keeps its edges;
-     * their physical routes follow. Returns false when no reroute was found.
+     * their physical routes follow. Returns false when no reroute was found. `verify` (B398) judges the new layout: a
+     * reason from it means the reroute would not fix what it is for, and it is not built.
      */
-    const rerouteInPlace = (routes: IDS.RouteId[], why: string): boolean => {
+    const rerouteInPlace = (routes: IDS.RouteId[], why: string, verify?: (this: void, layout: LayoutState, routes: IDS.RouteId[]) => string | undefined): boolean => {
       const t = storage.terrains?.[f.terrain]
       if (t === undefined || routes.length === 0) return false
       const tree = LO.dependentRoutes(f.layout, routes)
@@ -3613,6 +3614,14 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       if (!plan.ok) {
         log(`[rival-engineers] faction ${ctx.faction.name}: B88 reroute of ${tree.join(", ")} failed: ${plan.reason}`)
         return false
+      }
+      // B398 (`fx8` seed 11, 11.3-15.9 h): the B248 reroute came back with the same over-long segment and was built anyway,
+      // 33 times ("2 entities to pick up, 2 to build"), while every water consumer starved. A reroute that leaves the fault
+      // in place is said and not built; the remedy's tries run out instead of rebuilding forever.
+      const still = verify?.(plan.layout, plan.routes)
+      if (still !== undefined) {
+        say(`routed again, ${still}: the reroute is not built (B398)`)
+        return true
       }
       handOver(tree)
       f.layout = plan.layout
@@ -3896,18 +3905,25 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
           return
         }
       }
+      let over: string | undefined
       // B248 (bench8 seed 44444): every pipe stands, but taps joined one segment past the pipeline extent and it carries
       // nothing ("nothing missing" for hours). The taps on it are routed again, which now counts the whole segment
       // and puts pumps in.
       if (e.kind === "belt" && check.missing.length === 0 && check.conflicts.length === 0) {
-        const long = overlongTaps(f.layout, e.physical)
+        const long = overlongSegment(f.layout, e.physical).taps
         if (long.length > 0) {
           if (planning(f) !== undefined) {
             say(`${long.length} fluid taps share a segment past the pipeline extent: rerouted after the current plan (B248)`, true)
             return
           }
           say(`${long.length} fluid taps share a segment past the pipeline extent: routing them again with pumps (B248)`)
-          if (rerouteInPlace(long, r.why)) return
+          if (rerouteInPlace(long, r.why, (layout, routes) => {
+            const left = overlongSegment(layout, routes)
+            return left.taps.length === 0 ? undefined : `${left.taps.length} taps still share a ${left.extent}-tile segment`
+          })) return
+        } else {
+          // B398: the layout's segments fit; the game may still disagree (a joint the layout does not model).
+          over = MS.overextendedPipe(ctx.surface, ctx.faction.force, f.layout, e.physical)
         }
       }
       // B354 (b350r seed 3333, 18 h): every pipe stood, but the tap feeding n122 started beside a pipe-to-ground of the
@@ -3968,6 +3984,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
           const inLayout = (id: string): boolean => LO.findModule(f.layout, id) !== undefined
           at = `; at the port: ${portSnapshot(ctx.surface, ctx.faction.force, f.layout, LG.connectModule(f.graph, e.to, inLayout) ?? e.to, e.toPort)}`
         }
+        if (over !== undefined) at = `${at}; the game says ${over} is past the pipeline extent, though the layout's segments fit (B398)`
         say(check.conflicts.length > 0 ? `blocked: ${check.conflicts[0].blocker}` : e.kind === "power" ? `nothing missing (${off ? "the layout's poles do not reach it" : island ? "its poles reach the grid's, but the game wired none: the next plan joins it (B210)" : "the layout's poles reach it"})` : `nothing missing${at}`)
         return
       }
