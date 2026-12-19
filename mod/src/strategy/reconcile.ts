@@ -575,10 +575,6 @@ function missingItems(t: TraceCtx, n: LogicalNode): string[] {
 }
 
 /**
- * D52/B21: a worked-out outpost expands in place over the rest of its patch (its growth area is already claimed);
- * D55: a whole-patch mine re-claims the next free part of its patch, and with none left it is relocated.
- */
-/**
  * B395 (rx8 seed 2229258, 7.5-16 h): a producer, unpowered, of something the very power node it hangs on needs (its
  * fuel). Both steam blocks went dark: their coal mines were electric, so a fuel shortfall browned out the grid, the
  * drills slowed, less coal came, and the grid died (a spiral). Each trace ran power → coal mine → power and stopped at
@@ -607,6 +603,10 @@ function powerSpiral(t: TraceCtx, item: string, prod: LogicalNode): RootCause | 
   return { kind: "node", id: pw.id, what: "power spiral", why: `${label(pw)} and ${label(prod)} wait on each other (power for ${item}): the crew restarts them by hand (D54)` }
 }
 
+/**
+ * D52/B21: a worked-out outpost expands in place over the rest of its patch (its growth area is already claimed);
+ * D55: a whole-patch mine re-claims the next free part of its patch, and with none left it is relocated.
+ */
 function depleted(t: TraceCtx, n: LogicalNode): RootCause {
   if (t.input.retiring?.(n) === true) return { kind: "node", id: n.id, what: "depleted", why: `${label(n)}: the ore under its drills is used up; its replacement is under way (retiring)` }
   if (n.kind === "outpost") remedy(t, { key: `deplete:${n.id}`, kind: "deplete", node: n.id, why: `${label(n)}: the ore under its drills is used up; expand over the rest of the patch, else relocate` })
