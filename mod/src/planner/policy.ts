@@ -54,6 +54,12 @@ export interface RouterWeights {
    */
   tunnel?: number
   /**
+   * B394 (user, 2026-12-19: "allow moving / undergrounding of blockers"): a connection whose rip pass found no path gets
+   * one move pass, which may also rip built routes (plain point-to-point belts, `plan.ts` `moveOption`) at this extra
+   * cost per tile on top of `rip`; the plan routes each one again and the adoption rebuilds it. Absent or 0: off.
+   */
+  moveFixed?: number
+  /**
    * B7: cost factor of a tile next to another route's belt (< 1: routes bundle). Multiplies with `corridorFactor`.
    * Reserved tiles (port outside and approach tiles, P5/P15) stay blocked whatever the bonus.
    */
@@ -327,6 +333,7 @@ export const EARLY_COMPACT: LayoutPolicy = {
     margin: 24,
     underModules: false,
     tunnel: 12,
+    moveFixed: 50,
     bundleFactor: 0.9,
     // D97: raised from the D86 value 8 (agent value; the setting overrides it).
     softClaim: 16,
