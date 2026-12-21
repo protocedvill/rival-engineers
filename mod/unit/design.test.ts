@@ -1307,6 +1307,18 @@ test("B401: a stock row its machines cannot make yet waits instead of failing th
   eq(later.nodes.find((n) => n.role === "stock:battery")?.generator, "chem-row", `a chemistry row then (${later.errors.join("; ")})`)
 })
 
+test("B405: a stock row whose ingredient cannot be made yet waits too (an accumulator before batteries can be made)", () => {
+  const base = { ...ELECTRIC, "steel-plate": true, "plastic-bar": true, battery: true, accumulator: true, "basic-oil-processing": true }
+  const resources = ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"]
+  const stock = [{ item: "accumulator", perSecond: 0.01 }, { item: "plastic-bar", perSecond: 0.05 }]
+  const d = design(ctx({ enabled: base, resources }), { item: RED, perSecond: 0.1, stock })
+  eq(d.errors.join("; "), "", "no design error")
+  eq(d.nodes.some((n) => n.role === "stock:accumulator"), false, "no accumulator row yet")
+  ok(d.nodes.some((n) => n.role === "stock:plastic-bar"), "plastic is still stocked")
+  const later = design(ctx({ enabled: { ...base, sulfur: true, "sulfuric-acid": true, "advanced-oil-processing": true }, resources }), { item: RED, perSecond: 0.1, stock })
+  ok(later.nodes.some((n) => n.role === "stock:accumulator"), `an accumulator row then (${later.errors.join("; ")})`)
+})
+
 test("M7c: blue packs: fluid chains for plastic and sulfur, a pumpjack field, a water pump, assembler-2 rows", () => {
   const blue = ctx({
     enabled: { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true },

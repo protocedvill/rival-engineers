@@ -2827,9 +2827,27 @@ export function mergeSharedEdges(edges: DesignEdge[]): void {
  */
 export function stockMakeable(ctx: DesignContext, item: string): boolean {
   if (ctx.builtGenerators?.[stockRole(item)] !== undefined) return true
-  if (producerFor(ctx, item) !== undefined) return true
-  const r = recipeOf(ctx, item)
-  return r !== undefined && machineFor(ctx, r.category) !== undefined
+  if (producerFor(ctx, item) === undefined) {
+    const r = recipeOf(ctx, item)
+    if (r === undefined || machineFor(ctx, r.category) === undefined) return false
+  }
+  return ingredientsMakeable(ctx, item, 0)
+}
+
+/**
+ * B405 (review of B401): whether the design has a producer for every ingredient of `item`, down to raw resources. An
+ * accumulator row has its assembler long before batteries can be made, and "no module makes battery" failed the whole
+ * design. A curated module, and a fluid chain (it makes its own petroleum), are taken to bring what they need: unlike
+ * `chainProducible`, which has no producer for a chain's petroleum and would drop the plastic stock (B334).
+ */
+function ingredientsMakeable(ctx: DesignContext, item: string, depth: number): boolean {
+  if (depth > 8) return false
+  if (resourceFor(ctx, item) !== undefined) return true
+  const gen = producerFor(ctx, item)
+  if (gen === "curated" || gen === "fluid-chain" || gen === "water-pump" || gen === "oil-complex") return true
+  const inputs = CELLS[item]?.inputs ?? recipeOf(ctx, item)?.ingredients.map((g) => g.name) ?? []
+  for (const ing of inputs) if (producerFor(ctx, ing) === undefined || !ingredientsMakeable(ctx, ing, depth + 1)) return false
+  return true
 }
 
 /** Solves and designs the factory for a stage target. */
