@@ -1165,6 +1165,24 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   blocked 40-100% of the time (belts backed up); the one exception (n109, 2 drills) ran flat out. Before a mine runs
   dry, consumers, not mine size, cap throughput there; saturation matters after depletion (that run's copper mine ran dry
   at 9.6 h and copper stopped).
+  **(b) decided by the user, in-session 2026-12-21** ("mine change is ok", to the agent's proposal: one larger replacement,
+  started 30 minutes before a mine's output falls below what its consumers need; the old mine runs until the new one is
+  connected; some ore is left behind). Evidence, `fx10`/`rx10`: D67's lead counted the minutes until the *whole* mine is
+  empty, but drills run dry one by one: 11 mines were replaced ahead of time and 58 only once worked out, a median 110
+  game-min (at most 527) after their first drills ran dry, typically with 40% of the drills dry. Implemented:
+  `retire.ts` `mineShortIn` (per-drill ore) in `fuel.ts` `checkMineOre`, at the existing lead settings. The replacement is
+  one group for all the old mine's consumers, sized for their whole demand (as D76 already did). Agent's details, not
+  reviewed by the user: "short" is 10% under the need (`MIN_ACTIVE`, as D94); a mine younger than the lead is not replaced
+  this way (a new mine on uneven ore would be replaced again and again); a mine whose consumers take no second belt stays
+  with D55/B259, which would otherwise take it down before its replacement stands.
+- **P78, a small growth waits behind a large build (agent proposal, not approved):** `fx10` seed 11: at 9.0 h three new
+  stock rows (roboports, solar panels, storage chests) tapped the steel column (planned 0.64/s of its 0.50/s); its growth
+  g145 (47 pieces) started at 9.23 h and was finished only at 12.32 h, just after the 2511-piece production goal g142
+  (12.0 h), while the blue line's engine row lacked steel 60-100% of the time. Over `fx8`/`rx8`/`fx10`/`rx10`, 361 growths
+  of at most 80 pieces took a median 3 min (p90 10); 4 took over an hour, and a build of 800+ pieces finished during each.
+  D94 lets a goal relieving the science chain's bottleneck *start* first, but a growth's jobs have the same crew priority as
+  every other build. Option: the jobs of a growth the reconciler asked for (its provider runs flat out and a consumer
+  lacks the item) go ahead of other builds, below power. It changes build order, so nothing is built until the user decides.
 - **P69, the bottleneck's provider waits its turn in a serial production queue (agent proposal, not approved):**
   `b329r` seed 44444 (crew 4, B329, resumed at 8 h): blue is capped at 4-13/min because the advanced-circuit block
   (n118, planned 0.275/s, built at 0.333/s with assembling-machine-1) runs flat out while the blue-pack row lacks

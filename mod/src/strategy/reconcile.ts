@@ -118,6 +118,8 @@ export interface ReconcileResult {
 export const BUSY_SHARE = 0.85
 /** Below this active share a node has nothing to judge; also the least share of a state that explains a deficit (`minActive`). */
 export const MIN_ACTIVE = 0.1
+/** The share of a module's machines in a bad state (starved, over worked-out ore) that makes it the cause. */
+export const BAD_SHARE = 0.5
 
 const MAX_DEPTH = 8
 const LOG_KEPT = 30

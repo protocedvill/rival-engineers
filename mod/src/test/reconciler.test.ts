@@ -20,6 +20,7 @@ import { selectPolicy } from "../planner/policy"
 import { BEFORE_BREAK_TYPES, placeBeforeBreak, stampParts } from "../planner/runtime"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { startBootstrap } from "../strategy/bootstrap"
+import { add as setConstraint } from "../strategy/constraints"
 import { beginRetire, checkMineOre, powerFuelled, serviceRetiring } from "../strategy/fuel"
 import { FactoryGoal, FactoryState, getFactory, growNow, reconcileNow, refuelBoilers, remedyNow, replanGhostsNow, startFactory } from "../strategy/factory"
 import { describeMachines, newMeter, sampleNodes } from "../strategy/measure"
@@ -610,6 +611,52 @@ describe("M5b reconciler", () => {
     assert(beginRetire(ctx, f.graph.nodes["mine"], "D55 mine", "is worked out (test)"), "a D55 retirement starts")
     serviceRetiring({ ...ctx, tick: ctx.tick + 3600 * 60 })
     assert(f.retiring?.["mine"] !== undefined && findModule(f.layout, moduleId("mine")) !== undefined, "a D55 retirement keeps a mine that still has ore")
+    setConfigOverride("factoryMineLeadMinutes", undefined)
+  })
+  test("P68 (b): a mine with plenty of ore left in all retires before its output falls short, and keeps running", () => {
+    const lab = createLab(48)
+    const { faction, f } = testFaction(lab, 30, 30)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    for (let x = -20; x < 0; x++) for (let y = 22; y < 40; y++) s.create_entity({ name: "iron-ore", position: at(lab, x + 0.5, y + 0.5), amount: 20000 })
+    scan(lab, faction.force)
+    const layout = newLayout()
+    const mine = placeDef(layout, "mine", generatedModule("mining-outpost", { resource: "iron-ore", rows: 2, sides: 2 }), { x: ox - 15, y: oy + 24 })
+    const r = stampParts(s, faction.force, layout, { modules: [moduleId("mine")], routes: [], poles: [] }, false)
+    assert(r.failed.length === 0, r.failed.join("; "))
+    f.layout = layout
+    const now = 3600 * 100
+    node(f.graph, mine, "outpost", "iron-ore", 2, now)
+    addNode(f.graph, { id: moduleId("smelt"), role: "iron-plate>labs", kind: "module", item: "iron-plate", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: now, builtTick: now })
+    edge(f.graph, "iron-ore>iron-plate>labs=>iron-plate>labs.in-ore", moduleId("mine"), "out", moduleId("smelt"), "in-ore", "iron-ore", 2)
+    setConfigOverride("factoryMineLeadMinutes", 30)
+    const check = () => checkMineOre({ faction, f, config: getConfig(), surface: s, tick: now }, false)
+    const n = f.graph.nodes["mine"]
+    n.builtTick = now - 3600 * 100
+    assert(check() === undefined, "rich ore everywhere: kept")
+    // One drill of four stands on nearly nothing: a quarter of the output goes within minutes.
+    const drills = s.find_entities_filtered({ type: "mining-drill", force: faction.force, area: { left_top: { x: mine.rect.x, y: mine.rect.y }, right_bottom: { x: mine.rect.x + mine.rect.w, y: mine.rect.y + mine.rect.h } } })
+    assert(drills.length === 4, `four drills (${drills.length})`)
+    for (const e of s.find_entities_filtered({ type: "resource", area: drills[0].mining_area })) e.amount = 1
+    n.builtTick = now - 3600 * 10
+    assert(check() === undefined, "a mine younger than the lead is not replaced")
+    n.builtTick = now - 3600 * 100
+    f.constraints = {}
+    setConstraint(f.constraints, "noMerge", "iron-plate>labs.in-ore")
+    assert(check() === undefined, "no replacement could be connected while it runs: left to D55")
+    f.constraints = {}
+    assert(check() === "mine", "it starts retiring")
+    const rec = f.retiring!["mine"]
+    assert(rec.early === true && rec.depleting === undefined, "early: B259 may not take it down yet")
+    // A port that turns out to take no merge does not take the running mine down.
+    setConstraint(f.constraints, "noMerge", "iron-plate>labs.in-ore")
+    serviceRetiring({ faction, f, config: getConfig(), surface: s, tick: now })
+    assert(f.retiring!["mine"] !== undefined && findModule(f.layout, moduleId("mine")) !== undefined, "it keeps running")
+    // Half its drills dry (the old rule): now it counts as depleting.
+    n.measured = { missing: { depleted: 0.5 } } as never
+    check()
+    assert(rec.depleting === true && rec.early === undefined, "worked out: B259 applies again")
     setConfigOverride("factoryMineLeadMinutes", undefined)
   })
   test("eff1 seed 3333: a leftover ghost lifted for one rock does not crash the next rock under it", () => {

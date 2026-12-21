@@ -29,7 +29,7 @@ import * as PW from "../planner/power"
 import * as BP from "./built-poles"
 import { claimOreField, claimOwner, foreignEntitiesOn } from "../world/claims"
 import { researchGoal } from "./research-queue"
-import { BUSY_SHARE, MIN_ACTIVE, newReconcileState, reconcile, ReconcileParams, ReconcileState, recordRemedy, Remedy } from "./reconcile"
+import { BAD_SHARE, BUSY_SHARE, MIN_ACTIVE, newReconcileState, reconcile, ReconcileParams, ReconcileState, recordRemedy, Remedy } from "./reconcile"
 import type { RemedyKind } from "./reconcile"
 import { countWork, findEntities } from "../work"
 import { evictSites, isSitePart, resyncReserved } from "./evict"
@@ -3267,7 +3267,6 @@ function replanGhosts(ctx: Ctx, g: FactoryGoal, b: NonNullable<ReturnType<typeof
 // or pole line (its missing pieces re-placed), refuel a crew-fuelled burner (upkeep now).
 
 /** Fixed reconciler thresholds (docs/reports/M5-report.md "Magic numbers"); the rest are settings. */
-const RECONCILE_BAD_SHARE = 0.5
 const RECONCILE_EDGE_FULL = 0.9
 const RECONCILE_PORT_FULL = 0.5
 const RECONCILE_ARRIVED_SHARE = 0.75
@@ -3277,7 +3276,7 @@ export function reconcileParams(config: Config): ReconcileParams {
     warmupTicks: config.reconcileWarmupTicks,
     confirm: config.reconcileConfirm,
     shortfall: config.reconcileShortfall,
-    badShare: RECONCILE_BAD_SHARE,
+    badShare: BAD_SHARE,
     minActive: MIN_ACTIVE,
     busyShare: BUSY_SHARE,
     edgeFull: RECONCILE_EDGE_FULL,

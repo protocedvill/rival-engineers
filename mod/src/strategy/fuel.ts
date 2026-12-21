@@ -21,6 +21,7 @@ import type { FactoryState } from "./factory"
 import * as RE from "./retire"
 import * as CS from "./constraints"
 import * as GH from "./goal-holds"
+import { BAD_SHARE, MIN_ACTIVE } from "./reconcile"
 
 /** P74 (c): re-exported for factory.ts (whose main chunk is at the local limit). */
 export { updateFuelReserve } from "./fuel-reserve"
@@ -31,6 +32,13 @@ export { updateFuelReserve } from "./fuel-reserve"
 // the layout and its node and edges the graph. The design then misses the steam block's fuel producer and plans a new
 // one (a power goal) on fresh ore; consumers that tapped the old one get new producers the same way. The crew hand-feeds
 // any empty boiler (D54, factory.ts upkeep), so electric drills on a dark network can't deadlock the rebuild.
+
+/** Items/s a mine's belts are planned to carry; its full output when it feeds none. */
+function plannedDraw(g: LogicalGraph, n: LogicalNode, resource: string): number {
+  let planned = 0
+  for (const e of LG.edgesFrom(g, n.id)) if (e.kind === "belt") planned += e.plannedRate
+  return planned > 0 ? planned : LG.rateIn(n.capacity.outputs, n.item ?? resource)
+}
 
 /** How often the ore under steam-block fuel producers is counted (find_entities per drill). */
 const FUEL_CHECK_TICKS = 3600
@@ -68,21 +76,34 @@ function mineDry(ctx: FuelCtx, n: LogicalNode): boolean {
   return drills.length === 0 || oreLeft(ctx.surface, drills, resource).dry
 }
 
-/** Ore left (summed over the distinct resource tiles its drills reach) and whether every drill has run dry. */
-function oreLeft(surface: LuaSurface, drills: LuaEntity[], resource: string): { amount: number; dry: boolean } {
-  const seen: Record<string, boolean> = {}
+/**
+ * Ore left (summed over the distinct resource tiles its drills reach), whether every drill has run dry, and each
+ * drill's share (a tile several drills reach is split between them).
+ */
+function oreLeft(surface: LuaSurface, drills: LuaEntity[], resource: string): { amount: number; dry: boolean; shares: number[] } {
+  const seen: Record<string, { amount: number; by: number[] }> = {}
   let amount = 0
   let dry = drills.length > 0
+  const keys: string[] = []
+  const shares: number[] = []
   for (const d of drills) {
+    const index = shares.length
+    shares.push(0)
     if (d.status !== defines.entity_status.no_minable_resources) dry = false
     for (const e of findEntities(surface, { type: "resource", name: resource, area: d.mining_area })) {
       const k = `${e.position.x},${e.position.y}`
-      if (seen[k]) continue
-      seen[k] = true
+      const tile = seen[k] as { amount: number; by: number[] } | undefined
+      if (tile !== undefined) {
+        tile.by.push(index)
+        continue
+      }
+      seen[k] = { amount: e.amount, by: [index] }
+      keys.push(k)
       amount += e.amount
     }
   }
-  return { amount, dry }
+  for (const k of keys) for (const i of seen[k].by) shares[i] += seen[k].amount / seen[k].by.length
+  return { amount, dry, shares }
 }
 
 /**
@@ -103,7 +124,8 @@ export function checkMineOre(ctx: FuelCtx, busy: boolean): string | undefined {
     const n = f.graph.nodes[id]
     // B70: mines are `outpost` nodes; this checked `module` only and never fired (no P36 line in any M6 soak).
     if (n === undefined || n.lifecycle !== "built" || (n.kind !== "outpost" && n.kind !== "module")) continue
-    if (f.retiring?.[n.role] !== undefined) continue
+    const rec = f.retiring?.[n.role]
+    if (rec !== undefined && rec.early !== true) continue
     const power = feedsPower(f.graph, n)
     const lead = power ? config.factoryPowerFuelMinutes : config.factoryMineLeadMinutes
     if (lead <= 0) continue
@@ -123,6 +145,16 @@ export function checkMineOre(ctx: FuelCtx, busy: boolean): string | undefined {
     const productivity = game.forces[ctx.faction.force]?.mining_drill_productivity_bonus ?? 0
     // M7c: the design reads it to keep new consumers off a mine that runs out soon (stage.ts `oreRunsOut`).
     f.oreLeft ??= {}
+    if (rec !== undefined) {
+      // P68 (b): a mine that retired early counts as depleting (B259 may then take it down before its replacement
+      // stands) only once the old rules would have retired it: half its drills dry, or its ore under the lead time.
+      const drain = RE.mineDrainRate(plannedDraw(f.graph, n, resource), drillRates, productivity)
+      if (left.dry || (n.measured?.missing?.depleted ?? 0) >= BAD_SHARE || (drain > 0 && left.amount / drain / 60 < lead)) {
+        rec.early = undefined
+        rec.depleting = true
+      }
+      continue
+    }
     // `full`: the drain at full output, which the design reads too (stage.ts `oreRunsOut`).
     const full = RE.mineDrainRate(LG.rateIn(n.capacity.outputs, n.item ?? resource), drillRates, productivity)
     f.oreLeft[n.role] = { amount: left.amount, minMinutes: lead * MINE_TAP_LIFE_LEADS, fullDrain: full }
@@ -135,12 +167,28 @@ export function checkMineOre(ctx: FuelCtx, busy: boolean): string | undefined {
     let used = false
     for (const g of f.goals) if (g.status === "building" || g.status === "planning") for (const e of g.edges) if (e.from === n.role) used = true
     if (used) continue
-    let planned = 0
-    for (const e of LG.edgesFrom(f.graph, id)) if (e.kind === "belt") planned += e.plannedRate
-    if (planned <= 0) planned = LG.rateIn(n.capacity.outputs, n.item ?? resource)
+    const planned = plannedDraw(f.graph, n, resource)
     const rate = RE.mineDrainRate(planned, drillRates, productivity)
     const minutes = rate > 0 ? left.amount / rate / 60 : math.huge
-    if (!left.dry && minutes >= lead) continue
+    if (!left.dry && minutes >= lead) {
+      // P68 (b): enough ore in total, but drills run dry one by one: start the replacement before the output falls short.
+      // Not a mine younger than the lead (a new mine on uneven ore would be replaced at once, again and again), nor one
+      // whose ports all take no merge: its replacement could not be connected while it runs (D55 and B259 handle it).
+      if (n.builtTick === undefined || ctx.tick - n.builtTick < lead * 3600) continue
+      const fed: Record<string, boolean> = {}
+      for (const e of LG.edgesFrom(f.graph, id)) if (e.kind === "belt" && e.toPort !== undefined) fed[`${e.to}.${e.toPort}`] = true
+      const closed = noMergePorts(f)
+      let open = false
+      for (const [port] of pairs(fed)) if (closed?.[port as string] !== true) open = true
+      if (!open) continue
+      const ore: RE.DrillOre[] = []
+      for (let i = 0; i < drills.length; i++) ore.push({ ore: left.shares[i], rate: (prototypes.entity[drills[i].name]?.mining_speed ?? 0) / miningTime })
+      const shortIn = RE.mineShortIn(ore, planned, productivity, MIN_ACTIVE) / 60
+      if (shortIn >= lead) continue
+      if (!beginRetire(ctx, n, `D67 ${n.role}`, string.format("falls short in %.1f min (needs %.2f/s of %s; %.0f min of ore left in all)", shortIn, planned, resource, minutes))) continue
+      f.retiring![n.role].early = true
+      return n.role
+    }
     // D67: a dry mine that feeds no power is D55's (claim more of its patch first, else relocate).
     if (left.dry && !power) continue
     const what = power ? `P36 ${n.role}` : `D67 ${n.role}`

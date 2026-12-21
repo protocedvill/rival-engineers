@@ -52,6 +52,8 @@ export interface RetireRecord {
   had: string[]
   /** B259: it retires because its ore runs out (D55, D67), not to make way for a better provider (D54). */
   depleting?: boolean
+  /** P68 (b): it retired because its output was about to fall short, with ore still left (see `mineShortIn`). */
+  early?: boolean
   rebuild?: Rebuild
 }
 
@@ -134,4 +136,40 @@ export function mineDrainRate(planned: number, drillRates: number[], productivit
   const consumed = planned > 0 ? planned / (1 + math.max(0, productivity)) : 0
   if (consumed <= 0) return drills
   return drillRates.length > 0 ? math.min(consumed, drills) : consumed
+}
+
+/** One mining drill for `mineShortIn`: the ore it can still reach (a tile shared between drills is split) and its ore/s. */
+export interface DrillOre {
+  ore: number
+  rate: number
+}
+
+/**
+ * P68 (b) (user, in-session 2026-12-21: "mine change is ok"): seconds until a mine's output falls short of what its
+ * consumers need. Its drills run dry one by one, so the output drops long before the last ore is gone: in fx10/rx10 the
+ * total-ore lead (D67) started 11 replacements while 58 mines were replaced only once worked out, a median 110
+ * game-min after their first drills ran dry (seed 11's copper mine: 245 min, its circuits starving).
+ *
+ * `need`: items/s its consumers are planned to take, counted up to what the whole mine makes. Short means below
+ * `1 - slack` of that. While the drills together make more than is needed they take turns, so each lasts longer.
+ */
+export function mineShortIn(drills: DrillOre[], need: number, productivity: number, slack: number): number {
+  const gain = 1 + math.max(0, productivity)
+  let alive = 0
+  for (const d of drills) alive += d.rate
+  const wanted = math.min(need, alive * gain)
+  if (wanted <= 0) return math.huge
+  const order = drills.filter((d) => d.rate > 0)
+  order.sort((a, b) => a.ore / a.rate - b.ore / b.rate)
+  let t = 0
+  let life = 0
+  for (const d of order) {
+    const out = alive * gain
+    if (out < wanted * (1 - slack) - 1e-9) return t
+    const next = d.ore / d.rate
+    t += (next - life) / math.min(1, wanted / out)
+    life = next
+    alive -= d.rate
+  }
+  return t
 }

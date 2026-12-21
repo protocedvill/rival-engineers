@@ -2079,6 +2079,8 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 
 | Name | Where | Value | Why | Setting? |
 |---|---|---|---|---|
+| Mine output slack (P68 b) | `strategy/fuel.ts` `checkMineOre` (`MIN_ACTIVE`) | 0.1 | a mine counts as falling short once its output is 10% under what its consumers need; the same share D94 calls "still lacks that item" | no (agent choice, reused) |
+| Youngest mine replaced early (P68 b) | `strategy/fuel.ts` `checkMineOre` | the lead itself (30 min; 10 for steam fuel) | a new mine on uneven ore would otherwise be replaced at once, again and again | no (reuses `factory-mine-lead-minutes`) |
 | `MAX_EXTRA_STEAM` (B286) | `strategy/design.ts` | 8 | new steam blocks one design may add for per-cluster blocks that cannot grow; bounds the loop, enough for ~15 MW of one-boiler blocks | no (agent guess) |
 | Sealed-provider hold cap (B291) | `strategy/goal-holds.ts` `sealHeld` | 2 × `stall-ticks` | production fed by a provider whose sealed output moves only after a building goal waits at most this long, then plans again (a goal stuck building must not hold its consumers forever); the same span as B288's growth turn | no (agent guess; derived from the stall-ticks setting) |
 | Starved-research switch (B292) | `strategy/lab-feed.ts` `switchStarved` | `stall-ticks` (54000) without research progress | research nothing waits on gives way to one the labs can do when it made no progress this long and a pack is missing from every lab; reuses the stall span so a short gap in deliveries never switches | no (agent guess; derived from the stall-ticks setting) |

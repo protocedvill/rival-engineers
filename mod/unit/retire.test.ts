@@ -1,5 +1,5 @@
 import { eq, run, test } from "./harness"
-import { beginRetire, mineDrainRate, pruneRetiring, replacement, RetireFeed, RetireRecord, shouldRebuild, shouldRetire } from "../src/strategy/retire"
+import { beginRetire, mineDrainRate, mineShortIn, pruneRetiring, replacement, RetireFeed, RetireRecord, shouldRebuild, shouldRetire } from "../src/strategy/retire"
 
 // T1: D76 retirement (replaces goalpost 1's verified handover). A retiring provider keeps producing until its drills run
 // dry or every consumer port it feeds is also fed by a built provider that did not feed that port when it began.
@@ -105,6 +105,19 @@ test("retire: a mine drains its patch at what its drills mine, not at its planne
   eq(mineDrainRate(5, []), 5, "no drill on ore read: the planned rate")
   eq(mineDrainRate(2.4, sevenDrills, 0.2), 2, "consumers taking 2.4 items/s with +20% mining productivity drain 2 ore/s")
   eq(mineDrainRate(14.66, sevenDrills, 0.2), 3.5, "productivity never lifts the drain above what the drills mine")
+})
+
+test("retire: a mine falls short when its first drills run dry, not when its last ore is gone (P68 b)", () => {
+  const drill = (ore: number) => ({ ore, rate: 0.5 })
+  // Ten drills, 5/s; two have 600 ore (20 min), the rest 6000 (200 min).
+  const mine = [drill(600), drill(600), ...[1, 2, 3, 4, 5, 6, 7, 8].map(() => drill(6000))]
+  eq(mineShortIn(mine, 5, 0, 0.1) / 60, 20, "all of it needed: short when the poor drills stop")
+  eq(mineShortIn(mine, 4, 0, 0.1) / 60, 205, "80% needed: the eight good drills cover it to the end, the drills took turns before")
+  eq(mineShortIn(mine, 20, 0, 0.1) / 60, 20, "more than it ever made counts as its full output")
+  eq(mineShortIn([drill(0), ...mine.slice(1)], 5, 0, 0.1) / 60, 20, "one of ten dry is within the slack")
+  eq(mineShortIn([drill(0), drill(0), ...mine.slice(2)], 5, 0, 0.1), 0, "two of ten dry: short now")
+  eq(mineShortIn(mine, 6, 0.2, 0.1) / 60, 20, "productivity raises output, not how long the ore lasts at full speed")
+  eq(mineShortIn([], 5, 0, 0.1), math.huge, "no drills")
 })
 
 run("retire")
