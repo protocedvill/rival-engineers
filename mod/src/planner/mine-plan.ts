@@ -506,6 +506,83 @@ export function planWholePatch(terrain: TerrainView, patch: PatchPlan, drill: En
 }
 
 /**
+ * P77 (a): how many drills a mine could put on `patch`: the most, over the whole-patch search's grid phases (paired rows
+ * of `drill` beside a belt, both axes, every offset), whose body stands on free ground over the resource, whose reach
+ * holds no foreign ore (B6), and whose mining area is at least `minCoverage` the patch's resource (the placement's own
+ * per-drill coverage rule, `minOreCoverage`). An estimate: it ignores the belt and pole tiles' own needs and how drills
+ * group into mines, but unlike a tile count it sees ragged remains, where drills reach too little ore. Counting only (no
+ * plan), so one grid read plus one table lookup per drill position and phase. `work` in `stepPatchSearch`'s units.
+ */
+export function patchDrillCount(terrain: TerrainView, patch: PatchPlan, drill: EntityFacts, minCoverage: number): { drills: number; work: number } {
+  const s = newPatchSearch(patch, drill)
+  const g = s.grid
+  let work = 0
+  while (g.rows < g.h) work += fillGrid(g, terrain, patch.resource, math.huge)
+  // Body and mining area offsets from a centre, as `drillEntityRect` / `miningRect` compute them (no rect per position).
+  const er0 = drillEntityRect(0.5 * (drill.tileW % 2), 0.5 * (drill.tileH % 2), drill)
+  const mr0 = miningRect(0.5 * (drill.tileW % 2), 0.5 * (drill.tileH % 2), drill)
+  const fx = 0.5 * (drill.tileW % 2)
+  const fy = 0.5 * (drill.tileH % 2)
+  const need = minCoverage * mr0.w * mr0.h
+  const W = g.w + 1
+  const sum = (sat: number[], x: number, y: number, w: number, h: number): number => {
+    const a = (y - g.y) * W + (x - g.x)
+    const b = (y + h - g.y) * W + (x - g.x)
+    return sat[b + w] - sat[a + w] - sat[b] + sat[a]
+  }
+  // The grid phases revisit each centre (about four times): each is judged once.
+  const seen: Record<number, boolean> = {}
+  let best = 0
+  let ops = 0
+  for (let phase = 0; phase < phaseCount(drill); phase++) {
+    const p = phaseOf(patch, drill, phase)
+    let count = 0
+    for (let lane = p.lane1; lane <= p.lane2; lane += p.lanePitch) {
+      for (let along = p.along1; along <= p.along2; along += p.alongPitch) {
+        for (let sd = -1; sd <= 1; sd += 2) {
+          const side = sd as -1 | 1
+          const x = centreX(p, lane, along, side)
+          const y = centreY(p, lane, along, side)
+          const key = tkey(2 * x, 2 * y)
+          let okHere = seen[key]
+          if (okHere === undefined) {
+            ops++
+            const ex = er0.x + (x - fx)
+            const ey = er0.y + (y - fy)
+            const mx = mr0.x + (x - fx)
+            const my = mr0.y + (y - fy)
+            okHere = ex >= g.x && ey >= g.y && ex + er0.w <= g.x + g.w && ey + er0.h <= g.y + g.h &&
+              mx >= g.x && my >= g.y && mx + mr0.w <= g.x + g.w && my + mr0.h <= g.y + g.h &&
+              sum(g.blocked, ex, ey, er0.w, er0.h) === 0 && sum(g.res, ex, ey, er0.w, er0.h) > 0 &&
+              sum(g.foreign, mx, my, mr0.w, mr0.h) === 0 && sum(g.res, mx, my, mr0.w, mr0.h) >= need
+            seen[key] = okHere
+          }
+          if (okHere) count++
+        }
+      }
+    }
+    best = math.max(best, count)
+  }
+  return { drills: best, work: work + opsWork(4 * ops) }
+}
+
+/** P77 (a): a patch's `PatchPlan` from its tile keys (sorted; bounds exclusive, as `connectedPatch` makes them). */
+export function patchOfKeys(resource: string, keys: number[]): PatchPlan {
+  const tiles = [...keys].sort((a, b) => a - b)
+  let x1 = math.huge
+  let y1 = math.huge
+  let x2 = -math.huge
+  let y2 = -math.huge
+  for (const k of tiles) {
+    x1 = math.min(x1, keyX(k))
+    y1 = math.min(y1, keyY(k))
+    x2 = math.max(x2, keyX(k) + 1)
+    y2 = math.max(y2, keyY(k) + 1)
+  }
+  return { resource, tiles, bounds: { x: x1, y: y1, w: x2 - x1, h: y2 - y1 } }
+}
+
+/**
  * B33: the most drills one whole-patch mine can use. Every lane joins one collector and leaves through one output
  * belt, so drills past both lanes of that belt only idle (a starting iron patch holds 3-4 belts' worth). Game data:
  * the belt's lane speed and the drill's mining rate on this resource.

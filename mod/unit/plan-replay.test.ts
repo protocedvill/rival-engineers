@@ -13,7 +13,7 @@ import { rekeyLayout, rekeyRequest } from "../src/planner/rekey"
 import { dirIndex, FOREIGN, FREE, keyX, keyY, OWN, ROCK, TerrainView, tkey, TREE, UNKNOWN } from "../src/planner/grid"
 import { checkLayoutIndexes, findModule, growthUnitRects, LayoutState, moduleMargin, portOutside, portTag, ripRoute } from "../src/planner/layout"
 import { CompareResult, logisticsFirst, newPlanJob, PlanRequest, runJob, stepPlan } from "../src/planner/plan"
-import { laneLeadsOut, laneWayOut, layoutLaneGround, openPortEnds, sealedInputs } from "../src/planner/placement"
+import { freeOrePatches, freePatchRate, laneLeadsOut, laneWayOut, layoutLaneGround, openPortEnds, sealedInputs } from "../src/planner/placement"
 import { EARLY_COMPACT, LayoutPolicy } from "../src/planner/policy"
 import { newSearch, RouteRequest, stepSearch } from "../src/planner/router"
 import { checkClaimOwners } from "../src/planner/claims"
@@ -1189,6 +1189,40 @@ test("B393: a mine no patch holds at its size falls back to a smaller mine (seed
   const m = findModule(job.layout, "n152")!
   print(`  b393: n152 ${m.canonical.id} at ${m.rect.x},${m.rect.y}`)
   ok(m.canonical.params?.rows !== 12 && m.canonical.anchor?.resource === "iron-ore", "a smaller iron mine")
+})
+
+// P77 (a) (user-approved in-session 2026-12-19, "p77 sure"): on the same capture, the rate the free iron patches could
+// deliver by the drill grid (`freePatchRate`, as P71 now checks it). Finding: the remains are not ragged: 135 drills
+// (67.5/s) on 1888 free tiles, far above the 15.21/s draw. Seed 222 failed on the mine's fixed size (B393), not on ore
+// rate, so the rate check does not explore here. The grid must at least hold what the placement put there (a 10x2).
+test("P77 (a): the free patches' rate on the seed 222 capture (B393 g107)", () => {
+  const fx = load("b393-s222-g107-mine-fallback")
+  const mreq = fx.request.modules.find((m) => m.id === "n152")!
+  const view = fixtureView(fx)
+  // The smallest mine's need (2x1: two drills, 15 of 25 tiles each), as explore.ts `mineNeed` reads it.
+  const small = generate(F, "mining-outpost", { ...(mreq.def.params ?? {}), rows: 2, sides: 1 })
+  let need = 0
+  for (const a of small.anchor?.miningAreas ?? []) need += math.ceil(fx.policy.minOreCoverage * a.w * a.h)
+  const patches: number[][] = []
+  let tiles = 0
+  for (const p of freeOrePatches(fx.base!, view, fx.policy, "iron-ore", fx.request.region).patches) {
+    if (p.keys.length < need) continue
+    patches.push(p.keys)
+    tiles += p.keys.length
+  }
+  const drill = F.entity("electric-mining-drill")!
+  const perDrill = drill.miningSpeed! / F.resourceMiningTime("iron-ore")!
+  const t0 = os.clock()
+  const all = freePatchRate(fx.base!, view, fx.policy, "iron-ore", patches, drill, perDrill, math.huge)
+  const ms = (os.clock() - t0) * 1000
+  print(string.format("  p77a: %d free patches, %d tiles: %d drills, %.2f/s (%d work, %.1f ms)", patches.length, tiles, all.drills, all.rate, all.work, ms))
+  const big = patches.find((k) => k.length === 865)
+  ok(big !== undefined, "the 865-tile remains of the B393 trace")
+  const one = freePatchRate(fx.base!, view, fx.policy, "iron-ore", [big!], drill, perDrill, math.huge)
+  ok(one.drills >= 20, `the grid holds at least the 10x2 the placement fits there (${one.drills})`)
+  // Stopping at the draw: the largest patch alone covers 15.21/s.
+  const early = freePatchRate(fx.base!, view, fx.policy, "iron-ore", patches, drill, perDrill, 15.21)
+  ok(early.searched === 1 && early.rate >= 15.21, `one patch searched (${early.searched}, ${early.rate}/s)`)
 })
 
 run("plan-replay")

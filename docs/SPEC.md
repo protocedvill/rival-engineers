@@ -1232,6 +1232,28 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   below the demand. Option: compare the rate the free patches could deliver (a placement search per patch at the
   smallest size, or tiles / drill area as an estimate) with the demand, and explore ahead when it falls short. (b) A
   D68 tap could take part of a demand (split it, the rest merged from a new producer) instead of whole demands only.
+  **Implemented on `m7-p77` (reviewed, not soaked):** (a) P71 also estimates the rate the free patches could deliver and
+  explores ahead when it is below the built mines' draw, however much ore they hold (and an ahead search ends only when
+  both hold). The estimate (`mine-plan.ts` `patchDrillCount`, `placement.ts` `freePatchRate`) counts, over the
+  whole-patch planner's grid phases (paired drill rows beside a belt, both axes), the drills of the fastest built drill
+  of that ore whose body stands on free ground over the patch and whose mining area meets the placement's per-drill
+  `minOreCoverage`, times the drill's rate with the force's mining productivity; largest patch first, stopping once the
+  draw is reached. Chosen over a placement search per patch (that gives one mine's fit, not a rate, and the B393 g107
+  search alone visited 26,712 candidates) and over tiles / drill area (that ignores shape, so ragged remains count in
+  full): it applies the placement's own per-drill rule at about 2 µs per bounding-box tile (T1: all 7 free iron patches
+  of the B393 capture, 1888 tiles, 25-30 ms; one patch reaches the draw there, ~6 ms). Finding on the B393 capture
+  (seed 222, 2195 s): those remains are not ragged: 135 drills, 67.5/s, against a 15.21/s draw (the largest, 865 tiles,
+  holds 64 drills where the placement fits a 10x2 strip and grows it); seed 222's shortage was the fixed mine size (fixed
+  by B393), so (a) would not have explored there. It covers fields of remains whose drills reach too little ore (T1: a
+  40x40 checkerboard, 800 ore tiles, no drill). (b) `design.ts` `expandShared`: a demand no fallback producer holds whole
+  is split: each fallback producer, nearest first, gives the room it has left (`fallbackRoom` minus what this design
+  booked, at least `factory-min-top-up`), and the rest stays a fresh demand marked `merge`, so its new producer's belt
+  side-loads into the tap's (B60; `addProducer` now honours a demand's `merge`). A port that takes no merge (`noMerge`)
+  is never split; a later producer whose room holds the whole rest takes it. No new tuning numbers. Review (DeepSeek,
+  `git diff e28d27f -- mod`): acted on "a later fallback that holds the whole rest is skipped", "a patch's known part
+  below the smallest mine's need still counts" and "an ahead search kept going on the rate alone after the built mines
+  last the lead time again"; not acted on: "per-patch drill counts can overlap between patches" (patches are more than
+  PATCH_JOIN apart and each drill needs 60% of its own patch's ore, so overlaps are at most marginal edge drills).
 
 ## 12. References
 

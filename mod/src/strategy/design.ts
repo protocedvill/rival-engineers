@@ -1344,7 +1344,8 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   }
   w.nodes.push(node)
   const from = outPort(s.def, item)
-  for (const c of consumers) w.edges.push(edge(w, node.role, from, c, mergePorts?.[`${c.to}.${c.toPort}`] === true))
+  // P77 (b): a demand split off a D68 fallback tap carries `merge` itself (its port is fed by the tap).
+  for (const c of consumers) w.edges.push(edge(w, node.role, from, c, mergePorts?.[`${c.to}.${c.toPort}`] === true || c.merge === true))
   for (const p of node.inputs) if (p.rate > EPS) addDemand(w, p.item, p.rate, role, p.port)
   if (residual !== undefined) {
     let remaining = 0
@@ -1508,35 +1509,67 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
   // fallback producer stays fresh: its new producer is planned, and when that cannot be placed either, D62 explores.
   const fallbacks = shared.fallback?.[item] ?? []
   const fb = fallbacks[0]
-  const fallbackTake = (d: Demand): boolean => {
+  const tapTo = (p: string, d: Demand): void => {
+    if (byProducer[p] === undefined) {
+      byProducer[p] = []
+      producers.push(p)
+    }
+    byProducer[p].push(d)
+  }
+  // P77 (b) (user-approved in-session 2026-12-19, "p77 sure"): a demand no fallback producer holds whole is split: the
+  // fallback producers take what their room holds (nearest first, each part at least `factory-min-top-up`), and the
+  // rest (returned) stays a demand for a new producer, whose belt merges into the tap's (B60). Before, a built producer
+  // with spare below the demand was skipped and its capacity idled. A port that takes no merge is never split.
+  const fallbackTake = (d: Demand): Demand | undefined => {
     for (const p of fallbacks) {
       const cap = shared.fallbackRoom?.[p]
       const booked = w.bookedRates[spareKey(item, p)] ?? 0
       if (cap !== undefined && d.rate > cap - booked + EPS) continue
-      if (byProducer[p] === undefined) {
-        byProducer[p] = []
-        producers.push(p)
-      }
-      byProducer[p].push(d)
+      tapTo(p, d)
       if (cap !== undefined) w.bookedRates[spareKey(item, p)] = booked + d.rate
-      return true
+      return undefined
     }
-    return false
+    if (w.ctx.noMerge?.[`${d.to}.${d.toPort}`] === true) return d
+    const minPart = math.max(w.ctx.minTopUp ?? 0, EPS)
+    let rest = d
+    for (const p of fallbacks) {
+      const cap = shared.fallbackRoom?.[p]
+      if (cap === undefined) continue
+      const booked = w.bookedRates[spareKey(item, p)] ?? 0
+      const take = math.min(cap - booked, rest.rate)
+      if (take < minPart - EPS) continue
+      // The first part is the port's trunk; every later part and the rest side-load into it. Review: a later producer
+      // whose room holds the whole rest takes it.
+      w.bookedRates[spareKey(item, p)] = booked + take
+      if (take >= rest.rate - EPS) {
+        tapTo(p, rest)
+        return undefined
+      }
+      tapTo(p, { ...rest, rate: take })
+      rest = { ...rest, rate: rest.rate - take, merge: true }
+    }
+    return rest
   }
   if (fb !== undefined && fresh.length > 0) {
     const rest: Demand[] = []
-    for (const d of fresh) if (!fallbackTake(d)) rest.push(d)
+    for (const d of fresh) {
+      const left = fallbackTake(d)
+      if (left !== undefined) rest.push(left)
+    }
     fresh.length = 0
     for (const d of rest) fresh.push(d)
   }
   // D68 (user, 2026-10-28): the consumers of a group split into parallel providers (B61) tap the fallback producer too,
   // instead of a parallel provider per consumer that may find no free patch at all (vps-b80d 1264816). B393: as far as
-  // its capacity goes; the rest stay with their split provider.
+  // its capacity goes; the rest stay with their split provider (P77 (b): merging into the tap).
   if (fb !== undefined) {
     for (const p of [...producers]) {
       if (p === fb || shared.split?.[p] !== true) continue
       const keep: Demand[] = []
-      for (const d of byProducer[p]) if (!fallbackTake(d)) keep.push(d)
+      for (const d of byProducer[p]) {
+        const left = fallbackTake(d)
+        if (left !== undefined) keep.push(left)
+      }
       byProducer[p] = keep
     }
   }
