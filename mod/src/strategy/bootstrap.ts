@@ -13,7 +13,7 @@ import { claimed, claimOreField, otherClaims } from "../world/claims"
 import { releaseWorldTile, reserveWorldTile, siteClaim, worldClaimTag } from "../world/claim-index"
 import { requiredResources } from "../world/spawn"
 import { buildCatalog, depotChests, expandRecipe, handRecipe, hasHandRecipe } from "./catalog"
-import { moduleAssemblers, moduleFurnaceLists, repairBuffers, stockRowWaits, supplyChests, tempCells } from "./factory-report"
+import * as FRP from "./factory-report"
 import { pickTreeItem } from "./tree-products"
 import { bufferChests, bufferFeedsProduction } from "../modules/buffers"
 import { setSupplies, SupplyKind, SupplyPoint, supplyStock } from "../jobs/supply"
@@ -1345,9 +1345,9 @@ function registerSupplies(ctx: Ctx): void {
     seen[entity.unit_number] = true
     points.push({ entity, inventory, item, keep, kind })
   }
-  for (const c of supplyChests(ctx.faction.name)) add(c.entity, defines.inventory.chest, c.temp ? "temp-out" : c.stock ? "stock-out" : "chest-out")
+  for (const c of FRP.supplyChests(ctx.faction.name)) add(c.entity, defines.inventory.chest, c.temp ? "temp-out" : c.stock ? "stock-out" : "chest-out")
   // B36: buffers of modules the planner stamped were never registered; register any built one that is missing.
-  repairBuffers(ctx.faction.name)
+  FRP.repairBuffers(ctx.faction.name)
   // D98 (user, in-session 2026-12-07): a production module's buffer is the crew's last resort for its item.
   for (const chest of bufferChests(ctx.faction.force)) add(chest, defines.inventory.chest, bufferFeedsProduction(chest) ? "buffer-prod" : "buffer")
   const fuel = ctx.brain.catalog.fuel
@@ -1363,14 +1363,14 @@ function registerSupplies(ctx: Ctx): void {
   }
   // B134: a module still being built has no finished output belt; its furnace output is the only source for a craft in
   // the same plan (the blue line's pumpjack waited 44 game-min for steel from its own building smelter).
-  const furnaces = moduleFurnaceLists(ctx.faction.name)
+  const furnaces = FRP.moduleFurnaceLists(ctx.faction.name)
   for (const e of furnaces.building) add(e, defines.inventory.furnace_result, "module-furnace")
   // B36 (proposed, default off): smelter modules' furnace outputs, last (buffers and bootstrap furnaces first).
   if (ctx.config.supplyModuleFurnaces) for (const e of furnaces.all) add(e, defines.inventory.furnace_result, "module-furnace")
   // M7c.8 (seed 11, minute 657–743: g108's four crude-line pumps waited 85 game-min for engine units while the faction's
   // engine assemblers stood full with 244 made): a product nothing else supplies and the crew can't hand-craft (engine
   // units, an assembler-only recipe) is taken from the output slots of the modules making it, last.
-  for (const e of moduleAssemblers(ctx.faction.name)) {
+  for (const e of FRP.moduleAssemblers(ctx.faction.name)) {
     const [recipe] = e.get_recipe()
     const product = recipe !== undefined ? firstItemProduct(recipe.name) : undefined
     if (product === undefined || hasHandRecipe(product)) continue
@@ -1390,6 +1390,8 @@ function registerSupplies(ctx: Ctx): void {
       add(e, defines.inventory.furnace_result, "module-furnace", it.name)
     }
   }
+  // P74 (c): the steam fuel reserve (own belts and chests holding fuel) while a dead steam block waits for its restart.
+  for (const r of FRP.reservePoints(ctx.faction.name, fuel)) add(r.entity, defines.inventory.chest, r.kind, r.item)
   setSupplies(ctx.faction, points)
 }
 
@@ -1501,7 +1503,7 @@ function produce(ctx: Ctx, item: string, short: number): void {
   short = feedTempCells(ctx, item, short)
   if (short <= 0) return note(`temp cells cover ${before}`)
   // 1c. B185 (user, 2026-11-11): a built stock row makes it; the crew waits for the row's buffer instead of hand-crafting.
-  if (stockRowWaits(ctx.faction.name, item, short)) {
+  if (FRP.stockRowWaits(ctx.faction.name, item, short)) {
     ctx.waiting.push(`${item}: made by its stock row`)
     return note(`stock row makes ${short}`)
   }
@@ -1572,7 +1574,7 @@ function produce(ctx: Ctx, item: string, short: number): void {
  * is hand-crafted. Returns what is still short.
  */
 function feedTempCells(ctx: Ctx, item: string, short: number): number {
-  const cells = tempCells(ctx.faction.name, item)
+  const cells = FRP.tempCells(ctx.faction.name, item)
   if (cells.length === 0) return short
   const wait = ctx.config.bootstrapFactoryWaitSeconds
   for (const cell of cells) {
@@ -1641,7 +1643,7 @@ function feedTempCells(ctx: Ctx, item: string, short: number): number {
 function topUpTempCells(ctx: Ctx): void {
   const priority = ctx.config.bootstrapTempCellFeedPriority
   if (priority <= 0) return
-  const cells = tempCells(ctx.faction.name)
+  const cells = FRP.tempCells(ctx.faction.name)
   if (cells.length === 0) return
   const wait = ctx.config.bootstrapFactoryWaitSeconds
   for (const cell of cells) {

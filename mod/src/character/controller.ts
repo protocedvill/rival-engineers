@@ -8,6 +8,7 @@ import { leaveVehicle } from "./drive"
 import { forgetPathRequest } from "./pathing"
 import { findEntities } from "../work"
 import { noteTaken } from "../modules/buffers"
+import * as BI from "./belt-items"
 import { markDirty } from "../planner/terrain"
 import { blastProjectile, blastRange, FILL_REACH_MARGIN, fillTile } from "./cliffs"
 
@@ -802,7 +803,9 @@ function stepTransfer(
     if (spec.allowPartial) return "done"
     return inserted < spec.count ? fail("target-full", `inserted ${inserted} of ${spec.count}`) : "done"
   }
-  const available = entity.get_item_count(item)
+  // P74 (c): a belt tile (the steam fuel reserve): pick the items off its lines, like a player.
+  const belt = BI.isBelt(entity)
+  const available = belt ? BI.beltCount(entity, item) : entity.get_item_count(item)
   let want = spec.count
   if (spec.allowPartial) {
     if (available === 0) return fail("not-enough", `${item}: none available`)
@@ -811,9 +814,17 @@ function stepTransfer(
     return fail("not-enough", `${item}: ${available} of ${spec.count} available`)
   }
   if (!character.can_insert({ name: item, count: spec.allowPartial ? 1 : want })) return fail("inventory-full", item)
-  const removed = entity.remove_item({ name: item, count: want })
+  if (belt) {
+    // Items taken off a belt cannot be put back where they were: take only what the pockets hold.
+    want = math.min(want, character.get_main_inventory()?.get_insertable_count(item) ?? 0)
+    if (want <= 0) return fail("inventory-full", item)
+  }
+  const removed = belt ? BI.takeFromBelt(entity, item, want) : entity.remove_item({ name: item, count: want })
   const inserted = removed > 0 ? character.insert({ name: item, count: removed }) : 0
-  if (inserted < removed) entity.insert({ name: item, count: removed - inserted })
+  if (inserted < removed) {
+    if (belt) character.surface.spill_item_stack({ position: character.position, stack: { name: item, count: removed - inserted }, force: character.force })
+    else entity.insert({ name: item, count: removed - inserted })
+  }
   // B337: a module depot's draw is what the crew takes from it.
   noteTaken(entity, inserted)
   action.stats.items = inserted

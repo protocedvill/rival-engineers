@@ -1190,6 +1190,10 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   D54 hand restart may take coal from any own belt or buffer (the mall's coal line, a backed-up mine's belt), not only
   from what it mines. (b) and (c) are agent-preferred together; (a) costs more drills. Nothing is built until the user
   decides.
+  **Implemented on `m7-p74` (option (c) only; reviewed, not soaked):** while a steam block's D54 refuel jobs wait for fuel the
+  depot and supply points cannot cover, own belt tiles of routes carrying the fuel and the belts and chests of modules
+  producing it (not those feeding the dead blocks) become last-resort supply points, nearest first, until they cover
+  the jobs; the crew picks the fuel off the belts (`strategy/fuel-reserve.ts`, B395 row).
 - **P75, splitter taps to stock rows take only surplus (proposed by the agent, B396, 2026-12-19; declined by the user in-session 2026-12-19: "if everything is sized correctly there shouldn't be any problems, no need for this": splitters stay even, option (c), and the fix for B396 is to size the provider for the whole tree):**
   `rx8` seed 8646103, 9-16 h: the advanced-circuit block n95 (blue science) starved while the circuit block n96 made
   0.3-0.5/s. Its 209-tile trunk is intact (every planned entity built, B389's snapshot showed empty port belts), but
