@@ -992,6 +992,13 @@ data.extend([
     order: "j-bd",
   },
   {
+    type: "bool-setting",
+    name: Settings.factoryMaterialRows,
+    setting_type: "runtime-global",
+    default_value: false,
+    order: "j-bdb",
+  },
+  {
     type: "double-setting",
     name: Settings.factoryMinTopUp,
     setting_type: "runtime-global",

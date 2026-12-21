@@ -2095,6 +2095,22 @@ test("B228: a smelted item the crew has no source for is stocked from a furnace 
   ok(!row!.def.entities.some((e) => string.sub(e.name, 1, 18) === "assembling-machine"), "no assembling machine")
 })
 
+test("P76: with material rows on, a brick shortfall the crew handles still gets a furnace column with a buffer", () => {
+  const short = { "stone-brick": { demand: 30, action: "smelt site for stone-brick on stone" }, "iron-plate": { demand: 50, action: "gather 50" } }
+  const off: Record<string, number> = {}
+  ok(!noteUnsourced(off, short), "off: only no-source shortfalls")
+  const on: Record<string, number> = {}
+  ok(noteUnsourced(on, short, { "stone-brick": "stone" }), "on: noted")
+  eq(on["iron-plate"], undefined, "only building materials")
+  const c = ctx({ enabled: { ...ELECTRIC, "steel-plate": true, "stone-brick": true }, resources: ["iron-ore", "copper-ore", "coal", "stone"], assemblers: ["assembling-machine-1"] })
+  const d = design(c, { item: RED, perSecond: 1, stock: supplyStock(on, (r) => r === "stone-brick") })
+  const row = d.nodes.find((n) => n.role === stockRole("stone-brick"))
+  eq(d.errors.join("; "), "", "no design error")
+  eq(row?.generator, "smelter-column", "a furnace column")
+  ok(row!.def.entities.some((e) => e.buffer === true), "with a buffer chest (the supply point)")
+  ok(d.edges.some((e) => e.to === row!.role && e.item === "stone"), "fed with stone")
+})
+
 test("B228 (user, 2026-11-17): the late pole waits until its machine-only materials have a built producer", () => {
   // A medium pole: copper cable and iron sticks by hand, steel only from a furnace.
   const ings = ["copper-cable", "iron-stick", "steel-plate"]

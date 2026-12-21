@@ -311,11 +311,15 @@ export function supplyStock(unsourced: Record<string, number> | undefined, enabl
   return out
 }
 
-/** Records the bootstrap's no-source shortfalls in `unsourced` (largest demand per item); true when it changed. */
-export function noteUnsourced(unsourced: Record<string, number>, shortfalls: Record<string, { demand: number; action: string }> | undefined): boolean {
+/**
+ * Records the bootstrap's no-source shortfalls in `unsourced` (largest demand per item); true when it changed. P76:
+ * `materials` (building materials made in a furnace: stone-brick) are recorded whatever the crew does about them, so
+ * the factory makes them too; the crew's own brick site covers the shortfall until the row is built.
+ */
+export function noteUnsourced(unsourced: Record<string, number>, shortfalls: Record<string, { demand: number; action: string }> | undefined, materials?: Record<string, string>): boolean {
   let changed = false
   for (const [item, f] of pairs(shortfalls ?? {})) {
-    if (f.action !== NO_SOURCE || f.demand <= (unsourced[item as string] ?? 0)) continue
+    if ((f.action !== NO_SOURCE && materials?.[item as string] === undefined) || f.demand <= (unsourced[item as string] ?? 0)) continue
     unsourced[item as string] = f.demand
     changed = true
   }
@@ -1537,7 +1541,7 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
       if (cap === undefined) continue
       const booked = w.bookedRates[spareKey(item, p)] ?? 0
       const take = math.min(cap - booked, rest.rate)
-      if (take < minPart - EPS) continue
+      if (take <= EPS || take < minPart - EPS) continue
       // The first part is the port's trunk; every later part and the rest side-load into it. Review: a later producer
       // whose room holds the whole rest takes it.
       w.bookedRates[spareKey(item, p)] = booked + take

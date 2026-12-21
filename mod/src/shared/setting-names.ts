@@ -113,6 +113,7 @@ export const Settings = {
   factoryLabSizing: "rival-engineers-factory-lab-sizing",
   factorySustainMinutes: "rival-engineers-factory-sustain-minutes",
   factorySharedProviders: "rival-engineers-factory-shared-providers",
+  factoryMaterialRows: "rival-engineers-factory-material-rows",
   factoryMinTopUp: "rival-engineers-factory-min-top-up",
   logisticsShareMinModules: "rival-engineers-logistics-share-min-modules",
   buildStuckRounds: "rival-engineers-build-stuck-rounds",
