@@ -5,7 +5,7 @@ import { LuaEntity, LuaForce, LuaSurface, OnSectorScannedEvent } from "factorio:
 import { Config } from "../config"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { keyX, keyY, Rect, tkey, Vec } from "../planner/grid"
-import { freeOrePatches } from "../planner/placement"
+import { freeOrePatches, freePatchRate } from "../planner/placement"
 import * as RT from "../planner/runtime"
 import { scanChunk, terrainView } from "../planner/terrain"
 import { findModule } from "../planner/layout"
@@ -232,6 +232,8 @@ const AHEAD_CHECK_TICKS = 18000
  * may use (`mineRadius`, outposts, strips, scanned chunks; outside every built mine), at the mines' planned draw. When
  * that lasts less than `factory-explore-ahead-minutes`, the D62 radar search starts now. It holds no goal (`ahead`), a
  * goal that then fails for the ore takes it over (`exploreFor`), and it ends once an outpost finds the ore.
+ * P77 (a) (user-approved in-session 2026-12-19, "p77 sure"): also when the free patches could not deliver the draw
+ * (`freeKnownOre`'s rate: the drills a grid puts on them at the placement's coverage), however much ore they hold.
  */
 /**
  * P71 (a): the ore left under each built mine's ore and the rate the factory draws it at, per ore (mines `checkMineOre`
@@ -274,19 +276,25 @@ export function exploreAhead(ctx: ExploreCtx): void {
   for (const ore of ores) {
     const rate = draw[ore]
     if (rate <= 0 || amount[ore] / rate / 60 >= lead) continue
-    const free = freeKnownOre(ctx, ore, mineNeed(ctx, ore))
-    if (free === undefined) {
+    const found = freeKnownOre(ctx, ore, mineNeed(ctx, ore), rate)
+    if (found === undefined) {
       // The mine search ground is still generating or being scanned: count it on the next pass.
       f.aheadNext = ctx.tick + 60
       return
     }
+    const free = found.amount
     const minutes = (amount[ore] + free) / rate / 60
-    if (minutes >= lead) {
-      log(string.format("[rival-engineers] faction %s: explore ahead (P71): %s lasts %.0f min at %.2f/s (%.0f under the built mines, %.0f in free patches on known ground): no search yet", ctx.faction.name, ore, minutes, rate, amount[ore], free))
+    // P77 (a): the free patches must also deliver the rate. A field of small remains can hold hours of ore at a rate
+    // far below the draw (fx8 seed 222: 6.5M "free" iron at 768 s, yet the 24-drill mine fitted nowhere).
+    const fast = found.rate === undefined || found.rate >= rate
+    const rateText = found.rate === undefined ? "rate not estimated" : string.format("%.2f/s from %d drills on %d of %d patches", found.rate, found.drills, found.searched, found.patches)
+    if (minutes >= lead && fast) {
+      log(string.format("[rival-engineers] faction %s: explore ahead (P71): %s lasts %.0f min at %.2f/s (%.0f under the built mines, %.0f in free patches on known ground; %s): no search yet", ctx.faction.name, ore, minutes, rate, amount[ore], free, rateText))
       continue
     }
     f.explore = { resource: ore, kind: "production", since: ctx.tick, phase: "outpost", outposts: 0, need: searchNeed(ctx, ore), ahead: true }
-    log(string.format("[rival-engineers] faction %s: EXPLORING AHEAD (P71) since tick %d: %s lasts %.0f min at %.2f/s (%.0f under the built mines, %.0f free on known ground; ahead at %d min); radar outposts N, E, S, W in turn", ctx.faction.name, ctx.tick, ore, minutes, rate, amount[ore], free, lead))
+    const why = minutes < lead ? string.format("lasts %.0f min", minutes) : string.format("free patches deliver %s, under the draw", rateText)
+    log(string.format("[rival-engineers] faction %s: EXPLORING AHEAD (P71) since tick %d: %s %s at %.2f/s (%.0f under the built mines, %.0f free on known ground, %s; ahead at %d min); radar outposts N, E, S, W in turn", ctx.faction.name, ctx.tick, ore, why, rate, amount[ore], free, rateText, lead))
     return
   }
 }
@@ -493,9 +501,11 @@ function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undef
  * rule (`freeOrePatches`: no structure, route, reservation or mine claim; at least `need` tiles). Measured on `b372s44`
  * seed 44444 at 8 h: 257k copper lay outside every drill, all of it inside the built base, and the planner found "no
  * free copper-ore patch"; counting raw ore read hours of supply and the search never started. Undefined while that ground
- * is still generating or being scanned.
+ * is still generating or being scanned. P77 (a): with the rate those patches could deliver (`freePatchRate`, stopping
+ * once it reaches `draw`).
  */
-function freeKnownOre(ctx: ExploreCtx, ore: string, need: number): number | undefined {
+function freeKnownOre(ctx: ExploreCtx, ore: string, mine: MineRef, draw: number): FreeOre | undefined {
+  const need = mine.need
   const f = ctx.f
   const t = storage.terrains?.[f.terrain]
   if (t === undefined) return undefined
@@ -526,33 +536,70 @@ function freeKnownOre(ctx: ExploreCtx, ore: string, need: number): number | unde
   const policy = RT.entryPolicy({ request: { modules: [], connections: [], center: { x: 0, y: 0 }, region: { x: 0, y: 0, w: 0, h: 0 } }, policy: ctx.config.layoutPolicy } as never)
   const view = RT.claimView(ctx.faction.name, ctx.surface.name, terrainView(t), false)
   const usable: Record<number, boolean> = {}
-  let any = false
+  const patches: number[][] = []
   for (const p of freeOrePatches(f.layout, view, policy, ore, region).patches) {
     if (p.keys.length < need) continue
-    for (const k of p.keys) if (Arms.chunkKnown(math.floor(keyX(k) / 32), math.floor(keyY(k) / 32), known, charted)) {
-      usable[k] = true
-      any = true
-    }
+    const keys: number[] = []
+    for (const k of p.keys) if (Arms.chunkKnown(math.floor(keyX(k) / 32), math.floor(keyY(k) / 32), known, charted)) keys.push(k)
+    // Review: the known part of a patch must hold the smallest mine too.
+    if (keys.length < need) continue
+    for (const k of keys) usable[k] = true
+    patches.push(keys)
   }
-  if (!any) return 0
+  if (patches.length === 0) return { amount: 0, rate: 0, drills: 0, searched: 0, patches: 0 }
   let free = 0
   for (const e of ctx.surface.find_entities_filtered({ area: [[region.x, region.y], [region.x + region.w, region.y + region.h]], name: ore, type: "resource" })) {
     if (usable[tkey(math.floor(e.position.x), math.floor(e.position.y))] === true) free += e.amount
   }
-  return free
+  // P77 (a): the rate those patches could deliver, by the drills a grid of the built mine's drill puts on each (the
+  // placement's per-drill coverage rule), until it reaches the draw. Measured by the drill's base rate plus the force's
+  // mining productivity, as the built mines' draw is.
+  const drill = mine.drill !== undefined ? prototypeFacts.entity(mine.drill) : undefined
+  const time = prototypeFacts.resourceMiningTime(ore)
+  if (drill === undefined || drill.miningSpeed === undefined || time === undefined || time <= 0) return { amount: free, drills: 0, searched: 0, patches: patches.length }
+  const perDrill = (drill.miningSpeed / time) * (1 + ctx.force.mining_drill_productivity_bonus)
+  const r = freePatchRate(f.layout, view, policy, ore, patches, drill, perDrill, draw)
+  return { amount: free, rate: r.rate, drills: r.drills, searched: r.searched, patches: patches.length }
 }
 
-/** P71 (a): the fewest free ore tiles a patch needs for the smallest built mine of `ore` (the planner's `need`). */
-function mineNeed(ctx: ExploreCtx, ore: string): number {
+/** P77 (a): free ore on known ground: its amount and the rate its patches could deliver (undefined: not estimated). */
+interface FreeOre {
+  amount: number
+  rate?: number
+  drills: number
+  searched: number
+  patches: number
+}
+
+/** P71 (a) / P77 (a): the smallest built mine's free-tile need and the fastest drill of an ore's built mines. */
+interface MineRef {
+  need: number
+  drill?: string
+}
+
+/**
+ * P71 (a): the fewest free ore tiles a patch needs for the smallest built mine of `ore` (the planner's `need`). P77 (a):
+ * and the fastest drill its built mines use, whose grid estimates what the free patches deliver.
+ */
+function mineNeed(ctx: ExploreCtx, ore: string): MineRef {
   const policy = RT.entryPolicy({ request: { modules: [], connections: [], center: { x: 0, y: 0 }, region: { x: 0, y: 0, w: 0, h: 0 } }, policy: ctx.config.layoutPolicy } as never)
   let best = math.huge
+  let drill: string | undefined
+  let speed = 0
   for (const m of ctx.f.layout.modules) {
     if (m.def.anchor?.resource !== ore) continue
     let need = 0
     for (const a of m.def.anchor.miningAreas ?? []) need += math.ceil(policy.minOreCoverage * a.w * a.h)
     if (need > 0) best = math.min(best, need)
+    // The fastest drill a built mine of the ore uses (burner mines beside electric ones: the electric drill).
+    for (const e of m.def.entities) {
+      const d = prototypeFacts.entity(e.name)
+      if (d?.type !== "mining-drill" || (d.miningSpeed ?? 0) <= speed) continue
+      drill = e.name
+      speed = d.miningSpeed ?? 0
+    }
   }
-  return best === math.huge ? 1 : best
+  return best === math.huge ? { need: 1 } : { need: best, drill }
 }
 
 /** D70: whether the faction already makes `what` (a built node or bootstrap site): if so the search is extra capacity. */
@@ -647,16 +694,20 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
     // the same test that started it. Codex review: any ore in the square ended it, even ore under a built mine or in the
     // home zone, and the next check started the same search again.
     if (ex.ahead === true && powered) {
-      const free = freeKnownOre(ctx, ex.resource, mineNeed(ctx, ex.resource))
-      if (free === undefined) {
+      const { amount, draw } = oreReserves(ctx)
+      const rate = draw[ex.resource] ?? 0
+      const found = freeKnownOre(ctx, ex.resource, mineNeed(ctx, ex.resource), rate)
+      if (found === undefined) {
         ctx.waiting.push(`exploring ahead for ${ex.resource} (P71): scanning the outpost radar's range`)
         return
       }
-      const { amount, draw } = oreReserves(ctx)
-      const rate = draw[ex.resource] ?? 0
+      const free = found.amount
       const minutes = rate > 0 ? ((amount[ex.resource] ?? 0) + free) / rate / 60 : math.huge
-      if (minutes < ctx.config.factoryExploreAheadMinutes) {
-        log(string.format("[rival-engineers] faction %s: EXPLORE AHEAD (P71): outpost radar at %d,%d found too little %s (lasts %.0f min with %.0f free on known ground); next outpost", ctx.faction.name, pos.x, pos.y, ex.resource, minutes, free))
+      // P77 (a): the same test that started the search, the free patches' rate included.
+      // Review: as in `exploreAhead`, only while the built mines alone fall short of the lead time.
+      const slow = rate > 0 && found.rate !== undefined && found.rate < rate && (amount[ex.resource] ?? 0) / rate / 60 < ctx.config.factoryExploreAheadMinutes
+      if (minutes < ctx.config.factoryExploreAheadMinutes || slow) {
+        log(string.format("[rival-engineers] faction %s: EXPLORE AHEAD (P71): outpost radar at %d,%d found too little %s (lasts %.0f min with %.0f free on known ground; free patches deliver %.2f/s of %.2f/s); next outpost", ctx.faction.name, pos.x, pos.y, ex.resource, minutes, free, found.rate ?? -1, rate))
         ex.phase = "outpost"
         ex.goal = undefined
         return

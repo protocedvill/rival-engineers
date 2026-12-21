@@ -4,7 +4,7 @@
 import { miningOutpost } from "../src/modules/generators"
 import { asciiTerrain } from "../src/planner/grid"
 import { newLayout } from "../src/planner/layout"
-import { deadKey, placeNow } from "../src/planner/placement"
+import { deadKey, freeOrePatches, freePatchRate, placeNow } from "../src/planner/placement"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
 import { mineFallbackParams } from "../src/strategy/design"
 import { eq, ok, run, test } from "./harness"
@@ -99,6 +99,38 @@ test("B393: no room is remembered per mine size, so a smaller size still searche
   const skipped = placeNow({ ...req, dead: plain }, newLayout(), terrain, policy())
   eq(skipped.phase, "failed", "a useless site is skipped at every size")
   ok(deadKey("iron-ore:1,2,3,4", mine(2)) !== deadKey("iron-ore:1,2,3,4", mine(4)), "keys differ per size")
+})
+
+// P77 (a) (user-approved in-session 2026-12-19, "p77 sure"): P71 counted the ore of every free patch with the smallest
+// mine's ore tiles. A field of ragged remains passes that and holds many minutes of ore, yet no drill reaches the
+// placement's 60% coverage: the rate check sees it.
+test("P77 (a): ragged remains hold ore tiles but no drill's coverage; a solid patch holds drills", () => {
+  const rows = field(140, 60)
+  // A 40x40 checkerboard: one patch (diagonal tiles join), 800 ore tiles, every 5x5 area 12 or 13 ore (< 15).
+  for (let y = 10; y < 50; y++) {
+    let row = ""
+    for (let x = 0; x < 140; x++) row += x >= 10 && x < 50 && (x + y) % 2 === 0 ? "i" : rows[y].substring(x, x + 1)
+    rows[y] = row
+  }
+  ore(rows, 80, 10, 91, 33)
+  const terrain = asciiTerrain(rows)
+  const state = newLayout()
+  const p = policy()
+  const found = freeOrePatches(state, terrain, p, "iron-ore", { x: 0, y: 0, w: 140, h: 60 }).patches
+  eq(found.length, 2, "two patches")
+  const ragged = found.find((q) => q.x1 < 60)!
+  const solid = found.find((q) => q.x1 >= 60)!
+  ok(ragged.keys.length >= 800, `the remains have many ore tiles (${ragged.keys.length}), enough for any mine's need`)
+  const drill = F.entity("electric-mining-drill")!
+  const r = freePatchRate(state, terrain, p, "iron-ore", [ragged.keys], drill, 0.5, math.huge)
+  eq(r.drills, 0, "no drill reaches 60% coverage on them")
+  const s = freePatchRate(state, terrain, p, "iron-ore", [solid.keys], drill, 0.5, math.huge)
+  // 12x24: at least one lane of two drill columns, eight drills each.
+  ok(s.drills >= 16 && s.drills <= 288 / 9, `the solid 12x24 block holds drills (${s.drills})`)
+  // Largest first, stopping once the demand is met: the ragged patch (more tiles) adds nothing, the solid one covers it.
+  const both = freePatchRate(state, terrain, p, "iron-ore", [solid.keys, ragged.keys, solid.keys], drill, 0.5, 5)
+  eq(both.searched, 2, "stops after the solid patch")
+  eq(both.rate, s.drills * 0.5, "at 0.5/s a drill")
 })
 
 run("mine-fallback")

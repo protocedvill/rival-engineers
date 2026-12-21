@@ -2374,6 +2374,34 @@ test("B393: a D68 fallback producer takes only the demand its capacity holds; th
   ok(d.nodes.some((n) => n.item === "iron-ore" && n.role !== role && n.kind === "outpost"), "a new iron mine is planned")
 })
 
+// P77 (b) (user-approved in-session 2026-12-19, "p77 sure"): a demand larger than every fallback's room is split: the
+// fallback producers are used to their capacity and the new producer's belt merges into the tap's (B60).
+test("P77 (b): a D68 fallback tap takes part of a demand; the rest merges from a new producer", () => {
+  const role = "iron-ore>old"
+  const other = "iron-ore>far"
+  const base = { enabled: ELECTRIC, researched: { "logistics-2": true } }
+  const d = design(ctx({ ...base, minTopUp: 0.1, sharing: { keep: {}, spare: {}, fallback: { "iron-ore": [role, other] }, fallbackRoom: { [role]: 1.3, [other]: 0.05 } } }), { item: "iron-plate", perSecond: 8 })
+  eq(d.errors.length, 0, d.errors.join(", "))
+  const taps = d.edges.filter((e) => e.from === role)
+  near(taps.reduce((sum, e) => sum + e.rate, 0), 1.3, 1e-6, "the fallback is used to its room")
+  ok(taps.every((e) => e.merge !== true), "the tap is the port's trunk")
+  eq(d.edges.filter((e) => e.from === other).length, 0, "a room below factory-min-top-up is not tapped")
+  const fresh = d.edges.filter((e) => e.item === "iron-ore" && e.from !== role)
+  near(fresh.reduce((sum, e) => sum + e.rate, 0) + 1.3, 8, 1e-6, "a new producer carries the rest")
+  for (const t of taps) ok(fresh.some((e) => e.to === t.to && e.toPort === t.toPort && e.merge === true), `the rest side-loads into ${t.to}.${t.toPort}`)
+  // Review: a later fallback whose room holds the whole rest takes it (rooms 3 and 6 for 8/s: no new producer).
+  const two = design(ctx({ ...base, minTopUp: 0.1, sharing: { keep: {}, spare: {}, fallback: { "iron-ore": [role, other] }, fallbackRoom: { [role]: 3, [other]: 6 } } }), { item: "iron-plate", perSecond: 8 })
+  const ore = two.edges.filter((e) => e.item === "iron-ore")
+  near(ore.filter((e) => e.from === other).reduce((sum, e) => sum + e.rate, 0), 5, 1e-6, "the second fallback takes the whole rest")
+  eq(ore.filter((e) => e.from !== role && e.from !== other).length, 0, "no new producer")
+  ok(ore.filter((e) => e.from === other).every((e) => e.merge === true), "and side-loads into the first tap")
+  // A port that takes no merge is never split: the whole demand goes to the new producer.
+  const sealed = design(ctx({ ...base, sharing: { keep: {}, spare: {}, fallback: { "iron-ore": [role] }, fallbackRoom: { [role]: 1.3 } } }), { item: "iron-plate", perSecond: 8 })
+  const port = sealed.edges.find((e) => e.item === "iron-ore")!
+  const noMerge = design(ctx({ ...base, noMerge: { [`${port.to}.${port.toPort}`]: true }, sharing: { keep: {}, spare: {}, fallback: { "iron-ore": [role] }, fallbackRoom: { [role]: 1.3 } } }), { item: "iron-plate", perSecond: 8 })
+  eq(noMerge.edges.filter((e) => e.from === role && e.to === port.to && e.toPort === port.toPort).length, 0, "no tap into a sealed port")
+})
+
 test("round 3: a sealed fuel feed limits installed steam assignment", () => {
   const fuel = "coal>power"
   const d = design(ctx({

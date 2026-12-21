@@ -12,7 +12,7 @@ import { planFailure } from "../shared/plan-failure"
 import type { PlanFailure } from "../shared/plan-failure"
 
 import { expandHeadModule, expandModule, expandMoves, expandTail } from "../modules/build"
-import { ProtoFacts } from "../modules/facts"
+import { EntityFacts, ProtoFacts } from "../modules/facts"
 import { entityRect, IDENTITY, transformModule, transformPoint, transformRect, Transform } from "../modules/geometry"
 import { ModuleDef, ModuleEntity, Port } from "../modules/types"
 import { laneClaimConflict, moduleGrowthClaimConflict, placementClaimConflict } from "./claims"
@@ -24,7 +24,7 @@ import { CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, manhattan, OWN, Rect
 import { commitModule, dependentRoutes, findModule, isPoleTag, Route, growthEnd, growthStrip, LayoutState, layoutMargins, lineKey, markModule, PlacedModule, pipeLine, portApproach, portOutside, portTag, portTile, spanConflicts, unmarkModule } from "./layout"
 import { CandidateFeatures, LayoutPolicy, packingScorer, placementTerms } from "./policy"
 import { CandidateTrace, describeTile, newPlacementAcc, noteFeasible, noteReject, PlacementAcc, planTrace, RejectTrace, traceEvent } from "./trace"
-import { claimPart, connectedPatch, materializeMinePlan, planWholePatch } from "./mine-plan"
+import { claimPart, connectedPatch, materializeMinePlan, patchDrillCount, patchOfKeys, planWholePatch } from "./mine-plan"
 
 export interface PlacementRequest {
   /** Instance id. */
@@ -394,6 +394,44 @@ export function freeOrePatches(state: LayoutState, terrain: TerrainView, policy:
     patches.push({ keys: members, x1, y1, x2, y2 })
   }
   return { patches, tiles: keys.length }
+}
+
+/**
+ * P77 (a) (user-approved in-session 2026-12-19, "p77 sure"): the ore rate free patches of `resource` could deliver
+ * (`patches`: tile keys of each, free by `freeOrePatches`), as `patchDrillCount` drills of `drill` per patch times
+ * `perDrill` items/s. The drill grid sees only the patch's own tiles as ore and claimed ground as taken. Largest patches
+ * first; stops once `enough` is reached (the caller only asks whether the demand is met), so a fresh field costs one
+ * patch. `work`: `stepPatchSearch` units.
+ */
+export function freePatchRate(state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, resource: string, patches: number[][], drill: EntityFacts, perDrill: number, enough: number): { rate: number; drills: number; searched: number; work: number } {
+  const order = patches.map((keys, i) => ({ keys, i }))
+  order.sort((a, b) => (a.keys.length !== b.keys.length ? b.keys.length - a.keys.length : a.i - b.i))
+  let rate = 0
+  let drills = 0
+  let searched = 0
+  let work = 0
+  for (const { keys } of order) {
+    if (rate >= enough) break
+    const own: Record<number, boolean> = {}
+    for (const k of keys) own[k] = true
+    const view: TerrainView = {
+      block: (x, y) => {
+        const b = terrain.block(x, y)
+        return b < OWN && placementClaimConflict(state, tkey(x, y)) !== undefined ? OWN : b
+      },
+      ore: (x, y) => {
+        const o = terrain.ore(x, y)
+        // The patch's own free tiles are its ore; the same ore elsewhere (taken, or another patch) is neither.
+        return own[tkey(x, y)] === true ? resource : o === resource ? undefined : o
+      },
+    }
+    const n = patchDrillCount(view, patchOfKeys(resource, keys), drill, policy.minOreCoverage)
+    searched++
+    work += n.work
+    drills += n.drills
+    rate += n.drills * perDrill
+  }
+  return { rate, drills, searched, work }
 }
 
 /** The window rect a patch is searched over (for its terrain stamp). */
