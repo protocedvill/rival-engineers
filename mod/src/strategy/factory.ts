@@ -1657,6 +1657,15 @@ function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
       g.reason = `${d.failed.length} ghosts could not be created (round ${g.rounds}): ${d.failed.slice(0, 4).join("; ")}`
       log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} cannot place ${d.failed.length}: ${d.failed.slice(0, 4).join("; ")}`)
       b.retryAt = ctx.tick + BUILD_ROUND_TICKS
+      // B402 (`fx10` seed 3333, 3.7-8 h): a retired bootstrap furnace stood under one of growth g48's underground belts
+      // ("blocked: stale; at: stone-furnace"). "Stale" is retryable because the site's retire job or a build's clear job
+      // picks the part up, but the clear job (B345 `evictSites`) only ran for tiles under leftover *ghosts*, and this
+      // ghost could never be created: 10 rounds, BUILD STUCK, and the growth was abandoned after it had already picked up
+      // the old coal belts. The root coal trunk kept a hole and every coal consumer downstream starved (fail fast at 8 h).
+      // A failed piece's tiles get the same eviction as a leftover ghost's.
+      const under: Record<number, boolean> = {}
+      for (const e of d.failedSpecs ?? []) for (const k of EX.specTiles(e)) under[k] = true
+      for (const e of evictSites(ctx.faction, ctx.surface, under, `goal ${g.id}'s unplaced pieces`)) b.clearJobs.push(JF.claimClearJob(ctx.faction, e, b.priority ?? ctx.config.factoryBuildPriority))
       if (stuckRound(ctx, g, d.failed.length)) {
         for (const gh of b.ghosts) if (gh.valid) destroyEntity(gh)
         b.phase = "done"
@@ -2183,7 +2192,11 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
       for (const x of failures) {
         const id = string.match(x.key, "^module:(.*)$")[0]
         const n = id !== undefined ? g.nodes.find((m) => m.id === id) : undefined
-        if (x.failure.kind !== "no-site" || n === undefined || n.generator !== "steam-block" || n.params?.water === "pipe") continue
+        // B403 (`fx10` seed 1212121, 9.4-11.6 h): the surplus burner `oil-complex~4>burner` failed 8 plans "no feasible
+        // position" (fail fast): placement had tried its nearest shore points and found every one built out, which it
+        // reports as no-position (M7c.8 `deadSites`), so this inland fallback, keyed on no-site, never ran. Either way the
+        // block has no usable shore.
+        if ((x.failure.kind !== "no-site" && x.failure.kind !== "no-position") || n === undefined || n.generator !== "steam-block" || n.params?.water === "pipe") continue
         if (CS.add((f.constraints ??= {}), "inlandPower", n.role)) inland = true
         log(`[rival-engineers] faction ${ctx.faction.name}: ${n.role} found no shore (goal ${g.id}): planned as an inland steam block fed by a water pump (B184)`)
       }

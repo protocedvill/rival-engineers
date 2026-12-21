@@ -2759,13 +2759,13 @@ export function mergeSharedEdges(edges: DesignEdge[]): void {
 
 /**
  * B401: whether the design can plan `item`'s stock row now: a built stock module, a generator for the item, or an
- * assembler for its recipe (`addStock`'s cases). False only where `addStock` would fail the design with "no machine".
+ * assembler for its recipe (`addStock`'s cases). False where `addStock` would fail the design ("no recipe", "no machine"; review).
  */
 export function stockMakeable(ctx: DesignContext, item: string): boolean {
   if (ctx.builtGenerators?.[stockRole(item)] !== undefined) return true
   if (producerFor(ctx, item) !== undefined) return true
   const r = recipeOf(ctx, item)
-  return r === undefined || machineFor(ctx, r.category) !== undefined
+  return r !== undefined && machineFor(ctx, r.category) !== undefined
 }
 
 /** Solves and designs the factory for a stage target. */
