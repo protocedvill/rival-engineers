@@ -227,6 +227,9 @@ export const prototypeFacts: ProtoFacts = {
     if (cats !== undefined) for (const [c] of pairs(cats)) out[c as string] = true
     return out
   },
+  stackSize(item: string): number | undefined {
+    return prototypes.item[item]?.stack_size
+  },
   itemToPlace(entity: string): string | undefined {
     let c = itemToPlaceCache[entity]
     if (c === undefined) {

@@ -100,4 +100,6 @@ export interface ProtoFacts {
   isFluid?(name: string): boolean
   /** B178: the crafting categories a character can hand-craft. Absent: "crafting" only. */
   handCategories?(): Record<string, boolean>
+  /** B396: an item's stack size (what one chest slot holds). Absent or undefined: unknown. */
+  stackSize?(item: string): number | undefined
 }

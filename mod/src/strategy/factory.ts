@@ -612,6 +612,8 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     buffer: EX.bufferChest(ctx),
     robotHub: EX.robotHub(ctx, getFactory(ctx.faction.name)?.graph),
     bufferRows,
+    // B396: a stock row is sized to fill its buffer chests (D87: they keep these slots).
+    stockSlots: ctx.config.moduleBufferSlots,
     fuel: brain.catalog.fuel,
     assembler: e.assembler ?? "assembling-machine-1",
     assemblers: [e.assembler ?? "assembling-machine-1", e["assembler-2"] ?? "assembling-machine-2"],
@@ -703,7 +705,7 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   let retiring = ""
   for (const [role] of pairs(f.retiring ?? {})) retiring += `${role as string};`
   const flagKey = ["fallback", "noTap", "providerSplit", "providerNoTap", "noMerge", "noFeed", "ownSite", "inlandPower", "solarPower", "noUpgrade"].map((k) => CS.keys(c, k as CS.ConstraintKind).join(";")).join("|")
-  const key = `${flagKey}|${blocked}|${short}|${retiring}|${ST.designSignals(f)}|${f.needUndergrounds ?? ""}|${f.needSplitters ?? ""}|${taps}|${ctx.faction.brain!.milestones["automated-science"] !== undefined}|${f.stage}|${targetKey}|${researchedCount}|${LG.designGraphKey(f.graph)}|${f.goals.length}|${ctx.faction.brain!.patches.length}|${ctx.config.factoryUpgrades}`
+  const key = `${flagKey}|${blocked}|${short}|${retiring}|${ST.designSignals(f)}|${f.needUndergrounds ?? ""}|${f.needSplitters ?? ""}|${taps}|${ctx.faction.brain!.milestones["automated-science"] !== undefined}|${f.stage}|${targetKey}|${researchedCount}|${LG.designGraphKey(f.graph)}|${f.goals.length}|${ctx.faction.brain!.patches.length}|${ctx.config.factoryUpgrades}|${ctx.config.moduleBufferSlots}`
   // m7-b222 (user, 2026-11-14): storage chests and the items the crew has no source for (plastic) are stocked too.
   DS.noteUnsourced((f.unsourced ??= {}), ctx.faction.brain!.shortfalls)
   const madeBy = (item: string): boolean => ctx.force.recipes[prototypeFacts.recipeForItem(item) ?? item]?.enabled === true
