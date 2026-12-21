@@ -169,6 +169,11 @@ export interface FactoryState extends LatePoleState {
   center: Vec
   layout: LayoutState
   graph: LogicalGraph
+  /**
+   * P74 (c): the steam fuel reserve: own belt tiles and chests holding fuel, registered as last-resort supply points while
+   * a dead steam block's refuel jobs have no other source (`strategy/fuel-reserve.ts`). Undefined: none.
+   */
+  fuelReserve?: LuaEntity[]
   stage: number
   /** B272: tick the current stage's packs were first all automated (cleared on each stage change). */
   stageReadyTick?: number
@@ -4223,11 +4228,19 @@ function upkeep(ctx: Ctx): void {
   const fuel = ctx.faction.brain!.catalog.fuel
   const fuelValue = prototypes.item[fuel]?.fuel_value ?? 0
   if (fuelValue <= 0) return
+  let need = 0
+  const dead: string[] = []
   for (const id of f.graph.nodeOrder) {
     const n = f.graph.nodes[id]
     // D54: a steam block's boilers are hand-fed whatever feeds them, also while it grows: before electric drills it
     // has no coal belt at all, and later an outage stops the electric coal mine that would refuel it.
-    if (n.kind === "power" && n.lifecycle !== "planned") refuelBoilers(ctx, id, fuel)
+    if (n.kind === "power" && n.lifecycle !== "planned") {
+      const wants = refuelBoilers(ctx, id, fuel)
+      if (wants > 0) {
+        need += wants
+        dead.push(id)
+      }
+    }
     if (n.lifecycle !== "built") continue
     const m = LO.findModule(f.layout, id)
     const names = m?.canonical.upkeep?.fuel.map((x) => x.name) ?? []
@@ -4248,23 +4261,35 @@ function upkeep(ctx: Ctx): void {
       LF.addKeyed(ctx, key, { kind: "fuel", pos: e.position, materials: [{ item: fuel, count }], priority: POWER_JOB_PRIORITY, payload: { kind: "fuel", item: fuel, count, target: e, partial: true } })
     }
   }
+  // P74 (c): boilers still waiting for fuel the depot and supply points cannot cover take it from own belts and chests.
+  FU.updateFuelReserve(ctx.faction, f, ctx.surface, fuel, dead, need, ctx.config.supplyMinTake)
 }
 
-/** D54 (user, 2026-10-19): a boiler whose fuel slot is empty gets a whole stack of fuel by hand. */
-export function refuelBoilers(ctx: Pick<Ctx, "faction" | "f" | "surface" | "tick" | "entities">, id: string, fuel: string): void {
+/**
+ * D54 (user, 2026-10-19): a boiler whose fuel slot is empty gets a whole stack of fuel by hand. Returns the fuel its
+ * boilers' refuel jobs still wait for (open, not yet claimed by a crew member): P74 (c)'s reserve covers it.
+ */
+export function refuelBoilers(ctx: Pick<Ctx, "faction" | "f" | "surface" | "tick" | "entities">, id: string, fuel: string): number {
   const m = LO.findModule(ctx.f.layout, id)
-  if (m === undefined) return
+  if (m === undefined) return 0
   // B336: a block burning another fuel (a surplus burner's solid fuel) is fed by its own belt only.
-  if (((m.canonical.params?.fuel as string | undefined) ?? fuel) !== fuel) return
+  if (((m.canonical.params?.fuel as string | undefined) ?? fuel) !== fuel) return 0
   const area = { left_top: { x: m.rect.x, y: m.rect.y }, right_bottom: { x: m.rect.x + m.rect.w, y: m.rect.y + m.rect.h } }
   const count = prototypes.item[fuel].stack_size
+  let waits = 0
   for (const e of findEntities(ctx.surface, { name: ctx.entities.boiler ?? "boiler", force: ctx.faction.force, area })) {
     const inv = e.get_fuel_inventory()
     if (inv === undefined || inv.get_item_count(fuel) > 0) continue
     const key = `upkeep:${e.unit_number}`
-    if (keyTaken(ctx.f, ctx.faction.board.jobs, key, ctx.tick)) continue
+    if (keyTaken(ctx.f, ctx.faction.board.jobs, key, ctx.tick)) {
+      const job = ctx.faction.board.jobs[ctx.f.jobKeys[key] ?? -1]
+      if (job !== undefined && job.status === "open") for (const mat of job.materials) if (mat.item === fuel) waits += mat.count
+      continue
+    }
     LF.addKeyed(ctx, key, { kind: "fuel", pos: e.position, materials: [{ item: fuel, count }], priority: POWER_JOB_PRIORITY, payload: { kind: "fuel", item: fuel, count, target: e, partial: true } })
+    waits += count
   }
+  return waits
 }
 
 // ---------------------------------------------------------------------------------------------------------

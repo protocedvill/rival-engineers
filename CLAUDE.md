@@ -222,7 +222,7 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
   wanted point right before setting `mining_state`.
 - **Items on belts keep a `unique_id`** (`LuaTransportLine.get_detailed_contents()`) while they move from belt to belt:
   sampling one belt tile more often than an item takes to cross it and counting new ids measures its flow exactly
-  (15.00/s on a full yellow belt; `strategy/measure.ts` edge probes). A belt entity's transport line covers that tile only.
+  (15.00/s on a full yellow belt; `strategy/measure.ts` edge probes). A belt entity's transport line covers that tile only. `LuaTransportLine.get_item_count` / `remove_item` on it count and take only that tile's items (a backed-up yellow tile holds 8, 4 a lane; the neighbours keep theirs): the crew picks fuel off belts that way (P74 (c), `character/belt-items.ts`; engine-capabilities "P74 finding").
 - **Built own entities read as `OWN` in the terrain scan**, whatever the layout says: a growth or plan that may take a
   built entity's tile needs the planner view (`claimView`) to say so. B37: own pole-line poles read as free there.
 - **Factorio permits an entity ghost on top of the same live entity**, but that ghost can never be revived. When B37

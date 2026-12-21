@@ -459,6 +459,26 @@ describe("player-less character", () => {
 // M7b (D73: crude is piped home from an oil field outside the starting area). How much a long 2.0 pipeline of
 // pipe-to-ground pairs delivers, so the planner knows when a pump is needed. An offshore pump pushes water in at one end
 // (flow does not depend on the fluid) and a storage tank at the other end, emptied every tick, counts what arrives.
+describe("belts", () => {
+  test("P74 finding: a belt tile's transport lines count and give up only that tile's items", () => {
+    // The crew picks fuel off its own belts (`character/belt-items.ts`): one take must not empty the neighbouring tiles,
+    // or the per-entity reservations of the supply registry would undercount.
+    const lab = createLab()
+    const belts: LuaEntity[] = []
+    for (let i = 0; i < 4; i++) belts.push(lab.surface.create_entity({ name: "transport-belt", position: at(lab, i + 0.5, 0.5), direction: defines.direction.east, force: "player" })!)
+    for (const b of belts) for (const li of [1, 2]) for (const p of [0.125, 0.375, 0.625, 0.875]) b.get_transport_line(li as defines.transport_line).insert_at(p, { name: "coal", count: 1 })
+    after_ticks(120, () => {
+      const per = belts.map((b) => b.get_transport_line(1).get_item_count("coal") + b.get_transport_line(2).get_item_count("coal"))
+      log(`[p74] per tile after backing up: ${per.join(",")}`)
+      assert(per.every((n) => n === 8), `a backed-up yellow belt tile holds 8 per tile, 4 a lane (${per.join(",")})`)
+      const removed = belts[1].get_transport_line(1).remove_item({ name: "coal", count: 10 })
+      assert(removed === 4, `one lane of one tile gives up its 4 (${removed})`)
+      const after = belts.map((b) => b.get_transport_line(1).get_item_count("coal"))
+      assert(after[0] === 4 && after[1] === 0 && after[2] === 4 && after[3] === 4, `the other tiles keep theirs (${after.join(",")})`)
+    })
+  })
+})
+
 describe("fluids", () => {
   function pipeline(surface: LuaSurface, y: number, length: number, pumpEvery = 0): { tank: LuaEntity; source: LuaEntity } {
     const tiles = []

@@ -2,6 +2,7 @@ import * as TR from "./take-rank"
 import { LuaEntity } from "factorio:runtime"
 import { FactionState } from "./types"
 import { cache as registerCache } from "../cache-registry"
+import { beltCount } from "../character/belt-items"
 
 // B32: supply points. When a crew member needs an item for a job (craft, place, fuel, research feed...), its haul
 // takes it straight from wherever the faction holds it: the depot (stockpiles) and the supply points the brain
@@ -30,7 +31,16 @@ export interface SupplyPoint {
  * stock row's chest (roboports, robots), also at any amount (seed 11: the hub's roboport place job could not take the
  * one roboport made so far, "below minimum 5", and hand-crafted one from 90 plastic).
  */
-export type SupplyKind = "depot" | "chest-out" | "temp-out" | "buffer" | "furnace" | "chest-site" | "pair" | "module-furnace" | "module-out" | "stock-out" | "buffer-prod"
+export type SupplyKind = "depot" | "chest-out" | "temp-out" | "buffer" | "furnace" | "chest-site" | "pair" | "module-furnace" | "module-out" | "stock-out" | "buffer-prod" | "reserve-belt" | "reserve-chest"
+
+/**
+ * P74 (c) (user, in-session 2026-12-19): `reserve-belt` / `reserve-chest` are the steam fuel reserve, registered only
+ * while a dead steam block's D54 hand restart has no other source (`strategy/fuel-reserve.ts`): belt tiles and chests
+ * holding the fuel. The brain does not count them as stock (`supplyStock`).
+ */
+export function reserveKind(kind: string): boolean {
+  return kind === "reserve-belt" || kind === "reserve-chest"
+}
 
 
 /** What one source holds of one item, after what it keeps back. `depot`: a stockpile (no minimum take). */
@@ -69,7 +79,14 @@ function addInventory(out: Holding[], entity: LuaEntity, inv: defines.inventory,
 export function rawHoldings(faction: FactionState): Holding[] {
   const out: Holding[] = []
   for (const chest of faction.stockpiles) if (chest.valid) addInventory(out, chest, defines.inventory.chest, "depot")
-  for (const p of faction.supplies ?? []) if (p.entity.valid) addInventory(out, p.entity, p.inventory, p.kind, p.item, p.keep)
+  for (const p of faction.supplies ?? []) {
+    if (!p.entity.valid) continue
+    if (p.kind === "reserve-belt") {
+      // P74 (c): items on the belt tile's transport lines (a belt has no inventory).
+      const amount = p.item !== undefined ? beltCount(p.entity, p.item) : 0
+      if (amount > 0) out.push({ entity: p.entity, item: p.item!, amount, depot: false, kind: p.kind })
+    } else addInventory(out, p.entity, p.inventory, p.kind, p.item, p.keep)
+  }
   return out
 }
 
@@ -122,7 +139,8 @@ export function takeable(faction: FactionState, minTake: number): Holding[] {
 export function supplyStock(faction: FactionState, minTake: number): Record<string, number> {
   const out: Record<string, number> = {}
   for (const p of faction.supplies ?? []) {
-    if (!p.entity.valid) continue
+    // P74 (c): the steam fuel reserve is the restart's last resort, not stock the economy plans with.
+    if (!p.entity.valid || reserveKind(p.kind)) continue
     const list: Holding[] = []
     addInventory(list, p.entity, p.inventory, p.kind, p.item, p.keep)
     for (const h of list) if (h.amount >= minTake || h.kind === "module-out" || h.kind === "stock-out") out[h.item] = (out[h.item] ?? 0) + h.amount

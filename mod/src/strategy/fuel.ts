@@ -22,6 +22,9 @@ import * as RE from "./retire"
 import * as CS from "./constraints"
 import * as GH from "./goal-holds"
 
+/** P74 (c): re-exported for factory.ts (whose main chunk is at the local limit). */
+export { updateFuelReserve } from "./fuel-reserve"
+
 // P36 (a, proposed; an exception to D28 limited to power fuel, like D43 for bootstrap sites): a steam block's fuel
 // producer (a coal outpost feeding a power node) whose drills have less than `factory-power-fuel-minutes` of ore left at
 // its planned rate is given up: its entities are deconstructed, its module and routes (with their splitter taps) leave

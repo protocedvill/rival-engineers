@@ -10,9 +10,12 @@ export function servesMall(role: string): boolean {
   return string.find(role, "stock:", 1, true)[0] !== undefined
 }
 
-/** A source kind the crew takes from only when no other source holds the item (a production module's buffer). */
+/**
+ * A source kind the crew takes from only when no other source holds the item: a production module's buffer, or P74 (c)'s
+ * steam fuel reserve (belt tiles and chests registered for a dead steam block's hand restart).
+ */
 export function lastResort(kind: string): boolean {
-  return kind === "buffer-prod"
+  return kind === "buffer-prod" || kind === "reserve-belt" || kind === "reserve-chest"
 }
 
 /**

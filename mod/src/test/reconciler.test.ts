@@ -23,6 +23,8 @@ import { startBootstrap } from "../strategy/bootstrap"
 import { beginRetire, checkMineOre, powerFuelled, serviceRetiring } from "../strategy/fuel"
 import { FactoryGoal, FactoryState, getFactory, growNow, reconcileNow, refuelBoilers, remedyNow, replanGhostsNow, startFactory } from "../strategy/factory"
 import { describeMachines, newMeter, sampleNodes } from "../strategy/measure"
+import { reservePoints, updateFuelReserve } from "../strategy/fuel-reserve"
+import { setSupplies } from "../jobs/supply"
 import { at, createLab, everyTickFor, Lab } from "./lab"
 import { feed, followRoute } from "./route-lab"
 
@@ -674,6 +676,77 @@ describe("M5b reconciler", () => {
     refuelBoilers(ctx, "pw", "coal")
     assert(fuelJobs().length === 1, "not queued twice")
   })
+  test("P74 (c): a dead steam block with no coal in the depot is restarted from coal on an own belt and in an own chest", () => {
+    // rx8 seed 2229258: the depot held 8 coal, no coal patch was left to gather, and the mall's coal belt stood backed up;
+    // nine boiler fuel jobs were never claimed. The reserve registers the faction's own belt and chest holding coal.
+    const lab = createLab(40)
+    const { faction, f } = testFaction(lab, 12, 12)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const layout = newLayout()
+    const steam = placeDef(layout, "pw", generatedModule("steam-block", { boilers: 1 }), { x: ox - 12, y: oy - 20 })
+    const r = stampParts(s, faction.force, layout, { modules: [moduleId("pw")], routes: [], poles: [] }, false)
+    assert(r.failed.length === 0, r.failed.join("; "))
+    // A coal mine (no drills needed here) whose module holds a chest of coal, 20 tiles from the block.
+    const mine = placeDef(layout, "coalmine", generatedModule("mining-outpost", { resource: "coal", rows: 2, sides: 2 }), { x: ox + 14, y: oy - 20 })
+    const chest = s.create_entity({ name: "wooden-chest", position: { x: mine.rect.x + 0.5, y: mine.rect.y + 0.5 }, force: faction.force })!
+    chest.insert({ name: "coal", count: 30 })
+    // A coal route to some consumer: 6 belt tiles to a dead end, backed up with coal.
+    const by = oy + 4
+    const steps: { kind: "belt"; x: number; y: number; dir: number }[] = []
+    const belts: LuaEntity[] = []
+    for (let i = 0; i < 6; i++) {
+      steps.push({ kind: "belt", x: ox - 10 + i, y: by, dir: 1 })
+      belts.push(s.create_entity({ name: "transport-belt", position: { x: ox - 10 + i + 0.5, y: by + 0.5 }, direction: defines.direction.east, force: faction.force })!)
+    }
+    for (const b of belts) for (const li of [1, 2]) for (const at_ of [0.125, 0.375, 0.625, 0.875]) b.get_transport_line(li as defines.transport_line).insert_at(at_, { name: "coal", count: 1 })
+    layout.routes["route:coal"] = { id: routeId("route:coal"), conn: connectionId("coal"), item: "coal", to: { module: "consumer", port: "in" }, steps, tiles: [], spans: [], belt: "transport-belt", underground: "underground-belt", splitter: "splitter", length: 6, undergrounds: 0, cost: 6, ripped: 0 } as never
+    layout.routeOrder.push(routeId("route:coal"))
+    f.layout = layout
+    const tick = game.tick
+    node(f.graph, findModule(layout, moduleId("pw"))!, "power", "electricity", 0, tick)
+    node(f.graph, findModule(layout, moduleId("coalmine"))!, "outpost", "coal", 1, tick)
+    const boiler = s.find_entities_filtered({ name: "boiler", force: faction.force, area: [{ x: steam.rect.x, y: steam.rect.y }, { x: steam.rect.x + steam.rect.w, y: steam.rect.y + steam.rect.h }] })[0]
+    assert(boiler !== undefined, "a boiler")
+    const onBelts = () => {
+      let n = 0
+      for (const b of belts) n += b.get_transport_line(1).get_item_count("coal") + b.get_transport_line(2).get_item_count("coal")
+      return n
+    }
+    const beltCoal = onBelts()
+    assert(beltCoal >= 40, `coal backed up on the belt (${beltCoal})`)
+    // The factory's upkeep (D54 refuel jobs, then the reserve) and the brain's supply registration, as the game runs them.
+    const upkeep = () => {
+      const ctx = { faction, f, surface: s, tick: game.tick, entities: {} }
+      const need = refuelBoilers(ctx, "pw", "coal")
+      updateFuelReserve(faction, f, s, "coal", need > 0 ? ["pw"] : [], need, getConfig().supplyMinTake)
+      const points = []
+      for (const p of reservePoints(faction.name, "coal")) points.push({ entity: p.entity, inventory: defines.inventory.chest, kind: p.kind, item: p.item })
+      setSupplies(faction, points)
+    }
+    upkeep()
+    assert((f.fuelReserve ?? []).length > 0, "the reserve is registered")
+    assert(f.fuelReserve!.indexOf(chest) >= 0, `the chest is in the reserve (belts hold ${beltCoal} of 50)`)
+    let n = 0
+    async(60 * 60 * 6)
+    on_tick(() => {
+      n++
+      if (n % 300 === 0) upkeep()
+      const fuel = boiler.get_fuel_inventory()!.get_item_count("coal")
+      if (fuel > 0 || n >= 60 * 60 * 5) {
+        log(`[p74] boiler ${fuel} coal; belts ${onBelts()} of ${beltCoal}; chest ${chest.get_item_count("coal")} of 30; reserve ${(f.fuelReserve ?? []).length}`)
+        assert(fuel >= 50, `the boiler got a whole stack (${fuel})`)
+        assert(onBelts() < beltCoal, "coal was picked off the belt")
+        assert(chest.get_item_count("coal") < 30, "and taken from the chest")
+        upkeep()
+        assert(f.fuelReserve === undefined, "the reserve is cleared once no boiler waits")
+        done()
+        return false
+      }
+    })
+  })
+
   test("B47: a module whose own pole is gone is repaired through its power edge (the pole is re-placed, not its machines)", () => {
     const c = chainLab()
     const s = c.lab.surface
