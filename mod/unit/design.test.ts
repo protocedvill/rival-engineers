@@ -1287,6 +1287,26 @@ test("B334 (user, 2026-12-05): before advanced oil processing, plastic is stocke
   eq(kept.nodes.find((n) => n.role === "stock:plastic-bar")?.generator, "buffer-sink", `a built sink stays a sink (a fresh design picks ${before})`)
 })
 
+test("B401: a stock row its machines cannot make yet waits instead of failing the design (battery before advanced oil)", () => {
+  // fx10 seed 555555: battery researched, advanced oil processing not: no generator makes sulfuric acid yet.
+  const c = ctx({
+    enabled: { ...ELECTRIC, "steel-plate": true, "plastic-bar": true, battery: true, "basic-oil-processing": true },
+    resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"],
+  })
+  const stock = [{ item: "battery", perSecond: 0.05 }, { item: "plastic-bar", perSecond: 0.05 }]
+  const d = design(c, { item: RED, perSecond: 0.1, stock })
+  eq(d.errors.join("; "), "", "no design error")
+  eq(d.nodes.some((n) => n.role === "stock:battery"), false, "no battery row yet")
+  eq(d.nodes.find((n) => n.role === "stock:plastic-bar")?.generator, "buffer-sink", "plastic is still stocked (B334)")
+  // Once advanced oil processing is researched, the battery row is planned.
+  const adv = ctx({
+    enabled: { ...ELECTRIC, "steel-plate": true, "plastic-bar": true, battery: true, sulfur: true, "sulfuric-acid": true, "basic-oil-processing": true, "advanced-oil-processing": true },
+    resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"],
+  })
+  const later = design(adv, { item: RED, perSecond: 0.1, stock })
+  eq(later.nodes.find((n) => n.role === "stock:battery")?.generator, "chem-row", `a chemistry row then (${later.errors.join("; ")})`)
+})
+
 test("M7c: blue packs: fluid chains for plastic and sulfur, a pumpjack field, a water pump, assembler-2 rows", () => {
   const blue = ctx({
     enabled: { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true },

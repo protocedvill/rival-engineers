@@ -2757,6 +2757,17 @@ export function mergeSharedEdges(edges: DesignEdge[]): void {
   }
 }
 
+/**
+ * B401: whether the design can plan `item`'s stock row now: a built stock module, a generator for the item, or an
+ * assembler for its recipe (`addStock`'s cases). False only where `addStock` would fail the design with "no machine".
+ */
+export function stockMakeable(ctx: DesignContext, item: string): boolean {
+  if (ctx.builtGenerators?.[stockRole(item)] !== undefined) return true
+  if (producerFor(ctx, item) !== undefined) return true
+  const r = recipeOf(ctx, item)
+  return r === undefined || machineFor(ctx, r.category) !== undefined
+}
+
 /** Solves and designs the factory for a stage target. */
 export function design(ctx: DesignContext, target: DesignTarget): Design {
   familyIndex = undefined
@@ -2766,6 +2777,12 @@ export function design(ctx: DesignContext, target: DesignTarget): Design {
     steam.powerCaps = ctx.steamCaps
     ctx = steam
   }
+  // B401 (`fx10` seed 555555 from 8.5 h, `rx10` seed 7718665 from 7 h): the crew's "no source" battery got a stock row
+  // (m7-b222) after the labs researched battery but before advanced oil processing, when no generator makes sulfuric
+  // acid: "stock battery: no machine for chemistry" failed the whole design, and every factory goal waited on it until
+  // the run failed fast. A stock row its machines cannot make yet waits, like the generated and power stocks (B194).
+  const makeable = (target.stock ?? []).filter((st) => stockMakeable(ctx, st.item))
+  if (makeable.length !== (target.stock ?? []).length) target = { ...target, stock: makeable }
   const d = designWithReservations(ctx, target)
   const have: Record<string, boolean> = {}
   for (const st of target.stock ?? []) have[st.item] = true
