@@ -30,7 +30,7 @@ import {
   activeOfKind,
 } from "./board"
 import { addPlaceJob, clearJobFor, factionSurface, spawnCrew } from "./faction"
-import { Holding, reserveAt, takeable, unreserveAt } from "./supply"
+import { Holding, reserveAt, reserveKind, takeable, unreserveAt } from "./supply"
 import { recordCrewPlan, recordCrewSupply } from "./crew-diagnostics"
 
 declare global {
@@ -1384,9 +1384,12 @@ const KEEP_TYPES: Record<string, boolean> = { gun: true, ammo: true, armor: true
  * crew may put that item back. Both pockets were full of belts and plates from picked-up routes, every depot was full,
  * and the storage chest that would have made room could not be crafted without a free slot.
  */
-function sameItemChests(faction: FactionState, item: string): LuaEntity[] {
+export function sameItemChests(faction: FactionState, item: string): LuaEntity[] {
   const out: LuaEntity[] = []
   for (const p of faction.supplies ?? []) {
+    // B404 (fx11, rx11 at 25-32 game-min, "attempt to index a nil value"): never into the P74 fuel reserve. Its belts have
+    // no chest inventory, and coal put back into it would only be taken out again.
+    if (reserveKind(p.kind)) continue
     if (p.inventory !== defines.inventory.chest || !p.entity.valid || (p.item !== undefined && p.item !== item)) continue
     if (p.entity.get_inventory(defines.inventory.chest)!.get_item_count(item) > 0) out.push(p.entity)
   }

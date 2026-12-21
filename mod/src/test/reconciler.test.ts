@@ -24,6 +24,7 @@ import { beginRetire, checkMineOre, powerFuelled, serviceRetiring } from "../str
 import { FactoryGoal, FactoryState, getFactory, growNow, reconcileNow, refuelBoilers, remedyNow, replanGhostsNow, startFactory } from "../strategy/factory"
 import { describeMachines, newMeter, sampleNodes } from "../strategy/measure"
 import { reservePoints, updateFuelReserve } from "../strategy/fuel-reserve"
+import { sameItemChests } from "../jobs/crew"
 import { setSupplies } from "../jobs/supply"
 import { at, createLab, everyTickFor, Lab } from "./lab"
 import { feed, followRoute } from "./route-lab"
@@ -728,6 +729,8 @@ describe("M5b reconciler", () => {
     upkeep()
     assert((f.fuelReserve ?? []).length > 0, "the reserve is registered")
     assert(f.fuelReserve!.indexOf(chest) >= 0, `the chest is in the reserve (belts hold ${beltCoal} of 50)`)
+    // B404 (fx11/rx11, 25-32 game-min): a member putting coal back looked for a chest inventory on a reserve belt (nil).
+    assert(sameItemChests(faction, "coal").length === 0, "nobody puts fuel back into the reserve")
     let n = 0
     async(60 * 60 * 6)
     on_tick(() => {

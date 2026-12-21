@@ -1217,6 +1217,10 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   source", which gives the factory a stock row for the material (m7-b222). Open for the user: whether a building
   material should rather come from the factory (a brick smelter fed by its stone mine) as soon as anything needs it,
   instead of from bootstrap sites.
+  **User, in-session 2026-12-21:** "Hand fed bricks are fine but also automating it isn't that hard. Try both ways and see
+  what's faster. It'll need to be automated eventually regardless." Implemented behind `factory-material-rows` (off by
+  default): a brick shortfall also asks for a stock row (a furnace column fed with stone); the crew's brick site covers it
+  until the row is built. To be compared on the same seeds and commit, setting off against on.
 - **P77, mines that fit the patches (B393; direction user-approved in-session 2026-12-18: "393, can fall back to
   multiple mines that merge together"; the mechanism below is the agent's, not yet reviewed by the user; proposals (a)
   and (b) approved by the user in-session 2026-12-19: "p77 sure"):** `fx8` seed
