@@ -153,6 +153,21 @@ const RESOURCES: Record<string, { time: number; product: string }> = {
 
 export const vanillaResources = Object.keys(RESOURCES).sort()
 
+// B396: item stack sizes (base/prototypes/item.lua, 2.0.77) for the items the T1 designs stock or buffer.
+const STACK: Record<string, number> = {
+  "iron-ore": 50, "copper-ore": 50, coal: 50, stone: 50, wood: 100,
+  "iron-plate": 100, "copper-plate": 100, "steel-plate": 100, "stone-brick": 100, "plastic-bar": 100, sulfur: 50,
+  "iron-gear-wheel": 100, "copper-cable": 200, "iron-stick": 100, pipe: 100, "electronic-circuit": 200,
+  "advanced-circuit": 200, "engine-unit": 50, "electric-engine-unit": 50, battery: 200, "flying-robot-frame": 50,
+  "construction-robot": 50, roboport: 10, "steel-chest": 50, "storage-chest": 50, "passive-provider-chest": 50,
+  "assembling-machine-1": 50, "assembling-machine-2": 50, "chemical-plant": 10, "oil-refinery": 10, pumpjack: 20,
+  pump: 50, "stone-furnace": 50, "steel-furnace": 50, lab: 10, boiler: 50, "steam-engine": 10, "offshore-pump": 20,
+  radar: 50, "electric-mining-drill": 50, "burner-mining-drill": 50, "transport-belt": 100, "fast-transport-belt": 100,
+  inserter: 50, "fast-inserter": 50, "burner-inserter": 50, "small-electric-pole": 50, "medium-electric-pole": 50,
+  "solar-panel": 50, accumulator: 50, "automation-science-pack": 200, "logistic-science-pack": 200,
+  "chemical-science-pack": 200,
+}
+
 const UNLOCKS: Record<string, string> = {
   "assembling-machine-1": "automation",
   "long-handed-inserter": "automation",
@@ -190,5 +205,6 @@ export const vanillaFacts: ProtoFacts = {
     return undefined
   },
   itemToPlace: (entity) => entity,
+  stackSize: (item) => STACK[item],
   isFluid: (name) => ["crude-oil", "water", "petroleum-gas", "steam", "heavy-oil", "light-oil", "lubricant", "sulfuric-acid"].indexOf(name) >= 0,
 }

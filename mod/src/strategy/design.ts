@@ -100,6 +100,12 @@ export interface DesignContext {
   robotHub?: { robot: string; roboport: string; storageChest: string; storage: number }
   /** D51 / M7c.8: the products whose assembler rows get that buffer (absent: gear rows only). */
   bufferRows?: string[]
+  /**
+   * B396: the usable slots of each buffer chest of a stock row (`module-buffer-slots`; D87: stock rows keep their full
+   * slots). A stock row is sized to fill what its buffer chests hold in `STOCK_FILL_SECONDS` (`stockFillRate`). Absent:
+   * the stock target's own rate only.
+   */
+  stockSlots?: number
   /** Burner fuel (coal) and entity choices (config defaults, from prototypes). */
   fuel: string
   assembler: string
@@ -251,6 +257,23 @@ export const ROBOT_STOCK = 50
 export const ROBOPORT_STOCK = 10
 /** M7d.5 (agent, proposed): game seconds the stock lines are sized to fill their stock in. */
 export const STOCK_FILL_SECONDS = 1800
+
+/**
+ * B396 (`rx8` seed 8646103, 13-15.5 h; user, in-session 2026-12-19, declining P75: "if everything is sized correctly
+ * there shouldn't be any problems"): the rate a stock row draws its tree at while it fills, items/s of `item`. A stock
+ * row's machines run until its buffer chests are full, and each chest keeps `slots` whole stacks (D87), so the row takes
+ * `chests x slots x stack` items, not its stock target: ten assembling machines planned over `STOCK_FILL_SECONDS` drew
+ * 2 x 50 of them. Sized to its target only, the AM2, storage-chest, pumpjack and robot rows tapped off the blue circuit
+ * block (planned 0.32/s of circuits together) took most of what the block made while they filled (even splitters), and
+ * the advanced-circuit block got 0.2-0.3 of its 0.55/s for 2.5 game-hours. 0 when the slots or the stack size are
+ * unknown.
+ */
+export function stockFillRate(def: ModuleDef, item: string, slots: number | undefined, stack: number | undefined): number {
+  if (slots === undefined || slots <= 0 || stack === undefined || stack <= 0) return 0
+  let chests = 0
+  for (const e of def.entities) if (e.buffer === true) chests++
+  return (chests * slots * stack) / STOCK_FILL_SECONDS
+}
 
 /**
  * m7-b222 (user, in-session 2026-11-14: "the solution is build more storage chests"; agent value, proposed): storage
@@ -901,11 +924,13 @@ function addStock(ctx: DesignContext, w: Walk, st: StockItem, cluster: number): 
     }
     const sd = sdef as ModuleDef
     const srole = stockRole(st.item)
-    const sinputs: DesignPort[] = [{ port: `in-${st.item}`, item: st.item, rate: st.perSecond }]
+    // B396: its chest fills from its producer's belt like a stock row's.
+    const srate = math.max(st.perSecond, stockFillRate(sd, st.item, ctx.stockSlots, ctx.facts.stackSize?.(st.item)))
+    const sinputs: DesignPort[] = [{ port: `in-${st.item}`, item: st.item, rate: srate }]
     const snode: DesignNode = { role: srole, kind: "sink", generator: "buffer-sink", params: sinkParams, def: sd, item: st.item, need: 1, capacity: 1, inputs: sinputs, powerW: powerOf(sd.rates.inputs), cluster }
     if (st.generated === true) snode.generatedStock = true
     w.nodes.push(snode)
-    w.demands.push({ item: st.item, rate: st.perSecond, to: srole, toPort: `in-${st.item}` })
+    w.demands.push({ item: st.item, rate: srate, to: srole, toPort: `in-${st.item}` })
     return
   }
   const generator = cell ? "robot-cell" : chem ? "chem-row" : smelt ? "smelter-column" : "assembler-row"
@@ -931,7 +956,9 @@ function addStock(ctx: DesignContext, w: Walk, st: StockItem, cluster: number): 
   const def = made as ModuleDef
   const full = outputRate(def, st.item)
   if (full <= EPS) return
-  const utilization = math.min(1, st.perSecond / full)
+  // B396: sized to fill its buffer chests, not only to make its stock target (a row never draws more than full speed).
+  const rate = math.max(st.perSecond, stockFillRate(def, st.item, ctx.stockSlots, ctx.facts.stackSize?.(st.item)))
+  const utilization = math.min(1, rate / full)
   const role = stockRole(st.item)
   const inputs = inputPorts(def, utilization)
   const node: DesignNode = { role, kind: "sink", generator, params, def, item: st.item, need: utilization, capacity: 1, inputs, powerW: powerOf(def.rates.inputs) * utilization, cluster }

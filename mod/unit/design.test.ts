@@ -6,7 +6,7 @@ import { beltTiers } from "../src/planner/capacity"
 import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, elasticFed, newGraph, spareCapacity } from "../src/planner/logical"
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
-import { shortSplit, BUILD_STOCK_MIN, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor } from "../src/strategy/design"
+import { shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor } from "../src/strategy/design"
 import { parseStages, providerOverdraw, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
 import { add as markConstraint } from "../src/strategy/constraints"
 import type { FactoryState } from "../src/strategy/factory"
@@ -1504,6 +1504,72 @@ test("M7d.5: construction robots and roboports stocked: the robot frame chain is
   eq(hubRow.def.entities.filter((e) => e.name === "storage-chest").length, 2, "the hub's two storage chests are in the cell")
   const portRow = hubbed.nodes.find((n) => n.role === stockRole("roboport"))!
   eq(portRow.params.roboport, undefined, "the roboport stock row has none")
+})
+
+test("B396: a stock row draws its tree at the rate that fills its buffer chests, and its providers are sized for it", () => {
+  // `rx8` seed 8646103 (13-15.5 h): stock rows tapped off the blue circuit block were planned at their stock target (ten
+  // in STOCK_FILL_SECONDS: 0.017-0.069 circuits/s each), but each runs until its buffer chests hold 2 x 50 items; while
+  // they filled they took most of the block's circuits and the advanced-circuit block got 0.2-0.3 of its 0.55/s.
+  const enabled = { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true, "advanced-oil-processing": true, lubricant: true, "electronic-circuit": true, "copper-cable": true, "steel-chest": true, "storage-chest": true, "assembling-machine-1": true, "assembling-machine-2": true }
+  const base = ctx({ enabled, resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"], assemblers: ["assembling-machine-1", "assembling-machine-2"], rowInputs: 4, packs: [RED, "logistic-science-pack", "chemical-science-pack"], buffer: "iron-chest" })
+  const stock = [{ item: "storage-chest", perSecond: STORAGE_STOCK / STOCK_FILL_SECONDS }, { item: "assembling-machine-2", perSecond: BUILD_STOCK / STOCK_FILL_SECONDS }]
+  const target = { item: "chemical-science-pack", perSecond: 10 / 60, stock }
+  const circuitsInto = (d: Design, role: string): number => {
+    let r = 0
+    for (const e of d.edges) if (e.to === role && e.item === "electronic-circuit") r += e.rate
+    return r
+  }
+  const old = design(base, target)
+  eq(old.errors.length, 0, old.errors.join("; "))
+  const d = design({ ...base, stockSlots: 2 }, target)
+  eq(d.errors.length, 0, d.errors.join("; "))
+  for (const item of ["storage-chest", "assembling-machine-2"]) {
+    const row = d.nodes.find((n) => n.role === stockRole(item))!
+    ok(row !== undefined, `a ${item} stock row`)
+    const chests = row.def.entities.filter((e) => e.buffer === true).length
+    ok(chests >= 1, `${item}: the row has a buffer chest`)
+    // Each item takes 3 circuits; the row holds chests x 2 slots x 50.
+    const fill = (chests * 2 * 50 * 3) / STOCK_FILL_SECONDS
+    const got = circuitsInto(d, row.role)
+    ok(math.abs(got - fill) < 1e-6, `${item}: draws ${got} circuits/s, its buffer fill ${fill}/s (stock target alone: ${circuitsInto(old, row.role)}/s)`)
+    ok(got > circuitsInto(old, row.role) * 5, `${item}: well above its stock target's draw`)
+    eq(stockFillRate(row.def, item, 2, 50), (chests * 2 * 50) / STOCK_FILL_SECONDS, `${item}: stockFillRate`)
+  }
+  // The providers of circuits carry every draw: the advanced circuits' and the stock rows' fills.
+  let need = 0
+  let carried = 0
+  let iron = 0
+  for (const n of d.nodes) if (n.item === "electronic-circuit" && n.kind !== "sink") {
+    need += n.need
+    for (const p of n.inputs) if (p.item === "iron-plate") iron += p.rate
+  }
+  for (const e of d.edges) if (e.item === "electronic-circuit") carried += e.rate
+  ok(need + 1e-6 >= carried, `circuit providers need ${need}/s for ${carried}/s on their edges`)
+  ok(iron + 1e-6 >= need, `and their iron feeds are sized for it (${iron}/s of iron for ${need}/s)`)
+  // Unknown slots or stack size: the stock target's rate only.
+  eq(stockFillRate(d.nodes.find((n) => n.role === stockRole("storage-chest"))!.def, "storage-chest", undefined, 50), 0, "no slots: no fill rate")
+  eq(stockFillRate(d.nodes.find((n) => n.role === stockRole("storage-chest"))!.def, "storage-chest", 2, undefined), 0, "no stack size: no fill rate")
+})
+
+test("B396: a robot cell's fill is capped at its full speed", () => {
+  const enabled = { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true, "advanced-oil-processing": true, lubricant: true, "sulfuric-acid": true, battery: true, "electric-engine-unit": true, "flying-robot-frame": true, "construction-robot": true, roboport: true }
+  const c = ctx({ enabled, resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"], assemblers: ["assembling-machine-1", "assembling-machine-2"], rowInputs: 4, packs: [RED, "logistic-science-pack", "chemical-science-pack"], buffer: "iron-chest", stockSlots: 2 })
+  const stock = robotStock((t) => t === "construction-robotics", (r) => enabled[r as keyof typeof enabled] === true)
+  const d = design(c, { item: "chemical-science-pack", perSecond: 10 / 60, stock })
+  eq(d.errors.length, 0, d.errors.join("; "))
+  const cell = d.nodes.find((n) => n.role === stockRole("construction-robot"))!
+  // Two buffer chests of 2 x 50 robots in 1800 s (0.11/s) is more than the cell's two machines make: full speed.
+  eq(cell.def.entities.filter((e) => e.buffer === true).length, 2, "two buffer chests (one per robot machine)")
+  eq(stockFillRate(cell.def, "construction-robot", 2, 50), (2 * 2 * 50) / STOCK_FILL_SECONDS, "both chests count")
+  eq(cell.need, 1, "the robot cell is planned at full speed while it fills")
+  // TSTL: `{ ...c, stockSlots: undefined }` would keep the old value; copy, then clear.
+  const bare = { ...c }
+  bare.stockSlots = undefined
+  const target = design(bare, { item: "chemical-science-pack", perSecond: 10 / 60, stock }).nodes.find((n) => n.role === stockRole("construction-robot"))!
+  ok(target.need < 1, `without the slots: its stock target only (${target.need})`)
+  const drawn: Record<string, number> = {}
+  for (const p of cell.inputs) drawn[p.item] = (drawn[p.item] ?? 0) + p.rate
+  for (const r of cell.def.rates.inputs) if (r.item !== "electricity") ok(math.abs((drawn[r.item] ?? 0) - r.perSecond) < 1e-9, `${r.item}: its full-speed draw (${drawn[r.item]} of ${r.perSecond})`)
 })
 
 test("B175 (user, 2026-11-09): the steel smelters are built before the pumpjack field (a pumpjack takes steel to craft)", () => {
