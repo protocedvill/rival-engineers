@@ -482,6 +482,30 @@ describe("character controller", () => {
     })
   })
 
+  // B425 (rx12 seed 8033112): the open tiles nearest the walker were an islet no walk can reach, and the shore it can reach
+  // lay outside the path radius (7) but inside the build reach (9). All tries went to the islet; the ghost stayed forever.
+  test("B425: a build walk skips an islet beside the ghost and builds from the far shore, 7.5 tiles away", () => {
+    const lab = createLab(24)
+    const character = spawnEngineer(lab, -18, 0)
+    character.insert({ name: "inserter", count: 1 })
+    const tiles = []
+    for (let x = -14; x < 7; x++) {
+      for (let y = -14; y < 14; y++) {
+        const land = (x >= -5 && x <= -3 && y >= -1 && y <= 1) || (x === 0 && y === 0)
+        if (!land) tiles.push({ name: "water", position: at(lab, x, y) })
+      }
+    }
+    lab.surface.set_tiles(tiles)
+    const ghost = lab.surface.create_entity({ name: "entity-ghost", inner_name: "inserter", position: at(lab, 0.5, 0.5), direction: defines.direction.east, force: "player" })!
+    const ctrl = createController(character)
+    const id = enqueue(ctrl, { kind: "place", item: "inserter", position: ghost.position, direction: defines.direction.east, ghost })
+    awaitAction(id, 3600, (a) => {
+      assert(a.status === "succeeded", describeAction(a))
+      assert(!ghost.valid && a.placed !== undefined && a.placed.valid, "the ghost was built")
+      assert(character.position.x > at(lab, 6, 0).x, "from the far shore")
+    })
+  })
+
   test("cancel stops a walk and the queue moves on", () => {
     const lab = createLab(32)
     const character = spawnEngineer(lab, -20, 0)

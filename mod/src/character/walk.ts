@@ -1,6 +1,6 @@
 import { LuaEntity, MapPosition } from "factorio:runtime"
 import { Config } from "../config"
-import { forgetPathRequest, getPathRequest, requestCharacterPath } from "./pathing"
+import { forgetPathRequest, getPathRequest, requestCharacterPath, spotInPocket } from "./pathing"
 import { directionTowards, distance, newProgressTracker, nextWaypointIndex, pathLength, ungeneratedChunksAround, updateProgress } from "./steering"
 import { ActionStats, FailureReason, ReachGoal, WalkState } from "./types"
 import { findEntities } from "../work"
@@ -75,7 +75,25 @@ function standInSpot(character: LuaEntity, goal: MapPosition, radius: number, sk
   // does not use up every try; within each class the walker's side still goes first (B257).
   const gap = (c: { open: number }): number => (c.open >= STAND_OPEN_MIN ? 0 : 1)
   cands.sort((a, b) => (gap(a) !== gap(b) ? gap(a) - gap(b) : a.d !== b.d ? a.d - b.d : a.p.y !== b.p.y ? a.p.y - b.p.y : a.p.x - b.p.x))
-  return cands[skip]?.p
+  // B425 (rx12 seed 8033112): the nearest open tiles were an islet of four, so every try went there. Tiles in a pocket the
+  // pathfinder cannot enter (B176) come last; the flood runs only for as many tiles as it takes to find this try's.
+  const pockets: MapPosition[] = []
+  let open = 0
+  for (const c of cands) {
+    if (spotInPocket(s, c.p)) pockets.push(c.p)
+    else if (open++ === skip) return c.p
+  }
+  return pockets[skip - open]
+}
+
+/**
+ * How far from its goal a stand-in spot may lie. A build walk has arrived `build_distance - 1` from it
+ * (`reachSatisfied`) and ends within `STAND_RADIUS` of the spot. B425: the path radius (7) left out the only shore the
+ * crew could reach, 7.2 tiles away.
+ */
+function standInRadius(character: LuaEntity, walk: WalkState): number {
+  const r = pathRadiusFor(character, walk.reach, walk.radius)
+  return walk.reach?.kind === "build" ? Math.max(r, character.build_distance - 1 - STAND_RADIUS) : r
 }
 
 /**
@@ -365,7 +383,7 @@ export function stepWalk(character: LuaEntity, walk: WalkState, stats: ActionSta
       }
       // B257: a reach walk tries concrete spots in reach before it gives up.
       if (!request.tryAgainLater && walk.reach !== undefined && (walk.standTries ?? 0) < MAX_STAND_TRIES) {
-        const spot = standInSpot(character, walk.goal, pathRadiusFor(character, walk.reach, walk.radius), walk.standTries ?? 0)
+        const spot = standInSpot(character, walk.goal, standInRadius(character, walk), walk.standTries ?? 0)
         walk.standTries = (walk.standTries ?? 0) + 1
         if (spot !== undefined) {
           walk.standIn = spot
