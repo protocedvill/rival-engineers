@@ -46,6 +46,27 @@ test("B199: parallel providers of one input share its requirement by their edges
   ok(math.abs(more["engine"] - 0.4) < 1e-9 && math.abs(more["engine~2"] - 0.1) < 1e-9, `a short row raises both by their share: ${more["engine"]}, ${more["engine~2"]}`)
 })
 
+test("B464: products made together are not added up", () => {
+  // `vf28` seed 44444, 7.54 h: one complex, 18.67/s petroleum and 1.67/s lubricant, asked for 17.67/s and 1.58/s.
+  const nodes = (): SupplyNode[] => [
+    { role: "crude", item: "crude-oil", planned: 20, capacity: 30, unitRate: 0, maxUnits: 0, inputs: [] },
+    { role: "oil", item: "petroleum-gas", planned: 17.67, capacity: 56 / 3, unitRate: 0, maxUnits: 0, inputs: [{ item: "crude-oil", perOutput: 20 / (56 / 3) }], alongside: { lubricant: 56 / 5 } },
+  ]
+  const asks = (pet: number, lube: number): SupplyEdge[] => [
+    { from: "crude", to: "oil", item: "crude-oil", rate: 1 },
+    { from: "oil", to: "plastic", item: "petroleum-gas", rate: pet },
+    { from: "oil", to: "engines", item: "lubricant", rate: lube / 2 },
+    { from: "oil", to: "robots", item: "lubricant", rate: lube / 2 },
+  ]
+  const both = requiredRates(nodes(), asks(17.67, 1.58))
+  ok(math.abs(both["oil"] - (1.58 * 56) / 5) < 1e-6 && both["oil"] <= 56 / 3, `one complex covers both: ${both["oil"]}`)
+  ok(math.abs(both["crude"] - (both["oil"] * 20) / (56 / 3)) < 1e-6, `its crude follows: ${both["crude"]}`)
+  const pet = requiredRates(nodes(), asks(18, 0.5))
+  ok(math.abs(pet["oil"] - 18) < 1e-6, `petroleum decides: ${pet["oil"]}`)
+  const over = requiredRates(nodes(), asks(5, 2))
+  ok(over["oil"] > 56 / 3, `too much lubricant alone is still short: ${over["oil"]}`)
+})
+
 test("phase 2: deepest first, ore before plates before packs", () => {
   const { nodes, edges } = chain()
   const order = depthOrder(nodes, edges)

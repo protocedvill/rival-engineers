@@ -30,6 +30,11 @@ export interface SupplyNode {
   maxUnits: number
   /** Inputs per unit of output. */
   inputs: { item: string; perOutput: number }[]
+  /**
+   * B464: the other products made alongside `item` (an oil complex's lubricant): how much `item` the module's full-speed
+   * recipe mix makes per unit of each.
+   */
+  alongside?: Record<string, number>
 }
 
 export interface SupplyEdge {
@@ -58,14 +63,30 @@ const EPS = 1e-6
  * Starts from the edges' requested rates and walks consumers-first, raising a provider's requirement where the node it
  * feeds needs more of that item. Mutates each edge's `rate` to the required flow (callers pass a scratch array). Several
  * providers of one item into a node share its requirement in proportion to their edges.
+ *
+ * B464 (`vf28` seed 44444, 6.3-16 h): a node's edges were added up whatever they carried. An oil complex making 18.67/s
+ * of petroleum and 1.67/s of lubricant, asked for 17.67/s and 1.58/s, read as 19.25/s of petroleum: short of its need,
+ * so it was marked `providerShort`, no consumer was given to it, and the next design planned another one: 41 were built.
+ * Products made together are met together: the requirement is the largest one, in terms of the main product.
  */
 export function requiredRates(nodes: SupplyNode[], edges: SupplyEdge[]): Record<string, number> {
   const rate: Record<string, number> = {}
+  // What is asked of each node, per product, in terms of its main product.
+  const asked: Record<string, Record<string, number>> = {}
   const byRole: Record<string, SupplyNode> = {}
   const incoming: Record<string, SupplyEdge[]> = {}
   for (const n of nodes) byRole[n.role] = n
+  const ask = (role: string, item: string, more: number): void => {
+    const n = byRole[role]
+    const scale = n !== undefined && item !== n.item ? n.alongside?.[item] : undefined
+    // An item the node does not list counts as its main product, as before.
+    const product = scale !== undefined ? item : ""
+    const by = (asked[role] ??= {})
+    by[product] = (by[product] ?? 0) + more * (scale ?? 1)
+    rate[role] = math.max(rate[role] ?? 0, by[product])
+  }
   for (const e of edges) {
-    rate[e.from] = (rate[e.from] ?? 0) + e.rate
+    ask(e.from, e.item, e.rate)
     let list = incoming[e.to]
     if (list === undefined) {
       list = []
@@ -95,7 +116,7 @@ export function requiredRates(nodes: SupplyNode[], edges: SupplyEdge[]): Record<
       const total = fed[e.item]
       const want = total > EPS ? (out * per * e.rate) / total : out * per
       if (want <= e.rate + EPS) continue
-      rate[e.from] = (rate[e.from] ?? 0) + (want - e.rate)
+      ask(e.from, e.item, want - e.rate)
       e.rate = want
     }
   }

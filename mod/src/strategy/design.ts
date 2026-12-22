@@ -2251,7 +2251,10 @@ function supplyPass(ctx: DesignContext, all: DesignNode[], allEdges: DesignEdge[
     const out = rateIn(n.def.rates.outputs, n.item)
     const inputs: { item: string; perOutput: number }[] = []
     if (out > EPS) for (const r of n.def.rates.inputs) if (r.item !== "electricity" && r.perSecond > EPS) inputs.push({ item: r.item, perOutput: r.perSecond / out })
-    nodes.push({ role: n.role, item: n.item, planned: n.need, capacity: out, unitRate: 0, maxUnits: 0, inputs })
+    // B464: an oil complex's lubricant is made alongside its petroleum, not out of the same output.
+    let alongside: Record<string, number> | undefined
+    if (out > EPS) for (const r of n.def.rates.outputs) if (r.item !== n.item && r.perSecond > EPS) (alongside ??= {})[r.item] = out / r.perSecond
+    nodes.push({ role: n.role, item: n.item, planned: n.need, capacity: out, unitRate: 0, maxUnits: 0, inputs, alongside })
   }
   if (nodes.length === 0) return
   for (const e of allEdges) edges.push({ from: e.from, to: e.to, item: e.item, rate: e.rate })

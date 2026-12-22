@@ -1845,6 +1845,26 @@ test("B336: a complex run for lubricant burns its surplus petroleum as solid fue
   near(pet2[0].rate, pet[0].rate, 1e-6, "sized from the kept lubricant demand")
 })
 
+test("B464: an oil complex big enough for its petroleum and its lubricant is not judged short of their sum", () => {
+  // `vf28` seed 44444: each new complex read as 18.7/19.2 as soon as it stood, was never given its consumers, and the
+  // next design planned another one: 41 were built. Here one size of complex is asked for nearly all it makes.
+  const enabled = { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "plastic-bar": true, "basic-oil-processing": true, "advanced-oil-processing": true, lubricant: true, "electric-engine-unit": true }
+  const base = { enabled, resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"], assemblers: ["assembling-machine-1", "assembling-machine-2"], rowInputs: 3, packs: ["electric-engine-unit", "plastic-bar"] }
+  let tight = 0
+  for (let i = 1; i <= 20; i++) {
+    const d = design(ctx(base), { item: "electric-engine-unit", perSecond: 0.1, also: [{ item: "plastic-bar", perSecond: 0.1 * i }] })
+    for (const n of d.nodes) {
+      if (n.generator !== "oil-complex") continue
+      const asked: Record<string, number> = {}
+      for (const e of d.edges) if (e.from === n.role) asked[e.item] = (asked[e.item] ?? 0) + e.rate
+      if (!n.def.rates.outputs.every((o) => (asked[o.item] ?? 0) <= o.perSecond + 1e-6)) continue
+      if ((asked["petroleum-gas"] ?? 0) + (asked.lubricant ?? 0) > n.capacity + 1e-6) tight++
+      ok(n.need <= n.capacity + 1e-6, `plastic ${0.1 * i}/s, ${n.role}: need ${n.need} of ${n.capacity}`)
+    }
+  }
+  ok(tight > 0, "some size is asked for more than its petroleum capacity in total")
+})
+
 test("B337: the crew's measured draw from a module's depot counts as one more consumer, up its inputs", () => {
   // b335f seed 44444: the roboport rollout took 0.233/s of an advanced-circuit block's 0.25/s from its depot.
   const base = {
