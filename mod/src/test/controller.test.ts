@@ -63,6 +63,26 @@ describe("character controller", () => {
     )
   })
 
+  for (const east of [false, true]) {
+    test(`B438: a belt whose new splitter would overlap another splitter stays (${east ? "east" : "north"}-going)`, () => {
+      // mf23 seed 11: the engine took the belt, built nothing and returned nil; reading the lost belt's name ended the game.
+      const lab = createLab(16)
+      const force = game.forces.player
+      const direction = east ? defines.direction.east : defines.direction.north
+      const p = (along: number, across: number): MapPosition => at(lab, east ? along : across, east ? across : along)
+      const belt = lab.surface.create_entity({ name: "transport-belt", position: p(0.5, 0.5), direction, force })!
+      const other = lab.surface.create_entity({ name: "splitter", position: p(0.5, 2), direction, force })!
+      const character = spawnEngineer(lab, 4.5, 4.5)
+      character.insert({ name: "splitter", count: 1 })
+      const ctrl = createController(character)
+      const a = enqueue(ctrl, { kind: "upgrade", target: belt, name: "splitter", item: "splitter", at: p(0.5, 1) })
+      awaitAction(a, 600, (r) => {
+        assert(r.status === "failed" && r.reason === "cannot-place", describeAction(r))
+        assert(belt.valid && other.valid, `the belt stands: ${belt.valid}, the other splitter: ${other.valid}`)
+      })
+    })
+  }
+
   test("walks 200 tiles through a wall maze and arrives", () => {
     const lab = createLab(112)
     // A walled box 216 x 81 with five staggered inner walls: the route snakes up and down.

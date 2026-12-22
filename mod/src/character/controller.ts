@@ -659,8 +659,19 @@ function stepUpgrade(character: LuaEntity, action: ActionRecord, spec: Extract<A
   if (main.get_item_count(spec.item) < 1) return fail("missing-item", spec.item)
   // eff1 seed 11: an underground end is replaced only as the same end (`type`); without it the swap failed cannot-place.
   const ioType = target.type === "underground-belt" ? target.belt_to_ground_type : undefined
+  // B438 (`mf23` seed 11, 5.4 h): a splitter set over a belt while another splitter stands on its second tile takes the
+  // belt away and builds nothing (T2 "B438"). Refused before the call, the belt stays.
+  const old = target.name
+  const at = spec.at ?? target.position
+  if (prototypes.entity[spec.name].type === "splitter") {
+    const across = target.direction === defines.direction.north || target.direction === defines.direction.south
+    const w = across ? 0.9 : 0.4
+    const h = across ? 0.4 : 0.9
+    const area = { left_top: { x: at.x - w, y: at.y - h }, right_bottom: { x: at.x + w, y: at.y + h } }
+    for (const e of character.surface.find_entities_filtered({ area, type: "splitter" })) if (e !== target) return fail("cannot-place", `${spec.name} over ${old}: ${e.name} in the way`)
+  }
   const made = character.surface.create_entity({ name: spec.name, position: spec.at ?? target.position, direction: target.direction, force: character.force, fast_replace: true, character, raise_built: true, type: ioType } as never)
-  if (made === undefined) return fail("cannot-place", `${spec.name} over ${target.name}`)
+  if (made === undefined) return fail("cannot-place", `${spec.name} over ${old}`)
   main.remove({ name: spec.item, count: 1 })
   action.placed = made
   action.stats.items = 1
