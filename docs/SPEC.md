@@ -1188,6 +1188,14 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   built, "flat out" is `BUSY_SHARE` (85% working), "lacks" is `MIN_ACTIVE` (10% of the time) at a built consumer, the
   jobs go 5 above other builds; in-place upgrades keep the normal priority. Of 546 growths in the four sweeps 114 would
   have qualified, five of those that took over 50 min among them.
+- **P80, a build that an urgent goal waits for becomes urgent (agent proposal, not approved; B413):** D92 starts a goal that
+  restores a lost supply ahead of the queue, but if one of its routes may only start on a route another goal is still
+  building it is deferred (B316) until that whole goal is done. `rx12` seed 7587711: the goal restoring blue science's
+  copper was deferred four times behind g150, a 1,845-piece build at normal priority (9.8 to 12.9 h). Over the finished
+  `fx12`, `fx12b` and `rx12` runs, 8 of 101 such waits lasted an hour or more. Option: while a D92 goal waits for a route, the open jobs of
+  that route (or of the goal building it) go ahead of other builds, below power, as P78 does for small growths; and
+  such a wait does not count as a failure that costs the goal its first turn. Changes what the crew builds first, so
+  nothing is built until the user decides.
 - **P79, a one-unit growth that tears up hundreds of pieces (agent proposal, not approved):** over 720 growths in `fx12`,
   `fx12b`, `rx12`, `fx13` and `nx14`, 549 picked up fewer than 50 pieces (median 3 min to finish), but 25 picked up 500 or
   more, 24 of them to add a single unit, and 8 of those 25 did not finish. `rx12` seed 3891760 (0.96 of the target at 16 h)
