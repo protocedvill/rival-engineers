@@ -1178,6 +1178,42 @@ describe("faction conflicts", () => {
     assert(k2.kind !== "stale" || side.direction === north, `a crossing belt is not taken for the tapped one (${k2.kind})`)
   })
 
+  // B410 (rx12 seed 3891760, 11.4 h): mine growth g93 changed a trunk belt into an underground end; an older live plan's
+  // layout copy still listed the belt, so the blocker read "none" for 9 rounds and the growth was given up.
+  test("B410: a belt the current layout replaced is stale even when an older layout plans it", () => {
+    const lab = createLab(64)
+    const a = faction(lab, "replaced-belt", 30, 0)
+    const s = lab.surface
+    const { layout } = smeltingLab(lab, a.force)
+    const x = math.floor(lab.origin.x) + 27
+    const y = math.floor(lab.origin.y) + 3
+    const north = defines.direction.north
+    const old = s.create_entity({ name: "transport-belt", position: { x: x + 0.5, y: y + 0.5 }, direction: north, force: a.force })!
+    const id = routeId("route:grown")
+    const now = newLayout()
+    now.routes[id] = { ...layout.routes[routeId("route:ore")], id, steps: [{ kind: "ug-in", x, y, dir: 0 }, { kind: "ug-out", x, y: y - 4, dir: 0 }], tiles: [tkey(x, y), tkey(x, y - 4)] }
+    now.routeOrder.push(id)
+    now.routeOcc[tkey(x, y)] = id
+    now.routeOcc[tkey(x, y - 4)] = id
+    const spec = partEntities(now, { modules: [], routes: [id], poles: [] }).filter((e) => e.y === y + 0.5)[0]
+    assert(spec.name === "underground-belt" && spec.ioType === "input", `the new piece is an underground entrance (${spec.name})`)
+    const everything = setmetatable({}, { __index: () => true }) as Record<string, boolean>
+    storage.factories ??= {}
+    storage.factories[a.name] = { layout: now } as never
+    const k = ghostBlockerKind(s, a, now, spec, () => everything)
+    const d = applyDiff(s, a, [], [spec], {}, now, () => everything)
+    // Without the new piece in the current layout, the older plan's belt stays.
+    delete now.routes[id]
+    const kept = ghostBlockerKind(s, a, now, spec, () => everything)
+    delete storage.factories[a.name]
+    assert(k.kind === "stale", `the old belt is stale (${k.kind}, ${k.blocker ?? "-"})`)
+    assert(d.failed.length === 1 && d.clearJobs.length === 0, `the piece waits for the belt (${d.failed.join("; ")})`)
+    let picks = 0
+    for (const j of a.board.active.map((i) => a.board.jobs[i])) if (j.payload.kind === "clear" && j.payload.target === old) picks++
+    assert(picks === 1, `the old belt is queued for pickup (${picks})`)
+    assert(kept.kind !== "stale", `a belt only an older plan knows about is left alone (${kept.kind})`)
+  })
+
   // B381 (fx4 seed 555555, 6.6-8.3 h): a tier rework queued 665 in-place swaps on a mine's ore routes; the layout said
   // fast while the yellow belts waited for fast belts. A repair read them as stale and picked them up, cutting the iron
   // trunk. A piece with an open swap into the planned one is that piece on its way.

@@ -427,7 +427,12 @@ export function ghostBlockerKind(surface: LuaSurface, faction: FactionState, lay
       // Keyed by the entity's own centre tile (a multi-tile machine covering this tile from a neighbour counts too).
       const bx = math.floor(b.position.x)
       const by = math.floor(b.position.y)
-      if (planned()[`${b.name}@${bx},${by}@${keyDir(b.name, b.direction)}@${b.type === "underground-belt" ? b.belt_to_ground_type : ""}`] === true) continue
+      const key = `${b.name}@${bx},${by}@${keyDir(b.name, b.direction)}@${b.type === "underground-belt" ? b.belt_to_ground_type : ""}`
+      if (planned()[key] === true) {
+        // B410: only an older plan's layout copy still lists it (the B382 case for every route piece).
+        if (ROUTE_TYPES.indexOf(b.type) >= 0 && replacedInLayout(faction, e, b, key)) return { kind: "stale", at: { x, y }, blocker: b.name }
+        continue
+      }
       // B345: a retired bootstrap site's machine is being picked up (its retire job, or the build's own clear job via
       // `evictSites`): retryable like a stale belt, not a reason to reject the build.
       return { kind: ROUTE_TYPES.indexOf(b.type) >= 0 || retiredSitePart(faction, b) ? "stale" : "structure", at: { x, y }, blocker: b.name }
@@ -445,6 +450,33 @@ function currentlyPlanned(faction: FactionState, e: EntitySpec): boolean {
   const want = specKey(e)
   for (const p of partEntities(layout, { modules: [], routes, poles: [] })) if (specKey(p) === want) return true
   return false
+}
+
+/**
+ * B410 (`rx12` seed 3891760, 11.4 h): the faction's current layout plans route piece `e` where the piece `b` (spec key
+ * `key`) stands, and `b` nowhere. Mine growth g93 changed a trunk belt into an underground end; growth g101, still
+ * building, held an older layout copy with the belt, so the belt read as planned for 9 rounds ("blocked: none"), and the
+ * mine's 727 new pieces were given up over one.
+ */
+function replacedInLayout(faction: FactionState, e: EntitySpec, b: LuaEntity, key: string): boolean {
+  if (b.position.x === e.x && b.position.y === e.y) {
+    // The same piece turned round is B52's (`ownMisdirected`); a slower tier of the same piece is swapped, not picked up.
+    if (b.name === e.name) return false
+    if (keyDir(b.name, b.direction) === keyDir(e.name, e.dir) && betterTiers(b.name).indexOf(e.name) >= 0) return false
+  }
+  const layout = storage.factories?.[faction.name]?.layout
+  if (layout === undefined || layout.routes[e.owner as RouteId] === undefined) return false
+  const routes: RouteId[] = []
+  for (const [id] of pairs(layout.routes)) routes.push(id as RouteId)
+  const want = specKey(e)
+  let wanted = false
+  // Every route, not only `e`'s: another route's tap splitter may be what stands there, or cover `e` itself.
+  for (const p of partEntities(layout, { modules: [], routes, poles: [] })) {
+    const pk = specKey(p)
+    if (pk === key) return false
+    if (pk === want) wanted = true
+  }
+  return wanted
 }
 
 /** B345: `e` is a standing part of one of the faction's retired or failed bootstrap sites (picked up in time). */
