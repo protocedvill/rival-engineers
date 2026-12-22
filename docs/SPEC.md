@@ -1188,6 +1188,13 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   built, "flat out" is `BUSY_SHARE` (85% working), "lacks" is `MIN_ACTIVE` (10% of the time) at a built consumer, the
   jobs go 5 above other builds; in-place upgrades keep the normal priority. Of 546 growths in the four sweeps 114 would
   have qualified, five of those that took over 50 min among them.
+- **P79, a one-unit growth that tears up hundreds of pieces (agent proposal, not approved):** over 720 growths in `fx12`,
+  `fx12b`, `rx12`, `fx13` and `nx14`, 549 picked up fewer than 50 pieces (median 3 min to finish), but 25 picked up 500 or
+  more, 24 of them to add a single unit, and 8 of those 25 did not finish. `rx12` seed 3891760 (0.96 of the target at 16 h)
+  had two on its iron: g93 (820 picked up, given up, B410) and g141 (1795 picked up, still open 147 min later at the end).
+  The module, and what it feeds, is short while its routes are apart. Option: a growth that would pick up more than some number of pieces
+  (200 to 500) builds a parallel provider instead and leaves the working one alone. Changes the planning order, so nothing
+  is built until the user decides.
 - **P69, the bottleneck's provider waits its turn in a serial production queue (agent proposal, not approved):**
   `b329r` seed 44444 (crew 4, B329, resumed at 8 h): blue is capped at 4-13/min because the advanced-circuit block
   (n118, planned 0.275/s, built at 0.333/s with assembling-machine-1) runs flat out while the blue-pack row lacks
