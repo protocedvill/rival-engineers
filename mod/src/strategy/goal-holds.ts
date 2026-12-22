@@ -6,7 +6,7 @@ import * as LG from "../planner/logical"
 import type { GoalId } from "../shared/ids"
 import type { GoalSpec } from "./design"
 import type { FactoryGoal, FactoryState } from "./factory"
-import { BUSY_SHARE, MIN_ACTIVE } from "./reconcile"
+import { flatOut, MIN_ACTIVE } from "./reconcile"
 
 /**
  * M7c (user-approved 2026-11-02): a building goal that has placed nothing for `stallTicks`. Growths stop waiting for it
@@ -176,14 +176,14 @@ function labsChain(f: FactoryState): Record<string, boolean> {
 function relievesBottleneck(f: FactoryState, spec: GoalSpec, e: GoalSpec["edges"][number], to: NonNullable<ReturnType<typeof LG.nodeByRole>>, chain: { labs?: Record<string, boolean> }): boolean {
   if (!spec.nodes.some((n) => n.role === e.from) || LG.nodeByRole(f.graph, e.from)?.lifecycle === "built") return false
   if ((to.measured?.missing?.[e.item] ?? 0) < MIN_ACTIVE) return false
-  let flatOut = false
+  let busy = false
   for (const id of f.graph.edgeOrder) {
     const ge = f.graph.edges[id]
     if (ge.to !== to.id || ge.item !== e.item || ge.from === undefined) continue
     const from = f.graph.nodes[ge.from]
-    if (from !== undefined && from.lifecycle === "built" && (from.measured?.states?.working ?? 0) >= BUSY_SHARE) flatOut = true
+    if (from !== undefined && from.lifecycle === "built" && flatOut(from)) busy = true
   }
-  if (!flatOut) return false
+  if (!busy) return false
   chain.labs ??= labsChain(f)
   return chain.labs[to.id] === true
 }
@@ -487,7 +487,8 @@ export const RELIEF_JOB_BONUS = 5
  * line's engine row lacked steel 60-100% of the time.
  */
 export function growthPriority(f: { graph: FactoryState["graph"] }, node: string, pieces: number, build: number, power: number): number {
-  if (pieces > RELIEF_MAX_PIECES || (f.graph.nodes[node]?.measured?.states?.working ?? 0) < BUSY_SHARE) return build
+  const n = f.graph.nodes[node] as (typeof f.graph.nodes)[string] | undefined
+  if (pieces > RELIEF_MAX_PIECES || n === undefined || !flatOut(n)) return build
   for (const id of f.graph.edgeOrder) {
     const e = f.graph.edges[id]
     if (e.from !== node || e.item === undefined) continue

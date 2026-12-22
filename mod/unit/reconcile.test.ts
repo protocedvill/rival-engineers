@@ -367,6 +367,27 @@ test("B339: a mine that meets its own stale plan but whose drills are mostly dry
   eq(r.remedies.filter((x) => x.kind === "repair" && x.edge === "ore-b").length, 1, "the route is repaired")
 })
 
+test("B463: a mine with a few dry drills whose others never stop runs flat out and grows", () => {
+  // yf34 seed 46464, 8.2 h: 1 of n55's 4 drills dry, 1.5/s made against a stale plan of 0.68/s, its smelter 65% short.
+  const mk = (working: number, dry: number): ReturnType<typeof reconcile> => {
+    const g = newGraph()
+    node(g, "mine", "outpost", "iron-ore", 0.68, st({ working, starved: dry }), 0, {
+      measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-ore", perSecond: 1.5 }], machines: 4, states: st({ working, starved: dry }), missing: { depleted: dry }, estimated: true },
+    })
+    node(g, "smelt", "module", "iron-plate", 2.5, st({ working: 0.35, starved: 0.65 }), 0, {
+      measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-plate", perSecond: 0.8 }], machines: 4, states: st({ working: 0.35, starved: 0.65 }), missing: { "iron-ore": 0.65 } },
+    })
+    belt(g, "ore", "mine", "smelt", "iron-ore", 0.6, { rate: 1.5, from: 0, to: 0 })
+    return settle(g).r
+  }
+  const grows = (r: ReturnType<typeof reconcile>): number => r.remedies.filter((x) => x.kind === "grow" && x.node === "mine").length
+  eq(grows(mk(0.75, 0.25)), 1, "one drill in four dry, the others always working: it grows")
+  eq(grows(mk(0.5, 0.25)), 0, "the live drills work two thirds of the time: not flat out")
+  const mostly = mk(0.4, 0.6)
+  eq(grows(mostly), 0, "mostly dry: worked out, not undersized")
+  eq(mostly.remedies.filter((x) => x.kind === "deplete").length, 1, "its own remedy covers it (B339)")
+})
+
 test("B98: a depleted outpost that is retiring (D67, D76) gets no deplete remedy (its retirement owns it)", () => {
   // Seed 2034469: n32 ran out while its replacement (D67) was being built; the deplete remedy re-planned a 60-s
   // in-patch move every measurement and threw it away ("wait" for the replacement's goal), ~190 ms/tick for hours.

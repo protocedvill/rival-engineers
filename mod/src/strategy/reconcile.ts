@@ -133,6 +133,17 @@ function shares(n: LogicalNode): StateShares {
 }
 
 /**
+ * Whether a producer runs flat out. B463 (`yf34` seed 46464, 6-10 h): a mine's dry drills are out of it. Copper mine n55
+ * had one of its 4 drills over worked-out ore: 75% working never reached `busyShare` and 25% dry never `badShare`, so it
+ * read "below plan" with no remedy for hours while its smelter lacked ore 65% of the time. From `badShare` up the mine is
+ * worked out (B339) and its own remedy covers it.
+ */
+export function flatOut(n: LogicalNode, busyShare = BUSY_SHARE, badShare = BAD_SHARE): boolean {
+  const dry = n.measured?.missing?.depleted ?? 0
+  return shares(n).working >= busyShare * (dry < badShare ? 1 - dry : 1)
+}
+
+/**
  * Ticks since the node and its direct feeders were all built; undefined while the node is not built (or being grown).
  * A feeder being grown (e.g. the steam block gaining boilers) keeps running: its consumers stay classified.
  *
@@ -336,6 +347,7 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
   // of the item may be broken or undersized. It is the answer only when no feed has more to say.
   let passive: RootCause | undefined
   for (const item of items) {
+    let partlyDry: ((this: void) => RootCause) | undefined
     // B357 (b355f11 seed 11, 12-14 h): `depleted` is the share of a mine's drills over worked-out ore, not an item. A
     // partly worked-out mine reached through `heldBack` (B348) was searched for a producer of "depleted" and the trace
     // ended at "n34 lacks depleted, which no graph node produces": the steel and engine rows starved with no remedy.
@@ -499,7 +511,7 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       // for more than it can make is undersized whatever one belt brings.
       let booked = 0
       for (const o of beltsFrom(t.g, prod)) if (o.item === item) booked += o.plannedRate
-      const oversold = shares(prod).working >= p.busyShare && booked > rateIn(prod.capacity.outputs, item) + 1e-6
+      const oversold = flatOut(prod, p.busyShare, p.badShare) && booked > rateIn(prod.capacity.outputs, item) + 1e-6
       // The producer makes more than arrives: the belt between is still filling (or losing items). Wait.
       const made = rateIn(prod.measured?.outputs ?? [], item)
       // B96 (sweep 3e1c4d7 seed 1264816): a shared producer's other belts of this item carry the rest of its output;
@@ -566,6 +578,14 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
         if (passive === undefined || passive.what !== "depleted") passive = dep
         continue
       }
+      if (shares(prod).working < p.busyShare && flatOut(prod, p.busyShare, p.badShare)) {
+        // B463: a partly dry mine grows only when no other feed is the cause: a mine with all its ore is the better one.
+        partlyDry ??= () => {
+          askGrowth()
+          return { kind: "node", id: prod.id, what: "undersized", why: `${label(prod)}'s drills with ore run flat out and ${label(n)} still lacks ${item}` }
+        }
+        continue
+      }
       if (shares(prod).working >= p.busyShare) {
         askGrowth()
         return { kind: "node", id: prod.id, what: "undersized", why: `${label(prod)} runs flat out and ${label(n)} still lacks ${item}` }
@@ -574,6 +594,7 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       if (held !== undefined) return held
       passive ??= { kind: "node", id: prod.id, what: "below plan", why: `${label(prod)} delivers ${fmt(e.measuredRate)}/s of ${item} (${fmt(e.plannedRate)}/s planned) without being starved or blocked` }
     }
+    if (partlyDry !== undefined) return partlyDry()
     if (passive !== undefined) return passive
   }
   if (passive !== undefined) return passive
