@@ -163,6 +163,8 @@ export interface Search {
   seal?: Seal
   /** The seal check proved "no path": the end that ran out, its enclosed tiles, and whether the window's edge cut it. */
   sealed?: { side: "start" | "goal"; tiles: number; edge: boolean }
+  /** B428: the states of the pocket the seal check proved closed (`samePocket`). */
+  pocket?: { forward: boolean; seen: Record<number, boolean> }
   /** Tiles the seal check visited (work). */
   sealSteps?: number
   /**
@@ -692,6 +694,31 @@ export function retargetSearch(s: Search): boolean {
   return true
 }
 
+/**
+ * B428: whether the failed search `s` also proves "no path" to merge goal `g` (they share one window). From the goal
+ * side: `g` lies among the states that lead to the old goal, so a way to `g` would have been a way there. From the start
+ * side: `g` is not among the states the start reaches. Without this each of 19 spots in one pocket flooded it again
+ * (rx12 seed 6752307 g65: ~2.2M work units a spot).
+ */
+export function samePocket(s: Search, g: { x: number; y: number; dir: number; side?: "left" | "right"; x2?: number; y2?: number }): boolean {
+  const p = s.pocket
+  if (p === undefined) return false
+  const x = g.x2 ?? g.x
+  const y = g.y2 ?? g.y
+  if (sealTile(s, x, y) < 0) return false
+  const side = g.x2 === undefined ? g.side : undefined
+  const d = sideHeading(g.dir, side)
+  const at = p.seen[encode(s, x, y, d)] === true
+  if (p.forward) return !at
+  if (at || side === undefined) return at
+  // A side-load ends on the trunk's own tile, which no flood crosses: the tile it comes from must lie in the pocket.
+  const px = x - DX[d]
+  const py = y - DY[d]
+  if (sealTile(s, px, py) < 0) return false
+  for (const t of TURNS[d]) if (p.seen[encode(s, px, py, t)] !== true) return false
+  return true
+}
+
 /** Tile index in the window (corridor ignored), or -1 outside. */
 function sealTile(s: Search, x: number, y: number): number {
   if (x < s.x0 || y < s.y0 || x >= s.x0 + s.w || y >= s.y0 + s.h) return -1
@@ -912,6 +939,7 @@ function stepSeal(s: Search, state: LayoutState, terrain: TerrainView, policy: L
         tiles[t] = true
       }
       s.sealed = { side: forward ? "start" : "goal", tiles: n, edge: forward ? seal.fedge : seal.redge }
+      s.pocket = { forward, seen: forward ? seal.fseen : seal.rseen }
       s.status = "failed"
       s.reason = "no path"
       done()

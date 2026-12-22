@@ -869,6 +869,35 @@ test("B158: moving a module rips a merge join on its trunk too (seed 11 g203)", 
   eq(problems.length, 0, problems.join("; "))
 })
 
+test("B428: a merge tries the spots its window cut off in a wider one, though the nearest spot is boxed in", () => {
+  // Trunk a→b along y 10. A wall of unknown ground (no underground passes it) at y 20 keeps m from it; its one gap at
+  // x 155 lies outside the first window. The part of the trunk nearest m, tried first and again by the rip
+  // pass, is inside a ring only the trunk leaves (rf19 seed 8646103 g123: 12 of 24 spots ran into the window's edge, the
+  // nearest was boxed in, and none was tried again).
+  const rows = field(160, 60)
+  const wall = (x: number, y: number): void => {
+    rows[y] = rows[y].substring(0, x) + "?" + rows[y].substring(x + 1)
+  }
+  for (let x = 0; x < 160; x++) if (x !== 155) wall(x, 20)
+  for (let x = 84; x <= 98; x++) for (const y of [5, 15]) wall(x, y)
+  for (let y = 6; y <= 14; y++) for (const x of [84, 98]) if (y !== 10) wall(x, y)
+  const terrain = asciiTerrain(rows)
+  const state = newLayout()
+  const a = source("a", EAST)
+  const b = sink("b", EAST)
+  const m = source("m", EAST)
+  place(state, a, 53, 10)
+  place(state, b, 110, 10)
+  place(state, m, 90, 30)
+  eq(routeOne(state, terrain, policy(), conn("ab", "a", "b"), [a, b]).phase, "done", "the trunk")
+  const merge: ConnectionRequest = { ...conn("mb", "m", "b"), merge: true }
+  const job = runJob(newRoutingJob(request([a, b, m], [merge], 160, 60), YELLOW, state), terrain, F, policy())
+  eq(job.phase, "done", `merge: ${serpentLine(job.failures)}`)
+  let through = false
+  for (const k of state.routes["route:mb"].tiles) if (keyX(k) === 155 && keyY(k) === 20) through = true
+  ok(through, "through the gap outside the first window")
+})
+
 test("B158: re-rooting a tap trunk keeps its outer trunk's splitter head", () => {
   // U (plain trunk) → T (tap of U) → S (tap of T). Re-rooting T onto S adopts T's prefix, but T's splitter head (5,5)
   // belongs to U: claiming it for S left S owning a tile U still listed (the in-game invalid-layout-indexes).

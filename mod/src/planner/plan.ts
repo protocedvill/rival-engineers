@@ -19,7 +19,7 @@ import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch
 import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
 import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicFront, organicPolicy } from "./policy"
 import { BuiltPole, newPoleJob, PoleJob, stepPoles } from "./power"
-import { exposeTap, minTileCost, newSearch, proveBeltClosed, retargetSearch, RouteRequest, Search, searchResult, stepSearch, tileCost, underPassable } from "./router"
+import { exposeTap, minTileCost, newSearch, proveBeltClosed, retargetSearch, RouteRequest, samePocket, Search, searchResult, stepSearch, tileCost, underPassable } from "./router"
 import { newPipeSearch, pipeFailureNotes, provePipeSeal, proveStartEnclosed, stepPipeSearch, unknownFrontier } from "./pipe-router"
 import type { PipeCallbacks, PipeSearch, PipeStep } from "./pipe-router"
 import type { RouteFailure } from "./route-failure"
@@ -262,7 +262,7 @@ export interface PlanJob {
   /**
    * `move`: the current search is a B394 move pass (`RouteRequest.move`).
    */
-  current?: { conn: string; search: Search; rip: boolean; avoid: Record<number, boolean>; noSplit?: Record<number, boolean>; holdTap?: boolean; retries: number; winScale?: number; mergeGoals?: NonNullable<RouteRequest["mergeGoals"]>; mergeTry?: number; work?: number; move?: boolean }
+  current?: { conn: string; search: Search; rip: boolean; avoid: Record<number, boolean>; noSplit?: Record<number, boolean>; holdTap?: boolean; retries: number; winScale?: number; mergeGoals?: NonNullable<RouteRequest["mergeGoals"]>; mergeTry?: number; openGoals?: NonNullable<RouteRequest["mergeGoals"]>; work?: number; move?: boolean }
   /**
    * B394: built routes a move pass ripped, to be routed again: their connection (not in the request) by connection id,
    * and the connection whose route moved them (a moved route that cannot be routed again fails that one).
@@ -2139,6 +2139,9 @@ function restartRoute(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy, 
     job.current = undefined
     return
   }
+  // B428: the request starts at its first merge spot: a plain retry stays on the current one, the rip pass takes the
+  // first of those kept (a wider window tries fewer than the request lists).
+  if (cur.mergeGoals !== undefined) applyMergeGoal(req, cur.mergeGoals[rip ? 0 : (cur.mergeTry ?? 0)])
   if (cur.move === true && rip) req.move = MV.moveOption(job, policy, req)
   cur.rip = rip
   cur.search = newSearch(job.layout, terrain, policy, req, rip, retry)
@@ -2164,6 +2167,25 @@ function searchFailed(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, pol
   routeEvidence(job, cur.conn, cur.search, cur.rip, cur.winScale)
   // B394: a failed move pass goes on as a failed rip pass (wider windows, then re-placement).
   cur.move = false
+  // B428: a merge spot not proved boxed in may only have been cut off by the window: `widenSearch` tries it again.
+  // The rip pass tries the first spot again; one it found a way out of (into the window's edge) counts too, first.
+  if (cur.mergeGoals !== undefined && (cur.search.sealed === undefined || cur.search.sealed.edge)) {
+    const g = cur.mergeGoals[cur.rip ? 0 : (cur.mergeTry ?? 0)]
+    const open = (cur.openGoals ??= [])
+    if (open.indexOf(g) < 0) {
+      if (cur.rip) open.unshift(g)
+      else open.push(g)
+    }
+  }
+  // The next spots in the pocket just proved closed fail the same way: no search for them.
+  if (cur.mergeGoals !== undefined && !cur.rip) {
+    let n = cur.mergeTry ?? 0
+    while (n + 1 < cur.mergeGoals.length && samePocket(cur.search, cur.mergeGoals[n + 1])) {
+      n++
+      if (cur.search.sealed?.edge === true) (cur.openGoals ??= []).push(cur.mergeGoals[n])
+    }
+    cur.mergeTry = n
+  }
   // B60: the nearest merge point may be inside the built factory. Try the other free sides of the existing route
   // before the general rip/widen retries (a new coal mine can approach a different part of the same trunk).
   if (cur.mergeGoals !== undefined && (cur.mergeTry ?? 0) + 1 < cur.mergeGoals.length) {
@@ -2235,12 +2257,21 @@ function searchFailed(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, pol
 /** B28: after the rip pass, a wider window (×3, then ×9). Returns whether a new search started. */
 function widenSearch(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy, cur: CurrentRoute, c: ConnectionRequest): boolean {
   // Seal check: an end boxed in well inside the window stays boxed in a wider one (only rip mode can open it).
-  const sealedInside = cur.search.sealed !== undefined && !cur.search.sealed.edge
+  // B428 (rf19 seed 8646103 g123): a merge has many ends, and the one the rip pass tried (the nearest) says nothing about
+  // the others: 12 of 24 spots had run into the window's edge, the nearest was boxed in, and the mine was given up.
+  const open = cur.mergeGoals !== undefined ? (cur.openGoals ?? []) : undefined
+  const sealedInside = open !== undefined ? open.length === 0 : cur.search.sealed !== undefined && !cur.search.sealed.edge
   if (cur.search.reason !== "no path" || job.compareProbe || (cur.winScale ?? 1) >= 9 || sealedInside) return false
   cur.winScale = (cur.winScale ?? 1) * 3
   cur.rip = false
   const req = routeRequest(job, c, policy, {}, cur.winScale, undefined, cur.holdTap)
   if (isPlanFailure(req)) return false
+  if (open !== undefined) {
+    cur.mergeGoals = open
+    cur.mergeTry = 0
+    cur.openGoals = undefined
+    applyMergeGoal(req, open[0])
+  }
   cur.search = newSearch(job.layout, terrain, policy, req, false, true)
   job.stats.searches++
   return true
