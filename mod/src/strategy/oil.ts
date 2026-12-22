@@ -7,6 +7,7 @@ import { decodeWells, encodeWells } from "../modules/generators"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { ModuleDef } from "../modules/types"
 import type { PlacedModule } from "../planner/layout"
+import { boxTiles } from "../planner/grid"
 import type { Rect, Vec } from "../planner/grid"
 import type { ConnectionRequest } from "../planner/plan"
 import { isStructureType } from "../planner/terrain"
@@ -189,8 +190,9 @@ function layField(surface: LuaSurface, wells: Well[], resource: string, pumpjack
     tiles.push(k)
   }
   for (const c of findEntities(surface, { type: "cliff", area: fieldArea })) {
+    // B408: the turned box of a diagonal cliff, as the terrain scan reads it (`placeFixed` rejects a piece on any of it).
     const bb = c.bounding_box
-    for (let x = math.floor(bb.left_top.x); x < math.ceil(bb.right_bottom.x); x++) for (let y = math.floor(bb.left_top.y); y < math.ceil(bb.right_bottom.y); y++) mark(x, y)
+    for (const p of boxTiles(bb.left_top, bb.right_bottom, bb.orientation)) mark(p.x, p.y)
   }
   for (const t of surface.find_tiles_filtered({ area: fieldArea, collision_mask: "water_tile" })) mark(t.position.x, t.position.y)
   // B156: a fixed field box must also avoid the layout's claims (a port reservation, a route, another module's

@@ -7,7 +7,7 @@
 import * as PF from "../profiling"
 import { evictableTiles } from "../strategy/evict"
 import type { JobId } from "../shared/ids"
-import { hardGhostFailure, preflightSpecs, specTiles, staleUnderRoutes, staleUnderSpecs, tuneMergeSplitters } from "./conflicts"
+import { hardGhostFailure, obstaclesFor, preflightSpecs, specTiles, staleUnderRoutes, staleUnderSpecs, tuneMergeSplitters } from "./conflicts"
 
 export { tuneMergeSplitters }
 export { requestCorridor } from "./terrain"
@@ -580,10 +580,15 @@ export function onPlannerTick(): void {
 // ---------------------------------------------------------------------------------------------------------
 // Building
 
-/** Trees and rocks (and cliffs, with `cliffs`: D83) on the tiles a layout (or some of its parts) builds on. */
+/**
+ * Trees and rocks on the tiles a layout (or some of its parts) builds on, and with `cliffs` (D83) the cliffs under its
+ * entities. B408 (`fx12b` seed 222, 6.3 h on): not every cliff in a module's box. A pumpjack field is laid out around
+ * cliffs (B119, `placeFixed`); a blast was queued for one that no piece stood on, explosives had no source (B266), and
+ * the field was given up and planned at the same spot 240 times.
+ */
 export function obstaclesUnder(surface: LuaSurface, layout: LayoutState, parts?: BuildParts, cliffs = false): LuaEntity[] {
-  const types = cliffs ? ["tree", "simple-entity", "cliff"] : ["tree", "simple-entity"]
-  const out: LuaEntity[] = []
+  const types = ["tree", "simple-entity"]
+  const out: LuaEntity[] = cliffs ? obstaclesFor(surface, partEntities(layout, parts ?? allParts(layout)), ["cliff"]) : []
   const seen: Record<string, boolean> = {}
   for (const k of parts !== undefined ? partTiles(layout, parts) : layoutTiles(layout)) {
     const x = keyX(k)

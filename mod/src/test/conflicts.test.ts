@@ -10,13 +10,13 @@ import { EAST, ModuleDef } from "../modules/types"
 import { allParts, partEntities } from "../planner/build-list"
 import { beltTiers } from "../planner/capacity"
 import { abandonParts, applyDiff, checkBuild, cloggedBelts, ghostBlockerKind, hardGhostFailure, mergeBranchOutlet, mergeTrunkSide, routeCheck, staleUnderRoutes, tuneMergeSplitters } from "../planner/conflicts"
-import { FOREIGN, FREE, keyX, keyY, OWN, TerrainView, tkey, TREE, Vec } from "../planner/grid"
+import { boxTiles, FOREIGN, FREE, keyX, keyY, OWN, TerrainView, tkey, TREE, Vec } from "../planner/grid"
 import { commitModule, findModule, growthUnitRects, LayoutState, newLayout, PlacedModule } from "../planner/layout"
 import { addEdge, addNode } from "../planner/logical"
 import { newRoutingJob, runJob } from "../planner/plan"
 import { selectPolicy } from "../planner/policy"
 import { planReroute } from "../planner/reroute"
-import { claimView, stampParts } from "../planner/runtime"
+import { claimView, obstaclesUnder, stampParts } from "../planner/runtime"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { startBootstrap } from "../strategy/bootstrap"
 import { claimOreField } from "../world/claims"
@@ -390,6 +390,33 @@ describe("faction conflicts", () => {
     assert((b.breakAfter?.length ?? 0) > 0 && b.clearJobs.length === 0, "old route pickups wait")
     assert(followRoute(lab.surface, job.layout, route) === undefined, "the built line still connects with replacement ghosts present")
     assert(f.graph.edges.edge.plannedRate === 2 && f.graph.edges.edge.physical[0] === rid, "the logical edge keeps its planned rate and physical route")
+  })
+
+  test("B408: a build blasts a cliff under one of its pieces, not one elsewhere in a module's box", () => {
+    const lab = createLab(32)
+    const s = lab.surface
+    const cliff = s.create_entity({ name: "cliff", position: at(lab, 0, 0), cliff_orientation: "north-to-south" } as never)!
+    const cb = cliff.bounding_box
+    const on = boxTiles(cb.left_top, cb.right_bottom, cb.orientation)[0]
+    // An oil field's box holds ground its pieces go around: here a 17x17 box about the cliff with two belts.
+    const o = { x: on.x - 8, y: on.y - 8 }
+    const field = (tiles: Vec[]): LayoutState => {
+      const layout = newLayout()
+      const def: ModuleDef = {
+        id: "b408", source: "generated", footprint: { w: 17, h: 17 }, recipes: [], machines: [], rates: { inputs: [], outputs: [] },
+        entities: tiles.map((t) => ({ name: "transport-belt", x: t.x + 0.5, y: t.y + 0.5, dir: EAST })), ports: [], requiresTech: [], rotatable: true, mirrorable: true,
+      }
+      commitModule(layout, { id: moduleId("field"), def, canonical: def, origin: o, rect: { ...o, w: 17, h: 17 }, transform: { rot: 0, mirror: false }, fixed: true }, prototypeFacts, 2)
+      return layout
+    }
+    const around = field([{ x: 0, y: 0 }, { x: 16, y: 16 }])
+    const tree = s.create_entity({ name: "tree-01", position: { x: o.x + 0.5, y: o.y + 0.5 } })!
+    const found = obstaclesUnder(s, around, undefined, true)
+    assert(found.length === 1 && found[0] === tree, `the tree only, not the cliff between the pieces (${found.map((e) => e.name).join(",")})`)
+    const over = field([{ x: 0, y: 0 }, { x: 8, y: 8 }])
+    const both = obstaclesUnder(s, over, undefined, true)
+    assert(both.length === 2 && both.some((e) => e === cliff), `the cliff under a piece is cleared too (${both.map((e) => e.name).join(",")})`)
+    assert(obstaclesUnder(s, over).length === 1, "without blasting, trees and rocks only")
   })
 
   test("P78: a small growth of a module running flat out goes ahead of other builds", () => {

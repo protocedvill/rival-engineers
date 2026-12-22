@@ -1,3 +1,4 @@
+import { boxTiles } from "../planner/grid"
 import { LuaEntity, LuaForce, LuaSurface, MapPosition } from "factorio:runtime"
 import { PathfinderWaypoint } from "factorio:runtime"
 import { forgetPathRequest, getPathRequest, requestCharacterPath, spotInPocket } from "../character/pathing"
@@ -932,6 +933,35 @@ describe("M7d armour, cliffs and landfill", () => {
     log(`[m7d-upgrade] next_upgrade: ${nexts.join(", ")}; ${results.join("; ")}; pocket: stone-furnace ${main.get_item_count("stone-furnace")}, am1 ${main.get_item_count("assembling-machine-1")}, inserter ${main.get_item_count("inserter")}, steel-furnace ${main.get_item_count("steel-furnace")}`)
     assert(prototypes.entity["stone-furnace"].next_upgrade?.name === "steel-furnace", "stone furnaces upgrade to steel furnaces")
     for (const r of results) assert(string.find(r, "failed", 1, true)[0] === undefined, r)
+  })
+
+  test("B408: the terrain scan's cliff tiles hold every tile a build finds the cliff on, for every cliff shape", () => {
+    const lab = createLab(32)
+    const s = lab.surface
+    const shapes: string[] = []
+    const ends = ["west", "east", "north", "south", "none"]
+    for (const a of ends) for (const b of ends) if (a !== b) shapes.push(`${a}-to-${b}`)
+    const bad: string[] = []
+    let made = 0
+    for (const o of shapes) {
+      const c = s.create_entity({ name: "cliff", position: at(lab, 0, 0), cliff_orientation: o } as never)
+      if (c === undefined) continue
+      made++
+      const box = c.bounding_box
+      const scan: Record<string, boolean> = {}
+      for (const p of boxTiles(box.left_top, box.right_bottom, box.orientation)) scan[`${p.x},${p.y}`] = true
+      for (let dx = -6; dx <= 6; dx++) for (let dy = -6; dy <= 6; dy++) {
+        const x = math.floor(c.position.x) + dx
+        const y = math.floor(c.position.y) + dy
+        const found = s.find_entities_filtered({ area: { left_top: { x: x + 0.05, y: y + 0.05 }, right_bottom: { x: x + 0.95, y: y + 0.95 } }, type: "cliff" }).length > 0
+        const free = s.can_place_entity({ name: "transport-belt", position: { x: x + 0.5, y: y + 0.5 }, force: "player" })
+        const inScan = scan[`${x},${y}`] === true
+        if (found !== inScan || free === inScan) bad.push(`${o} ${dx},${dy}: scan ${inScan} find ${found} belt fits ${free} turn ${box.orientation ?? 0}`)
+      }
+      c.destroy()
+    }
+    log(`[b408-cliff] ${made} shapes, ${bad.length} tiles differ: ${bad.join("; ")}`)
+    assert(made >= 12 && bad.length === 0, `${made} shapes, ${bad.length} tiles differ: ${bad.slice(0, 12).join("; ")}`)
   })
 
   test("D83 finding: how a player-less character can destroy a cliff with cliff explosives", () => {
