@@ -1,3 +1,4 @@
+import type { TerrainView } from "../planner/grid"
 import { LuaEntity, LuaForce, LuaSurface } from "factorio:runtime"
 import { Config } from "../config"
 import { FactionState } from "../jobs/types"
@@ -277,14 +278,24 @@ export function markUnreachableMinePatches(ctx: FuelCtx, goal: string, layout: L
 const LANE_ESCAPE = 32
 
 /**
+ * B423: the ground as a "walled in" check sees it: as a plan does, with the faction's own belts queued for pickup out of
+ * the way. `nx16` seed 1212121 (5.88 h): one smelter was torn down and in the same tick, its belts still standing, four
+ * modules it had fed read as walled in and went too (1,713 pieces). Offline, all four lead out without them. All checks that
+ * can move a module use this view, or one would set a mark another drops.
+ */
+export function laneView(faction: FactionState, base: TerrainView): TerrainView {
+  return RT.claimView(faction.name, faction.surface, base, true, true)
+}
+
+/**
  * B51 (seed 3333): the modules among `ids` with a belt input that no edge feeds any more and whose lane no longer leads
  * out: built routes and other modules walled it in while a tap fed it. No plan can feed such a port.
  */
-function sealedConsumers(ctx: FuelCtx, ids: string[]): LogicalNode[] {
+export function sealedConsumers(ctx: Pick<FuelCtx, "faction" | "f">, ids: string[]): LogicalNode[] {
   const f = ctx.f
   const t = storage.terrains?.[f.terrain]
   if (t === undefined) return []
-  const view = RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t))
+  const view = laneView(ctx.faction, terrainView(t))
   const out: LogicalNode[] = []
   for (const id of ids) {
     const n = f.graph.nodes[id]
@@ -673,7 +684,7 @@ export function relocateNoFeed(ctx: FuelCtx): string | undefined {
   if (keys.length === 0) return undefined
   const t = storage.terrains?.[f.terrain]
   if (t === undefined) return undefined
-  const view = RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t))
+  const view = laneView(ctx.faction, terrainView(t))
   // The escape `markSealedNoFeed` proved the seal with (factory.ts), or the recheck could disagree and flip the mark.
   const escape = RT.entryPolicy({ request: { modules: [], connections: [], center: { x: 0, y: 0 }, region: { x: 0, y: 0, w: 0, h: 0 } }, policy: ctx.config.layoutPolicy } as never).placement.portEscape ?? 0
   if (escape <= 0) return undefined

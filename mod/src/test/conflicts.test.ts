@@ -12,13 +12,14 @@ import { beltTiers } from "../planner/capacity"
 import { abandonParts, applyDiff, checkBuild, cloggedBelts, ghostBlockerKind, ghostKey, hardGhostFailure, mergeBranchOutlet, mergeTrunkSide, routeCheck, specKey, staleUnderRoutes, tuneMergeSplitters } from "../planner/conflicts"
 import { boxTiles, FOREIGN, FREE, keyX, keyY, OWN, TerrainView, tkey, TREE, Vec } from "../planner/grid"
 import { commitModule, findModule, growthUnitRects, LayoutState, newLayout, PlacedModule } from "../planner/layout"
-import { addEdge, addNode } from "../planner/logical"
+import { addEdge, addNode, newGraph } from "../planner/logical"
 import { newRoutingJob, runJob } from "../planner/plan"
 import { selectPolicy } from "../planner/policy"
 import { planReroute } from "../planner/reroute"
 import { claimView, obstaclesUnder, stampParts } from "../planner/runtime"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { startBootstrap } from "../strategy/bootstrap"
+import { sealedConsumers } from "../strategy/fuel"
 import { claimOreField } from "../world/claims"
 import { at, createLab, Lab } from "./lab"
 import { followRoute } from "./route-lab"
@@ -1169,6 +1170,34 @@ describe("faction conflicts", () => {
     assert(view.block(x, y) === TREE, `a belt being picked up is clearable (${view.block(x, y)})`)
     assert(view.block(x + 1, y) === OWN, "a belt staying is still a wall")
     assert(claimView(a.name, s.name, base).block(x, y) === OWN, "outside a plan's view (growths, reroutes) it stays a wall")
+  })
+
+  // B423 (nx16 seed 1212121, 5.88 h): the check ran while the belts of the module just given up still stood.
+  test("B423: belts queued for pickup do not wall in the modules they fed", () => {
+    const lab = createLab(40)
+    const a = faction(lab, "chain", -30, 30)
+    const s = lab.surface
+    const layout = newLayout()
+    const m = place(layout, "smelt", "smelter-column", { recipe: "iron-plate", furnaces: 4 }, { x: math.floor(lab.origin.x) - 4, y: math.floor(lab.origin.y) - 6 })
+    // Belts all round it, too deep for an underground to pass.
+    const belts: LuaEntity[] = []
+    const r = m.rect
+    for (let x = r.x - 10; x < r.x + r.w + 10; x++) {
+      for (let y = r.y - 10; y < r.y + r.h + 10; y++) {
+        if (x >= r.x - 2 && x < r.x + r.w + 2 && y >= r.y - 2 && y < r.y + r.h + 2) continue
+        const b = s.create_entity({ name: "transport-belt", position: { x: x + 0.5, y: y + 0.5 }, direction: defines.direction.north, force: a.force })
+        if (b !== undefined) belts.push(b)
+      }
+    }
+    const t = scan(lab, `conf-chain-${seq}`, a.force)
+    ;(storage.terrains ??= {})[t.id] = t
+    const graph = newGraph()
+    addNode(graph, { id: "smelt", role: "smelt", kind: "module", lifecycle: "built" } as never)
+    const f = { layout, graph, terrain: t.id } as unknown as Parameters<typeof sealedConsumers>[0]["f"]
+    assert(sealedConsumers({ faction: a, f }, ["smelt"]).length === 1, "belts that stay wall it in")
+    for (const b of belts) addClearJob(a, b)
+    assert(sealedConsumers({ faction: a, f }, ["smelt"]).length === 0, "belts being picked up do not")
+    delete storage.terrains![t.id]
   })
 
   // B382 (fx4 seed 11, 10.1 h): repair g167's tap splitter over the coal trunk's live belt. An older live plan's layout

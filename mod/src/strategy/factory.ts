@@ -3403,7 +3403,7 @@ function markSealedNoFeed(ctx: Ctx, evidence: PlanEvidence[], g: FactoryGoal): v
   const t = storage.terrains?.[f.terrain]
   if (t === undefined) return
   const escape = policyFor(ctx.config).placement.portEscape ?? 0
-  const view = RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t))
+  const view = FU.laneView(ctx.faction, terrainView(t))
   const idOfRole = (role: string): string | undefined => {
     for (const x of g.nodes) if (x.role === role) return x.id
     return LG.nodeByRole(f.graph, role)?.id
@@ -3427,7 +3427,7 @@ function relocateSealed(ctx: Ctx, g: FactoryGoal, evidence: PlanEvidence[]): str
   const t = storage.terrains?.[f.terrain]
   if (t === undefined) return undefined
   const escape = policyFor(ctx.config).placement.portEscape ?? 0
-  const view = RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t))
+  const view = FU.laneView(ctx.faction, terrainView(t))
   // B63: trust the router's proof. It names the *consumer's own input port* in every measured join failure
   // (3891760 n1.in-fuel, 1376111 n8.in-ore, 6752307 n23.in-iron-plate). The old second opinion here (`sealedInputs`,
   // a 32-tile lane-escape check) disagreed in all three and vetoed the only cheap remedy. A flood that hit the window
