@@ -246,6 +246,24 @@ describe("D38 temporary factories", () => {
     })
   })
 
+  test("B466: a refill whose chest could not be reached does not stop the game when gears are wanted", () => {
+    // br40 seed 8033112: the key stays taken after the walk failed (B82) and names no job.
+    const lab = createLab(32)
+    const faction = createFaction("b466-failed", { position: at(lab, 0, 8), crew: 1, starterItems: {} })
+    const { brain, cell } = quietPlateDepot(lab, faction)
+    const key = cellKey(cell, "iron-plate")
+    ;(brain.failedKeys ??= {})[key] = game.tick
+    brain.goals = [{ kind: "items", items: { "iron-gear-wheel": 5 }, label: "b466-gears" }]
+    brain.nextThink = game.tick + 1
+    async(60 * 60 * 3)
+    on_tick(() => {
+      if (brain.goals[0].done !== true) return
+      assert(brain.jobKeys[key] === undefined, "no refill was queued while the chest counts as unreachable")
+      done()
+      return false
+    })
+  })
+
   test("the refill priority 0 keeps the cells demand-fed only", () => {
     setConfigOverride("bootstrapTempCellFeedPriority", 0)
     const lab = createLab(32)

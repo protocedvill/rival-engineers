@@ -1598,8 +1598,10 @@ function feedTempCells(ctx: Ctx, item: string, short: number): number {
       const key = `tempfeed:${cell.input.unit_number}:${ing.name}`
       if (keyActive(ctx, key)) {
         feeding = true
-        const job = ctx.faction.board.jobs[ctx.brain.jobKeys[key]]
-        if (job.payload.kind === "fuel") inflight = job.payload.count
+        // B466 (br40 seed 8033112, crash at 0.56 h): a key also stays taken for a while after its job failed on an
+        // unreachable target (B82); it names no job then, so nothing is on its way.
+        const job = ctx.faction.board.jobs[ctx.brain.jobKeys[key] ?? -1]
+        if (job !== undefined && job.payload.kind === "fuel") inflight = job.payload.count
       }
       have[ing.name] = n
       queued = math.min(queued, math.floor(n / ing.amount))

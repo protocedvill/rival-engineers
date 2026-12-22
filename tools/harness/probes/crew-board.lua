@@ -40,8 +40,8 @@ script.on_nth_tick(215999, function(e)
       end
     end
     if dry >= 4 then
-      local ok, err = pcall(remote.call, "rival-engineers", "design_debug", force.name, string.format("dump:rival-engineers/designs/%s-t%d.lua", force.name, e.tick))
-      log(string.format("[probe-design] tick=%d faction=%s dry furnaces=%d dump=%s", e.tick, force.name, dry, ok and "ok" or tostring(err)))
+      local ok, err = pcall(remote.call, "rival-engineers", "design_debug", (string.gsub(force.name, "^rival%-", "")), string.format("dump:rival-engineers/designs/%s-t%d.lua", force.name, e.tick))
+      log(string.format("[probe-design] tick=%d faction=%s dry furnaces=%d dump=%s", e.tick, force.name, dry, ok and (err and "written" or "no design") or tostring(err)))
     end
   end
 end)
