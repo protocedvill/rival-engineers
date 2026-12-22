@@ -1031,6 +1031,13 @@ describe("faction conflicts", () => {
     assert(check.stale.length === 2 && check.stale.some((x) => x.spec.name === "splitter"), `the merge and tap splitters over the old belt (${check.stale.length} stale: ${check.stale.map((x) => x.spec.name).join(",")})`)
     assert(check.missing.length === 1 && check.missing[0].owner === tap.id, `the tap's belt is repaired with the trunk (${check.missing.length} missing: ${check.missing.map((x) => `${x.owner}@${x.x},${x.y}`).join(",")})`)
     assert(!check.missing.some((x) => x.owner === "route:merge"), "the merge route's own belt off the branch is not checked")
+    // B407 (rx12 seed 8646103): an edge fed by a tap of the tap lists its own route and the tap, not the trunk above. A
+    // hole in that trunk is found from there too.
+    const leaf = route("route:leaf", [{ kind: "belt", x: x0 + 5, y: y0 + 1, dir: 1 }], [tkey(x0 + 5, y0 + 1)], { tapOf: tap.id })
+    s.find_entities_filtered({ name: "transport-belt", position: { x: x0 + 0.5, y: y0 + 0.5 }, force: a.force })[0].destroy()
+    const up = routeCheck(layout, [leaf.id])
+    const holes = checkBuild(s, a.force, layout, { modules: [], routes: up.routes, poles: [] }, up.only).missing
+    assert(holes.some((x) => x.owner === branch.id && x.x === x0 + 0.5), `the trunk's hole is found (${holes.map((x) => `${x.owner}@${x.x},${x.y}`).join(",")})`)
   })
 
   test("a module whose ground another force took is given up: built entities deconstructed, parts dropped", () => {

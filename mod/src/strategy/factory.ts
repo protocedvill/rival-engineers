@@ -1645,8 +1645,12 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     b.failedSpecs = d.failedSpecs
     if (d.failed.length > 0) {
       // B144: a blocker a retry cannot clear rejects this growth at once (same cleanup as the stuck-round exit below).
+      // B407 (`rx12` seed 8646103, 5.5 h): a growth has already picked up what it replaces. g84 had taken out 529 pieces
+      // of an ore trunk's mine when one piece found "no blocker", and was abandoned at once. With nothing named in the way
+      // it retries like a leftover ghost, and is abandoned after `build-stuck-rounds`.
       const hard = EX.hardGhostFailure(ctx.surface, ctx.faction, ctx.f.layout, d.failedSpecs ?? [], planned)
-      if (hard !== undefined) {
+      if (hard?.unnamed === true) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} retries: ${hard.reason}`)
+      if (hard !== undefined && !hard.unnamed) {
         EX.recordBadBuild(ctx.faction, g.nodes.map((n) => n.role), hard.tiles, ctx.tick, `grow: ${hard.reason}`)
         for (const gh of b.ghosts) if (gh.valid) destroyEntity(gh)
         b.phase = "done"

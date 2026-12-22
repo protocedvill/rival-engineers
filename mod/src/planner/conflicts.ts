@@ -462,10 +462,11 @@ function retiredSitePart(faction: FactionState, e: LuaEntity): boolean {
  * B144: whether failed ghosts include a blocker a retry cannot clear. `orphan`/`stale` are retryable (the sweep or the
  * crew's clear jobs remove them); everything else means this plan is wrong for the ground and should be rejected.
  */
-export function hardGhostFailure(surface: LuaSurface, faction: FactionState, layout: LayoutState, specs: EntitySpec[], plannedKeys?: (this: void) => Record<string, boolean>): { reason: string; tiles: Vec[] } | undefined {
+export function hardGhostFailure(surface: LuaSurface, faction: FactionState, layout: LayoutState, specs: EntitySpec[], plannedKeys?: (this: void) => Record<string, boolean>): { reason: string; tiles: Vec[]; /** B407: no blocker found for any of them. */ unnamed: boolean } | undefined {
   const tiles: Vec[] = []
   const reasons: string[] = []
   let hard = false
+  let unnamed = true
   // Review fix (risk 6): one planned-key map for every failed spec (it was rebuilt over the whole layout per spec).
   const planned = plannedKeys ?? lazyPlanned(faction, layout)
   for (const e of specs) {
@@ -475,10 +476,24 @@ export function hardGhostFailure(surface: LuaSurface, faction: FactionState, lay
     // tiles (g192: 2 route belts with no blocker rejected a 21-module plan and dropped its 45 routes).
     if (b.kind === "none" && layout.routes[e.owner] !== undefined) continue
     hard = true
+    if (b.kind !== "none") unnamed = false
     tiles.push(b.at)
-    reasons.push(b.kind === "none" ? `no blocker found at ${b.at.x},${b.at.y} (terrain?)` : `${b.kind} ${b.blocker ?? "blocked"} at ${b.at.x},${b.at.y}`)
+    reasons.push(b.kind === "none" ? `no blocker found for ${e.name} at ${b.at.x},${b.at.y} (terrain? there: ${standingOn(surface, e)})` : `${b.kind} ${b.blocker ?? "blocked"} at ${b.at.x},${b.at.y}`)
   }
-  return hard ? { reason: reasons.slice(0, 4).join("; "), tiles } : undefined
+  return hard ? { reason: reasons.slice(0, 4).join("; "), tiles, unnamed } : undefined
+}
+
+/** B407: what covers the tiles of `e`, any type and force, for the log line of a ghost with no known blocker. */
+function standingOn(surface: LuaSurface, e: EntitySpec): string {
+  const out: string[] = []
+  for (const k of specTiles(e)) {
+    const x = keyX(k)
+    const y = keyY(k)
+    const tile = surface.get_tile(x, y)
+    out.push(tile.valid ? tile.name : "no tile")
+    for (const b of findEntities(surface, { area: { left_top: { x, y }, right_bottom: { x: x + 1, y: y + 1 } } })) out.push(`${b.name}@${b.position.x},${b.position.y}`)
+  }
+  return out.slice(0, 6).join(" ")
 }
 
 function partKind(layout: LayoutState, owner: string): PartConflict["kind"] {
@@ -527,8 +542,17 @@ export function staleUnderRoutes(surface: LuaSurface, force: string, layout: Lay
  * tiles (the splitters of taps off them and of merges onto them), which carry the edge's items too. A merge splitter
  * onto an ore branch stood unbuilt over the branch's old belt; the branch's own pieces all stood, so its repair found
  * "nothing missing" while only the merge route's check (never run: its edge looked fine) saw the stale belt.
+ *
+ * B407 (`rx12` seed 8646103, 5.3-7.9 h): with every route they tap, up to the provider's own trunk. An edge lists its
+ * route and the one it taps; a tap of a tap left out the trunk above. An abandoned growth had left 5 holes in an ore
+ * trunk, 20 repairs of the edges below it said "nothing missing", and steel, poles and then all building stopped.
  */
-export function routeCheck(layout: LayoutState, routes: RouteId[]): { routes: RouteId[]; only?: (this: void, e: EntitySpec) => boolean } {
+export function routeCheck(layout: LayoutState, edgeRoutes: RouteId[]): { routes: RouteId[]; only?: (this: void, e: EntitySpec) => boolean } {
+  const routes = [...edgeRoutes]
+  for (let i = 0; i < routes.length; i++) {
+    const parent = layout.routes[routes[i]]?.tapOf
+    if (parent !== undefined && layout.routes[parent] !== undefined && routes.indexOf(parent) < 0) routes.push(parent)
+  }
   const deps = dependentRoutes(layout, routes)
   if (deps.length <= routes.length) return { routes }
   const own: Record<string, boolean> = {}
