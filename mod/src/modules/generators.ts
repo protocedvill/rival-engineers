@@ -224,10 +224,15 @@ export function smelterColumn(facts: ProtoFacts, p: SmelterParams): ModuleDef {
   if (headFed) {
     // Tail: the centre belt ends at the last furnaces (row yt stays empty under it: a dead end, not a sideload); the east
     // collector turns west along row yt + 1 and joins the west collector, which carries every plate to the head.
+    // B436: it joins from the side, one tile above the collector's (empty) first belt. Both rows' inserters load the lane
+    // that is on the left when it reaches the collector; a curve kept the east row's plates there, so the column gave one
+    // lane (7.5/s on a yellow belt). From the side they land on the right lane.
     L.beltAt(0.5, yt + 0.5, NORTH)
     L.beltAt(10.5, yt + 0.5, SOUTH)
     L.beltAt(10.5, yt + 1.5, WEST)
-    for (let x = 1; x <= 9; x++) L.beltAt(x + 0.5, yt + 1.5, WEST)
+    for (let x = 2; x <= 9; x++) L.beltAt(x + 0.5, yt + 1.5, WEST)
+    L.beltAt(1.5, yt + 1.5, NORTH)
+    L.beltAt(1.5, yt + 0.5, WEST)
     L.beltAt(0.5, yt + 1.5, NORTH)
     ports = [
       { id: "out", kind: "belt-out", pos: { x: 0.5, y: 0.5 }, dir: NORTH, item: plate.name },

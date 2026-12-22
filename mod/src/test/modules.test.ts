@@ -259,6 +259,30 @@ test("B185: a solar field's panels and accumulators are all on its power port's 
   })
 })
 
+for (const headFed of [1, 0]) {
+  test(`B436: a ${headFed === 1 ? "head-fed" : "tail-fed"} smelter column's two furnace rows load both lanes of its output belt`, () => {
+    // Soak pr18 seed 1376111: the head-fed copper smelter (12.5/s) gave exactly 7.5/s for 3 hours, one yellow lane, half its
+    // furnaces full: both rows' plates lay on the collector's left lane. Burner inserters: the lab needs no power.
+    const lab = createLab(24)
+    const def = generatedModule("smelter-column", { recipe: "copper-plate", furnaces: 8, inserter: "burner-inserter", headFed })
+    const origin = { x: lab.origin.x - 6, y: lab.origin.y - 10 }
+    const placed = stampModule(lab.surface, labForce(), def, origin)
+    for (let i = 0; i < def.entities.length; i++) {
+      const e = placed[i]
+      assert(e !== undefined && e.valid, `${def.entities[i].name} placed`)
+      if (e!.type === "inserter") e!.get_fuel_inventory()!.insert({ name: "coal", count: 5 })
+      else if (e!.type === "furnace") e!.get_output_inventory()!.insert({ name: "copper-plate", count: 100 })
+    }
+    const out = def.ports.find((q) => q.id === "out")!
+    const belt = lab.surface.find_entities_filtered({ type: "transport-belt", position: worldPos(origin, out.pos) })[0]
+    after_ticks(1800, () => {
+      const left = belt.get_transport_line(1).get_item_count("copper-plate")
+      const right = belt.get_transport_line(2).get_item_count("copper-plate")
+      assert(left > 0 && right > 0, `plates on the output belt: ${left} on the left lane, ${right} on the right`)
+    })
+  })
+}
+
 test("M7d.5: the game's facts find a fluid's recipe, so the design makes sulfuric acid in a chemistry row", () => {
   // Soak m7d5-robots6: recipeForItem searched products by item only, so the design had "no module makes sulfuric-acid",
   // the battery plant stood without acid, and no robot was ever made. T1 facts hid it (they look recipes up by name).
