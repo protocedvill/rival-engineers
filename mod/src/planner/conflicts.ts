@@ -417,7 +417,8 @@ export function ghostBlockerKind(surface: LuaSurface, faction: FactionState, lay
     const foreign = foreignEntitiesOn(surface, faction.force, [k])
     if (foreign.length > 0) return { kind: "foreign", at: { x, y }, blocker: `${foreign[0].name} of ${foreign[0].force.name}` }
     for (const b of findEntities(surface, { area, force: faction.force })) {
-      if (b.type === "entity-ghost" || b.type === "character" || b.type === "item-entity" || b.type === "item-request-proxy") continue
+      // B411: a driven car is passing through (it is picked up when the member gets out), like the member itself.
+      if (b.type === "entity-ghost" || b.type === "character" || (b.type === "car" && b.get_driver() !== undefined) || b.type === "item-entity" || b.type === "item-request-proxy") continue
       // B382 (fx4 seed 11, 10.1 h): a tap's splitter replaces the tapped route's belt (layout.ts). An older live plan's
       // layout copy still lists that belt, so it read as planned, the blocker as "none", and repair g167 retried 10 rounds
       // and gave up while n51's coal stayed cut. A splitter never shares its footprint with a belt of its own direction.

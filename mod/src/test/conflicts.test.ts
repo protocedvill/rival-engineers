@@ -1214,6 +1214,32 @@ describe("faction conflicts", () => {
     assert(kept.kind !== "stale", `a belt only an older plan knows about is left alone (${kept.kind})`)
   })
 
+  // B411 (rx12 seed 2229258, 9.3 h): coal mine growth g96 had picked up 116 pieces when a member's car drove over one of
+  // its new tiles: "growth blocked: structure car", the growth was abandoned at once and the power plant lost its coal.
+  test("B411: a crew car on a planned tile does not block the piece's ghost", () => {
+    const lab = createLab(24)
+    const a = faction(lab, "car-over", -10, 10)
+    const s = lab.surface
+    const layout = newLayout()
+    const x = math.floor(at(lab, 0, 0).x) + 0.5
+    const y = math.floor(at(lab, 0, 0).y) + 0.5
+    const car = s.create_entity({ name: "car", position: { x, y }, force: a.force })!
+    const driver = s.create_entity({ name: "character", position: { x: x + 6, y: y + 6 }, force: a.force })!
+    const specs = [
+      { name: "transport-belt", x, y, dir: 0, owner: "route:car" },
+      { name: "electric-mining-drill", x: x + 2, y, dir: 0, owner: "n6" },
+    ]
+    assert(ghostBlockerKind(s, a, layout, specs[0]).kind === "structure", "an empty car stays where it is: a blocker")
+    car.set_driver(driver)
+    for (const e of specs) {
+      const k = ghostBlockerKind(s, a, layout, e)
+      assert(k.kind === "none", `${e.name}: the car is no blocker (${k.kind}, ${k.blocker ?? "-"})`)
+    }
+    const d = applyDiff(s, a, [], specs, {}, layout)
+    assert(d.failed.length === 0 && d.ghosts.length === 2, `both ghosts stand under the car (${d.failed.join("; ")})`)
+    assert(car.valid, "the car is untouched")
+  })
+
   // B381 (fx4 seed 555555, 6.6-8.3 h): a tier rework queued 665 in-place swaps on a mine's ore routes; the layout said
   // fast while the yellow belts waited for fast belts. A repair read them as stale and picked them up, cutting the iron
   // trunk. A piece with an open swap into the planned one is that piece on its way.
