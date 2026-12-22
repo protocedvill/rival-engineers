@@ -4,9 +4,9 @@
 import { ProtoFacts } from "../modules/facts"
 import { IDENTITY } from "../modules/geometry"
 import { moduleGrowthClaimConflict } from "./claims"
-import { FOREIGN, FREE, inflate, keyX, keyY, OWN, Rect, rectContains, ROCK, isWet, TerrainView, tkey, TREE, UNKNOWN, Vec } from "./grid"
+import { CLIFF, FOREIGN, FREE, inflate, keyX, keyY, OWN, Rect, rectContains, ROCK, isWet, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
 import { findModule, LayoutState, moduleMargin, PlacedModule, portApproach, portOutside } from "./layout"
-import { beltDrillCap, claimPart, connectedPatch, materializeMinePlan, MaterializedMinePlan, newPatchSearch, PatchPlan, PatchSearch, stepPatchSearch } from "./mine-plan"
+import { beltDrillCap, claimPart, connectedPatch, materializeMinePlan, MaterializedMinePlan, newPatchSearch, openOutputTiles, PatchPlan, PatchSearch, stepPatchSearch } from "./mine-plan"
 import { drillCount, isMining, LANE_HOP, LaneEnd, LaneHop, laneLeadsOut, laneWayOut, openPortEnds, stripOreUnits } from "./placement"
 import { LayoutPolicy } from "./policy"
 
@@ -218,12 +218,14 @@ function finishSearch(p: WholePatchPrep, m: PlacedModule, a: WholePatchArgs): nu
 function fits(m: PlacedModule, a: WholePatchArgs, built: MaterializedMinePlan): boolean {
   const taken = takenFn(m, a.state)
   const obstacles = a.policy.obstacles
+  const open = openOutputTiles(built.full, built.origin, a.facts)
   for (const k of built.claim) {
     const x = keyX(k)
     const y = keyY(k)
     // Own structures the layout doesn't know (bootstrap sites on the patch) are fine: adoption evicts them (D51 (3)).
     const b = a.terrain.block(x, y)
     if (!rectContains(a.region, x, y) || taken(x, y)) return false
+    if (open[k] && (b === WATER || b === CLIFF)) continue
     if (b !== FREE && b !== OWN && !(b === TREE && obstacles.trees === "clear") && !(b === ROCK && obstacles.rocks === "clear")) return false
   }
   const ownRect = { x: built.origin.x, y: built.origin.y, w: built.full.footprint.w, h: built.full.footprint.h }

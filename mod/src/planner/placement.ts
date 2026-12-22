@@ -25,7 +25,7 @@ import { commitModule, dependentRoutes, findModule, isPoleTag, Route, growthEnd,
 import { CandidateFeatures, LayoutPolicy, packingScorer, placementTerms } from "./policy"
 import { CandidateTrace, describeTile, newPlacementAcc, noteFeasible, noteReject, PlacementAcc, planTrace, RejectTrace, traceEvent } from "./trace"
 import { moduleTunnelEnds, routeTunnelMaps, TunnelEnd, tunnelCut, tunnelCuts, TunnelMaps } from "./tunnel-cuts"
-import { claimPart, connectedPatch, materializeMinePlan, patchDrillCount, patchOfKeys, planWholePatch } from "./mine-plan"
+import { claimPart, connectedPatch, materializeMinePlan, openOutputTiles, patchDrillCount, patchOfKeys, planWholePatch } from "./mine-plan"
 
 export interface PlacementRequest {
   /** Instance id. */
@@ -2077,10 +2077,12 @@ function reclaimWholePatch(state: LayoutState, terrain: TerrainView, facts: Prot
   if (plan.covered.length <= have) return restore(`its patch has no better part left (${plan.covered.length} ore tiles, its drills reach ${have})`)
   const built = materializeMinePlan(m.minePlan.full, plan, facts, near, policy.minOreCoverage, collector)
   if (built === undefined) return restore("no mine fits the rest of its patch")
+  const open = openOutputTiles(built.full, built.origin, facts)
   for (const k of built.claim) {
     const x = keyX(k)
     const y = keyY(k)
     const b = view.block(x, y)
+    if (open[k] && (b === WATER || b === CLIFF)) continue
     if (b !== FREE && b !== OWN && !(b === TREE && policy.obstacles.trees === "clear") && !(b === ROCK && policy.obstacles.rocks === "clear")) return restore(`the new part is blocked at ${x},${y}`)
   }
   const nout = built.full.ports.find((p) => p.id === "out")

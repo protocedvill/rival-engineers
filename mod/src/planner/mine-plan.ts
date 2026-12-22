@@ -12,7 +12,7 @@ import { entityRect, portOutsideTile, tileKey } from "../modules/geometry"
 import { placePoles } from "../modules/poles"
 import { EAST, ModuleDef, ModuleEntity, NORTH, Port, SOUTH, WEST } from "../modules/types"
 import { DEFAULT_TIER_NAMES } from "./capacity"
-import { keyX, keyY, OWN, Rect, rectContains, TerrainView, tkey, Vec } from "./grid"
+import { DX, DY, keyX, keyY, OWN, Rect, rectContains, TerrainView, tkey, Vec } from "./grid"
 
 export interface PatchPlan {
   resource: string
@@ -726,6 +726,37 @@ function crossDir(axis: "x" | "y", sign: -1 | 1): 0 | 4 | 8 | 12 {
   return axis === "y" ? (sign < 0 ? WEST : EAST) : sign < 0 ? NORTH : SOUTH
 }
 
+/**
+ * B462 (seed 3333, replay `cl39`, 3.96 h): tiles in front of a collector splitter's outputs where the mine builds nothing. They must stay
+ * empty: an iron ore route's underground exit on one took stone from the splitter, the iron furnaces made bricks of it, and
+ * the plate belts of the whole base clogged. The mine claims them like its own tiles.
+ */
+export function openSplitterOutputs(def: ModuleDef, facts: ProtoFacts): Vec[] {
+  const built: Record<string, boolean> = {}
+  for (const e of def.entities) {
+    const r = entityRect(e, facts)
+    for (let x = r.x; x < r.x + r.w; x++) for (let y = r.y; y < r.y + r.h; y++) built[tileKey(x, y)] = true
+  }
+  const out: Vec[] = []
+  for (const e of def.entities) {
+    if (facts.entity(e.name)?.type !== "splitter") continue
+    const d = math.floor((e.dir ?? 0) / 4)
+    const r = entityRect(e, facts)
+    for (let x = r.x; x < r.x + r.w; x++) {
+      for (let y = r.y; y < r.y + r.h; y++) if (!built[tileKey(x + DX[d], y + DY[d])]) out.push({ x: x + DX[d], y: y + DY[d] })
+    }
+  }
+  return out
+}
+
+/** The open splitter outputs (B462) of a plan as world tiles: water or a cliff there does not stop the mine, no belt fits on it. */
+export function openOutputTiles(def: ModuleDef, origin: Vec, facts: ProtoFacts): Record<number, boolean> {
+  const out: Record<number, boolean> = {}
+  for (const t of openSplitterOutputs(def, facts)) out[tkey(origin.x + t.x, origin.y + t.y)] = true
+  return out
+}
+
+/** World tiles a mine takes: its entities' and its splitters' open outputs (B462). */
 function occupiedKeys(def: ModuleDef, origin: Vec, facts: ProtoFacts): number[] {
   const seen: Record<number, boolean> = {}
   const out: number[] = []
@@ -737,6 +768,10 @@ function occupiedKeys(def: ModuleDef, origin: Vec, facts: ProtoFacts): number[] 
         if (!seen[k]) { seen[k] = true; out.push(k) }
       }
     }
+  }
+  for (const t of openSplitterOutputs(def, facts)) {
+    const k = tkey(origin.x + t.x, origin.y + t.y)
+    if (!seen[k]) { seen[k] = true; out.push(k) }
   }
   out.sort((a, b) => a - b)
   return out

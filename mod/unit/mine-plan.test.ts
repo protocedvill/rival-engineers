@@ -5,9 +5,9 @@ import { powerCheck } from "../src/modules/poles"
 import { EAST, NORTH, SOUTH, WEST } from "../src/modules/types"
 import { entityRect, portOutsideTile } from "../src/modules/geometry"
 import { partEntities } from "../src/planner/build-list"
-import { FREE, keyX, keyY, Rect, TerrainView, tkey, UNKNOWN } from "../src/planner/grid"
+import { CLIFF, FOREIGN, FREE, keyX, keyY, Rect, TerrainView, tkey, UNKNOWN, WATER } from "../src/planner/grid"
 import { commitModule, modulesOnTiles, newLayout, PlacedModule } from "../src/planner/layout"
-import { connectedPatch, liveGrowth, materializeMinePlan, newPatchSearch, planWholePatch, stepPatchSearch, WholePatchMinePlan } from "../src/planner/mine-plan"
+import { connectedPatch, liveGrowth, materializeMinePlan, newPatchSearch, openSplitterOutputs, planWholePatch, stepPatchSearch, WholePatchMinePlan } from "../src/planner/mine-plan"
 import { placeNow, tryExpand } from "../src/planner/placement"
 import { newWholePatchPrep, prepareWholePatchPlacement, stepWholePatch } from "../src/planner/whole-patch"
 import { selectPolicy } from "../src/planner/policy"
@@ -216,6 +216,28 @@ test("M7: the whole-patch search and the mine's preparation run in budgeted step
   eq(b.minePlan!.claim.join(","), a.minePlan!.claim.join(","), "stepped preparation claims the same tiles")
   eq(`${b.origin.x},${b.origin.y} ${b.def.entities.length}`, `${a.origin.x},${a.origin.y} ${a.def.entities.length}`, "same origin and entities")
   ok(prepSteps > steps, `preparation took ${prepSteps} steps`)
+})
+
+test("B462: a mine keeps its plan when its splitter's open output is water or a cliff, not when another thing stands there", () => {
+  const region = { x: 0, y: 0, w: 90, h: 80 }
+  const plain = terrain(region, (x, y) => (x >= 24 && x < 58 && y >= 24 && y < 52 ? "iron-ore" : undefined))
+  const policy = { ...selectPolicy("early-compact", {}), topology: "splitter-tap" as const, searchRadii: [0] }
+  const raw = { ...miningOutpost(F, { resource: "iron-ore", rows: 2, sides: 1 }), rotatable: false, mirrorable: false }
+  const mine = (view: TerrainView): PlacedModule => {
+    const placed = placeNow({ id: "mine", def: raw, targets: {}, center: { x: 35, y: 35 }, region }, newLayout(), plain, policy)
+    eq(placed.phase, "done", `small placement (${placed.reason})`)
+    const m = placed.result!
+    const prep = newWholePatchPrep()
+    while (prep.stage !== "done") stepWholePatch(prep, m, { terrain: view, facts: F, region, policy, splitters: true }, 1000)
+    return m
+  }
+  const m = mine(plain)
+  ok(m.minePlan !== undefined && m.minePlan.full.params?.collector === "splitter", "a whole-patch mine with splitters")
+  const open = openSplitterOutputs(m.minePlan!.full, F).map((t) => tkey(m.origin.x + t.x, m.origin.y + t.y))
+  ok(open.length > 0, `it has open splitter outputs (${open.length})`)
+  const withTile = (kind: number): TerrainView => ({ ...plain, block: (x, y) => (tkey(x, y) === open[0] ? kind : plain.block(x, y)) })
+  for (const kind of [WATER, CLIFF]) eq(mine(withTile(kind)).minePlan?.claim.join(","), m.minePlan!.claim.join(","), `the same mine with ${kind === WATER ? "water" : "a cliff"} there`)
+  ok(mine(withTile(FOREIGN)).minePlan?.claim.join(",") !== m.minePlan!.claim.join(","), "not the same mine with a foreign building there")
 })
 
 test("B21 finds an older module under a later whole-patch claim", () => {
@@ -433,6 +455,14 @@ test("P44 (b): a several-row whole-patch mine joins its rows with splitters: no 
     eq(st.initial.ports[0].pos.y, st.full.ports[0].pos.y, "output y stays fixed")
     eq(powerCheck(st.full.entities, F).unpowered.length, 0, "all planned drills are powered")
     eq(st.full.params?.collector, "splitter", "the mine records its collector")
+    // B462: the splitters' open outputs belong to the mine: a belt of another flow there takes its ore.
+    for (const [def, tiles] of [[st.full, st.claim], [st.initial, st.occupied]] as const) {
+      const open = openSplitterOutputs(def, F)
+      for (const t of open) ok(tiles.indexOf(tkey(st.origin.x + t.x, st.origin.y + t.y)) >= 0, `open splitter output ${t.x},${t.y} is claimed`)
+    }
+    const outBelt = st.full.ports[0].pos
+    const back = { 0: [0, 1], 4: [-1, 0], 8: [0, -1], 12: [1, 0] }[st.full.ports[0].dir as 0 | 4 | 8 | 12]
+    ok(st.claim.indexOf(tkey(st.origin.x + math.floor(outBelt.x) + back[0], st.origin.y + math.floor(outBelt.y) + back[1])) >= 0, "the tile behind the outlet's turn is claimed")
   }
 })
 
