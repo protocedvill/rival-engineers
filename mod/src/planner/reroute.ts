@@ -108,18 +108,20 @@ export function planReroute(base: LayoutState, terrain: TerrainView, facts: Prot
     }
   }
   for (const rid of layout.routeOrder) layout.routes[rid].fixed = true
-  const view: TerrainView = {
-    wet: (x, y) => isWet(terrain, x, y),
-    block: (x, y) => {
+  const look = (x: number, y: number, belt: boolean): number => {
       const k = tkey(x, y)
       // M7c.8 (fixes-360 seed 11, minute 630): a reroute never evicts or re-lays pole lines, so their poles stay solid
       // here. The claim view reads them as free (B37, for plans that re-lay them): an in-place coal reroute ran over
       // main-line poles, a later repair picked the pole up as "not in the layout" and the whole base lost power.
       if (isPoleTag(layout.occ[k])) return OWN
       if (avoid?.[k] === true) return FOREIGN
-      const b = terrain.block(x, y)
+      const b = (belt ? terrain.belt?.(x, y) : undefined) ?? terrain.block(x, y)
       return freed[k] && b === OWN ? FREE : b
-    },
+  }
+  const view: TerrainView = {
+    wet: (x, y) => isWet(terrain, x, y),
+    block: (x, y) => look(x, y, false),
+    belt: terrain.belt === undefined ? undefined : (x, y) => look(x, y, true),
     clearCost: (x, y) => terrain.clearCost?.(x, y) ?? 0,
     ore: (x, y) => terrain.ore(x, y),
   }

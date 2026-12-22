@@ -11,7 +11,7 @@ import { BeltTier, beltTiers, tierByBelt } from "../src/planner/capacity"
 import { routeId, layoutClaimTag } from "../src/shared/ids"
 import { rekeyLayout, rekeyRequest } from "../src/planner/rekey"
 import { dirIndex, FOREIGN, FREE, keyX, keyY, OWN, ROCK, TerrainView, tkey, TREE, UNKNOWN } from "../src/planner/grid"
-import { checkLayoutIndexes, findModule, growthUnitRects, LayoutState, moduleMargin, portOutside, portTag, ripRoute } from "../src/planner/layout"
+import { checkLayoutIndexes, findModule, growthUnitRects, layoutMargins, LayoutState, moduleMargin, portOutside, portTag, ripRoute } from "../src/planner/layout"
 import { CompareResult, logisticsFirst, newPlanJob, PlanRequest, runJob, stepPlan } from "../src/planner/plan"
 import { freeOrePatches, freePatchRate, laneLeadsOut, laneWayOut, layoutLaneGround, openPortEnds, sealedInputs } from "../src/planner/placement"
 import { EARLY_COMPACT, LayoutPolicy } from "../src/planner/policy"
@@ -228,6 +228,19 @@ function replay(name: string, opts: ReplayOptions = {}): void {
         return view.block(x, y)
       },
       ore: (x, y) => view.ore(x, y),
+    }
+    // REPLAY_RINGS=1 (B439): a capture shows the built modules' empty margin rings as own ground; open them to belts, as
+    // the game's view does now (the ground under a ring is not in the capture: free).
+    const base = fx.base
+    if (os.getenv("REPLAY_RINGS") !== undefined && base !== undefined) {
+      const rings = layoutMargins(base)
+      const pole: Record<number, boolean> = {}
+      for (const p of base.poles ?? []) pole[tkey(p.x, p.y)] = true
+      terrain.belt = (x, y) => {
+        const b = terrain.block(x, y)
+        const k = tkey(x, y)
+        return b === OWN && rings[k] && !pole[k] && base.occ[k] === undefined && base.routeOcc[k] === undefined && base.mine?.[k] === undefined ? FREE : b
+      }
     }
     if (os.getenv("REPLAY_SEARCHES") !== undefined) planTrace.searches = (line) => print(`  SEARCH ${line}`)
     startTrace()

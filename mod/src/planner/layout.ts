@@ -1356,7 +1356,7 @@ export function checkLayout(state: LayoutState, terrain: TerrainView, maxUndergr
     if (used[k] !== undefined && used[k] !== route.id) problems.push(`${route.id}: ${what} at ${x},${y} shares a tile with ${used[k]}`)
     used[k] = route.id
     if (foot[k] !== undefined) problems.push(`${route.id}: ${what} at ${x},${y} inside module ${foot[k]}`)
-    if (hardTerrain(terrain.block(x, y))) problems.push(`${route.id}: ${what} at ${x},${y} on blocked terrain`)
+    if (hardTerrain(terrain.belt?.(x, y) ?? terrain.block(x, y))) problems.push(`${route.id}: ${what} at ${x},${y} on blocked terrain`)
   }
   const lines: Record<string, { a: number; b: number; route: string }[]> = {}
   for (const id of state.routeOrder) {

@@ -21,6 +21,11 @@ export const BLOCK_NAMES = ["free", "tree", "rock", "own", "foreign", "water", "
 export interface TerrainView {
   /** Obstacle class of a tile (integer tile coordinates: the tile whose top-left corner is (x, y)). */
   block(x: number, y: number): number
+  /**
+   * B439 (user, in-session 2026-12-22): `block` as a belt route sees it. The one-tile margin ring the faction reserves round
+   * its built modules is a structure to everything else, and open ground to its own belts. Absent: `block`.
+   */
+  belt?(x: number, y: number): number
   /** The resource under a tile, if any. */
   ore(x: number, y: number): string | undefined
   /** Live neighbor with a fluid connection in this direction. Used when growth touches plumbing absent from its layout. */

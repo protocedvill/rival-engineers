@@ -24,7 +24,7 @@ import { beltTiers, BeltTier, tierByBelt } from "./capacity"
 import { buildGraph, FactoryGraph } from "./graph"
 import { claimed, otherClaims, otherOreFields } from "../world/claims"
 import { boxTiles, CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, OWN, Rect, ROCK, isWet, TerrainView, tkey, TREE, unionRect, UNKNOWN, Vec, WATER } from "./grid"
-import { findModule, isPoleTag, LayoutState } from "./layout"
+import { findModule, isPoleTag, layoutMargins, LayoutState } from "./layout"
 import { newPlanJob, PlanJob, PlanRequest, stepPlan } from "./plan"
 import { LayoutPolicy, selectPolicy } from "./policy"
 import { markDirty, newTerrain, requestArea, stepTerrain, terrainReady, terrainView } from "./terrain"
@@ -405,6 +405,33 @@ export function claimView(name: string | undefined, surface: string, base: Terra
     const b = base.block(x, y)
     return b !== WATER && b !== UNKNOWN && isle(x, y) ? WATER : b
   }
+  // B439: the empty margin rings of the layout's modules (only `belt` reads them as open ground).
+  let rings: Record<number, boolean> | undefined
+  const look = (x: number, y: number, belt: boolean): number => {
+    // B249: the tile's raw block and key once per call (each `raw` is a terrain lookup plus the island check).
+    const b = raw(x, y)
+    const k = tkey(x, y)
+    if (b === CLIFF && blast()) {
+      if (others.length > 0 && claimed(others, k)) return FOREIGN
+      return ROCK
+    }
+    // B37: the faction's own pole-line poles (built or ghosts) are clearable ground: the layout's pole tag carries
+    // the eviction cost, and a plan that takes the tile evicts the line.
+    if (poles && b === OWN && isPoleTag(layout!.occ[k])) return FREE
+    if (leavingClear && b === OWN && faction !== undefined && leaving()[k] !== undefined && (layout === undefined || (layout.occ[k] === undefined && layout.routeOcc[k] === undefined))) {
+      // Pre-soak review D5: another faction's claim still wins.
+      return others.length > 0 && claimed(others, k) ? FOREIGN : TREE
+    }
+    if (evictable !== undefined && evictable[k] && (layout === undefined || (layout.occ[k] === undefined && layout.routeOcc[k] === undefined))) {
+      if (b === FREE || b === TREE || b === ROCK || b === OWN) return TREE
+    }
+    if (b !== FREE && b !== TREE && b !== ROCK) return b
+    if (others.length > 0 && claimed(others, k)) return FOREIGN
+    if (reserved === undefined || !reserved[k]) return b
+    if (layout !== undefined && (layout.occ[k] !== undefined || layout.routeOcc[k] !== undefined || layout.reserved[k] !== undefined || layout.mine?.[k] !== undefined)) return b
+    if (belt && layout !== undefined && (rings ??= layoutMargins(layout))[k]) return b
+    return OWN
+  }
   return {
     // B371: islands read as water above; real water is the base's.
     wet: (x, y) => isWet(base, x, y),
@@ -414,30 +441,8 @@ export function claimView(name: string | undefined, surface: string, base: Terra
       if (fill && b === WATER) return (others.length > 0 && claimed(others, tkey(x, y))) || !shore(x, y) || base.block(x, y) !== WATER ? 0 : fillCost
       return base.clearCost?.(x, y) ?? 0
     },
-    block: (x, y) => {
-      // B249: the tile's raw block and key once per call (each `raw` is a terrain lookup plus the island check).
-      const b = raw(x, y)
-      const k = tkey(x, y)
-      if (b === CLIFF && blast()) {
-        if (others.length > 0 && claimed(others, k)) return FOREIGN
-        return ROCK
-      }
-      // B37: the faction's own pole-line poles (built or ghosts) are clearable ground: the layout's pole tag carries
-      // the eviction cost, and a plan that takes the tile evicts the line.
-      if (poles && b === OWN && isPoleTag(layout!.occ[k])) return FREE
-      if (leavingClear && b === OWN && faction !== undefined && leaving()[k] !== undefined && (layout === undefined || (layout.occ[k] === undefined && layout.routeOcc[k] === undefined))) {
-        // Pre-soak review D5: another faction's claim still wins.
-        return others.length > 0 && claimed(others, k) ? FOREIGN : TREE
-      }
-      if (evictable !== undefined && evictable[k] && (layout === undefined || (layout.occ[k] === undefined && layout.routeOcc[k] === undefined))) {
-        if (b === FREE || b === TREE || b === ROCK || b === OWN) return TREE
-      }
-      if (b !== FREE && b !== TREE && b !== ROCK) return b
-      if (others.length > 0 && claimed(others, k)) return FOREIGN
-      if (reserved === undefined || !reserved[k]) return b
-      if (layout !== undefined && (layout.occ[k] !== undefined || layout.routeOcc[k] !== undefined || layout.reserved[k] !== undefined || layout.mine?.[k] !== undefined)) return b
-      return OWN
-    },
+    block: (x, y) => look(x, y, false),
+    belt: reserved === undefined || layout === undefined ? undefined : (x, y) => look(x, y, true),
     // D46: ore of another faction's field is not this faction's resource (a drill reaching it is refused, B6).
     ore: (x, y) => {
       const o = base.ore(x, y)

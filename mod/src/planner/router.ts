@@ -331,7 +331,7 @@ export function tileCost(state: LayoutState, terrain: TerrainView, policy: Layou
   if (occupant !== undefined && rip && req.taps !== undefined && req.taps.indexOf(occupant) >= 0) return -1
   if (occupant !== undefined && req.keep?.[occupant] === true) return -1
   if (occupant !== undefined) extra += w.rip + (moving ? req.move!.cost : 0) // The claim query admitted only a rippable route.
-  const b = terrain.block(x, y)
+  const b = terrain.belt?.(x, y) ?? terrain.block(x, y)
   if (b === TREE) {
     if (policy.obstacles.trees !== "clear") return -1
     extra += w.clearTree
@@ -510,7 +510,7 @@ export function exposeTap(state: LayoutState, terrain: TerrainView, policy: Layo
         const tile = tkey(x, y)
         const reserved = state.reserved[tile]
         if (state.routeOcc[tile] !== undefined || (reserved !== undefined && reserved !== source && reserved !== lane)) break
-        if (terrain.block(x, y) !== FREE || tileCost(state, terrain, policy, req, false, x, y) < 0) break
+        if ((terrain.belt?.(x, y) ?? terrain.block(x, y)) !== FREE || tileCost(state, terrain, policy, req, false, x, y) < 0) break
         added.push(tile)
         const prev = exposed[exposed.length - 1]
         const prevTile = tkey(prev.x, prev.y)

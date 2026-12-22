@@ -687,7 +687,8 @@ function pipeCallbacks(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, po
  * runtime verifies each tile can actually take a pipe before marking it free; layout collisions still apply.
  */
 function pipeTerrain(terrain: TerrainView, f: NonNullable<ConnectionRequest["fluid"]>): TerrainView {
-  if (f.verifiedFree === undefined) return terrain
+  // B439: only belts cross the modules' margin rings; without `belt` the pipe search sees them as the structures they were.
+  if (f.verifiedFree === undefined && terrain.belt === undefined) return terrain
   return {
     block: (x, y) => f.verifiedFree?.[tkey(x, y)] === true ? FREE : terrain.block(x, y),
     wet: (x, y) => isWet(terrain, x, y),

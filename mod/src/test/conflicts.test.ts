@@ -7,11 +7,11 @@ import { FactionState } from "../jobs/types"
 import { generatedModule } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { EAST, ModuleDef } from "../modules/types"
-import { allParts, partEntities } from "../planner/build-list"
+import { allParts, factoryReserveTiles, partEntities } from "../planner/build-list"
 import { beltTiers } from "../planner/capacity"
 import { abandonParts, applyDiff, checkBuild, cloggedBelts, ghostBlockerKind, ghostKey, hardGhostFailure, mergeBranchOutlet, mergeTrunkSide, routeCheck, specKey, staleUnderRoutes, tuneMergeSplitters } from "../planner/conflicts"
 import { boxTiles, FOREIGN, FREE, keyX, keyY, OWN, TerrainView, tkey, TREE, Vec } from "../planner/grid"
-import { commitModule, findModule, growthUnitRects, LayoutState, newLayout, PlacedModule } from "../planner/layout"
+import { commitModule, findModule, growthUnitRects, layoutMargins, LayoutState, newLayout, PlacedModule } from "../planner/layout"
 import { addEdge, addNode, newGraph } from "../planner/logical"
 import { newRoutingJob, runJob } from "../planner/plan"
 import { selectPolicy } from "../planner/policy"
@@ -1176,6 +1176,34 @@ describe("faction conflicts", () => {
     assert(view.block(x, y) === TREE, `a belt being picked up is clearable (${view.block(x, y)})`)
     assert(view.block(x + 1, y) === OWN, "a belt staying is still a wall")
     assert(claimView(a.name, s.name, base).block(x, y) === OWN, "outside a plan's view (growths, reroutes) it stays a wall")
+  })
+
+  // B439 (mf23 seed 6666666, 2.65 h): a coal belt had crossed the copper smelter's empty margin ring; once it was gone the
+  // ring read as a wall, no new belt could reach the iron smelter and it was torn down.
+  test("B439: a built module's empty margin ring is open to the faction's belts and to nothing else", () => {
+    const lab = createLab(24)
+    const a = faction(lab, "ring", -10, 10)
+    const layout = newLayout()
+    const m = place(layout, "smelt", "smelter-column", { recipe: "iron-plate", furnaces: 4 }, { x: math.floor(lab.origin.x) - 4, y: math.floor(lab.origin.y) - 6 })
+    ;(storage.factories ??= {})[a.name] = { layout } as never
+    a.brain!.reserved = {}
+    for (const k of factoryReserveTiles(layout)) a.brain!.reserved[k] = true
+    const held = tkey(m.rect.x - 9, m.rect.y)
+    a.brain!.reserved[held] = true
+    const base = { block: () => FREE, ore: () => undefined } as unknown as TerrainView
+    const view = claimView(a.name, lab.surface.name, base, true, true)
+    const rings = layoutMargins(layout)
+    let open = 0
+    for (const [k0] of pairs(rings)) {
+      const k = k0 as number
+      if (layout.occ[k] !== undefined || layout.reserved[k] !== undefined) continue
+      open++
+      assert(view.block(keyX(k), keyY(k)) === OWN, "a wall to placement, poles and pipes")
+      assert(view.belt!(keyX(k), keyY(k)) === FREE, "open to a belt")
+    }
+    assert(open > 0, "the module has empty ring tiles")
+    assert(view.belt!(keyX(held), keyY(held)) === OWN, "ground reserved for something else stays a wall")
+    delete storage.factories![a.name]
   })
 
   // B423 (nx16 seed 1212121, 5.88 h): the check ran while the belts of the module just given up still stood.

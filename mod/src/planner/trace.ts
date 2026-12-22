@@ -162,7 +162,7 @@ function routeBlocker(state: LayoutState, terrain: TerrainView, search: Search, 
   if (mo !== undefined && mo !== req.to.module && mo !== req.from?.module) return `mine claim ${mo}`
   const ro = state.routeOcc[k]
   if (ro !== undefined) return `route ${ro}${state.routes[ro]?.fixed ? " (fixed)" : search.rip ? "" : " (no rip pass)"}`
-  const b = terrain.block(x, y)
+  const b = terrain.belt?.(x, y) ?? terrain.block(x, y)
   return `terrain ${BLOCK_NAMES[b] ?? b}`
 }
 
