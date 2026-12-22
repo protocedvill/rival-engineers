@@ -23,7 +23,7 @@ import { bumpLayout, evictPoleLines, findModule, isPoleTag, LayoutState, lineKey
 import type { ModuleDef } from "../modules/types"
 import { LayoutPolicy } from "./policy"
 import { joinTiles, tunnelSite } from "./tunnel"
-import { proveSealFromGoal, SealOutcome } from "./route-seal"
+import { proveSealFromGoal, SealOutcome, SealProof, SealTransport } from "./route-seal"
 import { cache as registerCache } from "../cache-registry"
 
 const movesPortsCache: Record<string, boolean> = registerCache("router.movesPortsCache", {})
@@ -934,8 +934,71 @@ function stepSeal(s: Search, state: LayoutState, terrain: TerrainView, policy: L
  * during the search; this runs only after a failure that left no proof, over the same real moves (`sealBackward`). A
  * window edge marks the proof `edge`, which is not enclosure.
  */
-export function proveBeltSeal(s: Search, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, cap: number): SealOutcome {
-  if (s.goalS < 0 || sealTile(s, s.req.goal.x, s.req.goal.y) < 0) return { visited: 0, inconclusive: true }
+function proveBeltSeal(s: Search, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, cap: number): SealOutcome {
+  const m = beltMovesBack(s, state, terrain, policy, cap)
+  return m === undefined ? { visited: 0, inconclusive: true } : proveSealFromGoal(m)
+}
+
+/**
+ * B419 (rx12 seed 1376111, g71/g72: ~30 game-min each): `proveBeltSeal`'s flood ignores that a route may not use a tile
+ * twice, so a pocket whose only way on turns back over the route's own underground exit looks open, and the search then
+ * runs out of every window to find that out. This walks back from the goal one path at a time (depth first, no tile of
+ * a path used again). If it runs out, no route exists: every path was tried. An open port or a large pocket reaches
+ * `cap` states first: no conclusion.
+ */
+function proveBeltPocket(s: Search, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, cap: number): SealOutcome {
+  const m = beltMovesBack(s, state, terrain, policy, cap)
+  if (m === undefined || cap <= 0) return { visited: 0, inconclusive: true }
+  const used: Record<number, boolean> = {}
+  const tiles: Record<number, boolean> = {}
+  // One frame per state of the path: the states before it, the next to try, and the tiles the path took to get here.
+  const stack: { st: number; prev: number[]; i: number; held: number[] }[] = []
+  let visited = 0
+  const enter = (st: number, held: number[]): void => {
+    const prev: number[] = []
+    for (const h of held) {
+      used[h] = true
+      tiles[h] = true
+    }
+    m.before(st, (p) => {
+      prev.push(p)
+    })
+    visited++
+    stack.push({ st, prev, i: 0, held })
+  }
+  enter(s.goalS, [math.floor(s.goalS / 4)])
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1]
+    if (top.i >= top.prev.length) {
+      for (const h of top.held) delete used[h]
+      stack.pop()
+      continue
+    }
+    const st = top.prev[top.i++]
+    const own = math.floor(st / 4)
+    // The tile one behind the later state: the belt itself, or an underground's exit (a tunnel cross's crossed tile).
+    const d = top.st % 4
+    const behind = math.floor(top.st / 4) - DX[d] - DY[d] * s.w
+    if (used[own] === true || used[behind] === true) continue
+    if (m.start(st)) return { visited, inconclusive: false }
+    if (visited >= cap) return { visited, inconclusive: true }
+    enter(st, own === behind ? [own] : [own, behind])
+  }
+  let n = 0
+  for (const [,] of pairs(tiles)) n++
+  return { proof: { side: "goal", tiles: n, edge: m.edge!() }, visited, inconclusive: false }
+}
+
+/** The proof that a failed search's goal is enclosed, if there is one: the flood's (B157), else (`pocket`) B419's. */
+export function proveBeltClosed(s: Search, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, cap: number, pocket: boolean): SealProof | undefined {
+  const flood = proveBeltSeal(s, state, terrain, policy, cap).proof
+  if (flood !== undefined || !pocket || s.reason !== "no path") return flood
+  return proveBeltPocket(s, state, terrain, policy, cap).proof
+}
+
+/** The belt's moves backwards from the goal, for the seal proofs (`sealBackward`'s, without its queues). */
+function beltMovesBack(s: Search, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, cap: number): SealTransport | undefined {
+  if (s.goalS < 0 || sealTile(s, s.req.goal.x, s.req.goal.y) < 0) return undefined
   const pass: Record<number, boolean> = {}
   let edge = false
   const passAt = (x: number, y: number): boolean => {
@@ -958,8 +1021,8 @@ export function proveBeltSeal(s: Search, state: LayoutState, terrain: TerrainVie
   }
   if (s.req.start !== undefined) add(s.req.start.x, s.req.start.y, s.req.start.dir)
   for (const c of s.tapStarts) add(c.tap.x2 + DX[c.tap.dir], c.tap.y2 + DY[c.tap.dir], c.tap.dir)
-  if (s.tapStarts.length === 0 && s.req.start === undefined) return { visited: 0, inconclusive: true }
-  return proveSealFromGoal({
+  if (s.tapStarts.length === 0 && s.req.start === undefined) return undefined
+  return {
     goals: [s.goalS],
     start: (st) => starts[st] === true,
     before: (st, emit) => {
@@ -998,7 +1061,7 @@ export function proveBeltSeal(s: Search, state: LayoutState, terrain: TerrainVie
     },
     edge: () => edge,
     cap,
-  })
+  }
 }
 
 /** B307: records a blocked tile a rip-mode search could take (another route's, not fixed). Returns `cost`. */

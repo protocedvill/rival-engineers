@@ -19,7 +19,7 @@ import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch
 import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
 import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicFront, organicPolicy } from "./policy"
 import { BuiltPole, newPoleJob, PoleJob, stepPoles } from "./power"
-import { exposeTap, minTileCost, newSearch, proveBeltSeal, retargetSearch, RouteRequest, Search, searchResult, stepSearch, tileCost, underPassable } from "./router"
+import { exposeTap, minTileCost, newSearch, proveBeltClosed, retargetSearch, RouteRequest, Search, searchResult, stepSearch, tileCost, underPassable } from "./router"
 import { newPipeSearch, pipeFailureNotes, provePipeSeal, proveStartEnclosed, stepPipeSearch, unknownFrontier } from "./pipe-router"
 import type { PipeCallbacks, PipeSearch, PipeStep } from "./pipe-router"
 import type { RouteFailure } from "./route-failure"
@@ -2158,8 +2158,8 @@ function searchFailed(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, pol
   // B157: the same reverse-goal flood the pipe uses, over the belt's real moves. `stepSeal` usually has an answer by
   // now; this covers a failure it left unpriced (a cap, or a search that stopped before the seal finished).
   if (cur.search.sealed === undefined && (policy.router.sealCheck ?? 0) > 0) {
-    const proof = proveBeltSeal(cur.search, job.layout, terrain, policy, policy.router.sealCheck!)
-    if (proof.proof !== undefined) cur.search.sealed = proof.proof
+    // B419: tiles a retry ruled out (`avoid`) are this search's, not the layout's: no pocket proof with them.
+    cur.search.sealed = proveBeltClosed(cur.search, job.layout, terrain, policy, policy.router.sealCheck!, next(cur.avoid)[0] === undefined)
   }
   routeEvidence(job, cur.conn, cur.search, cur.rip, cur.winScale)
   // B394: a failed move pass goes on as a failed rip pass (wider windows, then re-placement).

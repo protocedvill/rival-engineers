@@ -108,6 +108,8 @@ interface ReplayOptions {
   failureExcludes?: string
   /** B394: built routes the plan must have moved (`PlanStats.moves`), at least. */
   moves?: number
+  /** Most belt and pipe search work the plan may take (a proof that ends a hopeless search early). */
+  maxRouteWork?: number
   /** B188: a failed route of this connection must carry a start-side seal proof (what relocates a built provider). */
   sealedStart?: string
   /** Requests that represent route-reassignment providers and must use an independent mine site. */
@@ -258,6 +260,7 @@ function replay(name: string, opts: ReplayOptions = {}): void {
     if (opts.failureIncludes !== undefined) ok(string.find(why.join("; "), opts.failureIncludes, 1, true)[0] !== undefined, `failure includes ${opts.failureIncludes}: ${why.join("; ")}`)
     if (opts.failureExcludes !== undefined) ok(string.find(why.join("; "), opts.failureExcludes, 1, true)[0] === undefined, `failure excludes ${opts.failureExcludes}: ${why.join("; ")}`)
     if (opts.moves !== undefined) ok((job.stats.moves ?? 0) >= opts.moves, `built routes moved: ${job.stats.moves ?? 0} (at least ${opts.moves})`)
+    if (opts.maxRouteWork !== undefined) ok(job.stats.routeWork <= opts.maxRouteWork, `route work ${math.floor(job.stats.routeWork)} (at most ${opts.maxRouteWork})`)
     if (opts.sealedStart !== undefined) {
       const proof = (job.evidence ?? []).find((e) => e.kind === "route" && e.subject === opts.sealedStart && e.sealed?.side === "start" && e.sealed.edge !== true)
       ok(proof !== undefined, `${opts.sealedStart}: a start-side seal proof`)
@@ -1095,6 +1098,10 @@ replay("eff3-seed11-g147-installed", { expect: "done" })
 // new routes evict the pole line to the oil complex (n67, n72, n74), and the capture's ground east of x -458 is unknown,
 // so it cannot be laid again here (a separate problem).
 replay("fx8-s44444-g68-walled", { expect: "any", failureExcludes: "labs.in-chemical-science-pack", moves: 1 })
+// B419 (rx12 seed 1376111 g72, ~30 game-min in game): the green row's iron port opens on a 2x2 pocket whose only way on
+// turns back over the route's own underground exit. No route exists; the search ran out of windows up to 463x518 to find
+// out (11.2M work), three times over. The pocket proof ends it at window 1 (0.72M).
+replay("rx12-seed1376111-g72-pocket", { expect: "failed", maxRouteWork: 2000000 })
 // REPLAY_ADHOC=<file>[,<file>...]: replay soak captures by absolute path, reporting only (with REPLAY_SEARCHES=1, a
 // line per route search: where the work goes). Its test names hold the file name, so `-t` can pick one.
 for (const [f] of string.gmatch(os.getenv("REPLAY_ADHOC") ?? "", "([^,]+)")) replay(f, { expect: "any" })
