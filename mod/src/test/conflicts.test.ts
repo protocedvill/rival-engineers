@@ -23,7 +23,7 @@ import { claimOreField } from "../world/claims"
 import { at, createLab, Lab } from "./lab"
 import { followRoute } from "./route-lab"
 import { getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBelts } from "../planner/runtime"
-import { FactoryGoal, growNode, growNow, reroute, startFactory, upgradeUnfinished } from "../strategy/factory"
+import { FactoryGoal, growNode, growNow, reroute, startFactory, updateGrowing, upgradeUnfinished } from "../strategy/factory"
 import { getConfig } from "../config"
 import { goalId } from "../shared/ids"
 import { addClearJob, addPlaceJob, addStockpile, addUpgradeJob } from "../jobs/faction"
@@ -378,13 +378,54 @@ describe("faction conflicts", () => {
     const capacity = m.canonical.rates
     addNode(f.graph, { id: m.id, role: "grow", kind: "module", item: "iron-plate", capacity, planned: capacity, powerW: 0, lifecycle: "built", status: "ok", createdTick: game.tick })
     addEdge(f.graph, { id: "edge", role: conn, kind: "belt", from: producer, fromPort: "port", to: consumer, toPort: "port", item: "iron-plate", plannedRate: 2, physical: [rid] })
+    // P78: the module runs flat out and a built consumer of it lacks its item, but this growth is not small.
+    f.graph.nodes[m.id].measured = { states: { working: 1 }, missing: {} } as never
+    addNode(f.graph, { id: moduleId("starved"), role: "starved", kind: "module", capacity, planned: capacity, powerW: 0, lifecycle: "built", status: "ok", createdTick: game.tick, measured: { states: {}, missing: { "iron-plate": 0.6 } } } as never)
+    addEdge(f.graph, { id: "relief", role: connectionId("relief"), kind: "belt", from: m.id, fromPort: "out", to: moduleId("starved"), toPort: "in", item: "iron-plate", plannedRate: 1, physical: [] })
     const started = growNow(a, f, { node: m.id, role: "grow", units: 1, have: 1, need: 2 })
     assert(started === true, f.waiting.join("; "))
     const b = f.goals[0].growBuild!
     assert(b.phase === "poles" && (b.poleJobs?.length ?? 0) > 0, "replacement pieces stage before cutover")
+    assert(b.priority === getConfig().factoryBuildPriority, `P78: a growth of more than 80 pieces (this one: 93) waits its turn (${b.priority})`)
     assert((b.breakAfter?.length ?? 0) > 0 && b.clearJobs.length === 0, "old route pickups wait")
     assert(followRoute(lab.surface, job.layout, route) === undefined, "the built line still connects with replacement ghosts present")
     assert(f.graph.edges.edge.plannedRate === 2 && f.graph.edges.edge.physical[0] === rid, "the logical edge keeps its planned rate and physical route")
+  })
+
+  test("P78: a small growth of a module running flat out goes ahead of other builds", () => {
+    // fx10 seed 11: the steel column's 47-piece growth waited 3.1 game-hours behind a 2511-piece build of its priority.
+    const lab = createLab(64)
+    const a = faction(lab, "p78", 40, 0)
+    const f = startFactory(a)
+    const m = place(f.layout, "steel", "smelter-column", { recipe: "iron-plate", furnaces: 4, headFed: 1 }, { x: math.floor(lab.origin.x) - 5, y: math.floor(lab.origin.y) - 12 })
+    const stamp = stampParts(lab.surface, a.force, f.layout, allParts(f.layout), false)
+    assert(stamp.failed.length === 0, stamp.failed.join("; "))
+    // A tree on the new ground: clearing it goes ahead too.
+    const strip = growthUnitRects(m, 1)[0]
+    const tree = lab.surface.create_entity({ name: "tree-01", position: { x: strip.x + strip.w / 2, y: strip.y + strip.h / 2 } })!
+    scan(lab, f.terrain, a.force)
+    const capacity = m.canonical.rates
+    const node = { kind: "module", capacity, planned: capacity, powerW: 0, lifecycle: "built", status: "ok", createdTick: game.tick }
+    addNode(f.graph, { ...node, id: m.id, role: "steel", item: "iron-plate", measured: { states: { working: 1 }, missing: {} } } as never)
+    addNode(f.graph, { ...node, id: moduleId("starved"), role: "starved", measured: { states: {}, missing: { "iron-plate": 0.6 } } } as never)
+    addEdge(f.graph, { id: "relief", role: connectionId("relief"), kind: "belt", from: m.id, fromPort: "out", to: moduleId("starved"), toPort: "in", item: "iron-plate", plannedRate: 1, physical: [] })
+    assert(growNow(a, f, { node: m.id, role: "steel", units: 1, have: 1, need: 2 }) === true, f.waiting.join("; "))
+    const want = getConfig().factoryBuildPriority + 5
+    const b = f.goals[0].growBuild!
+    assert(b.priority === want && b.clearPriority === want, `its jobs go first (${b.priority}, pick-ups ${b.clearPriority}; want ${want})`)
+    for (let i = 0; i < 4 && b.phase !== "place"; i++) {
+      for (const id of b.clearJobs) {
+        const job = a.board.jobs[id]
+        if (job === undefined || job.status === "failed") continue
+        assert(job.priority === want, `clear job at ${job.priority}`)
+        if (job.payload.kind === "clear" && job.payload.target.valid) job.payload.target.destroy()
+        failJob(a.board, id, "test", game.tick)
+      }
+      updateGrowing({ faction: a, f, force: game.forces[a.force], config: getConfig(), surface: lab.surface, tick: game.tick, entities: {}, waiting: [] } as never, f.goals[0])
+    }
+    assert(!tree.valid, "the tree was cleared for it")
+    assert(b.phase === "place" && b.placeJobs.length > 0, `placed (${b.phase}): ${f.waiting.join("; ")}`)
+    for (const id of b.placeJobs) assert(a.board.jobs[id].priority >= want, `place job at ${a.board.jobs[id].priority}`)
   })
 
   test("B365: a mine whose growth area is blocked (ore left) counts failed growths and gets a parallel provider", () => {

@@ -406,3 +406,26 @@ export function heldBy(spec: Pick<GoalSpec, "kind" | "edges">, held: Record<stri
  * (below power's). D88 (user-approved 2026-12-01); the value is an agent guess in the M7 report's magic numbers.
  */
 export const ROBOT_JOB_BONUS = 5
+
+/** P78: a growth's relief is "small" up to this many pieces, picked up and built (agent value; report's magic numbers). */
+export const RELIEF_MAX_PIECES = 80
+/** P78: how far above other builds a relieving growth's jobs go (agent value, as `ROBOT_JOB_BONUS`; below power's). */
+export const RELIEF_JOB_BONUS = 5
+
+/**
+ * P78 (user decision in-session 2026-12-21): the build priority of a growth's jobs. A small growth of a producer that
+ * runs flat out while a built consumer still lacks its item goes ahead of other builds, below power. `fx10` seed 11: the
+ * steel column's 47-piece growth waited 3.1 game-hours behind a 2511-piece build of the same priority while the blue
+ * line's engine row lacked steel 60-100% of the time.
+ */
+export function growthPriority(f: { graph: FactoryState["graph"] }, node: string, pieces: number, build: number, power: number): number {
+  if (pieces > RELIEF_MAX_PIECES || (f.graph.nodes[node]?.measured?.states?.working ?? 0) < BUSY_SHARE) return build
+  for (const id of f.graph.edgeOrder) {
+    const e = f.graph.edges[id]
+    if (e.from !== node || e.item === undefined) continue
+    const to = f.graph.nodes[e.to]
+    if (to === undefined || to.lifecycle !== "built" || (to.measured?.missing?.[e.item] ?? 0) < MIN_ACTIVE) continue
+    return math.max(build, math.min(build + RELIEF_JOB_BONUS, power - 1))
+  }
+  return build
+}

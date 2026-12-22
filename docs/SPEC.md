@@ -1175,14 +1175,19 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   reviewed by the user: "short" is 10% under the need (`MIN_ACTIVE`, as D94); a mine younger than the lead is not replaced
   this way (a new mine on uneven ore would be replaced again and again); a mine whose consumers take no second belt stays
   with D55/B259, which would otherwise take it down before its replacement stands.
-- **P78, a small growth waits behind a large build (agent proposal, not approved):** `fx10` seed 11: at 9.0 h three new
+- **P78, a small growth waits behind a large build (proposed by the agent; decided by the user in-session 2026-12-21: small growths of a flat-out supplier go ahead of other building work, below power):** `fx10` seed 11: at 9.0 h three new
   stock rows (roboports, solar panels, storage chests) tapped the steel column (planned 0.64/s of its 0.50/s); its growth
   g145 (47 pieces) started at 9.23 h and was finished only at 12.32 h, just after the 2511-piece production goal g142
   (12.0 h), while the blue line's engine row lacked steel 60-100% of the time. Over `fx8`/`rx8`/`fx10`/`rx10`, 361 growths
   of at most 80 pieces took a median 3 min (p90 10); 4 took over an hour, and a build of 800+ pieces finished during each.
   D94 lets a goal relieving the science chain's bottleneck *start* first, but a growth's jobs have the same crew priority as
   every other build. Option: the jobs of a growth the reconciler asked for (its provider runs flat out and a consumer
-  lacks the item) go ahead of other builds, below power. It changes build order, so nothing is built until the user decides.
+  lacks the item) go ahead of other builds, below power. Implemented: `goal-holds.ts` `growthPriority`, for the place,
+  pick-up and clearing jobs of a growth by units, whoever asked for it (the design or the reconciler), judged on the
+  measured graph when it starts. Agent's details, not reviewed by the user: "small" is at most 80 pieces picked up and
+  built, "flat out" is `BUSY_SHARE` (85% working), "lacks" is `MIN_ACTIVE` (10% of the time) at a built consumer, the
+  jobs go 5 above other builds; in-place upgrades keep the normal priority. Of 546 growths in the four sweeps 114 would
+  have qualified, five of those that took over 50 min among them.
 - **P69, the bottleneck's provider waits its turn in a serial production queue (agent proposal, not approved):**
   `b329r` seed 44444 (crew 4, B329, resumed at 8 h): blue is capped at 4-13/min because the advanced-circuit block
   (n118, planned 0.275/s, built at 0.333/s with assembling-machine-1) runs flat out while the blue-pack row lacks

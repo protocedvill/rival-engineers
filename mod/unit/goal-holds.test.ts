@@ -1,4 +1,4 @@
-import { restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, goalStalled, placingOwners, stalledRepairsHolding, stockWaits } from "../src/strategy/goal-holds"
+import { growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, goalStalled, placingOwners, stalledRepairsHolding, stockWaits } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -238,6 +238,23 @@ test("B291: a sealed provider's hold lasts while its goal builds, at most twice 
   eq(f.sealHolds?.["plastic-bar>x"] === undefined, true, "and forgotten")
   const done = { goals: [goal("done", { id: "g141" } as Partial<FactoryGoal>)], sealHolds: { "plastic-bar>x": { goal: "g141", tick: 1000 } } } as unknown as FactoryState
   eq(sealHeld(done, 1100, 600)["plastic-bar>x"] ?? "-", "-", "dropped once g141 is built")
+})
+
+test("P78 (user, 2026-12-21): a small growth of a flat-out producer whose consumer lacks its item goes ahead, below power", () => {
+  const at = (working: number, lacks: number, pieces: number, build = 90, consumer = "built", power = 100): number => {
+    const g = newGraph()
+    addNode(g, { id: "n1", role: "steel", kind: "module", lifecycle: "building", measured: { states: { working }, missing: {} } } as never)
+    addNode(g, { id: "n2", role: "engines", kind: "module", lifecycle: consumer, measured: { states: {}, missing: { steel: lacks, gear: 1 } } } as never)
+    addEdge(g, { id: "e1", role: "steel=>engines.in-steel", kind: "belt", item: "steel", from: "n1", to: "n2", toPort: "in-steel" } as never)
+    return growthPriority({ graph: g }, "n1", pieces, build, power)
+  }
+  eq(at(1, 0.6, 47), 95, "fx10 seed 11's steel column: ahead of other builds, below power")
+  eq(at(1, 0.6, RELIEF_MAX_PIECES + 1), 90, "a large growth waits its turn")
+  eq(at(0.5, 0.6, 47), 90, "a producer with capacity to spare")
+  eq(at(1, 0, 47), 90, "a consumer that lacks another item only")
+  eq(at(1, 0.6, 47, 90, "building"), 90, "a consumer still being built")
+  eq(at(1, 0.6, 47, 97), 99, "never at power's priority")
+  eq(at(1, 0.6, 47, 120), 120, "a build priority set above power's is not lowered")
 })
 
 run("goal-holds")

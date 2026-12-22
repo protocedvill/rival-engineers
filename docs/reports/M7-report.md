@@ -2079,6 +2079,8 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 
 | Name | Where | Value | Why | Setting? |
 |---|---|---|---|---|
+| `RELIEF_MAX_PIECES` (P78) | `strategy/goal-holds.ts` | 80 pieces picked up and built | a growth up to this size of a flat-out producer goes ahead of other builds; 361 past growths of this size took a median 3 min, so letting one through costs the large build little. Mechanism user-approved 2026-12-21, value not | no (agent guess) |
+| `RELIEF_JOB_BONUS` (P78) | `strategy/goal-holds.ts` | 5 (added to `factory-build-priority` 90) | above other builds, below power (100); same as `ROBOT_JOB_BONUS` | no (agent guess) |
 | Mine output slack (P68 b) | `strategy/fuel.ts` `checkMineOre` (`MIN_ACTIVE`) | 0.1 | a mine counts as falling short once its output is 10% under what its consumers need; the same share D94 calls "still lacks that item" | no (agent choice, reused) |
 | Youngest mine replaced early (P68 b) | `strategy/fuel.ts` `checkMineOre` | the lead itself (30 min; 10 for steam fuel) | a new mine on uneven ore would otherwise be replaced at once, again and again | no (reuses `factory-mine-lead-minutes`) |
 | `MAX_EXTRA_STEAM` (B286) | `strategy/design.ts` | 8 | new steam blocks one design may add for per-cluster blocks that cannot grow; bounds the loop, enough for ~15 MW of one-boiler blocks | no (agent guess) |
