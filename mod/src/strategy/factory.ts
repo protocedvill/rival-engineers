@@ -1498,8 +1498,17 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   // B342 (user, 2026-12-06, in-session): the cap counts what the growth interrupts for others (shared trunks, other
   // modules' routes, pole lines), not the module's own entities and routes: those stop only the module being rebuilt.
   const maxPickup = ctx.config.factoryGrowMaxPickup
-  const interrupts = maxPickup > 0 && gr.reclaim !== true ? GROW.interruptingPickups(f.layout, gr.node, plan.remove).length : 0
-  if (maxPickup > 0 && interrupts > maxPickup && gr.reclaim !== true) {
+  const capped = maxPickup > 0 && (gr.reclaim !== true || ctx.config.mineMovesCapped)
+  const interrupts = capped ? GROW.interruptingPickups(f.layout, gr.node, plan.remove).length : 0
+  // P85 (user, in-session 2026-12-22: approved for testing; B455, `vf28` seed 98765): a worn-out coal mine's move to the
+  // next part of its patch picked up 3,530 pieces, the power plants' coal lines among them. Over the cap it is replaced
+  // instead (`relocateDepleted`): it keeps producing until the new mine is connected.
+  if (gr.reclaim === true && interrupts > maxPickup && capped) {
+    ctx.waiting.push(`its move would pick up ${plan.remove.length} entities, ${interrupts} of other flows (cap ${maxPickup}, P85)`)
+    log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role} (${gr.node}) does not move to the next part of its patch: ${plan.remove.length} entities to pick up, ${interrupts} of other flows (cap ${maxPickup}); a new mine replaces it (P85)`)
+    return false
+  }
+  if (interrupts > maxPickup && capped) {
     const c = (f.constraints ??= {})
     CS.setValue(c, "growFails", gr.role, ST.GROW_MAX_FAILS)
     // B262 (Codex review): this rule wants it short too; the sealed-input cleanup must not unmark it.

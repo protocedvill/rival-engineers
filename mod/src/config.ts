@@ -227,6 +227,8 @@ export interface Config {
   moduleBufferRows: string
   /** P84: belt lines that only change tier do not hold their goal up; the crew swaps them from spare belts. */
   beltSwapsBackground: boolean
+  /** P85: a worn-out mine's move to the next part of its patch obeys `factoryGrowMaxPickup`; over it, a new mine replaces it. */
+  mineMovesCapped: boolean
   /** D38: temporary chest-fed assembler cells per product (item=count, empty = none). */
   bootstrapFactories: string
   /** D38: seconds of a temporary factory's output the economy waits for before hand-crafting the rest. */

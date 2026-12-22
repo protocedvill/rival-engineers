@@ -910,6 +910,14 @@ data.extend([
     order: "l-kd",
   },
   {
+    // P85 (user, 2026-12-22): off while it is compared with the present behaviour.
+    type: "bool-setting",
+    name: Settings.mineMovesCapped,
+    setting_type: "runtime-global",
+    default_value: false,
+    order: "l-ke",
+  },
+  {
     type: "int-setting",
     name: Settings.moduleBufferSlots,
     setting_type: "runtime-global",

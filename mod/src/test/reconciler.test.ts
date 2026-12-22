@@ -4,7 +4,7 @@ import { moduleId, connectionId, routeId } from "../shared/ids"
 import type { ModuleId } from "../shared/ids"
 import { addStockpile, createFaction, destroyFaction } from "../jobs/faction"
 import { FactionState } from "../jobs/types"
-import { encodeWells } from "../modules/generators"
+import { encodeWells, miningOutpost } from "../modules/generators"
 import { generatedModule } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { portOutsideTile } from "../modules/geometry"
@@ -16,6 +16,8 @@ import { tkey, Vec } from "../planner/grid"
 import { commitModule, findModule, findPort, LayoutState, newLayout, PlacedModule, portTile } from "../planner/layout"
 import { addEdge, addNode, LogicalGraph, LogicalNode, NodeKind } from "../planner/logical"
 import { newRoutingJob, runJob } from "../planner/plan"
+import { tryExpand } from "../planner/placement"
+import { prepareWholePatchPlacement } from "../planner/whole-patch"
 import { selectPolicy } from "../planner/policy"
 import { BEFORE_BREAK_TYPES, placeBeforeBreak, stampParts } from "../planner/runtime"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
@@ -700,6 +702,56 @@ describe("M5b reconciler", () => {
     f.graph.nodes["rep"].lifecycle = "built"
     growNow(faction, f, growth)
     assert(f.growWaits["mine"] === undefined, "built: the wait is over and the growth is planned again")
+  })
+
+  test("P85: a worn-out mine whose move picks up more than the cap allows is replaced instead; without the setting it moves", () => {
+    const lab = createLab(48)
+    const { faction, f } = testFaction(lab, 30, 30)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const region = { x: ox - 48, y: oy - 48, w: 96, h: 96 }
+    for (let x = -38; x < 42; x++) for (let y = 22; y < 36; y++) s.create_entity({ name: "iron-ore", position: at(lab, x + 0.5, y + 0.5), amount: 1000 })
+    const policy = selectPolicy("early-compact", {})
+    const layout = newLayout()
+    const t = scan(lab, faction.force)
+    const view = terrainView(t)
+    ;(storage.terrains ??= {})[f.terrain] = t
+    const raw = miningOutpost(prototypeFacts, { resource: "iron-ore", rows: 2, sides: 1 })
+    const mine: PlacedModule = { id: moduleId("mine"), canonical: raw, def: raw, transform: { rot: 0, mirror: false }, origin: { x: ox - 36, y: oy + 23 }, rect: { x: ox - 36, y: oy + 23, w: raw.footprint.w, h: raw.footprint.h }, fixed: true }
+    prepareWholePatchPlacement(mine, view, prototypeFacts, region, policy, layout)
+    commitModule(layout, mine, prototypeFacts, 2)
+    const full = tryExpand(layout, view, prototypeFacts, policy, "mine", 1)
+    assert(full.ok && mine.minePlan?.complete === true, `the mine is complete (${full.reason})`)
+    placeDef(layout, "smelt", generatedModule("smelter-column", { recipe: "iron-plate", furnaces: 4 }), { x: ox - 5, y: oy - 20 })
+    const job = runJob(newRoutingJob({ modules: [], connections: [{ id: connectionId("ore"), from: { module: moduleId("mine"), port: "out" }, to: { module: moduleId("smelt"), port: "in-ore" } }], center: { x: ox, y: oy }, region }, beltTiers(prototypeFacts)[0], layout), view, prototypeFacts, policy, 1e6)
+    assert(job.phase === "done", "routed")
+    const placed = findModule(job.layout, moduleId("mine"))!
+    const r = stampParts(s, faction.force, job.layout, { modules: [moduleId("mine"), moduleId("smelt")], routes: [routeId("route:ore")], poles: [] }, false)
+    assert(r.failed.length === 0, r.failed.join("; "))
+    f.layout = job.layout
+    const tick = game.tick
+    node(f.graph, placed, "outpost", "iron-ore", 1, tick)
+    node(f.graph, findModule(job.layout, moduleId("smelt"))!, "module", "iron-plate", 1, tick)
+    edge(f.graph, "ore", moduleId("mine"), "out", moduleId("smelt"), "in-ore", "iron-ore", 1)
+    // The ore its drills reach is used up; the rest of the patch is untouched.
+    for (const e of s.find_entities_filtered({ type: "resource", area: { left_top: { x: placed.rect.x - 2, y: placed.rect.y - 2 }, right_bottom: { x: placed.rect.x + placed.rect.w + 2, y: placed.rect.y + placed.rect.h + 2 } } })) e.destroy()
+    const remedy = { key: "deplete:mine", kind: "deplete" as const, node: "mine", why: "P85 test" }
+    const goals = f.goals.length
+    setConfigOverride("factoryGrowMaxPickup", 1)
+    setConfigOverride("mineMovesCapped", true)
+    const refused = remedyNow(faction, f, remedy)
+    assert(f.goals.length === goals && findModule(f.layout, moduleId("mine"))!.origin.x === placed.origin.x, `it does not move (${refused.join("; ")})`)
+    assert(f.retiring?.["mine"] !== undefined, `it retires, and runs until a new mine replaces it (${refused.join("; ")})`)
+    assert(f.growthDiagnostics?.["mine"] === undefined, `the move could be planned (${f.growthDiagnostics?.["mine"]?.reason ?? ""})`)
+    // The setting off (today's D55): the same move goes ahead, whatever it picks up.
+    f.retiring = {}
+    setConfigOverride("mineMovesCapped", false)
+    const moved = remedyNow(faction, f, remedy)
+    assert(f.goals.length === goals + 1 && f.retiring["mine"] === undefined, `it moves (${moved.join("; ")})`)
+    assert(findModule(f.layout, moduleId("mine"))!.origin.x !== placed.origin.x, "to another part of the patch")
+    setConfigOverride("factoryGrowMaxPickup", undefined)
+    setConfigOverride("mineMovesCapped", undefined)
   })
 
   test("B443: a smelter that ran dry without a fuel belt is asked a new one of the design; a steam block is not", () => {
