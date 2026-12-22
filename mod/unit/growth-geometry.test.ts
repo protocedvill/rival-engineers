@@ -69,6 +69,7 @@ const KINDS: Kind[] = [
   { name: "assembler-row red science (2 inputs)", make: (n) => assemblerRow(F, { recipe: "automation-science-pack", count: 2 + 2 * n }) },
   { name: "assembler-row gears buffered", make: (n) => assemblerRow(F, { recipe: "iron-gear-wheel", count: 2 + 2 * n, buffer: "wooden-chest" }) },
   { name: "red-line", make: (n) => redLine(F, { units: 1 + n }) },
+  { name: "red-line buffered", make: (n) => redLine(F, { units: 1 + n, buffer: "iron-chest" }) },
   { name: "circuit-block", make: (n) => circuitBlock(F, { units: 1 + n }) },
   { name: "circuit-block buffered", make: (n) => circuitBlock(F, { units: 1 + n, buffer: "wooden-chest" }) },
   { name: "engine-cell", make: (n) => engineCell(F, { count: 2 + 2 * n }) },

@@ -74,6 +74,9 @@ test("10 red/min to labs: 4 labs, a red line, two smelters fed by ore and coal o
   const red = byRole(d.nodes, `${RED}>labs`)!
   eq(red.generator, "red-line", "red line")
   eq(red.params.units, 1, "one unit (0.2 red/s)")
+  eq(red.params.buffer, undefined, "no chest unless named")
+  const named = design({ ...ctx(), bufferRows: [RED], buffer: "iron-chest" }, { item: RED, perSecond: 10 / 60 })
+  eq(byRole(named.nodes, `${RED}>labs`)!.params.buffer, "iron-chest", "B434: a line named in bufferRows gets the chest")
   eq(byRole(d.nodes, SMELT_FE)!.params.furnaces, 4, "iron smelter 4 furnaces")
   eq(byRole(d.nodes, SMELT_CU)!.params.furnaces, 4, "copper smelter 4 furnaces")
   const ironOre = byRole(d.nodes, `iron-ore>${SMELT_FE}`)!

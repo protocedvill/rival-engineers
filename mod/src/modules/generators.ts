@@ -882,6 +882,8 @@ export interface RedLineParams extends CommonParams {
   /** Units of [product, intermediate, product]. */
   units: number
   machine?: string
+  /** B434: buffer depot chest at the head ("" or absent: none), as for the other rows (D51 / B14). */
+  buffer?: string
   /** B344: fed at the head (default) or, 0/false, at the tail. */
   headFed?: boolean | number
 }
@@ -940,8 +942,10 @@ export function redLine(facts: ProtoFacts, p: RedLineParams): ModuleDef {
   } else ports = rowTail(L, xt, inputs, 6)
   ports.unshift({ id: "out", kind: "belt-out", pos: { x: 0.5, y: 0.5 }, dir: WEST, item: product.name })
   ports.push({ id: "power", kind: "power", pos: { x: 3.5 + head, y: 3.5 }, dir: NORTH })
+  const buffered = rowBufferHead(facts, L, ports, p.buffer)
+  if (buffered) head += ROW_BUFFER_W
   const draft: ModuleDraft = {
-    id: `red-line/${recipeName}/${p.units}/${machine}/${L.belt}/${L.inserter}${headFed ? "/head-fed" : ""}`,
+    id: `red-line/${recipeName}/${p.units}/${machine}/${L.belt}/${L.inserter}${buffered ? `/buffer=${p.buffer}` : ""}${headFed ? "/head-fed" : ""}`,
     source: "generated",
     generator: "red-line",
     provenance: "generator red-line (Rival Engineers)",
@@ -952,7 +956,7 @@ export function redLine(facts: ProtoFacts, p: RedLineParams): ModuleDef {
     recipe: recipeName,
     rotatable: true,
     mirrorable: true,
-    params: { recipe: recipeName, units: p.units, machine, belt: L.belt, inserter: L.inserter, headFed: headFed ? 1 : 0 },
+    params: { recipe: recipeName, units: p.units, machine, belt: L.belt, inserter: L.inserter, headFed: headFed ? 1 : 0, ...(buffered ? { buffer: p.buffer! } : {}) },
     expand: {
       unit: { footprint: { w: 12, h: 8 }, entities: sliceUnit(L.entities, "x", head, head + 12) },
       axis: "x",
@@ -960,8 +964,8 @@ export function redLine(facts: ProtoFacts, p: RedLineParams): ModuleDef {
       maxUnits: Math.max(0, 10 - p.units),
     },
   }
-  // B25: the input belt ends at the first machine's inserters.
-  if (!headFed) draft.entities = dropBelt(draft.entities, L.belt, 0.5, 6.5)
+  // B25: the input belt ends at the first machine's inserters (a buffer head already moved it off the edge).
+  if (!buffered && !headFed) draft.entities = dropBelt(draft.entities, L.belt, 0.5, 6.5)
   return finalizeModule(draft, facts)
 }
 

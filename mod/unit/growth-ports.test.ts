@@ -53,6 +53,7 @@ const samples: [string, ModuleDef, boolean][] = [
   ["steam", steamBlock(F, { boilers: 1 }), true],
   ["steam inland", steamBlock(F, { boilers: 2, water: "pipe" }), true],
   ["red line", redLine(F, { units: 1 }), true],
+  ["red line buffered", redLine(F, { units: 1, buffer: "iron-chest" }), true],
   ["circuit block", circuitBlock(F, { units: 1 }), true],
   ["labs 1", labArray(F, { labs: 4, packs: ["automation-science-pack"] }), true],
   ["labs 2", labArray(F, { labs: 4, packs: ["automation-science-pack", "logistic-science-pack"] }), true],

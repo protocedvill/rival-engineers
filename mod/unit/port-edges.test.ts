@@ -23,6 +23,7 @@ const samples: [string, ModuleDef][] = [
   ["row 3 engines", assemblerRow(F, { recipe: "engine-unit", count: 2, machine: "assembling-machine-2" })],
   ["row 3 advanced circuits", assemblerRow(F, { recipe: "advanced-circuit", count: 4, machine: "assembling-machine-2" })],
   ["red line", redLine(F, { units: 1 })],
+  ["red line buffered", redLine(F, { recipe: "transport-belt", units: 1, buffer: "iron-chest" })],
   ["circuit block", circuitBlock(F, { units: 1 })],
   ["labs 2", labArray(F, { labs: 4, packs: [RED, GREEN] })],
   ["labs 3", labArray(F, { labs: 4, packs: [RED, GREEN, BLUE] })],

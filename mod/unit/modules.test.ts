@@ -161,6 +161,7 @@ test("D51 / B14: gear rows and circuit blocks get a buffer head at the output en
   const cases: [ModuleDef, ModuleDef, string][] = [
     [assemblerRow(F, { recipe: "iron-gear-wheel", count: 2, headFed: false }), assemblerRow(F, { recipe: "iron-gear-wheel", count: 2, buffer: "iron-chest", headFed: false }), "iron-gear-wheel"],
     [circuitBlock(F, { units: 1, headFed: false }), circuitBlock(F, { units: 1, buffer: "iron-chest", headFed: false }), "electronic-circuit"],
+    [redLine(F, { recipe: "transport-belt", units: 1, headFed: false }), redLine(F, { recipe: "transport-belt", units: 1, buffer: "iron-chest", headFed: false }), "transport-belt"],
   ]
   for (const [plain, def, item] of cases) {
     eq(def.footprint.w, plain.footprint.w + 2, `${def.id}: two columns wider`)
@@ -277,6 +278,7 @@ function allGenerated(pole?: string): ModuleDef[] {
     circuitBlock(F, { units: 2, buffer: "iron-chest", pole }),
     radarCell(F, { pole }),
     redLine(F, { units: 3, pole }),
+    redLine(F, { recipe: "transport-belt", units: 1, buffer: "iron-chest", pole }),
     circuitBlock(F, { units: 2, pole }),
     labArray(F, { labs: 6, packs: ["automation-science-pack"], pole }),
     labArray(F, { labs: 10, packs: ["automation-science-pack", "logistic-science-pack"], pole }),

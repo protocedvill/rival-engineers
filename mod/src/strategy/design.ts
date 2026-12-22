@@ -760,7 +760,9 @@ function sizes(ctx: DesignContext, gen: GeneratorName, item: string, need: numbe
     const first = ctx.maxSmelters === true && fromOre ? max : 4
     for (let n = first; n <= max; n += 4) out.push({ recipe, furnaces: n, furnace: ctx.furnace, belt, fuel: ctx.fuel, buffer: ctx.buffer ?? "" })
   } else if (gen === "red-line") {
-    for (let u = 1; u <= 12; u++) out.push({ recipe: ctx.facts.recipeForItem(item), units: u, machine: ctx.assembler })
+    // B434: a belt line named in `bufferRows` gets a chest the crew takes from (its belts otherwise all go to science).
+    const buffer = (ctx.bufferRows ?? []).indexOf(item) >= 0 ? ctx.buffer ?? "" : ""
+    for (let u = 1; u <= 12; u++) out.push({ recipe: ctx.facts.recipeForItem(item), units: u, machine: ctx.assembler, ...(buffer !== "" ? { buffer } : {}) })
   } else if (gen === "circuit-block") {
     for (let u = 1; u <= 8; u++) out.push({ recipe: ctx.facts.recipeForItem(item), units: u, machine: ctx.assembler, buffer: ctx.buffer ?? "" })
   } else if (gen === "engine-cell") {
