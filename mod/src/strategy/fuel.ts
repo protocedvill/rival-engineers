@@ -35,11 +35,17 @@ export { selfFuelled, updateFuelReserve } from "./fuel-reserve"
 // one (a power goal) on fresh ore; consumers that tapped the old one get new producers the same way. The crew hand-feeds
 // any empty boiler (D54, factory.ts upkeep), so electric drills on a dark network can't deadlock the rebuild.
 
-/** Items/s a mine's belts are planned to carry; its full output when it feeds none. */
+/**
+ * Items/s a mine's belts are planned to carry, or what it makes when that is more; its full output when it feeds none.
+ * B457 (`wf29` seed 8080808, 9.7-11.3 h): a belt's planned rate is set when it is laid and stays there while its consumers
+ * grow. Copper mine n63 was planned for 0.37/s and made 2-3/s: its ore was reckoned to last 5 times as long as it did, and
+ * its replacement (D67, 30 min ahead) was asked for only once the ground was empty. Ore goes at what the mine makes.
+ */
 function plannedDraw(g: LogicalGraph, n: LogicalNode, resource: string): number {
   let planned = 0
   for (const e of LG.edgesFrom(g, n.id)) if (e.kind === "belt") planned += e.plannedRate
-  return planned > 0 ? planned : LG.rateIn(n.capacity.outputs, n.item ?? resource)
+  if (planned <= 0) return LG.rateIn(n.capacity.outputs, n.item ?? resource)
+  return math.max(planned, LG.rateIn(n.measured?.outputs ?? [], n.item ?? resource))
 }
 
 /** How often the ore under steam-block fuel producers is counted (find_entities per drill). */

@@ -647,7 +647,12 @@ describe("M5b reconciler", () => {
     setConstraint(f.constraints, "noMerge", "iron-plate>labs.in-ore")
     assert(check() === undefined, "no replacement could be connected while it runs: left to D55")
     f.constraints = {}
-    assert(check() === "mine", "it starts retiring")
+    // B457: the belt was planned for a tenth of what its consumers have grown to take.
+    for (const id of f.graph.edgeOrder) f.graph.edges[id].plannedRate = 0.2
+    n.measured = { outputs: [{ item: "iron-ore", perSecond: 0.2 }] } as never
+    assert(check() === undefined, "three drills still give the little it is asked for")
+    n.measured = { outputs: [{ item: "iron-ore", perSecond: 2 }] } as never
+    assert(check() === "mine", "it starts retiring, reckoned from what it makes")
     const rec = f.retiring!["mine"]
     assert(rec.early === true && rec.depleting === undefined, "early: B259 may not take it down yet")
     // A port that turns out to take no merge does not take the running mine down.
