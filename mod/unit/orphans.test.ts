@@ -1,4 +1,4 @@
-import { checkLayoutIndexes, commitRoute, newLayout, Route, RouteStep } from "../src/planner/layout"
+import { checkLayout, checkLayoutIndexes, commitRoute, newLayout, Route, RouteStep } from "../src/planner/layout"
 import { routeEntities } from "../src/planner/build-list"
 import { tkey } from "../src/planner/grid"
 import { addEdge, addNode, LogicalGraph, LogicalNode, newGraph } from "../src/planner/logical"
@@ -79,6 +79,44 @@ test("B289: a replacement merging into a relocated mine's belt keeps the belt's 
   // Pieces lost: trunk belts 0, 1, 3 and 4 and the t2 tap (splitter + belt); belts 2 and 5 stood under splitters.
   eq(before - routeEntities(layout).length, 4 + 2, "only the first part's pieces leave the world")
   eq(checkLayoutIndexes(layout).problems.join("; "), "", "the layout's indexes agree")
+})
+
+/** B427: a retired mine's belt (y = 0, x = 0-9 into consumer c) handed to a merge along y = 1 whose splitter is at x = `at`. */
+function handedOver(at: number): string {
+  const layout = newLayout()
+  const box = (id: string, x: number, y: number, port: unknown): void => {
+    layout.modules.push({ id: moduleId(id), origin: { x, y }, rect: { x, y, w: 1, h: 1 }, def: { footprint: { w: 1, h: 1 }, entities: [], ports: [port], rates: { inputs: [], outputs: [] } } } as never)
+  }
+  box("new", -1, 1, { id: "out", kind: "belt-out", pos: { x: 0.5, y: 0.5 }, dir: 4, item: "iron-ore" })
+  box("c", 10, 0, { id: "in", kind: "belt-in", pos: { x: 0.5, y: 0.5 }, dir: 4, item: "iron-ore" })
+  const trunk: RouteStep[] = []
+  for (let x = 0; x < 10; x++) trunk.push({ kind: "belt", x, y: 0, dir: 1 })
+  commitRoute(layout, laid("route:old", "old", "c", trunk))
+  const ms = { x: at, y: 0, dir: 1, x2: at, y2: 1 }
+  const merge: RouteStep[] = []
+  for (let x = 0; x < at; x++) merge.push({ kind: "belt", x, y: 1, dir: 1 })
+  merge.push({ kind: "splitter", ...ms })
+  commitRoute(layout, laid("route:new", "new", "c", merge, { mergeSplitter: ms }))
+  eq(rerootOutputs(layout, "old")["route:old"] ?? "-", "route:new", "the merge takes over the belt")
+  const problems = (): string => checkLayout(layout, { block: () => 0 } as never, () => 5).problems.join("; ")
+  const sound = problems()
+  // Control: with a belt of the kept part a tile off, the check still says so.
+  const steps = layout.routes["route:new" as RouteId].steps
+  const last = steps[steps.length - 1]
+  if (last.kind === "belt") {
+    steps[steps.length - 1] = { ...last, y: last.y + 1 }
+    eq(problems() !== "", true, "a real break is still found")
+  }
+  if (last.kind === "belt") steps[steps.length - 1] = last
+  // Control: a splitter tile that belongs to another route is not this route's way on.
+  layout.routeOcc[tkey(at, 0)] = "route:other" as RouteId
+  eq(problems() !== "", true, "a splitter tile of another route is still a break")
+  return sound
+}
+
+test("B427: a merge that took over a retired mine's belt passes the layout check", () => {
+  eq(handedOver(5), "", "in on the splitter's branch side, out on its trunk side")
+  eq(handedOver(9), "", "the splitter is the last piece before the port")
 })
 
 test("B289: a replacement merging into a tap of the relocated mine's belt keeps the tap's tail", () => {

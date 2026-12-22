@@ -1365,6 +1365,12 @@ export function checkLayout(state: LayoutState, terrain: TerrainView, maxUndergr
       if (s.kind === "splitter" && i === r.steps.length - 1 && s.x2 !== undefined && s.y2 !== undefined && expect !== undefined && s.x2 === expect.x && s.y2 === expect.y) {
         claim(r, s.x2, s.y2, "splitter")
         const owner = state.routeOcc[tkey(s.x, s.y)]
+        // B427: the splitter's trunk side is this route's own (`rerootMerge` with no belt left past the join).
+        if (owner === r.id && heading === s.dir) {
+          expect = { x: s.x + DX[s.dir], y: s.y + DY[s.dir] }
+          heading = s.dir
+          break
+        }
         const other = owner !== undefined ? state.routes[owner] : undefined
         if (other === undefined || other.id === r.id || !routeFeedsPort(state, other.id, r.to)) {
           problems.push(`${id}: merge splitter ${s.x},${s.y} is not a route to ${r.to.module}.${r.to.port}`)
@@ -1372,6 +1378,15 @@ export function checkLayout(state: LayoutState, terrain: TerrainView, maxUndergr
         expect = undefined
         merged = true
         break
+      }
+      // B427: a merge that took over a retired mine's belt (`rerootMerge`) enters its splitter on the branch side and leaves on
+      // the trunk side. Read as a break, that sound belt was rerouted by the B354 repair: 49 times, 10,868 pieces in 44 seeds.
+      if (s.kind === "splitter" && expect !== undefined && heading === s.dir && s.x2 === expect.x && s.y2 === expect.y && state.routeOcc[tkey(s.x, s.y)] === r.id) {
+        claim(r, s.x, s.y, "splitter")
+        claim(r, s.x2, s.y2, "splitter")
+        expect = { x: s.x + DX[s.dir], y: s.y + DY[s.dir] }
+        heading = s.dir
+        continue
       }
       if (expect !== undefined && (s.x !== expect.x || s.y !== expect.y)) problems.push(`${id}: step ${i} (${s.kind}) at ${s.x},${s.y}, expected ${expect.x},${expect.y}`)
       if (s.kind === "splitter") {
