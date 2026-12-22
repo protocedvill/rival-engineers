@@ -217,6 +217,11 @@ export interface DesignContext {
    * (`solarFaster`). Absent: never compared (steam unless `solarPower`).
    */
   coalDistance?: number
+  /**
+   * B443: built modules that ran dry of burner fuel with no fuel belt while a starved module waits for their product. The
+   * design may have moved their demand to newer providers, so they are not among its nodes and nothing asked fuel for them.
+   */
+  fuelAsks?: { to: string; toPort: string; rate: number }[]
   /** B57/B61: consumer ports proved sealed while their module waits to relocate; plan no provider for them. */
   noFeed?: Record<string, boolean>
   /**
@@ -2933,6 +2938,10 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
     let short = false
     const bookedRates: Record<string, number> = {}
     for (let c = 1; c <= clusters; c++) walks.push(designCluster(ctx, target, order, c, clusters, bookedRates))
+    // B443: a module the design does run asks for its own fuel.
+    for (const a of ctx.fuelAsks ?? []) {
+      if (!walks.some((w) => w.nodes.some((n) => n.role === a.to))) addDemand(walks[0], ctx.fuel, a.rate, a.to, a.toPort)
+    }
     oilBurners(ctx, walks)
     // One steam block (in cluster 1) for every cluster: the other clusters mine their own fuel (their electric coal
     // drills add demand), then cluster 1's power is sized for the whole factory.

@@ -190,6 +190,8 @@ export interface FactoryState extends LatePoleState {
   growthDiagnostics?: Record<string, { tick: number; reason: string; units: number }>
   /** B98: node → the node still being built that its last growth plan had to wait for (B52); no replan until it is built. */
   growWaits?: Record<string, string>
+  /** B443: roles of built modules that ran dry without a fuel belt while a starved module needs them (`ST.fuelAsks`). */
+  fuelAsk?: Record<string, boolean>
   /** B152: the one-time adoption of planned pole ghosts in a save made before the stamp fix (kept for old saves). */
   poleAdoptDone?: boolean
   /** B158: version of the one-time planned-pole adoption (2: also repairs saves whose old flag is already set). */
@@ -657,6 +659,7 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     // B185: in solar mode every built steam block keeps its capacity; the rest of the power is solar.
     powerCaps: ST.noCoal(getFactory(ctx.faction.name), brain.patches) ? ST.fuelledSteamCaps(getFactory(ctx.faction.name), brain.catalog.fuel) ?? ST.powerCaps(getFactory(ctx.faction.name)) : ST.powerCaps(getFactory(ctx.faction.name)),
     solarPower: ST.noCoal(getFactory(ctx.faction.name), brain.patches),
+    fuelAsks: ST.fuelAsks(factory, brain.catalog.fuel),
     steamCaps: ST.powerCaps(getFactory(ctx.faction.name)),
     blockedSteam: ST.blockedSteam(getFactory(ctx.faction.name)),
     coalDistance: ST.coalDistance(getFactory(ctx.faction.name), brain.patches, brain.hub ?? brain.base, brain.catalog.fuel),
@@ -3534,8 +3537,18 @@ type RemedySay = (this: void, result: string, deferred?: boolean) => void
 
 /** D69: one handler per remedy kind (was one ~270-line function branching on the kind and on the key's prefix). */
 const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: RemedySay) => void> = {
-  upkeep: (ctx, _r, say) => {
+  upkeep: (ctx, r, say) => {
     const f = ctx.f
+    // B443: the crew fuels steam blocks and `upkeep.fuel` modules only; a module with a fuel port gets its belt back.
+    const n = r.node !== undefined ? f.graph.nodes[r.node] : undefined
+    if (n !== undefined && n.kind === "module" && f.fuelAsk?.[n.role] !== true) {
+      ;(f.fuelAsk ??= {})[n.role] = true
+      if (ST.fuelAsks(f, ctx.faction.brain!.catalog.fuel).some((a) => a.to === n.role)) {
+        say("the design is asked for a new fuel belt (B443)")
+        return
+      }
+      delete f.fuelAsk[n.role]
+    }
     f.lastUpkeep = -math.huge
     upkeep(ctx)
     f.lastUpkeep = ctx.tick

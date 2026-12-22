@@ -108,4 +108,27 @@ if (adhoc !== undefined) {
   })
 }
 
+
+test("B443: a built smelter the design no longer runs gets the fuel belt it is asked for", () => {
+  // mr23 seed 1376111, 9.6 h to the end: the coal mine ran dry, the design ran newer smelters, nothing asked fuel for n16
+  // and the circuit row still on its belt starved. This capture has such a smelter.
+  const role = "copper-plate>automation-science-pack>labs"
+  const c = load("arena/b376-s3333-min840")
+  const before = design(contextOf(c), c.target)
+  ok(!before.nodes.some((n) => n.role === role) && !before.edges.some((e) => e.to === role), "the design leaves it out")
+  const ctx = contextOf(c)
+  ctx.fuelAsks = [{ to: role, toPort: "in-fuel", rate: 0.036 }]
+  const after = design(ctx, c.target)
+  const fuel = after.edges.filter((e) => e.to === role)
+  eq(fuel.length, 1, "one fuel edge")
+  eq(`${fuel[0].item} ${fuel[0].toPort}`, "coal in-fuel")
+  eq(after.errors.join("; "), before.errors.join("; "), "no new errors")
+  const extra = after.nodes.filter((n) => !before.nodes.some((b) => b.role === n.role)).map((n) => n.role)
+  print(`  fuel from ${fuel[0].from}; new modules: ${extra.join(", ")}`)
+  // A module the design runs asks for itself: not twice.
+  const run = before.edges.find((e) => e.item === "coal" && e.toPort === "in-fuel")!
+  ctx.fuelAsks = [{ to: run.to, toPort: "in-fuel", rate: 1 }]
+  eq(design(ctx, c.target).edges.filter((e) => e.to === run.to && e.item === "coal").length, before.edges.filter((e) => e.to === run.to && e.item === "coal").length, "not asked twice")
+})
+
 run("design-replay")

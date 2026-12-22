@@ -633,7 +633,7 @@ function trace(t: TraceCtx, n: LogicalNode, depth: number): RootCause {
     const fuels: string[] = []
     for (const e of edgesInto(t.g, n.id)) if (e.kind === "belt" && t.input.isFuel(e.item) && fuels.indexOf(e.item) < 0) fuels.push(e.item)
     if (fuels.length === 0) {
-      remedy(t, { key: `upkeep:${n.id}`, kind: "upkeep", node: n.id, why: `${label(n)} has no fuel belt: the crew fuels it` })
+      remedy(t, { key: `upkeep:${n.id}`, kind: "upkeep", node: n.id, why: `${label(n)} has no fuel belt` })
       return { kind: "node", id: n.id, what: "crew fuel", why: `${label(n)} is fuelled by the crew and ran dry` }
     }
     return traceInputs(t, n, fuels, depth)

@@ -225,6 +225,29 @@ function tappable(f: FactoryState, role: string): boolean {
 /** M7c: steps per item/s of over-planned measured draw in the design cache key (agent guess: a quarter item/s). */
 const DRAW_KEY_STEPS = 4
 
+/** B443: the asked roles whose module stands and stays; an ask ends with its module (a later one may take the role). */
+function activeFuelAsks(f: FactoryState): LogicalNode[] {
+  const out: LogicalNode[] = []
+  for (const role of Object.keys(f.fuelAsk ?? {}).sort()) {
+    const n = nodeByRole(f.graph, role)
+    if (n === undefined) delete f.fuelAsk![role]
+    else if (n.lifecycle === "built" && f.retiring?.[role] === undefined) out.push(n)
+  }
+  return out
+}
+
+/** B443: the fuel belts the design is asked for (`FactoryState.fuelAsk`). */
+export function fuelAsks(f: FactoryState | undefined, fuel: string): { to: string; toPort: string; rate: number }[] {
+  const out: { to: string; toPort: string; rate: number }[] = []
+  if (f === undefined) return out
+  for (const n of activeFuelAsks(f)) {
+    const port = findModule(f.layout, n.id)?.canonical.ports.find((p) => p.kind === "belt-in" && p.item === fuel)
+    const rate = rateIn(n.capacity.inputs, fuel)
+    if (port !== undefined && rate > 0) out.push({ to: n.role, toPort: port.id, rate })
+  }
+  return out
+}
+
 /**
  * M7c: the design cache key's part for this session's signals: mines about to run out (`oreRunsOut`, no new taps) and
  * consumers measured drawing more than planned (user-approved 2026-11-01), in quarter item/s steps so measurement noise
@@ -245,7 +268,7 @@ export function designSignals(f: FactoryState): string {
     const d = f.graph.nodes[id].measured?.depotDraw
     if (d !== undefined && d > 0) depots.push(`${id}:${math.floor(d * DRAW_KEY_STEPS)}`)
   }
-  return `${runningOut.join(";")}|${draws.join(";")}|${depots.join(";")}`
+  return `${runningOut.join(";")}|${draws.join(";")}|${depots.join(";")}|${activeFuelAsks(f).map((n) => n.role).join(";")}`
 }
 
 /**

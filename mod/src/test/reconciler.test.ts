@@ -25,6 +25,7 @@ import { beginRetire, checkMineOre, powerFuelled, serviceRetiring } from "../str
 import { FactoryGoal, FactoryState, getFactory, growNow, reconcileNow, refuelBoilers, remedyNow, replanGhostsNow, startFactory } from "../strategy/factory"
 import { describeMachines, newMeter, sampleNodes } from "../strategy/measure"
 import { reservePoints, selfFuelled, updateFuelReserve } from "../strategy/fuel-reserve"
+import { fuelAsks } from "../strategy/stage"
 import { sameItemChests } from "../jobs/crew"
 import { setSupplies } from "../jobs/supply"
 import { at, createLab, everyTickFor, Lab } from "./lab"
@@ -696,6 +697,30 @@ describe("M5b reconciler", () => {
     assert(f.growWaits["mine"] === undefined, "built: the wait is over and the growth is planned again")
   })
 
+  test("B443: a smelter that ran dry without a fuel belt is asked a new one of the design; a steam block is not", () => {
+    const lab = createLab(32)
+    const { faction, f } = testFaction(lab, 20, 20)
+    const layout = newLayout()
+    const smelter = placeDef(layout, "sm", generatedModule("smelter-column", { recipe: "copper-plate", furnaces: 4 }), { x: math.floor(lab.origin.x) - 10, y: math.floor(lab.origin.y) - 10 })
+    const steam = placeDef(layout, "pw", generatedModule("steam-block", { boilers: 1 }), { x: math.floor(lab.origin.x) + 4, y: math.floor(lab.origin.y) - 10 })
+    f.layout = layout
+    node(f.graph, smelter, "module", "copper-plate", 0.2, game.tick)
+    node(f.graph, steam, "power", "electricity", 0, game.tick)
+    const role = f.graph.nodes["sm"].role
+    f.graph.nodes["sm"].capacity = { inputs: smelter.canonical.rates.inputs, outputs: smelter.canonical.rates.outputs }
+    const said = remedyNow(faction, f, { key: "upkeep:sm", kind: "upkeep", node: "sm", why: "B443 test" })
+    assert(f.fuelAsk?.[role] === true, `the smelter is asked for (${said.join("; ")})`)
+    remedyNow(faction, f, { key: "upkeep:pw", kind: "upkeep", node: "pw", why: "B443 test" })
+    assert(Object.keys(f.fuelAsk ?? {}).length === 1, "the steam block is the crew's")
+    const asks = fuelAsks(f, "coal")
+    assert(asks.length === 1 && asks[0].to === role && asks[0].toPort === "in-fuel" && asks[0].rate > 0, "one ask, at the smelter's fuel port")
+    ;(f.retiring ??= {})[role] = {} as never
+    assert(fuelAsks(f, "coal").length === 0, "not while it is on its way out")
+    assert(f.fuelAsk?.[role] === true, "still asked if it stays after all")
+    delete f.graph.nodes["sm"]
+    f.graph.nodeOrder.splice(f.graph.nodeOrder.indexOf(moduleId("sm")), 1)
+    assert(fuelAsks(f, "coal").length === 0 && f.fuelAsk?.[role] === undefined, "the ask ends with its module")
+  })
   test("D54: an empty boiler gets a whole stack of coal by hand, once; a boiler with any coal does not", () => {
     const lab = createLab(32)
     const { faction, f } = testFaction(lab, 20, 20)
