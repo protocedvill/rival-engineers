@@ -1,4 +1,4 @@
-import { growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, goalStalled, placingOwners, stalledRepairsHolding, stockWaits } from "../src/strategy/goal-holds"
+import { goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, goalStalled, placingOwners, stalledRepairsHolding, stockWaits } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -114,6 +114,42 @@ test("B330 / D92 (c4 seed 3333): a goal restoring a built input fed only by reti
   const building = newGraph()
   addNode(building, { id: "n1", role: "plates", kind: "module", lifecycle: "building" } as never)
   eq(restoresSupplyAll({ graph: building, goals: [] } as unknown as FactoryState, [mine]).join(","), "false", "a module still being built is feedsBuilding's case, not this")
+})
+
+test("B424 (fx12 seed 8080808): the larger replacement of a working provider (D103) restores no lost supply", () => {
+  const g = newGraph()
+  addNode(g, { id: "n1", role: "battery", kind: "module", lifecycle: "built" } as never)
+  addNode(g, { id: "n2", role: "oil", kind: "module", lifecycle: "built" } as never)
+  addEdge(g, { id: "e1", role: "oil=>battery.in", kind: "belt", item: "petroleum-gas", from: "n2", to: "n1", toPort: "in" } as never)
+  const spec = { kind: "production", nodes: [{ role: "oil~2" }], edges: [{ from: "oil~2", to: "battery", toPort: "in" }], techs: [] } as unknown as GoalSpec
+  const larger = { graph: g, goals: [], retiring: { oil: { node: "n2", rebuild: { role: "oil~2" } } } } as unknown as FactoryState
+  eq(restoresSupplyAll(larger, [spec]).join(","), "false", "the old complex works until the larger one stands")
+  const dry = { graph: g, goals: [], retiring: { oil: { node: "n2" } } } as unknown as FactoryState
+  eq(restoresSupplyAll(dry, [spec]).join(","), "true", "a worn-out provider is still a supply running out")
+})
+
+test("P80 (user, 2026-12-22): a wait for another goal's route is no failure; failures still count", () => {
+  const g = newGraph()
+  addNode(g, { id: "n1", role: "wire", kind: "module", lifecycle: "built" } as never)
+  const spec = { kind: "production", nodes: [{ role: "cable" }], edges: [{ from: "cable", to: "wire", toPort: "in" }], techs: [] } as unknown as GoalSpec
+  const three = (busyWait: boolean): FactoryState => ({ graph: g, lostFeeds: { "wire.in": 1 }, goals: [1, 2, 3].map(() => ({ status: "failed", deferred: true, busyWait, nodes: [{ role: "cable" }] })) }) as unknown as FactoryState
+  eq(restoresSupplyAll(three(true), [spec]).join(","), "true", "three waits: still urgent")
+  eq(restoresSupplyAll(three(false), [spec]).join(","), "false", "three failures: back in the queue")
+})
+
+test("P80: urgent goals' jobs, and those of a goal one waits for, go ahead of other builds, below power", () => {
+  eq(goalPriority({}, 90, 100), 90, "an ordinary goal")
+  eq(goalPriority({ restores: true }, 90, 100), 95, "an urgent one")
+  eq(goalPriority({ hurried: true }, 90, 100), 95, "one it waits for")
+  eq(goalPriority({ restores: true }, 98, 100), 99, "never at power's")
+  eq(goalPriority({ restores: true, robots: true }, 98, 100), 99, "nor with the robot bonus")
+  const jobs: Record<number, { status: string; priority: number }> = { 1: { status: "open", priority: 90 }, 2: { status: "done", priority: 90 }, 3: { status: "claimed", priority: 90 }, 4: { status: "open", priority: 100 } }
+  const goal: { hurried?: boolean } = {}
+  const build = { priority: 90, clearJobs: [1, 2], placeJobs: [3, 4, 5] }
+  eq(hurryGoal(jobs, goal, 95, undefined, build), 2, "the open and the claimed job")
+  eq(`${jobs[1].priority},${jobs[2].priority},${jobs[3].priority},${jobs[4].priority}`, "95,90,95,100", "raised, never lowered")
+  eq(build.priority, 95, "and the jobs it makes later")
+  eq(goal.hurried, true, "marked")
 })
 
 test("B330 (Codex review): urgency follows only the chain into the restoring edge, not every input of the goal", () => {

@@ -82,7 +82,11 @@ export function restoringEdges(f: FactoryState, spec: GoalSpec, chain: { labs?: 
       const ge = f.graph.edges[id]
       if (ge.to !== to.id || ge.toPort !== e.toPort) continue
       const from = ge.from !== undefined ? f.graph.nodes[ge.from] : undefined
-      if (from !== undefined && f.retiring?.[from.role]?.node === from.id) retiring = true
+      const rec = from !== undefined ? f.retiring?.[from.role] : undefined
+      // B424 (`fx12` seed 8080808, 12.2-14.25 h): a provider making way for a larger one (D103) is not a lost supply: it
+      // works until the new one stands. Oil complexes rebuilt larger took the one urgent turn (D92) one after another
+      // while the second advanced-circuit row blue science lacked (D94) waited.
+      if (rec !== undefined && rec.node === from!.id && rec.rebuild === undefined) retiring = true
       else live = true
     }
     if (!live && (retiring || f.lostFeeds?.[`${e.to}.${e.toPort}`] !== undefined)) out.push(e)
@@ -148,7 +152,8 @@ export function restoresSupplyAll(f: FactoryState, specs: GoalSpec[]): boolean[]
     // D94 (Codex review): a restoration whose goals failed (or were deferred) this often keeps its place in the queue,
     // like the robot rows (B271), or a failing one would take the first turn on every pass.
     let fails = 0
-    for (const g of f.goals) if ((g.status === "failed" || g.deferred === true) && g.nodes.some((n) => specs[i].nodes.some((m) => m.role === n.role))) fails++
+    // P80: a goal that waited for another goal's route (B316) did not fail.
+    for (const g of f.goals) if ((g.status === "failed" || g.deferred === true) && g.busyWait !== true && g.nodes.some((n) => specs[i].nodes.some((m) => m.role === n.role))) fails++
     if (fails >= ROBOT_FIRST_MAX_FAILS) continue
     out[i] = true
     for (const e of r) needed[e.from] = true
@@ -428,4 +433,45 @@ export function growthPriority(f: { graph: FactoryState["graph"] }, node: string
     return math.max(build, math.min(build + RELIEF_JOB_BONUS, power - 1))
   }
   return build
+}
+
+/**
+ * P80 (user decision in-session 2026-12-22): the build priority of a goal's jobs. A goal that restores a lost supply or
+ * relieves the measured bottleneck (D92/D94), and one such a goal waits for (`hurried`), goes ahead of other builds,
+ * below power. Before, an urgent goal only started first: its pieces then waited their turn (B418).
+ */
+export function goalPriority(g: Pick<FactoryGoal, "restores" | "hurried" | "robots">, build: number, power: number): number {
+  if (g.restores !== true && g.hurried !== true) return build + (g.robots === true ? ROBOT_JOB_BONUS : 0)
+  return math.min(build + math.max(RELIEF_JOB_BONUS, g.robots === true ? ROBOT_JOB_BONUS : 0), power - 1)
+}
+
+/** The parts of a goal's build that carry job ids, and the priority of the jobs still to be made. */
+export interface HurriedBuild {
+  priority?: number
+  clearJobs?: number[]
+  placeJobs?: number[]
+  poleJobs?: number[]
+  upgradeJobs?: number[]
+}
+
+/** P80: raises the jobs a building goal has on the board, and those it will still make, to `priority`; returns how many. */
+export function hurryGoal(jobs: Record<number, { status: string; priority: number } | undefined>, g: Pick<FactoryGoal, "hurried">, priority: number, plan: HurriedBuild | undefined, grow?: HurriedBuild): number {
+  g.hurried = true
+  let n = 0
+  // Two arguments, not a list: a list with an undefined entry is a sparse Lua table.
+  const raise = (b: HurriedBuild | undefined): void => {
+    if (b === undefined) return
+    if ((b.priority ?? 0) < priority) b.priority = priority
+    for (const ids of [b.clearJobs ?? [], b.placeJobs ?? [], b.poleJobs ?? [], b.upgradeJobs ?? []]) {
+      for (const id of ids) {
+        const j = jobs[id]
+        if (j === undefined || j.status === "done" || j.status === "failed" || j.priority >= priority) continue
+        j.priority = priority
+        n++
+      }
+    }
+  }
+  raise(plan)
+  raise(grow)
+  return n
 }

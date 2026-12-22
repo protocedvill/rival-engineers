@@ -152,6 +152,10 @@ export interface FactoryGoal {
   rework?: { clearJobs: IDS.JobId[]; add: EntitySpec[]; obstacles?: boolean }
   /** B330 / D92: started to restore a lost or running-out supply (`GH.restoringEdges`); one at a time is urgent. */
   restores?: boolean
+  /** P80: a restoring goal waits for a route of this one: its jobs go ahead of other builds. */
+  hurried?: boolean
+  /** P80: deferred only because another goal is still building a route it needs (B316): not a failure. */
+  busyWait?: boolean
   /** B20: leftover-ghost rounds in a row that placed nothing, and the leftover count of the last round. */
   stuck?: number
   lastLeft?: number
@@ -1146,6 +1150,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
       if (snapshot.specs[decision.index].buildsRobots === true) f.goals[f.goals.length - 1].robots = true
       // D92/D94 (Codex review): an urgent goal upstream of a restoration holds the one-at-a-time urgent turn too.
       if (snapshot.specs[decision.index].restoresSupply === true) f.goals[f.goals.length - 1].restores = true
+      if (f.goals[f.goals.length - 1].restores === true) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${f.goals[f.goals.length - 1].id} is urgent (D92/D94)`)
       return
     }
   }
@@ -2084,6 +2089,14 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
       RT.removePlan(entry.id)
       transitionGoal(g, "failed")
       g.deferred = true
+      g.busyWait = true
+      // P80: the goals an urgent one waits for go ahead of other builds too (power is above them already).
+      if (g.restores === true) for (const e of g.edges) {
+        const by = failures.some((x) => x.key === e.role) ? f.goals.find((o) => o !== g && o.status === "building" && o.id === f.sealHolds?.[e.from]?.goal) : undefined
+        if (by === undefined || by.kind === "power" || by.hurried === true) continue
+        const n = GH.hurryGoal(ctx.faction.board.jobs, by, GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY), by.plan !== undefined ? RT.getPlannerEntry(by.plan)?.build : undefined, by.growBuild)
+        log(`[rival-engineers] faction ${ctx.faction.name}: goal ${by.id} goes ahead of other builds: urgent goal ${g.id} waits for its route (P80, ${n} jobs raised)`)
+      }
       g.reason = `waits for a route another goal is still building: ${why.join("; ")}`
       log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} ${g.reason} (B316)`)
       return
@@ -2568,7 +2581,9 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   AR.advance(intent, "build")
   const fuel = ctx.faction.brain!.catalog.fuel
   // A resumed adoption reuses the build job this plan already started instead of duplicating its clear targets.
-  const b = entry.build ?? RT.startBuild(entry, { fuel: { item: fuel, count: 5 }, priority: g.kind === "power" ? POWER_JOB_PRIORITY : ctx.config.factoryBuildPriority + (g.robots === true ? GH.ROBOT_JOB_BONUS : 0), parts, clear: evicted, breakAfter })
+  const b = entry.build ?? RT.startBuild(entry, { fuel: { item: fuel, count: 5 }, priority: g.kind === "power" ? POWER_JOB_PRIORITY : GH.goalPriority(g, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY), parts, clear: evicted, breakAfter })
+  // P80: what the build clears and swaps goes with it; its pieces wait for them.
+  const jobPriority = b.priority ?? ctx.config.factoryBuildPriority
   // B23: a request that completed a built whole-patch mine (wholePatchCandidate): the mine is a base module, so its
   // new entities are not in `parts`. Build them the growth way: evict and clear what stands on the new ground, then
   // ghost and place (`stepBuild` stamps `extraAdd` once the clear is done). The out port of a completed mine is the
@@ -2586,8 +2601,8 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     if (add.length === 0) continue
     const mineTaken: Record<number, boolean> = {}
     for (const s of add) mineTaken[tkey(math.floor(s.x), math.floor(s.y))] = true
-    for (const e of evictSites(ctx.faction, ctx.surface, mineTaken, `goal ${g.id} (${g.kind}) mine completion`)) AR.queueClear(ctx.faction, b, e, ctx.config.factoryBuildPriority)
-    for (const e of RT.obstaclesUnder(ctx.surface, layout, { modules: [completion.module], routes: [], poles: [] }, RT.blastUnlocked(ctx.faction))) AR.queueClear(ctx.faction, b, e, ctx.config.factoryBuildPriority)
+    for (const e of evictSites(ctx.faction, ctx.surface, mineTaken, `goal ${g.id} (${g.kind}) mine completion`)) AR.queueClear(ctx.faction, b, e, jobPriority)
+    for (const e of RT.obstaclesUnder(ctx.surface, layout, { modules: [completion.module], routes: [], poles: [] }, RT.blastUnlocked(ctx.faction))) AR.queueClear(ctx.faction, b, e, jobPriority)
     // B25: the completion's new entities replace the faction's own earlier structures on their tiles (pole lines
     // and routes placed before the mine's claim): pick them up first, then ghost. The reconcile layer turns the
     // broken edge into a repair goal.
@@ -2603,7 +2618,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
         // B37: an evicted pole is already queued.
         if (e.unit_number !== undefined && queued[e.unit_number]) continue
         if (e.unit_number !== undefined) queued[e.unit_number] = true
-        AR.queueClear(ctx.faction, b, e, ctx.config.factoryBuildPriority)
+        AR.queueClear(ctx.faction, b, e, jobPriority)
       }
     }
     // B47: one plan can complete several shared mines; each one's entities join the list (seed 3333: g14 completed n6
@@ -2628,7 +2643,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
       for (const e of findEntities(ctx.surface, { name: sw.from.name, position: { x: sw.from.x, y: sw.from.y }, force: ctx.faction.force, limit: 1 })) {
         if (e.unit_number !== undefined && queued[e.unit_number]) continue
         if (e.unit_number !== undefined) queued[e.unit_number] = true
-        const id = BL.swapMatches(e, sw.from) ? JF.addUpgradeJob(ctx.faction, e, sw.to.name, ctx.config.factoryBuildPriority) : undefined
+        const id = BL.swapMatches(e, sw.from) ? JF.addUpgradeJob(ctx.faction, e, sw.to.name, jobPriority) : undefined
         if (id !== undefined) {
           ;(b.upgradeJobs ??= []).push(id)
           swapped++
@@ -2663,7 +2678,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     }
     RT.deferUntilSwapped(ctx.faction, b, removed, ctx.tick)
   }
-  else for (const e of removed) AR.queueClear(ctx.faction, b, e, ctx.config.factoryBuildPriority)
+  else for (const e of removed) AR.queueClear(ctx.faction, b, e, jobPriority)
   transitionGoal(g, "building")
   f.adoptions = (f.adoptions ?? 0) + 1
   if (f.adoption === intent) f.adoption = undefined
