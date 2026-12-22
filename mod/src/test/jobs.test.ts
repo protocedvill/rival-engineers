@@ -1102,6 +1102,55 @@ describe("job board", () => {
     })
   })
 
+  test("B429: a member waiting for its hand-crafts does ready work above their priority, then collects and delivers them", () => {
+    // Crew of 1, priority-50 craft of 80 gears (40 s) and nothing else. Once it waits: a pick-up at 90 and one at 40.
+    const lab = createLab(32)
+    const faction = createFaction(newFactionName("carry"), { position: at(lab, 0, 0), crew: 1 })
+    faction.depositBetweenJobs = true
+    const pile = lab.surface.create_entity({ name: "wooden-chest", position: at(lab, 0.5, 2.5), force: faction.force })!
+    pile.insert({ name: "iron-plate", count: 160 })
+    addStockpile(faction, pile)
+    const urgent = lab.surface.create_entity({ name: "transport-belt", position: at(lab, 15.5, 0.5), force: faction.force })!
+    const chore = lab.surface.create_entity({ name: "wooden-chest", position: at(lab, -14.5, 0.5), force: faction.force })!
+    const start = game.tick
+    const craft = (count: number): void => {
+      addJob(faction.board, { kind: "craft", pos: pile.position, priority: 50, materials: [{ item: "iron-plate", count: count * 2 }], payload: { kind: "craft", recipe: "iron-gear-wheel", count, item: "iron-gear-wheel", deliverTo: pile } }, start)
+    }
+    craft(40)
+    craft(40)
+    let urgentGone: number | undefined
+    let craftingThen = false
+    let choreGone: number | undefined
+    let delivered: number | undefined
+    let queued = false
+    async(9000)
+    on_tick(() => {
+      const m = storage.crew[faction.crew[0]]
+      if (!queued && game.tick >= start + 400) {
+        queued = true
+        assert(m.character.crafting_queue_size > 0, "the member is crafting")
+        addClearJob(faction, chore, 40)
+        addClearJob(faction, urgent, 90)
+      }
+      if (!queued) return
+      if (urgentGone === undefined && !urgent.valid) {
+        urgentGone = game.tick - start
+        craftingThen = m.character.crafting_queue_size > 0
+      }
+      if (choreGone === undefined && !chore.valid) choreGone = game.tick - start
+      if (delivered === undefined && pile.get_item_count("iron-gear-wheel") === 80) delivered = game.tick - start
+      if (faction.board.active.length > 0 || m.actions.length > 0) return
+      log(`[b429] urgent pick-up at ${urgentGone ?? -1}, gears delivered at ${delivered ?? -1}, chore at ${choreGone ?? -1}`)
+      assert(urgentGone !== undefined && craftingThen, "the urgent pick-up was done while the gears were still being crafted")
+      assert(delivered !== undefined && choreGone !== undefined && delivered < choreGone, "a job below the crafts' priority waited for them")
+      assert(faction.board.counters.completions === faction.board.counters.added, describeBoard(faction))
+      assert(m.stats.craftsCarried === 1, `one batch was taken along: ${m.stats.craftsCarried ?? 0}`)
+      assert(pile.get_item_count("iron-plate") === 0 && pile.get_item_count("transport-belt") === 1, "the plates are used and the belt is in the depot")
+      done()
+      return false
+    })
+  })
+
   test("B232: a depositing member tops up nearby machines with what the depot holds a lot of, and only that", () => {
     // fade-222 (min 751): 15,000 coal filled every depot and ~4,000 more sat in each pocket. User, in-session 2026-11-18:
     // put raw materials back where they are used, "only when there's a lot of resources, and opportunistically".

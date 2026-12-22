@@ -1,5 +1,5 @@
 import { BoundingBoxArray, LuaEntity, LuaInventory, LuaSurface, MapPosition } from "factorio:runtime"
-import { cancel, cancelAll, enqueue, getAction } from "../character/controller"
+import { cancel, cancelAll, enqueue, getAction, postpone } from "../character/controller"
 import { spotInPocket } from "../character/pathing"
 import { ActionRecord, ActionStatus } from "../character/types"
 import { Config, getConfig } from "../config"
@@ -275,7 +275,7 @@ function stepFaction(faction: FactionState, config: Config, tick: number): void 
       member.spot = undefined
       const waiting = member.idleUntil !== undefined && tick < member.idleUntil && member.idleBoard === boardChanges(faction.board)
       if (!faction.paused && !waiting) planNext(faction, member, config, tick)
-    }
+    } else if (!faction.paused && (member.idleUntil === undefined || tick >= member.idleUntil) && onlyCraftsLeft(faction, member)) planNext(faction, member, config, tick, true)
   }
   respawnDead(faction, config, tick)
   if (!faction.paused) preemptForUrgent(faction, config, tick)
@@ -1063,22 +1063,50 @@ function nearestSource(faction: FactionState, from: Pos, item: string, config: C
   return best
 }
 
-function planNext(faction: FactionState, member: CrewMember, config: Config, tick: number): void {
+/** B429: whether all that is left of `member`'s batch is to wait for its hand-crafts and deliver them. */
+function onlyCraftsLeft(faction: FactionState, member: CrewMember): boolean {
+  const first = member.actions[0]
+  const spec = first !== undefined ? getAction(first.action)?.spec : undefined
+  if (spec === undefined || spec.kind !== "craft" || spec.mode !== "await") return false
+  if (!member.character.valid || member.character.crafting_queue_size === 0) return false
+  for (const ca of member.actions) if (ca.job === undefined || faction.board.jobs[ca.job]?.kind !== "craft") return false
+  return true
+}
+
+/**
+ * Plans the member's next batch. `carry` (B429, `pf19` seed 1212121, 6.2-7.3 h: all four members refuelled one machine,
+ * then stood still for the eight crafts taken along, again and again, while a priority-95 pick-up held an urgent mine's
+ * build for over an hour; over 14 games 9% of crew samples was such a wait with better work ready): the member only waits for
+ * its hand-crafts. Like a player it works on while they run: it takes ready work above their priority, no further
+ * crafts (so they do finish), and collects and delivers them after. Finding none, it goes on waiting.
+ */
+function planNext(faction: FactionState, member: CrewMember, config: Config, tick: number, carry = false): void {
   const board = faction.board
   const character = member.character
   const pos = character.position
   dropDeadJobs(faction, tick)
   notePlanSeen(faction, member, tick)
   const held = heldItems(character)
+  // B429: the crafts carried over; what they made so far is owed to their deliveries, not free for the next batch.
+  const kept = carry ? member.actions : []
+  const keptClaims = carry ? member.claims : []
+  let craftPriority = -math.huge
+  for (const id of keptClaims) {
+    const job = board.jobs[id]
+    craftPriority = math.max(craftPriority, job.priority)
+    const p = job.payload
+    if (p.kind === "craft" && p.item !== undefined && held[p.item] !== undefined) held[p.item] = math.max(0, held[p.item] - p.count * craftYield(p.recipe, p.item))
+  }
   let avail = availableItems(faction, held, config)
   // B31: the urgent job this member just dropped its batch for (taken first, without depositing first).
   const forced = member.preemptFor !== undefined ? board.jobs[member.preemptFor] : undefined
   member.preemptFor = undefined
   // Brain-driven factions keep pockets empty between jobs, so every crew member sees the same materials.
-  if (forced === undefined && (faction.brain || faction.depositBetweenJobs) && deposit(faction, member, held, tick, coveredItems(board, held, tick, member.id))) return
+  if (!carry && forced === undefined && (faction.brain || faction.depositBetweenJobs) && deposit(faction, member, held, tick, coveredItems(board, held, tick, member.id))) return
   const rejected: Record<number, string> = {}
   const robots = robotWork(faction, tick, config)
   const accept = (job: CrewJob): boolean => {
+    if (carry && (job.kind === "craft" || job.priority <= craftPriority)) { rejected[job.id] = "crafts-carried"; return false }
     if (isSelfJob(job)) { rejected[job.id] = "self-job"; return false }
     if (job.payload.kind === "equip" && job.payload.member !== member.id) { rejected[job.id] = "other-member"; return false }
     if (!hasMaterials(job, avail)) { rejected[job.id] = "materials"; return false }
@@ -1088,6 +1116,10 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
   }
   // B374: the anchor ages (a far job waiting long enough beats nearer, newer ones); the batch then gathers around it.
   let anchor = forced !== undefined && isReady(board, forced, tick) && accept(forced) ? forced : selectJob(board, pos, tick, accept, config.crewJobAgingTilesPerMinute / 3600)
+  if (carry && (anchor === undefined || (character.get_main_inventory()?.count_empty_stacks() ?? 0) < 1)) {
+    member.idleUntil = tick + IDLE_REPLAN_TICKS
+    return
+  }
   if (!anchor) {
     let claimed = 0
     let waiting = 0
@@ -1105,7 +1137,7 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
   // D38 opportunistic crafting: a craft job is queued and runs while the member does other work, like a player who
   // queues crafts and walks on. A craft anchor takes the next other work along; other work takes open crafts along
   // when the member visits the depot anyway (it hauls materials there).
-  const background = faction.brain !== undefined || faction.depositBetweenJobs === true ? config.crewBackgroundCrafts : 0
+  const background = !carry && (faction.brain !== undefined || faction.depositBetweenJobs === true) ? config.crewBackgroundCrafts : 0
   const crafts: CrewJob[] = []
   if (background > 0 && anchor.kind === "craft") {
     const rest = withoutMaterials(avail, anchor.materials)
@@ -1206,8 +1238,17 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
   const ids: number[] = []
   for (const job of jobs) ids.push(job.id)
   for (const job of crafts) ids.push(job.id)
-  if (!claim(board, ids, member.id, tick)) return
-  member.claims = ids
+  if ((carry && ids.length === 0) || !claim(board, ids, member.id, tick)) {
+    if (carry) member.idleUntil = tick + IDLE_REPLAN_TICKS
+    return
+  }
+  // The new batch's jobs first: `claims[0]` is what an urgent refuel's priority is held against.
+  member.claims = [...ids, ...keptClaims]
+  if (carry) {
+    member.actions = []
+    member.spot = undefined
+    member.stats.craftsCarried = (member.stats.craftsCarried ?? 0) + 1
+  }
   member.stats.batches++
   if (forced !== undefined && ids.indexOf(forced.id) >= 0) member.stats.preemptTaken = (member.stats.preemptTaken ?? 0) + 1
 
@@ -1231,7 +1272,7 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
       missing = withShare(faction, board, member, [...jobs, ...crafts], held, tick, accept, character.get_main_inventory()!.count_empty_stacks() * config.tripInventoryFill)
     }
   }
-  recordCrewPlan(faction, member, tick, "batch", rejected, { forced: forced?.id, anchor: anchor.id, jobs: ids, missing })
+  recordCrewPlan(faction, member, tick, "batch", rejected, { forced: forced?.id, anchor: anchor.id, jobs: [...ids], missing })
   // B32: the haul's sources are chosen for the detour on the way to where the batch is worked (a craft: anywhere).
   if (missing.length > 0) haul(faction, member, missing, spot ?? (anchor.kind === "craft" ? pos : anchor.pos), config, tick)
   for (const c of crafts) startCraft(member, c)
@@ -1254,6 +1295,10 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
     }
   }
   for (const c of crafts) finishCraft(member, c)
+  if (carry) {
+    postpone(member.controller, kept.map((ca) => ca.action))
+    for (const ca of kept) member.actions.push(ca)
+  }
 }
 
 /** Inventory stacks `need` takes (D66). */

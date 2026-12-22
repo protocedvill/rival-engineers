@@ -88,6 +88,27 @@ export function cancel(actionId: number): boolean {
   return true
 }
 
+/**
+ * B429: moves actions (in this order) behind everything else queued, without finishing them: a member waiting for its
+ * hand-crafts works on meanwhile and collects them after. A running one starts over when its turn comes; only waits
+ * ("await" crafts) and actions not started yet may be moved.
+ */
+export function postpone(controllerId: number, actionIds: number[]): void {
+  const ctrl = storage.controllers[controllerId]
+  if (ctrl === undefined) return
+  for (const id of actionIds) {
+    const index = ctrl.queue.indexOf(id)
+    if (index < 0) continue
+    ctrl.queue.splice(index, 1)
+    ctrl.queue.push(id)
+    const action = storage.actions[id]
+    if (action.status === "running") {
+      action.status = "queued"
+      action.phase = undefined
+    }
+  }
+}
+
 export function cancelAll(controllerId: number): void {
   const ctrl: ControllerState | undefined = storage.controllers[controllerId]
   if (ctrl !== undefined) finishAll(ctrl, "cancelled")

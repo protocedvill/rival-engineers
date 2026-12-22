@@ -119,6 +119,8 @@ export interface CrewStats {
   /** Busy ticks hand-crafting, by recipe (telemetry: what the mall leaves to the crew). */
   craftTicks?: Record<string, number>
   deposits?: number
+  /** B429: batches taken while hand-crafts of the batch before were still running. */
+  craftsCarried?: number
   /** D38: craft jobs queued in the background of another batch. */
   backgroundCrafts?: number
   /** M6: times the member cleared a way out of an enclosure (picked an entity up — re-placed from a ghost — or mined a tree/rock). */
