@@ -273,6 +273,8 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
   **It also damages buildings of its own force**: a crew-driven car at 0.34 tiles/tick took an assembler-1 from 300 to 158
   health in one hit (enough to destroy an inserter, pole or burner drill outright; T2 car-proto "fx8 finding"). A
   destroyed entity leaves `*-remnants` and a ghost (faction forces have ghost-on-death on; `jobs/rebuild.ts` gives it a place job when a plan still has it); `death-log.ts` logs deaths and damage. **A car slides 0.4/2/6/13 tiles braking from 0.1/0.2/0.3/0.4 tiles/tick** (T2 car-proto "braking distance"): braking only at the route's end slid it up to 12 tiles off the route into the factory, and a fixed look-ahead cut corners by 1-2 tiles; `drive.ts` brakes for the route's end and aims by line of sight.
+- **The consumption statistics miss science packs one lab hands to the next by inserter** (B444): two chained labs used 184
+  packs of each colour and the force's statistics counted 182/183/92. Count research units instead (`packsResearched`).
 - **Machine status alone misreads a module behind its own inserters**: the generated smelter column's inserters are
   electric; without power its furnaces just say `no_ingredients`. Measurement samples a module's inserters for power and
   fuel too (`measured.inserters`). Mining drills and labs have no output counter (`products_finished` errors on drills).

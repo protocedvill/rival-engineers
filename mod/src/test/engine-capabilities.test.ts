@@ -5,6 +5,7 @@ import { forgetPathRequest, getPathRequest, requestCharacterPath, spotInPocket }
 import { FREE, tkey } from "../planner/grid"
 import { growthClaimView } from "../planner/runtime"
 import { chunkKnown } from "../strategy/arms"
+import { packsResearched } from "../strategy/stage"
 import { onSectorScanned } from "../strategy/explore"
 import { encodeWells } from "../modules/generators"
 import { generatedModule } from "../modules/library"
@@ -1038,5 +1039,74 @@ describe("M7d armour, cliffs and landfill", () => {
     log(`[m7d-land] ${results.join("; ")}; tile after cursor build ${viaCursor}, landfill left ${ch.cursor_stack!.valid_for_read ? ch.cursor_stack!.count : 0}; set_tiles gives ${viaScript}`)
     assert(viaScript === "landfill", "set_tiles fills water with landfill")
     assert(placeable, "a building fits on the landfilled tiles")
+  })
+
+  // mf23 seed 98765: 31 research units a minute with a red, a green and a blue pack each, while the force's consumption
+  // statistics showed 31 red, 29 blue and 23 green. The lab rows hand packs from one lab to the next with an inserter.
+  test("B444 finding: the consumption statistics miss science packs that labs hand on", () => {
+    const run = (dy: number, chained: boolean) => {
+      const lab = createLab(24)
+      const s = lab.surface
+      const f = game.forces[`b444-${chained}`] ?? game.create_force(`b444-${chained}`)
+      const tech = f.technologies["rival-engineers-throughput-test-blue"]
+      for (const [pre] of pairs(tech.prerequisites)) f.technologies[pre as string].researched = true
+      const eei = s.create_entity({ name: "electric-energy-interface", position: at(lab, 0, dy + 6), force: f })!
+      eei.power_production = 1e6
+      eei.electric_buffer_size = 1e8
+      eei.energy = 1e8
+      s.create_entity({ name: "substation", position: at(lab, 0, dy + 3), force: f })
+      const a = s.create_entity({ name: "lab", position: at(lab, -2.5, dy - 0.5), force: f })!
+      const b = s.create_entity({ name: "lab", position: at(lab, 1.5, dy - 0.5), force: f })!
+      if (chained) s.create_entity({ name: "inserter", position: at(lab, -0.5, dy - 0.5), direction: defines.direction.west, force: f })
+      return { s, f, a, b, tech, chained, level: tech.level, fed: 0, base: packsResearched(f) }
+    }
+    const packs = ["automation-science-pack", "logistic-science-pack", "chemical-science-pack"]
+    const cases = [run(0, false), run(0, true)]
+    const left = (l: LuaEntity, p: string): number => {
+      const inv = l.get_inventory(defines.inventory.lab_input)!
+      let n = 0
+      for (let i = 0; i < inv.length; i++) {
+        const st = inv[i]
+        if (st !== undefined && st.valid_for_read && st.name === p) n += st.count - 1 + st.durability! / st.prototype.get_durability(st.quality)!
+      }
+      return n
+    }
+    let t = 0
+    on_tick(() => {
+      t++
+      for (const c of cases) {
+        if (c.f.current_research === undefined) c.f.add_research(c.tech)
+        // One of each pack every 2 s, staggered, as a belt brings them; the unchained labs take turns.
+        for (let i = 0; i < 3; i++) if (t % 120 === i * 37 && t < 60 * 60 * 8) {
+          const to = c.chained || t % 240 < 120 ? c.a : c.b
+          to.insert({ name: packs[i], count: 1 })
+          if (i === 0) c.fed++
+        }
+      }
+      if (t < 60 * 60 * 9) return
+      const seen: number[] = []
+      for (const c of cases) {
+        const units = (c.tech.level - c.level) * 30 + c.f.research_progress * 30
+        const stats = c.f.get_item_production_statistics(c.s)
+        const used = packs.map((p) => stats.get_output_count(p))
+        const rest = packs.map((p) => left(c.a, p) + left(c.b, p))
+        log(`[b444] chained=${c.chained} fed ${c.fed} units ${string.format("%.2f", units)} counted ${used.join("/")} left ${rest.map((x) => string.format("%.2f", x)).join("/")}`)
+        const now = packsResearched(c.f)
+        const counted = (p: string): number => ((now[p] as number | undefined) ?? 0) - ((c.base[p] as number | undefined) ?? 0)
+        for (const p of packs) assert(math.abs(counted(p) - units) < 0.01, `packsResearched counts the units (${p}: ${counted(p)}, ${units})`)
+        // An ordinary technology: nothing while untouched, its whole cost once finished.
+        const red = c.f.technologies["automation-2"]
+        assert(!red.researched && red.level === red.prototype.level, "an unresearched technology stands at its first level")
+        red.researched = true
+        const cost = red.research_unit_count * red.research_unit_ingredients.find((x) => x.name === packs[0])!.amount
+        assert(math.abs(packsResearched(c.f)[packs[0]] - now[packs[0]] - cost) < 0.01, "a finished technology counts its cost once")
+        seen.push(units - math.min(used[0], used[1], used[2]))
+      }
+      assert(math.abs(seen[0]) <= 3, `separate labs: the statistics follow the units (${seen[0]})`)
+      assert(seen[1] > 3, `chained labs: the statistics miss packs (${seen[1]})`)
+      done()
+      return false
+    })
+    async(60 * 60 * 10)
   })
 })

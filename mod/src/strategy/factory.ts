@@ -243,7 +243,7 @@ export interface FactoryState extends LatePoleState {
    * M6 (SPEC §3): science packs made and consumed (force item statistics, cumulative) once per game minute, for the
    * sustained-throughput check and the scorecard; `best` = the best window so far (each pack's rate / its target, min).
    */
-  science?: { samples: { tick: number; made: Record<string, number>; used: Record<string, number> }[]; best: number; bestTick?: number; rates?: Record<string, number> }
+  science?: { samples: { tick: number; made: Record<string, number>; used: Record<string, number> }[]; best: number; bestTick?: number; rates?: Record<string, number>; /** B444: `used` counts research units. */ byUnits?: boolean }
   /** M6: the final stage is built and the research goal done: no planner progress is expected (not a stall). */
   idle?: boolean
   /** D69: what failed plans and growths taught the design (no tap, short providers, no merge, ...; `constraints.ts`). */

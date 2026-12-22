@@ -657,6 +657,26 @@ export function stageOverdue(stages: { item: string; perMinute: number }[][], st
   return { ready: true, overdue: readyTick !== undefined && tick - readyTick >= maxMinutes * 3600 }
 }
 
+/**
+ * B444: the science packs `force` has used on research, from the units it finished (finished technologies, levels and
+ * partial progress; packs of technologies unlocked by script count too, a constant in every difference). The force's
+ * consumption statistics miss packs that one lab hands to the next: a half-used pack joins the next lab's stack without
+ * being counted (engine-capabilities "B444 finding": 184 used, 92 counted). Every level is taken at the current level's
+ * cost: right for the throughput sinks (30 units a level); no other infinite technology is in the research goal.
+ */
+export function packsResearched(force: LuaForce): Record<string, number> {
+  const out: Record<string, number> = {}
+  const current = force.current_research?.name
+  for (const [name, t] of pairs(force.technologies)) {
+    const packs = t.research_unit_ingredients
+    if (packs.length === 0) continue
+    const levels = t.researched ? t.level - t.prototype.level + 1 : t.level - t.prototype.level
+    const units = (levels + (name === current ? force.research_progress : t.saved_progress)) * t.research_unit_count
+    if (units > 0) for (const p of packs) out[p.name] = (out[p.name] ?? 0) + units * p.amount
+  }
+  return out
+}
+
 /** Once per game minute: packs made and used, the `automated:<pack>`, `science-sustained`, `research-goal-done` and `v1-done` milestones. */
 export function sampleScience(ctx: { f: FactoryState; faction: FactionState; force: LuaForce; surface: LuaSurface; tick: number; config: Config }, automated: Record<string, boolean>, mark: (this: void, name: string) => void): void {
   const f = ctx.f
@@ -664,6 +684,11 @@ export function sampleScience(ctx: { f: FactoryState; faction: FactionState; for
   if (brain.milestones["research-goal-done"] === undefined && researchDone(ctx.force)) mark("research-goal-done")
   f.science ??= { samples: [], best: 0 }
   const sc = f.science
+  if (sc.byUnits !== true) {
+    // A save from before B444: its samples hold the statistics' count.
+    sc.samples = []
+    sc.byUnits = true
+  }
   const last = sc.samples[sc.samples.length - 1]
   if (last !== undefined && ctx.tick - last.tick < SCIENCE_SAMPLE_TICKS) return
   const stages = parseStages(ctx.config.factoryTargets)
@@ -671,9 +696,10 @@ export function sampleScience(ctx: { f: FactoryState; faction: FactionState; for
   const stats = ctx.force.get_item_production_statistics(ctx.surface)
   const made: Record<string, number> = {}
   const used: Record<string, number> = {}
+  const researched = packsResearched(ctx.force)
   for (const t of target) {
     made[t.item] = stats.get_input_count(t.item)
-    used[t.item] = stats.get_output_count(t.item)
+    used[t.item] = researched[t.item] ?? 0
   }
   sc.samples.push({ tick: ctx.tick, made, used })
   if (sc.samples.length > SCIENCE_MAX_SAMPLES) sc.samples.shift()
