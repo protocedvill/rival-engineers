@@ -116,6 +116,27 @@ test("B330 / D92 (c4 seed 3333): a goal restoring a built input fed only by reti
   eq(restoresSupplyAll({ graph: building, goals: [] } as unknown as FactoryState, [mine]).join(","), "false", "a module still being built is feedsBuilding's case, not this")
 })
 
+test("B449 (sf25 seed 46464): a small live feed beside a retiring one does not hide the lost supply", () => {
+  const mk = (cap: number, othersDraw: number, brings: number) => {
+    const g = newGraph()
+    const mineOf = (id: string, role: string, per: number) => addNode(g, { id, role, kind: "outpost", lifecycle: "built", capacity: { inputs: [], outputs: [{ item: "ore", perSecond: per }] } } as never)
+    addNode(g, { id: "n65", role: "plates", kind: "module", lifecycle: "built" } as never)
+    addNode(g, { id: "n66", role: "plates~2", kind: "module", lifecycle: "built" } as never)
+    mineOf("n18", "ore", 3)
+    mineOf("n67", "ore~2", cap)
+    addEdge(g, { id: "e1", role: "ore=>plates.in-ore", kind: "belt", item: "ore", from: "n18", to: "n65", toPort: "in-ore", plannedRate: 0.25, measuredRate: brings } as never)
+    addEdge(g, { id: "e2", role: "ore~2=>plates.in-ore", kind: "belt", item: "ore", from: "n67", to: "n65", toPort: "in-ore", plannedRate: 0.05, measuredRate: 0.38 } as never)
+    addEdge(g, { id: "e3", role: "ore~2=>plates~2.in-ore", kind: "belt", item: "ore", from: "n67", to: "n66", toPort: "in-ore", plannedRate: othersDraw } as never)
+    const f = { graph: g, goals: [], retiring: { ore: { node: "n18" } } } as unknown as FactoryState
+    const spec = { kind: "production", nodes: [{ role: "ore~3" }], edges: [{ from: "ore~3", to: "plates", toPort: "in-ore" }], techs: [] } as unknown as GoalSpec
+    return restoresSupplyAll(f, [spec]).join(",")
+  }
+  eq(mk(1, 0, 2.08), "true", "1/s left of the 2.08/s that arrive")
+  eq(mk(12, 0, 2.08), "false", "the other mine can carry it all: it waits its turn")
+  eq(mk(12, 11, 2.08), "true", "the other mine's output is spoken for")
+  eq(mk(1, 0, 0.7), "false", "0.7/s and 0.38/s read at one port are not 1.08/s: 1/s covers it")
+})
+
 test("B424 (fx12 seed 8080808): the larger replacement of a working provider (D103) restores no lost supply", () => {
   const g = newGraph()
   addNode(g, { id: "n1", role: "battery", kind: "module", lifecycle: "built" } as never)

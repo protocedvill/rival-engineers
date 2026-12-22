@@ -63,11 +63,28 @@ export function feedsBuildingAll(f: FactoryState, specs: GoalSpec[], stalled: bo
   return out
 }
 
+/** What a belt is there to carry: its plan, or what it brings now if that is more. */
+function drawOf(e: LG.LogicalEdge): number {
+  return math.max(e.plannedRate ?? 0, e.measuredRate ?? 0)
+}
+
+/** What `from` can give the belt `e`: its capacity less what its other belts of the item carry. */
+function roomFor(f: FactoryState, from: LG.LogicalNode, e: LG.LogicalEdge): number {
+  let room = from.capacity === undefined ? math.huge : LG.rateIn(from.capacity.outputs, e.item)
+  for (const id of f.graph.edgeOrder) {
+    const o = f.graph.edges[id]
+    if (o.from === from.id && o.id !== e.id && o.item === e.item) room -= drawOf(o)
+  }
+  return math.max(0, room)
+}
+
 /**
  * B330 / D92 (user, 2026-12-05: "restore supply first"): the spec edges that restore a built module's input: a port fed
  * only by retiring providers (worked out, D55/D76: they keep producing until replaced), or fed by nothing after losing
  * its feed (`lostFeeds`: e.g. a depleting mine retired early because the port takes no merge, B259). A port that never
- * had a feed (hand-fed labs, D49) is not a lost supply (Codex review). Any goal kind: a steam block's coal mine is a
+ * had a feed (hand-fed labs, D49) is not a lost supply (Codex review). B449 (`sf25` seed 46464, 7.8-11.5 h): a port with
+ * a retiring feed and others that cannot cover its draw counts too: a 1/s mine beside the dying one hid the loss of the
+ * 2/s it brought. "Cannot cover" is short by `MIN_ACTIVE`, as for D94. Any goal kind: a steam block's coal mine is a
  * power goal. c4 seed 3333: the copper supply was dead 4.7 game-hours while its replacement waited behind a power build
  * and then other production.
  */
@@ -78,18 +95,28 @@ export function restoringEdges(f: FactoryState, spec: GoalSpec, chain: { labs?: 
     if (to === undefined || to.lifecycle !== "built") continue
     let live = false
     let retiring = false
+    // B449: what the port draws, and what its feeds that stay can give it.
+    let planned = 0
+    let arrives = 0
+    let left = 0
     for (const id of f.graph.edgeOrder) {
       const ge = f.graph.edges[id]
       if (ge.to !== to.id || ge.toPort !== e.toPort) continue
       const from = ge.from !== undefined ? f.graph.nodes[ge.from] : undefined
       const rec = from !== undefined ? f.retiring?.[from.role] : undefined
+      planned += ge.plannedRate ?? 0
+      // Merged feeds of one port may each read the port's total (B140): the highest reading, not their sum.
+      arrives = math.max(arrives, ge.measuredRate ?? 0)
       // B424 (`fx12` seed 8080808, 12.2-14.25 h): a provider making way for a larger one (D103) is not a lost supply: it
       // works until the new one stands. Oil complexes rebuilt larger took the one urgent turn (D92) one after another
       // while the second advanced-circuit row blue science lacked (D94) waited.
       if (rec !== undefined && rec.node === from!.id && rec.rebuild === undefined) retiring = true
-      else live = true
+      else {
+        live = true
+        left += from !== undefined ? roomFor(f, from, ge) : math.huge
+      }
     }
-    if (!live && (retiring || f.lostFeeds?.[`${e.to}.${e.toPort}`] !== undefined)) out.push(e)
+    if (retiring ? left < math.max(planned, arrives) * (1 - MIN_ACTIVE) || !live : !live && f.lostFeeds?.[`${e.to}.${e.toPort}`] !== undefined) out.push(e)
     else if (relievesBottleneck(f, spec, e, to, chain)) out.push(e)
   }
   return out
