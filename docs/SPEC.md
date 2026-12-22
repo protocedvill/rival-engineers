@@ -1197,6 +1197,13 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   that route (or of the goal building it) go ahead of other builds, below power, as P78 does for small growths; and
   such a wait does not count as a failure that costs the goal its first turn. Changes what the crew builds first, so
   nothing is built until the user decides.
+- **P82, build the last stage for a little more than the pass mark (proposed 2026-12-22, not approved).** `factoryTargets` asks
+  for exactly 30/min of each science, the same number D75 requires to be *used* for 30 game-minutes, so a science whose
+  rows add up to exactly 30 passes only with no interruption at all. In 14 of the best games checked, 6 had red or blue
+  capacity of exactly 30/min at their best half hour (red: `cf20` 8080808, `mr23` 2034469, `fx12` 8080808; blue: `mf23`
+  555555, `mf23` 8080808, `fx12` 6666666); `cf20` 8080808 made 30.0/min of red and blue for two hours and used about that.
+  Some of the six passed. Proposed: 33/min in the last stage only (agent guess, a magic number), pass mark unchanged. Cost:
+  more ore, smelting and power on seeds that are short of them; compare with and without before adopting.
 - **P79, a one-unit growth that tears up hundreds of pieces (user-approved in-session 2026-12-22, on condition that its assumptions are checked first; the check failed, so not built).** The cap exists already: `factory-grow-max-pickup` (B242), which by the user's decision of 2026-12-06 (B342) counts only what a growth interrupts for other modules. Nor is the alternative faster: growths picking up 300-499 pieces finished in a median 15 min (48 of 52 finished), mine growths of 500 or more in 28 min (p90 85, 36 of 45 finished), new mines in 18 min (p90 148). The proposal as it was: over 720 growths in `fx12`,
   `fx12b`, `rx12`, `fx13` and `nx14`, 549 picked up fewer than 50 pieces (median 3 min to finish), but 25 picked up 500 or
   more, 24 of them to add a single unit, and 8 of those 25 did not finish. `rx12` seed 3891760 (0.96 of the target at 16 h)
