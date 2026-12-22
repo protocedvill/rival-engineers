@@ -3,7 +3,7 @@ import { ModuleDef, Port } from "../src/modules/types"
 import { rateOf } from "../src/modules/rates"
 import { moduleId } from "../src/shared/ids"
 import { beltTiers } from "../src/planner/capacity"
-import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, elasticFed, newGraph, spareCapacity } from "../src/planner/logical"
+import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, elasticFed, newGraph, sharersOf, spareCapacity } from "../src/planner/logical"
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
 import { shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor } from "../src/strategy/design"
@@ -1128,6 +1128,10 @@ test("B78: a node folded into a shared mine connects through that mine's module 
   eq(connectModule(g, "n22", has), "n16", "the alias's module")
   eq(connectModule(g, "n16", has), "n16", "a module of its own")
   eq(connectModule(g, "n30", has), undefined, "no module, no alias")
+  // B431: they go with that mine, also through another shared node; nothing else does.
+  node("n31", "n22")
+  eq(sharersOf(g, ["n16"]).join(","), "n22,n31", "the nodes that shared the removed mine")
+  eq(sharersOf(g, ["n30"]).length, 0, "a mine nobody shares")
 })
 
 test("B80: a consumer moved whole to a parallel provider stays on its short provider when its port takes no merge (vps-b79-r1459426)", () => {

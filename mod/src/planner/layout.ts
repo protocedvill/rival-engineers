@@ -6,6 +6,7 @@ import { ProtoFacts } from "../modules/facts"
 import { portOutsideTile, Transform, transformRect } from "../modules/geometry"
 import { rateOf, rotateVec } from "../modules/rates"
 import { ModuleDef, Port, Rate } from "../modules/types"
+import { routeId } from "../shared/ids"
 import type { ConnectionId, LayoutClaimTag, ModuleId, PoleId, PoleLineId, RouteId } from "../shared/ids"
 import { claimInteractionTile, claimMineTile, claimModuleTile, claimPoleTile, claimRouteTile, claimSoftTile, releaseInteractionTile, releaseMineClaims, releaseModuleTile, releasePoleTile, releaseReservation, releaseRouteTile, releaseSoftClaims, reserveFreeTile, reserveTile } from "./claims"
 import { isPoleTag, moduleTag, poleTag, portTag } from "./claim-tags"
@@ -1103,6 +1104,30 @@ export function dependentRoutes(state: LayoutState, rids: RouteId[]): RouteId[] 
 /** M7b: the pole line of a fluid route's pumps (one pole beside each pump; the pole planner joins it to the network). */
 export function pumpPoleLine(route: string): PoleLineId {
   return `pump:${route}` as PoleLineId
+}
+
+/** B430: gives belt route `id` the connection `conn` and the id that goes with it, everywhere the layout names it. */
+export function renameRoute(state: LayoutState, id: RouteId, conn: ConnectionId): RouteId {
+  const r = state.routes[id]
+  const to = routeId(`route:${conn}`)
+  if (r === undefined || r.fluid !== undefined || to === id || state.routes[to] !== undefined) return id
+  for (const k of r.tiles) if (state.routeOcc[k] === id) claimRouteTile(state, k, to)
+  for (const s of r.spans) {
+    for (const x of state.spans[s.line] ?? []) if (x.route === id) x.route = to
+    s.span.route = to
+  }
+  for (const other of state.routeOrder) {
+    const o = state.routes[other]
+    if (o?.tapOf === id) o.tapOf = to
+    if (o?.joins === id) o.joins = to
+  }
+  r.id = to
+  r.conn = conn
+  delete state.routes[id]
+  state.routes[to] = r
+  state.routeOrder[state.routeOrder.indexOf(id)] = to
+  bumpLayout(state)
+  return to
 }
 
 export function ripRoute(state: LayoutState, id: RouteId): RouteId[] {

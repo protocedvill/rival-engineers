@@ -338,6 +338,28 @@ export function connectModule(g: LogicalGraph, id: string, inLayout: (this: void
 }
 
 /**
+ * B431 (`pr17` seed 2034469, 13.40 h): the nodes folded into one of `ids` (`alias`, at any depth), layout order. A removed
+ * mine takes them along whether or not one of their belts went too: n222 shared n127's mine, n127 was relocated with no
+ * route dropped, and every later plan asked for `n222.out` ("no belt-out port") until the game stopped itself.
+ */
+export function sharersOf(g: LogicalGraph, ids: string[]): string[] {
+  const gone: Record<string, boolean> = {}
+  for (const id of ids) gone[id] = true
+  const out: string[] = []
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const id of g.nodeOrder) {
+      const a = g.nodes[id]?.alias
+      if (gone[id] || a === undefined || !gone[a]) continue
+      gone[id] = true
+      out.push(id)
+      grew = true
+    }
+  }
+  return out
+}
+
+/**
  * D68 (user, 2026-10-28): the fuel a built producer can still give new consumers: its full-speed output minus what its
  * belt edges are planned to take. For a mine this is real (its drills stand on ore); a smelter's full speed also needs
  * its own feed grown (B65), so callers use it for fuel outposts.

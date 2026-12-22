@@ -1,3 +1,4 @@
+import type { ModuleId, RouteId } from "../shared/ids"
 import type { TerrainView } from "../planner/grid"
 import { LuaEntity, LuaForce, LuaSurface } from "factorio:runtime"
 import { Config } from "../config"
@@ -606,6 +607,18 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
     }
     e.physical = ph
   }
+  // B430: builds under way on this layout know the renamed belts by their old names.
+  for (const g of f.goals) {
+    const entry = g.plan !== undefined ? storage.planner?.entries[g.plan] : undefined
+    const parts = entry?.job?.layout === f.layout ? entry.build?.parts : undefined
+    if (parts === undefined) continue
+    const routes: RouteId[] = []
+    for (const p of parts.routes) {
+      const q = rr.renamed[p] ?? p
+      if (routes.indexOf(q) < 0) routes.push(q)
+    }
+    parts.routes = routes
+  }
   const r = abandonParts(ctx.surface, ctx.faction, f.layout, { modules: [n.id], routes: rr.dangling, poles: [] }, ctx.config.factoryBuildPriority)
   for (const id of tailJobs) r.clearJobs.push(id)
   // D55/P36: the replacement goal waits for these clear jobs; until then the old footprint is still `OWN` on the map.
@@ -635,6 +648,14 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
     if (e.to !== undefined && consumers.indexOf(e.to) < 0) consumers.push(e.to)
     const from = e.from !== undefined ? f.graph.nodes[e.from] : undefined
     if (from !== undefined && drop.indexOf(from) < 0 && findModule(f.layout, from.id) === undefined) drop.push(from)
+  }
+  for (const id of LG.sharersOf(f.graph, drop.map((d) => d.id))) {
+    const a = f.graph.nodes[id]
+    if (a === undefined || drop.indexOf(a) >= 0 || findModule(f.layout, a.id) !== undefined) continue
+    // D103: a rebuild's replacement already feeds every old port; what shared the old module shares it now.
+    if (heir !== undefined) {
+      if (a.alias === n.id) a.alias = heir as ModuleId
+    } else drop.push(a)
   }
   // B202: a dropped alias takes all its edges, and their surviving routes go with what taps them (planner/orphans.ts).
   const orphans = dropOrphans(f.graph, f.layout, drop.map((d) => d.id), droppedRoles, gone)

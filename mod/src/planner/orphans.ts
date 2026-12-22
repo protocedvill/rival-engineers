@@ -1,7 +1,8 @@
 // B202 (`m7-b199` seed 44444, min 283-316): what a relocation's dropped graph nodes leave behind. Pure (T1).
 
-import type { RouteId } from "../shared/ids"
-import { LayoutState, PortRef, routesLand, fluidJoinIndex, mergeJoinIndex, rerootFluidOutput, rerootMerge, rerootTap, routeDangles, tapJoinIndex, tapTree } from "./layout"
+import { routeId } from "../shared/ids"
+import type { ConnectionId, RouteId } from "../shared/ids"
+import { LayoutState, PortRef, Route, routesLand, fluidJoinIndex, mergeJoinIndex, renameRoute, rerootFluidOutput, rerootMerge, rerootTap, routeDangles, tapJoinIndex, tapTree } from "./layout"
 import { tkey } from "./grid"
 import * as LG from "./logical"
 
@@ -111,23 +112,110 @@ export function rerootOutputs(layout: LayoutState, mid: string, heir?: string): 
     if (r === undefined) continue
     let best: RouteId | undefined
     let bestAt = math.huge
+    let bestTap: RouteId | undefined
     for (const id of layout.routeOrder) {
       const m = layout.routes[id]
       if (m === undefined || id === rid || m.from === undefined || m.from.module === mid) continue
       if (heir !== undefined && m.from.module !== heir) continue
       const i = r.fluid !== undefined ? fluidJoinIndex(r, m) : mergeJoinIndex(r, m)
-      if (i >= 0 && i < bestAt) {
-        best = id
-        bestAt = i
+      if (i < 0 || i >= bestAt) continue
+      let tap: RouteId | undefined
+      if (r.fluid === undefined && (m.to.module !== r.to.module || m.to.port !== r.to.port)) {
+        // D103 checked its replacement against the old rule: its own feed for each port.
+        tap = heir === undefined ? tapPast(layout, mid, r, i, m) : undefined
+        if (tap === undefined) continue
       }
+      best = id
+      bestAt = i
+      bestTap = tap
     }
     if (best === undefined) continue
     if (r.fluid !== undefined) {
       rerootFluidOutput(layout, r, layout.routes[best])
       renamed[rid] = best
-    } else if (rerootMerge(layout, rid, best) !== undefined) renamed[rid] = best
+    } else if (bestTap !== undefined) swapNames(layout, r, layout.routes[best], layout.routes[bestTap], renamed)
+    else if (rerootMerge(layout, rid, best) !== undefined) renamed[rid] = best
   }
+  handOverTaps(layout, mid, renamed)
   return renamed
+}
+
+/** B430: the retired module's tap below trunk `r`, split off at step `at` or later, that ends at the port merge `m` is for. */
+function tapPast(layout: LayoutState, mid: string, r: Route, at: number, m: Route): RouteId | undefined {
+  for (const id of layout.routeOrder) {
+    const t = layout.routes[id]
+    if (t === undefined || t.fluid !== undefined || t.from?.module !== mid || t.to.module !== m.to.module || t.to.port !== m.to.port) continue
+    let top: Route | undefined = t
+    for (let d = 0; d < 16 && top !== undefined && top.tapOf !== r.id; d++) top = top.tapOf !== undefined ? layout.routes[top.tapOf] : undefined
+    if (top !== undefined && top.tapOf === r.id && tapJoinIndex(r, top) >= at) return id
+  }
+  return undefined
+}
+
+/**
+ * B430: merge `m` joins trunk `r` to reach the port of one of its taps, `t` (B313: it must not take the trunk's consumer
+ * under its own name). It takes the trunk's tail over under a name for the trunk's port, and `t` becomes the connection
+ * `m` was: every belt past the join stays, and each route still ends where its connection says.
+ */
+function swapNames(layout: LayoutState, r: Route, m: Route, t: Route, renamed: Record<string, RouteId>): void {
+  const conn = m.conn
+  const trunkConn = r.conn
+  const trunkId = r.id
+  m.to = { module: r.to.module, port: r.to.port }
+  if (rerootMerge(layout, r.id, m.id) === undefined) {
+    m.to = { module: t.to.module, port: t.to.port }
+    return
+  }
+  renamed[trunkId] = m.id
+  rename(layout, m, freeName(layout, providerOf(conn), trunkConn), renamed)
+  t.from = { module: m.from!.module, port: m.from!.port }
+  rename(layout, t, conn, renamed)
+}
+
+/** The provider's part of a connection's name (`<provider role>=><consumer role>.<port>`). */
+function providerOf(conn: string): string {
+  const at = conn.indexOf("=>")
+  return at >= 0 ? conn.substring(0, at) : conn
+}
+
+/** A connection name for `provider` to the port `conn` is for that no route has yet (numbered if it must be). */
+function freeName(layout: LayoutState, provider: string, conn: string): ConnectionId {
+  const at = conn.indexOf("=>")
+  const rest = at >= 0 ? conn.substring(at) : `=>${conn}`
+  let name = `${provider}${rest}`
+  for (let n = 2; layout.routes[routeId(`route:${name}`)] !== undefined; n++) name = `${provider}+${n}${rest}`
+  return name as ConnectionId
+}
+
+/** Renames route `r`; `renamed` maps every earlier name to the present one. */
+function rename(layout: LayoutState, r: Route, conn: ConnectionId, renamed: Record<string, RouteId>): void {
+  const old = r.id
+  const now = renameRoute(layout, old, conn)
+  for (const [from, to] of pairs(renamed)) if (to === old) renamed[from as string] = now
+  renamed[old] = now
+}
+
+/**
+ * B430 (`pr17` seed 2034469, 12.41 h): the taps on a tail that `rerootMerge` handed over, and the taps below them, now
+ * carry the merging provider's items, but still named the retired module `mid` as their source, so its removal took them:
+ * nine ore taps went with a worn-out mine, a smelter fed 8/s by the healthy mine got nothing, and blue science stopped.
+ * They become the merging provider's routes. Their connection and id are renamed too: a later module may take `mid`'s
+ * role, and its connections would meet these routes under their own names. Adds the new names to `renamed`.
+ */
+function handOverTaps(layout: LayoutState, mid: string, renamed: Record<string, RouteId>): void {
+  // The provider's name for each route handed over here (its own connection may carry a number).
+  const providers: Record<string, string> = {}
+  for (const rid of [...layout.routeOrder]) {
+    const r = layout.routes[rid]
+    if (r === undefined || r.fluid !== undefined || r.from?.module !== mid || r.tapOf === undefined) continue
+    let root: Route | undefined = layout.routes[r.tapOf]
+    for (let d = 0; d < 16 && root !== undefined && root.from?.module === mid; d++) root = root.tapOf !== undefined ? layout.routes[root.tapOf] : undefined
+    if (root === undefined || root.from === undefined || root.from.module === mid) continue
+    const provider = providers[root.id] ?? providerOf(root.conn)
+    r.from = { module: root.from.module, port: root.from.port }
+    rename(layout, r, freeName(layout, provider, r.conn), renamed)
+    providers[r.id] = provider
+  }
 }
 
 /**
