@@ -1117,7 +1117,9 @@ function poleSpotFree(
   const k = tkey(x, y)
   if (forbid !== undefined && forbid[k] === true) return false
   if (layout.occ[k] !== undefined || layout.routeOcc[k] !== undefined) return false
-  return tileCost(layout, terrain, policy, req, false, x, y) >= 0
+  // B439: only belts may stand on a margin ring, so the pole's check asks `block` alone.
+  const solid: TerrainView = { block: (tx, ty) => terrain.block(tx, ty), ore: (tx, ty) => terrain.ore(tx, ty), clearCost: (tx, ty) => terrain.clearCost?.(tx, ty) ?? 0 }
+  return tileCost(layout, solid, policy, req, false, x, y) >= 0
 }
 
 /**

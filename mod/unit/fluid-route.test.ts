@@ -1,7 +1,7 @@
 import { rerootOutputs } from "../src/planner/orphans"
 import { ModuleDef, EAST, NORTH, Port, SOUTH } from "../src/modules/types"
 import { routeEntities } from "../src/planner/build-list"
-import { asciiTerrain, DX, DY, tkey } from "../src/planner/grid"
+import { asciiTerrain, DX, DY, FREE, OWN, tkey } from "../src/planner/grid"
 import type { RouteStep } from "../src/planner/layout"
 import { checkLayout, commitModule, commitRoute, dependentRoutes, findModule, fluidJoinIndex, LayoutState, newLayout, PlacedModule, portTag, routesLand } from "../src/planner/layout"
 import { laneLeadsOut, layoutLaneGround, portLaneEnd, sealedInputs } from "../src/planner/placement"
@@ -239,6 +239,9 @@ test("B159: a pump's pole may stand two tiles off, inside the pole's supply area
   ok(spot !== undefined, "a pole spot two tiles off")
   ok(math.max(math.abs(spot!.x - 5), math.abs(spot!.y - 5)) <= 2, `in the pole's supply area (${spot!.x},${spot!.y})`)
   eq(math.abs(spot!.x - 5) + math.abs(spot!.y - 5), 2, "the nearest free ring")
+  // B439 (DeepSeek review): a module's margin ring is open to belts only.
+  const ringed = { ...terrain, block: (): number => OWN, belt: (): number => FREE }
+  eq(pumpPoleSpot(state, ringed, policy, req, pump), undefined, "no pole on tiles only belts may use")
 })
 
 test("B147 (seed 11 g154): a stuck pipe route is rerouted with pipes around the stuck tile", () => {
