@@ -394,6 +394,7 @@ function pollActions(faction: FactionState, member: CrewMember, config: Config, 
   const board = faction.board
   // M7c.8: a member found boxed in is unboxed after this action's job is handled (see below).
   let trapped = false
+  let noPath = false
   while (member.actions.length > 0 && !trapped) {
     const ca = member.actions[0]
     const action = getAction(ca.action)
@@ -423,6 +424,7 @@ function pollActions(faction: FactionState, member: CrewMember, config: Config, 
     if ((member.noPaths ?? 0) >= TRAPPED_NO_PATHS) {
       member.noPaths = 0
       trapped = true
+      noPath = reason === "no-path"
     }
     if (ca.job === undefined) {
       // The walk to the standing spot. B111: no way there: the next plans pick another spot.
@@ -455,7 +457,7 @@ function pollActions(faction: FactionState, member: CrewMember, config: Config, 
     member.actions = rest
     jobFailed(faction, member, job, action, status, config, tick)
   }
-  if (trapped) unbox(faction, member, tick)
+  if (trapped) unbox(faction, member, tick, noPath)
 }
 
 /** Walk failures in a row after which a member counts as boxed in (M6, seed 222): no-path walks, and stuck/unreachable loops (B22: a member that re-paths forever in place is just as stuck). */
@@ -597,10 +599,15 @@ function pocketEscape(faction: FactionState, member: CrewMember): { entity: LuaE
  * resumes after the escape. With nothing nearby it can clear, it drops nothing: the failed walk keeps running
  * through the board's own failure handling, and after `UNBOX_RETRY_TICKS` the escape is tried again.
  */
-function unbox(faction: FactionState, member: CrewMember, tick: number): void {
+function unbox(faction: FactionState, member: CrewMember, tick: number, noPath: boolean): void {
   if (!member.character.valid) return
-  let plan = escapePlan(faction, member)
   const p = member.character.position
+  // B459 (`tr26` seed 1459426, 9.4-11.5 h): a build site 600 tiles away could not be reached, every third failed walk
+  // counted as boxed in, and the four members took up 2,000 working pieces around them while standing in the open. A path
+  // that is not found says as much about the goal as about the start: the start must be a pocket (B176's check, which
+  // agrees with the pathfinder). A bigger enclosure is `pocketEscape`'s. A member stuck on its way is cleared as before.
+  const open = noPath && !spotInPocket(factionSurface(faction), p)
+  let plan = open ? [] : escapePlan(faction, member)
   // M7c.8 (fresh seed 11): walled into a pocket wider than its reach (water on three sides, the factory's own modules on
   // the fourth, every blocker 5+ tiles away): it walks to the pocket's edge and picks up an own entity there.
   let stand: MapPosition | undefined
@@ -614,7 +621,7 @@ function unbox(faction: FactionState, member: CrewMember, tick: number): void {
   if (plan.length === 0) {
     if (tick < (member.unboxRetryAt ?? 0)) return
     member.unboxRetryAt = tick + UNBOX_RETRY_TICKS
-    log(`[rival-engineers] faction ${faction.name}: member ${member.id} is stuck at ${math.floor(p.x)},${math.floor(p.y)} and nothing in reach to clear; retrying in ${UNBOX_RETRY_TICKS} ticks`)
+    log(`[rival-engineers] faction ${faction.name}: member ${member.id} ${open ? `finds no path from open ground at ${math.floor(p.x)},${math.floor(p.y)}: it clears nothing (B459)` : `is stuck at ${math.floor(p.x)},${math.floor(p.y)} and nothing in reach to clear`}; retrying in ${UNBOX_RETRY_TICKS} ticks`)
     return
   }
   resetMember(faction, member, tick)

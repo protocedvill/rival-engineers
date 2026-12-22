@@ -1460,6 +1460,31 @@ describe("job board", () => {
     })
   })
 
+  test("B459: a member on open ground that finds no way to its target takes nothing of its own up", () => {
+    const lab = createLab(48)
+    const faction = createFaction("b459-open", { position: at(lab, -20, 0), crew: 1, starterItems: {} })
+    // Its own belt line beside it, open ground all round.
+    const belts: LuaEntity[] = []
+    for (let x = -26; x < -14; x++) belts.push(lab.surface.create_entity({ name: "transport-belt", position: at(lab, x + 0.5, 1.5), direction: defines.direction.east, force: faction.force })!)
+    // The chests to build stand inside a closed wall, farther from it than a member builds.
+    for (let i = -14; i <= 14; i++) {
+      for (const [x, y] of [[20 + i, -14], [20 + i, 14], [6, i], [34, i]]) if (lab.surface.can_place_entity({ name: "stone-wall", position: at(lab, x + 0.5, y + 0.5) })) lab.surface.create_entity({ name: "stone-wall", position: at(lab, x + 0.5, y + 0.5), force: "neutral" })
+    }
+    stockpile(lab, faction, -20.5, -4.5, { "wooden-chest": 4 })
+    for (const [x, y] of [[20.5, 0.5], [21.5, 0.5], [20.5, 1.5], [21.5, 1.5]]) lab.surface.create_entity({ name: "entity-ghost", inner_name: "wooden-chest", position: at(lab, x, y), force: faction.force })
+    planGhosts(faction)
+    const m = storage.crew[faction.crew[0]]
+    awaitEscape(
+      faction,
+      7200,
+      () => {
+        assert((m.stats.unboxed ?? 0) === 0 && belts.every((b) => b.valid), `it took up something: ${m.stats.unboxed ?? 0} times, ${belts.filter((b) => b.valid).length} of ${belts.length} belts left`)
+        return m.unboxRetryAt !== undefined
+      },
+      () => log(`[b459] judged at tick ${game.tick}: nothing taken up`),
+    )
+  })
+
   test("B22: a member enveloped by its own machines picks one up, gets out and the machine is re-placed", () => {
     const lab = createLab(40)
     // Eight 3×3 assemblers at a pitch-3 ring around the spawn leave an enclosed 3×3 pocket at its centre: the
