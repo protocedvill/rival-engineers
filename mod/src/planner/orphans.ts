@@ -107,37 +107,55 @@ export function rerootOutputs(layout: LayoutState, mid: string, heir?: string): 
     outs.push(rid)
   }
   outs.sort((a, b) => (depth[b] !== depth[a] ? depth[b] - depth[a] : a < b ? -1 : a > b ? 1 : 0))
+  // B435 (bf21 seed 3333, 5.82 h): a tap that splits off past the join its trunk is handed over at stays whole with it.
+  // Handed over first, the tap was gone when its trunk's turn came; the merge joining the trunk was named for that tap's
+  // port, so nothing took the trunk, and a copper smelter's feed was removed (8 plans in a row found no way back in).
+  const stays: Record<string, boolean> = {}
+  if (heir === undefined) {
+    for (let i = outs.length - 1; i >= 0; i--) {
+      const t = layout.routes[outs[i]]
+      const trunk = t.tapOf !== undefined ? layout.routes[t.tapOf] : undefined
+      if (trunk === undefined || trunk.from?.module !== mid) continue
+      const join = stays[trunk.id] ? undefined : firstJoin(layout, mid, trunk, heir)
+      if (stays[trunk.id] || (join !== undefined && tapJoinIndex(trunk, t) >= join.at)) stays[t.id] = true
+    }
+  }
   for (const rid of outs) {
     const r = layout.routes[rid]
-    if (r === undefined) continue
-    let best: RouteId | undefined
-    let bestAt = math.huge
-    let bestTap: RouteId | undefined
-    for (const id of layout.routeOrder) {
-      const m = layout.routes[id]
-      if (m === undefined || id === rid || m.from === undefined || m.from.module === mid) continue
-      if (heir !== undefined && m.from.module !== heir) continue
-      const i = r.fluid !== undefined ? fluidJoinIndex(r, m) : mergeJoinIndex(r, m)
-      if (i < 0 || i >= bestAt) continue
-      let tap: RouteId | undefined
-      if (r.fluid === undefined && (m.to.module !== r.to.module || m.to.port !== r.to.port)) {
-        // D103 checked its replacement against the old rule: its own feed for each port.
-        tap = heir === undefined ? tapPast(layout, mid, r, i, m) : undefined
-        if (tap === undefined) continue
-      }
-      best = id
-      bestAt = i
-      bestTap = tap
-    }
-    if (best === undefined) continue
+    if (r === undefined || stays[rid]) continue
+    const join = firstJoin(layout, mid, r, heir)
+    if (join === undefined) continue
     if (r.fluid !== undefined) {
-      rerootFluidOutput(layout, r, layout.routes[best])
-      renamed[rid] = best
-    } else if (bestTap !== undefined) swapNames(layout, r, layout.routes[best], layout.routes[bestTap], renamed)
-    else if (rerootMerge(layout, rid, best) !== undefined) renamed[rid] = best
+      rerootFluidOutput(layout, r, layout.routes[join.id])
+      renamed[rid] = join.id
+    } else if (join.tap !== undefined) swapNames(layout, r, layout.routes[join.id], layout.routes[join.tap], renamed)
+    else if (rerootMerge(layout, rid, join.id) !== undefined) renamed[rid] = join.id
   }
   handOverTaps(layout, mid, renamed)
   return renamed
+}
+
+/**
+ * The merge that joins `mid`'s belt or line `r` furthest upstream (`at`) and may take it over; `tap`: it is meant for the
+ * port of this tap of `r`, so the two swap names (`swapNames`).
+ */
+function firstJoin(layout: LayoutState, mid: string, r: Route, heir: string | undefined): { id: RouteId; at: number; tap?: RouteId } | undefined {
+  let best: { id: RouteId; at: number; tap?: RouteId } | undefined
+  for (const id of layout.routeOrder) {
+    const m = layout.routes[id]
+    if (m === undefined || id === r.id || m.from === undefined || m.from.module === mid) continue
+    if (heir !== undefined && m.from.module !== heir) continue
+    const at = r.fluid !== undefined ? fluidJoinIndex(r, m) : mergeJoinIndex(r, m)
+    if (at < 0 || (best !== undefined && at >= best.at)) continue
+    let tap: RouteId | undefined
+    if (r.fluid === undefined && (m.to.module !== r.to.module || m.to.port !== r.to.port)) {
+      // D103 checked its replacement against the old rule: its own feed for each port.
+      tap = heir === undefined ? tapPast(layout, mid, r, at, m) : undefined
+      if (tap === undefined) continue
+    }
+    best = { id, at, tap }
+  }
+  return best
 }
 
 /** B430: the retired module's tap below trunk `r`, split off at step `at` or later, that ends at the port merge `m` is for. */

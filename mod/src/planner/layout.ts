@@ -1112,10 +1112,13 @@ export function renameRoute(state: LayoutState, id: RouteId, conn: ConnectionId)
   const to = routeId(`route:${conn}`)
   if (r === undefined || r.fluid !== undefined || to === id || state.routes[to] !== undefined) return id
   for (const k of r.tiles) if (state.routeOcc[k] === id) claimRouteTile(state, k, to)
+  // New records: `cloneLayout` shares them between layouts, and an edit in place renamed the route's undergrounds in the
+  // other copies too (B435: a cutover's trial copy broke the faction's own index).
   for (const s of r.spans) {
-    for (const x of state.spans[s.line] ?? []) if (x.route === id) x.route = to
-    s.span.route = to
+    const list = state.spans[s.line]
+    if (list !== undefined) state.spans[s.line] = list.map((x) => (x.route === id ? { ...x, route: to } : x))
   }
+  r.spans = r.spans.map((s) => ({ ...s, span: { ...s.span, route: to } }))
   for (const other of state.routeOrder) {
     const o = state.routes[other]
     if (o?.tapOf === id) o.tapOf = to

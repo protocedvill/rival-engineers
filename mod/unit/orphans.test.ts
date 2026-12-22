@@ -1,6 +1,7 @@
-import { LayoutState, checkLayout, checkLayoutIndexes, commitRoute, newLayout, Route, RouteStep } from "../src/planner/layout"
+import { LayoutState, checkLayout, checkLayoutIndexes, commitRoute, lineKey, newLayout, renameRoute, Route, RouteStep } from "../src/planner/layout"
 import { routeEntities } from "../src/planner/build-list"
 import { tkey } from "../src/planner/grid"
+import { cloneLayout } from "../src/planner/plan"
 import { addEdge, addNode, LogicalGraph, LogicalNode, newGraph } from "../src/planner/logical"
 import { dropOrphans, goalEdgeRoutes, rerootOutputs } from "../src/planner/orphans"
 import { ConnectionId, moduleId, RouteId } from "../src/shared/ids"
@@ -181,7 +182,7 @@ test("B430: taps of taps on a handed-over tail become the replacement's too, und
 })
 
 /** A trunk of the old mine to c (y = 0, x = 0-9) with a tap to e at x = 7, joined at x = `at` by the new mine's merge for e. */
-function joinedForTap(at: number, provider = "new"): { layout: LayoutState; renamed: Record<string, string> } {
+function joinedForTap(at: number, provider = "new", second = false): { layout: LayoutState; renamed: Record<string, string> } {
   const layout = newLayout()
   const trunk: RouteStep[] = []
   for (let x = 0; x < 10; x++) trunk.push({ kind: "belt", x, y: 0, dir: 1 })
@@ -192,6 +193,11 @@ function joinedForTap(at: number, provider = "new"): { layout: LayoutState; rena
   for (let x = 0; x < at; x++) merge.push({ kind: "belt", x, y: 1, dir: 1 })
   merge.push({ kind: "splitter", ...ms })
   commitRoute(layout, laid(`route:${provider}=>e.in`, "new", "e", merge, { conn: `${provider}=>e.in` as ConnectionId, mergeSplitter: ms }))
+  if (second) {
+    // A third mine's belt joins the tap itself, for the same port.
+    const on = { x: 8, y: -1, dir: 1, x2: 8, y2: -2 }
+    commitRoute(layout, laid("route:third=>e.in", "third", "e", [{ kind: "belt", x: 7, y: -2, dir: 1 }, { kind: "splitter", ...on }], { conn: "third=>e.in" as ConnectionId, mergeSplitter: on }))
+  }
   return { layout, renamed: rerootOutputs(layout, "old") }
 }
 
@@ -205,6 +211,27 @@ test("B313/B430: a merge that joins the trunk to reach one of its taps keeps bot
   eq(`${renamed["route:old=>c.in"]} ${renamed["route:new=>e.in"]} ${renamed["route:old=>e.in"]}`, "route:new=>c.in route:new=>c.in route:new=>e.in", "every old name leads to the belt that carries it")
   eq(layout.routeOcc[tkey(1, 0)] ?? "-", "-", "the trunk's first part goes")
   eq(checkLayoutIndexes(layout).problems.join("; "), "", "the layout's indexes agree")
+})
+
+test("B435: a tap another merge joins stays whole with the trunk that is handed over above it", () => {
+  // bf21 seed 3333 (5.82 h): the tap went to the merge on it first, and then nothing could take the trunk over.
+  const { layout } = joinedForTap(5, "new", true)
+  eq(layout.routes["route:new=>c.in" as RouteId]?.steps.length ?? 0, 10, "the trunk is handed over")
+  eq(layout.routes["route:new=>e.in" as RouteId]?.tapOf ?? "-", "route:new=>c.in", "with its tap")
+  eq(layout.routes["route:third=>e.in" as RouteId]?.mergeSplitter?.x ?? 0, 8, "the third belt still joins the tap")
+  eq(checkLayoutIndexes(layout).problems.join("; "), "", "the layout's indexes agree")
+})
+
+test("B435: renaming a route in a copy of the layout leaves the original's undergrounds alone", () => {
+  const layout = newLayout()
+  const line = lineKey(1, 0, 1)
+  const steps: RouteStep[] = [{ kind: "belt", x: 0, y: 0, dir: 1 }, { kind: "ug-in", x: 1, y: 0, dir: 1 }, { kind: "ug-out", x: 4, y: 0, dir: 1 }]
+  commitRoute(layout, laid("route:a=>c.in", "a", "c", steps, { conn: "a=>c.in" as ConnectionId, spans: [{ line, span: { a: 1, b: 4, route: "route:a=>c.in" as RouteId } }] }))
+  eq(checkLayoutIndexes(layout).problems.join("; "), "", "before")
+  const copy = cloneLayout(layout)
+  renameRoute(copy, "route:a=>c.in" as RouteId, "b=>c.in" as ConnectionId)
+  eq(checkLayoutIndexes(copy).problems.join("; "), "", "the copy")
+  eq(checkLayoutIndexes(layout).problems.join("; "), "", "the original")
 })
 
 test("B430: a numbered merge names the trunk it takes over after its provider, without the number", () => {
