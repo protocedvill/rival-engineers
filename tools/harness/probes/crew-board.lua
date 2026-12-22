@@ -28,3 +28,20 @@ script.on_nth_tick(18000, function(e)
     end
   end
 end)
+
+-- B443: a smelter that lost its fuel link keeps consumers but is never asked fuel for. While furnaces of a faction stand
+-- without fuel, write the design state every game-hour (T1 replays it: mod/unit/design-capture.ts).
+script.on_nth_tick(215999, function(e)
+  for _, force in pairs(game.forces) do
+    local dry = 0
+    for _, s in pairs(game.surfaces) do
+      for _, f in pairs(s.find_entities_filtered({ type = "furnace", force = force })) do
+        if f.status == defines.entity_status.no_fuel then dry = dry + 1 end
+      end
+    end
+    if dry >= 4 then
+      local ok, err = pcall(remote.call, "rival-engineers", "design_debug", force.name, string.format("dump:rival-engineers/designs/%s-t%d.lua", force.name, e.tick))
+      log(string.format("[probe-design] tick=%d faction=%s dry furnaces=%d dump=%s", e.tick, force.name, dry, ok and "ok" or tostring(err)))
+    end
+  end
+end)
