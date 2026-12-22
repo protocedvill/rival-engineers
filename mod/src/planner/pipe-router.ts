@@ -163,12 +163,19 @@ export interface PipeSearch {
   coarse?: PipeCoarse
   /** Cell keys the tile search keeps to (a long line after the coarse pass). */
   corridor?: Record<number, boolean>
-  /** Corridor distances in cells per coarse node (`corridorDistances`), and the analysed cells they refer to. */
+  /** Corridor distances per coarse node, in cells of open ground (`stepDistances`), and the analysed cells they refer to. */
   cd?: Record<number, number>
   comps?: Record<number, number[]>
+  /**
+   * B409: what a coarse node's ground adds to a line crossing its cell, over the cheapest tile (trees, fillable water).
+   * Optional: searches stored before it have none.
+   */
+  nodeExtra?: Record<number, number>
   /** The corridor distances' BFS queue and its next index, while it runs. */
   cdq?: number[]
   cdi?: number
+  /** B409: the corridor distances' heap, by cost, while they run (`cdq` / `cdi`: searches stored before it). */
+  cdh?: Heap
   /** The corridor search ran out and the tile search was run again without it. */
   widened?: boolean
   /** The corridor's cells, in tiles: the ground a long line was guided over (a failure's capture must hold it). */
@@ -346,14 +353,24 @@ function analyzeCellInto(s: PipeSearch, cb: PipeCallbacks, comps: Record<number,
   const comp: number[] = []
   for (let i = 0; i < C * C; i++) comp[i] = traversable(s, cb, x0 + (i % C), y0 + math.floor(i / C)) ? -2 : -1
   let n = 0
+  // B409: a line puts a pipe-to-ground pair on every maxUnderground + 1 tiles, so this many of the cell's tiles are paid.
+  const paid = (2 * C) / (s.p.maxUnderground + 1)
+  const extras = (s.nodeExtra ??= {})
   for (let i = 0; i < C * C; i++) {
     if (comp[i] !== -2) continue
     comp[i] = n
+    let inverse = 0
+    let placeable = 0
     const stack = [i]
     while (stack.length > 0) {
       const t = stack.pop()!
       const tx = t % C
       const ty = math.floor(t / C)
+      const cost = cachedCost(s, cb, x0 + tx, y0 + ty)
+      if (cost >= 0) {
+        inverse += 1 / math.max(cost, s.p.minCost)
+        placeable++
+      }
       if (tx > 0 && comp[t - 1] === -2) {
         comp[t - 1] = n
         stack.push(t - 1)
@@ -371,6 +388,8 @@ function analyzeCellInto(s: PipeSearch, cb: PipeCallbacks, comps: Record<number,
         stack.push(t + C)
       }
     }
+    // The harmonic mean: a line picks its tiles, so a cell half open costs little more than an open one.
+    if (placeable > 0) extras[ck * C * C + n] = paid * (placeable / inverse - s.p.minCost)
     n++
   }
   comps[ck] = comp
@@ -462,27 +481,32 @@ function coarseNeighbours(s: PipeSearch, cb: PipeCallbacks, comps: Record<number
 }
 
 /**
- * The tile search's guide on a long line: each coarse node's distance in cells to the goal inside the corridor (reverse
- * BFS over the coarse graph, `s.cdq` its queue from `s.cdi`), within `budget`. Seeds the tile search when done.
+ * The tile search's guide on a long line: each coarse node's distance to the goal inside the corridor, in cells of open
+ * ground (a reverse Dijkstra over the coarse graph, `s.cdh` its heap), within `budget`. B409 (seeds 222 and 3333): it
+ * counted cells whatever stood on them, so fillable water in the corridor (20 a tile) promised far less than it cost, and
+ * the tile search flooded all the ground in front of it. Seeds the tile search when done.
  */
 function stepDistances(s: PipeSearch, cb: PipeCallbacks, budget: number): number {
   const cd = s.cd!
-  const queue = s.cdq!
+  const heap = s.cdh!
+  const cellCost = cellSize(s) * perTile(s.p)
   let used = 0
-  while (used < budget && s.cdi! < queue.length) {
-    const cur = queue[s.cdi!]
-    s.cdi = s.cdi! + 1
+  while (used < budget && heapSize(heap) > 0) {
+    const f = heap.hf[0]
+    const cur = heapPop(heap)
+    if (f > cd[cur]) continue
     const nb = coarseNeighbours(s, cb, s.comps!, cur, s.corridor)
     used += nb.work + 1
     for (const n of nb.nodes) {
-      if (cd[n] !== undefined) continue
-      cd[n] = cd[cur] + 1
-      queue.push(n)
+      // A node's own ground counts (a tile in it still has to cross it); unweighted: it is a known cost, not a guess.
+      const d = cd[cur] + 1 + (s.nodeExtra?.[n] ?? 0) / (cellCost * PIPE_HEURISTIC_WEIGHT)
+      if (cd[n] !== undefined && cd[n] <= d) continue
+      cd[n] = d
+      heapPush(heap, n, d)
     }
   }
-  if (s.cdi! >= queue.length) {
-    s.cdq = undefined
-    s.cdi = undefined
+  if (heapSize(heap) === 0) {
+    s.cdh = undefined
     seedTiles(s)
   }
   return used
@@ -536,7 +560,7 @@ function corridorNotes(s: PipeSearch): string {
   }
   const b = s.corridorBox
   const box = b !== undefined ? ` over ${b.x},${b.y} ${b.w}x${b.h}` : ""
-  return `corridor${box} ${heapSize(s) === 0 ? "ran out" : "used its share"} after ${s.nx.length} nodes, ${near === math.huge ? "-" : near} of ${far} cells left at ${at}`
+  return `corridor${box} ${heapSize(s) === 0 ? "ran out" : "used its share"} after ${s.nx.length} nodes, ${near === math.huge ? "-" : string.format("%d", math.floor(near))} of ${string.format("%d", math.floor(far))} cells left at ${at}`
 }
 
 /** Whether the ends are far enough apart for the tile search to keep to the corridor. */
@@ -575,15 +599,14 @@ function stepCoarse(s: PipeSearch, cb: PipeCallbacks, budget: number): number {
       setCorridor(s, co, cur)
       s.comps = co.comps
       s.cd = { [co.goal]: 0 }
-      s.cdq = [co.goal]
-      s.cdi = 0
+      s.cdh = { hs: [co.goal], hf: [0], hn: 1 }
       return used
     }
     const nb = coarseNeighbours(s, cb, co.comps, cur)
     used += nb.work
     for (const n of nb.nodes) {
       if (co.closed[n]) continue
-      const g = co.g[cur] + C * perTile(s.p)
+      const g = co.g[cur] + C * perTile(s.p) + (s.nodeExtra?.[n] ?? 0)
       if (co.g[n] !== undefined && co.g[n] <= g) continue
       co.g[n] = g
       co.par[n] = cur
@@ -878,6 +901,13 @@ export function stepPipeSearch(s: PipeSearch, cb: PipeCallbacks, budget: number)
       continue
     }
     if (s.cdq !== undefined) {
+      // A search stored while the older queue ran: its first entry is the goal; start the distances again.
+      s.cd = { [s.cdq[0]]: 0 }
+      s.cdh = { hs: [s.cdq[0]], hf: [0], hn: 1 }
+      s.cdq = undefined
+      s.cdi = undefined
+    }
+    if (s.cdh !== undefined) {
       used += stepDistances(s, cb, budget - used)
       continue
     }
@@ -945,7 +975,7 @@ export function pipeFailureNotes(s: PipeSearch, cb: PipeCallbacks): string {
     }
     rows.push(row)
   }
-  const pass = s.coarse !== undefined ? "coarse" : s.cdq !== undefined ? "corridor distances" : s.corridor !== undefined ? "corridor" : s.widened ? "widened" : "tiles"
+  const pass = s.coarse !== undefined ? "coarse" : s.cdh !== undefined ? "corridor distances" : s.corridor !== undefined ? "corridor" : s.widened ? "widened" : "tiles"
   return `pass ${pass}, ${s.corridorEnd !== undefined ? `${s.corridorEnd}, ` : ""}${s.nx.length} nodes, nearest ${near === math.huge ? "-" : `${near} at ${at}`}, ${runs}, goal dir ${g.dir} open ${open}/25 [${rows.join("/")}]`
 }
 

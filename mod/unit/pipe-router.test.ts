@@ -486,4 +486,24 @@ test("pipe router: a long search that gives up its corridor says where the corri
   ok(tonumber(m[0])! > 0 && tonumber(m[0])! < tonumber(m[1])!, `it got part of the way: ${notes}`)
 })
 
+// B409 (seeds 222 and 3333, five runs): water the crew can fill costs 20 a tile, and the coarse pass and the corridor's
+// guide counted it like open ground. The corridor led through the lake, and the tile search, which pays for the fill,
+// flooded the shore until its budget was gone. The lake here is wider than a span and fillable from both shores.
+test("pipe router: a long line goes round a lake it could fill (B409)", () => {
+  const lake = (x: number, y: number): boolean => x >= 60 && x < 340 && y >= -400 && y < 260 && x % 40 < 26
+  const inside = (x: number, y: number): boolean => x >= -40 && x < 440 && y >= -440 && y < 440
+  const req = request(OPEN, { x: 0, y: 0, dir: 1 }, { x: 400, y: 0, dir: 1 }, {
+    cost: (x, y) => (!inside(x, y) ? -1 : lake(x, y) ? 21 : 1),
+    under: (x, y) => inside(x, y),
+    minCost: 0.81,
+    geometry: true,
+    budget: 400000,
+    cell: 8,
+    longRoute: 128,
+    corridorCells: 1,
+  })
+  const r = route(req)
+  ok(r.expansions < 100000, `found well inside the budget (${r.expansions})`)
+})
+
 run("pipe-router")
