@@ -17,7 +17,7 @@ import { DEFAULT_PIPELINE_EXTENT } from "./fluids"
 import { FREE, isWet, OWN, TerrainView, tkey } from "./grid"
 import { bumpLayout, claimModuleGrowth, dependentRoutes, findModule, growthEnd, LayoutState, markModule, PlacedModule, portOutside, ripRoute, unmarkModule } from "./layout"
 import { cloneLayout, ConnectionRequest, fluidSegments, newRoutingJob, PlanJob, runJob } from "./plan"
-import { growthRouteBlockers, HEAD_GROWTH_OPENS_BELT, moduleFluidBlocker, tryExpand } from "./placement"
+import { growthRouteBlockers, HEAD_GROWTH_OPENS_BELT, isMining, moduleFluidBlocker, tryExpand } from "./placement"
 import { LayoutPolicy } from "./policy"
 import { polesNow, unpoweredModules } from "./power"
 import { pumpPoles, rerouteConnection } from "./reroute"
@@ -129,9 +129,13 @@ function growthRouteRoots(base: LayoutState, id: string, blockers: Record<string
  * module's own when it and every route hanging off it (taps, merges) start or end at that module. Its pickup stops only
  * the module, which its rebuild stops anyway. Anything else picked up interrupts another flow: a shared trunk, another
  * module's route, a pole of a pole line (power for others), an entity of unknown owner.
+ * B437 (user, in-session 2026-12-22): a mine's own output routes count too. They are other modules' supply: `pf19` seed
+ * 46464's growth of a coal mine with 13 consumers took up 1,543 pieces and left the smelters without fuel for 3 h.
  */
 export function interruptingPickups(layout: LayoutState, id: string, remove: EntitySpec[]): EntitySpec[] {
   const own: Record<string, boolean> = {}
+  const self = findModule(layout, id)
+  const mine = self !== undefined && isMining(self.canonical)
   const isOwn = (owner: string): boolean => {
     if (owner === id) return true
     const cached = own[owner]
@@ -140,7 +144,7 @@ export function interruptingPickups(layout: LayoutState, id: string, remove: Ent
     if (yes) {
       for (const rid of dependentRoutes(layout, [owner as RouteId])) {
         const r = layout.routes[rid]
-        if (r === undefined || (r.to.module !== id && r.from?.module !== id)) {
+        if (r === undefined || (r.to.module !== id && (mine || r.from?.module !== id))) {
           yes = false
           break
         }

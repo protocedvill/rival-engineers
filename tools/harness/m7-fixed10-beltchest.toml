@@ -1,0 +1,33 @@
+# B434 comparison (user, in-session 2026-12-22): m7-fixed10-bricks with a buffer chest on the basic-belt row. Compare with an
+# m7-fixed10-bricks run of the same commit, seed by seed: belts wanted with none in a chest, best 30-minute window.
+
+[run]
+name = "m7-fixed10-beltchest"
+seeds = [11, 222, 3333, 44444, 555555, 1212121, 8080808, 46464, 98765, 6666666]
+game_hours = 16.0
+stop_when_done = true
+
+[run.fail_fast]
+stalls = 2
+consecutive_plan_failures = 8
+ghost_rounds = 20
+exploring_minutes = 300
+
+[mapgen]
+enemy_bases = false
+
+[mod]
+factionCount = 1
+crewSize = 4
+telemetryIntervalTicks = 3600
+frameDumpIntervalTicks = 36000
+frameDumpRadius = 160
+soakDoneMilestone = "v1-done"
+debugInfiniteResearch = true
+researchSciencePacks = "automation-science-pack,logistic-science-pack,chemical-science-pack"
+researchExcludedTriggers = "uranium-ore"
+researchSkipCombat = true
+factoryRowInputs = 4
+factoryMaterialRows = true
+moduleBufferRows = "iron-gear-wheel,engine-unit,transport-belt"
+factoryTargets = "automation-science-pack=10;automation-science-pack=30,logistic-science-pack=30;automation-science-pack=30,logistic-science-pack=30,chemical-science-pack=10;automation-science-pack=30,logistic-science-pack=30,chemical-science-pack=30"

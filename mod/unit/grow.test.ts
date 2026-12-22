@@ -137,8 +137,9 @@ test("B342: the growth cap counts what a pickup interrupts for others, not the m
   const other = L.routes[tap].to.module
   const all = partEntities(L, { modules: ["mine", "a", "b"], routes: [...L.routeOrder], poles: [] })
   const ofOwner = (o: string): number => all.filter((e) => e.owner === o).length
-  // The mine's own entities and both its output routes (the trunk and its tap start at the mine) stop only the mine.
-  eq(interruptingPickups(L, "mine", all.filter((e) => e.owner === "mine" || e.owner === trunk || e.owner === tap)).length, 0, "a producer's own outputs interrupt nobody else")
+  // B437: a mine's output routes (the trunk and its tap) are its consumers' supply; its own entities stop only itself.
+  eq(interruptingPickups(L, "mine", all.filter((e) => e.owner === "mine" || e.owner === trunk || e.owner === tap)).length, ofOwner(trunk) + ofOwner(tap), "a mine's outputs interrupt its consumers")
+  eq(interruptingPickups(L, "mine", all.filter((e) => e.owner === "mine")).length, 0, "its own entities do not")
   // For the trunk's consumer, its own module is free, but the trunk carries the other smelter's ore up to the tap.
   const forConsumer = interruptingPickups(L, consumer, all.filter((e) => e.owner === consumer || e.owner === trunk))
   eq(forConsumer.length, ofOwner(trunk), "the shared trunk interrupts the tapped smelter")
@@ -149,7 +150,7 @@ test("B342: the growth cap counts what a pickup interrupts for others, not the m
   ok(splitters.length > 0, "the tap has a splitter")
   eq(interruptingPickups(L, other, all.filter((e) => e.owner === other || e.owner === tap)).length, splitters.length, "a tap that feeds only its module is its own, but for its splitter")
   eq(interruptingPickups(L, other, splitters).length, splitters.length, "a tap's splitter on a shared trunk interrupts it")
-  eq(interruptingPickups(L, "mine", splitters).length, 0, "for the producer of both, the splitter is its own")
+  eq(interruptingPickups(L, "mine", splitters).length, splitters.length, "a mine's tap splitter too")
   // Anything else (a pole line, another module) counts.
   eq(interruptingPickups(L, "a", [{ name: "small-electric-pole", x: 1.5, y: 1.5, dir: 0, owner: "poles:g1:" }, ...all.filter((e) => e.owner === "b")]).length, 1 + ofOwner("b"), "poles and other modules count")
 })
