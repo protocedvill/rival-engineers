@@ -6,7 +6,7 @@ import { beltTiers } from "../src/planner/capacity"
 import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, elasticFed, newGraph, spareCapacity } from "../src/planner/logical"
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
-import { shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor } from "../src/strategy/design"
+import { shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor } from "../src/strategy/design"
 import { parseStages, providerOverdraw, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
 import { add as markConstraint } from "../src/strategy/constraints"
 import type { FactoryState } from "../src/strategy/factory"
@@ -656,6 +656,20 @@ test("goal diff: built power and labs leave only production; a short smelter gro
   eq(diff.grow[0].units, 1, "one more unit (4 furnaces, +1.25/s)")
   const goals2 = goalsFrom(diff, {})
   eq(goals2[goals2.length - 1].kind, "grow", "a grow goal")
+})
+
+test("B422 (fx12 seed 11): an edge whose end is neither built nor designed starts no goal and is reported once", () => {
+  const d = design(ctx(), { item: RED, perSecond: 10 / 60 })
+  const clean = diffDesign(d, newGraph(), () => undefined)
+  eq(clean.danglingEdges!.length, 0, "a normal design has no dangling edge")
+  const lost = { ...d.edges[0], role: "gone~9=>gone~8.in-ore", from: "gone~9", to: "gone~8" }
+  const diff = diffDesign({ ...d, edges: [...d.edges, lost] }, newGraph(), () => undefined)
+  eq(diff.danglingEdges!.map((e) => e.role).join(","), lost.role, "reported")
+  eq(diff.missingEdges.length, clean.missingEdges.length, "not a missing edge")
+  const inGoals = goalsFrom(diff, {}).some((g) => g.edges.some((e) => e.role === lost.role))
+  eq(inGoals ? "yes" : "no", "no", "in no goal")
+  eq(newDangling("t-b422", diff).length, 1, "logged the first time")
+  eq(newDangling("t-b422", diff).length, 0, "and not again")
 })
 
 test("D82 a (user, 2026-11-03): a short built smelter that can be upgraded grows by upgrading in place, not by units", () => {

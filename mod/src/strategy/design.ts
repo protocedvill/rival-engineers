@@ -3066,6 +3066,8 @@ export interface DesignDiff {
   grow: Growth[]
   /** Design edges with no edge of their role in the graph. */
   missingEdges: DesignEdge[]
+  /** B422: edges with an end that is neither built nor a node of the design: no goal can connect them. */
+  danglingEdges?: DesignEdge[]
   /** B211: the design's generated build-stock items (`Design.buildStock`). */
   buildStock?: string[]
 }
@@ -3155,16 +3157,35 @@ export function diffDesign(d: Design, g: LogicalGraph, canonical: (this: void, n
     grow.push({ role: n.role, node: have.id, units: units ?? -1, need: n.need, have: cap })
   }
   const missingEdges: DesignEdge[] = []
+  const planned: Record<string, boolean> = {}
+  for (const n of d.nodes) planned[n.role] = true
+  const danglingEdges: DesignEdge[] = []
   for (const e of d.edges) {
     const installed = edgeByRole(g, e.role)
-    if (installed === undefined) missingEdges.push(e)
+    // B422 (`fx12` seed 11, 13.9-15 h): such an edge became a `restore` goal whose one connection `planGoal` could not
+    // resolve; the goal was built with nothing in it and planned again every game-second, 2,500 times.
+    if ((planned[e.from] !== true && nodeByRole(g, e.from) === undefined) || (planned[e.to] !== true && nodeByRole(g, e.to) === undefined)) danglingEdges.push(e)
+    else if (installed === undefined) missingEdges.push(e)
     else if (e.decision.action === "upgrade-tier" && installed.belt !== e.belt) {
       const have = tierByBelt(d.tiers ?? [], installed.belt ?? "")?.laneCapacity ?? 0
       const want = tierByBelt(d.tiers ?? [], e.belt)?.laneCapacity
       if (want === undefined || have < want) missingEdges.push({ ...e, upgrade: true })
     }
   }
-  return { missing, grow, missingEdges, buildStock: d.buildStock }
+  return { missing, grow, missingEdges, danglingEdges, buildStock: d.buildStock }
+}
+
+/** B422: dangling edges already logged, per faction (a log memo only; never read by a decision). */
+const danglingLogged: Record<string, boolean> = {}
+
+/** The dangling edges of `diff` not returned before, so each is logged once. */
+export function newDangling(faction: string, diff: DesignDiff): DesignEdge[] {
+  return (diff.danglingEdges ?? []).filter((e) => {
+    const k = `${faction}|${e.role}`
+    if (danglingLogged[k]) return false
+    danglingLogged[k] = true
+    return true
+  })
 }
 
 /**

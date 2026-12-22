@@ -746,6 +746,7 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   }
   const canMake = canMakeEntity(ctx)
   const diff = DS.diffDesign(d, f.graph, (node) => { const m = LO.findModule(f.layout, node); return m !== undefined ? LO.growthDef(m) : undefined }, ctx.config.factoryUpgrades ? (node) => (CS.value(f.constraints, "noUpgrade", node) === undefined ? GROW.upgradeFor(f.layout, node, prototypeFacts, canMake) : undefined) : undefined)
+  for (const e of DS.newDangling(ctx.faction.name, diff)) log(`[rival-engineers] faction ${ctx.faction.name}: DANGLING DESIGN EDGE (B422): ${e.role} (${e.from} -> ${e.to}): an end is neither built nor designed; left out`)
   if (checkRebuilds && FU.rebuildOil(ctx, dctx, d.oilRebuilds)) return designNow(ctx, false)
   let rebuilding = false
   // B60: remember built providers with no expansion unit. The next design keeps their capacity and plans the

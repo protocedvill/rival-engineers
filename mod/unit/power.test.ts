@@ -121,6 +121,45 @@ test("B210: a built module whose poles the game left off the network gets a line
   ok((layout.poles ?? []).length >= 1, `a line pole bridges them (${(layout.poles ?? []).length})`)
 })
 
+test("B421 (rx12 seed 2034469): a built module with part of its poles off the grid is not powered, and is joined", () => {
+  const layout = newLayout()
+  place(layout, "steam", steam, 2, 2)
+  place(layout, "labs", labs, steam.footprint.w + 4, 2)
+  // The labs' first pole (the nearest to the plant) is on the grid; the others are one island.
+  const built = builtPoles(layout, { steam: 1, labs: 2 }, { steam: 1, labs: 1 })
+  const own: number[] = []
+  for (const e of labs.entities) if (F.entity(e.name)?.type === "electric-pole") own.push(tkey(math.floor(steam.footprint.w + 4 + e.x), math.floor(2 + e.y)))
+  ok(own.length >= 2, `the labs have several poles (${own.length})`)
+  built[own[0]] = { net: 1, wires: 5 }
+  eq(unpoweredModules(layout, F).join(","), "", "by reach all is well")
+  eq(unpoweredModules(layout, F, built).join(","), "labs", "as wired, part of the labs is off")
+  const job = newPoleJob("poles:", "small-electric-pole", F)
+  job.built = built
+  while (!stepPoles(job, layout, terrain(80, 40), F, POLICY, 1000)) {
+    // budgeted steps
+  }
+  eq(job.failures[moduleId("labs")], undefined, "no failure")
+  ok((layout.poles ?? []).length >= 1, "a line pole joins the island")
+  eq(unpoweredModules(layout, F, built).join(","), "", "and the labs count as powered with it")
+})
+
+test("B421: a module partly on the grid that cannot be joined fails no plan", () => {
+  const layout = newLayout()
+  place(layout, "steam", steam, 2, 2)
+  place(layout, "labs", labs, steam.footprint.w + 4, 2)
+  const built = builtPoles(layout, { steam: 1, labs: 2 }, { steam: 5, labs: 5 })
+  for (const e of labs.entities) if (F.entity(e.name)?.type === "electric-pole") {
+    built[tkey(math.floor(steam.footprint.w + 4 + e.x), math.floor(2 + e.y))] = { net: 1, wires: 5 }
+    break
+  }
+  const job = newPoleJob("poles:", "small-electric-pole", F)
+  job.built = built
+  while (!stepPoles(job, layout, terrain(80, 40), F, POLICY, 1000)) {
+    // budgeted steps
+  }
+  eq(job.failures[moduleId("labs")], undefined, "left as it was")
+})
+
 test("B210: a built pole with five wires is no source and no target", () => {
   const layout = newLayout()
   place(layout, "steam", steam, 2, 2)

@@ -374,9 +374,30 @@ function init(job: PoleJob, layout: LayoutState, facts: ProtoFacts, dropped?: Re
   return poles.length
 }
 
-function ownerPowered(job: PoleJob, owner: string): boolean {
+function partlyPowered(job: PoleJob, owner: string): boolean {
   for (let i = 0; i < job.nodes.length; i++) if (job.nodes[i].owner === owner && job.powered[find(job, i)]) return true
   return false
+}
+
+/**
+ * On the grid: a pole of the owner is, and (B421) no standing pole of it is on another network. `rx12` seed 2034469: three
+ * poles of a copper mine reached the grid, the twelve that fed its eight good drills did not; one powered pole counted
+ * for the whole mine, so every repair said "nothing missing" for 14 game-hours.
+ */
+function ownerPowered(job: PoleJob, owner: string): boolean {
+  let some = false
+  for (let i = 0; i < job.nodes.length; i++) {
+    if (job.nodes[i].owner !== owner) continue
+    if (job.powered[find(job, i)]) some = true
+    else if ((job.wires?.[i] ?? -1) >= 0) return false
+  }
+  return some
+}
+
+/** An owner that could not be joined. B421: one with part of its poles on the grid is as it was, no reason to fail a plan. */
+function poleFailure(job: PoleJob, owner: ModuleId, why: string): void {
+  if (partlyPowered(job, owner)) job.connected.push(owner)
+  else job.failures[owner] = why
 }
 
 function ownerHasPoles(job: PoleJob, owner: string): boolean {
@@ -432,7 +453,7 @@ function startNext(job: PoleJob, retry?: { owner: ModuleId; margin: number }): b
       if (!strict && best !== undefined) break
       for (let i = 0; i < job.nodes.length; i++) {
         const a = job.nodes[i]
-        if (a.owner !== owner) continue
+        if (a.owner !== owner || job.powered[find(job, i)]) continue
         for (let j = 0; j < job.nodes.length; j++) {
           if (!job.powered[find(job, j)] || saturated(job, j, strict)) continue
           const b = job.nodes[j]
@@ -448,7 +469,7 @@ function startNext(job: PoleJob, retry?: { owner: ModuleId; margin: number }): b
     let powered = false
     for (let j = 0; j < job.nodes.length && !powered; j++) if (job.powered[find(job, j)]) powered = true
     if (powered) {
-      for (const owner of keep) job.failures[owner] = "every pole has all wire connections in use"
+      for (const owner of keep) poleFailure(job, owner, "every pole has all wire connections in use")
       if (retry === undefined) job.pending = []
     }
     return false
@@ -457,7 +478,7 @@ function startNext(job: PoleJob, retry?: { owner: ModuleId; margin: number }): b
   // The target: every pole of the owner's component(s). B43: that includes line poles joined to it, e.g. a line to a
   // mine whose trunk line a plan evicted (B37): the mine's own pole may sit where no new pole can reach it.
   const roots: Record<number, boolean> = {}
-  for (let i = 0; i < job.nodes.length; i++) if (job.nodes[i].owner === best.owner) roots[find(job, i)] = true
+  for (let i = 0; i < job.nodes.length; i++) if (job.nodes[i].owner === best.owner && !job.powered[find(job, i)]) roots[find(job, i)] = true
   const goals: PoleNode[] = []
   let gx1 = math.huge
   let gy1 = math.huge
@@ -478,7 +499,7 @@ function startNext(job: PoleJob, retry?: { owner: ModuleId; margin: number }): b
     }
   }
   if (goals.length === 0) {
-    job.failures[best.owner] = "every pole has all wire connections in use"
+    poleFailure(job, best.owner, "every pole has all wire connections in use")
     return false
   }
   const margin = retry?.margin ?? MARGINS[0]
@@ -706,7 +727,7 @@ export function stepPoles(job: PoleJob, layout: LayoutState, terrain: TerrainVie
       job.current = undefined
       const i = MARGINS.indexOf(s.margin)
       if (i >= 0 && i + 1 < MARGINS.length) startNext(job, { owner: s.target, margin: MARGINS[i + 1] })
-      else job.failures[s.target] = `no pole path (window margin ${s.margin})`
+      else poleFailure(job, s.target, `no pole path (window margin ${s.margin})`)
     }
   }
   job.work += used
