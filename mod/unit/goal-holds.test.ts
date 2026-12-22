@@ -1,4 +1,4 @@
-import { goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, goalStalled, placingOwners, stalledRepairsHolding, stockWaits } from "../src/strategy/goal-holds"
+import { goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, goalStalled, placingOwners, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -261,6 +261,23 @@ test("B288: growths starve after stallTicks; the hold starts over after stallTic
   eq(growsStarved(100, 1100, 1000), true, "starved after stallTicks")
   eq(nextGrowWait(100, true, 2100, 1000), 2100, "after a hold of stallTicks it starts over (production never waits for good)")
   eq(nextGrowWait(100, false, 500, 1000), undefined, "a growth started or none pending: reset")
+})
+
+test("B442: a goal goes on without the connections another goal's unbuilt route blocks", () => {
+  const plate = { role: "n84=>n49", from: "smelt~8", to: "circuits" }
+  const ore = { role: "n185=>n77", from: "mine~5", to: "smelt~3" }
+  const g = { kind: "production", nodes: [], edges: [plate, ore] } as unknown as GoalSpec
+  eq((withoutBusyEdges(g, { [plate.role]: true }) ?? []).map((e) => e.role).join(), "n185=>n77", "the ore link goes ahead")
+  eq(withoutBusyEdges(g, { [plate.role]: true, [ore.role]: true }) === undefined, true, "nothing left: it waits")
+  eq(withoutBusyEdges(g, {}) === undefined, true, "nothing blocked: nothing to leave out")
+  const made = { kind: "production", nodes: [{ role: "circuits" }], edges: [plate, ore] } as unknown as GoalSpec
+  eq(withoutBusyEdges(made, { [plate.role]: true }) === undefined, true, "a new module waits for its input")
+  const [t] = trimHeld([g], { "smelt~8": "g165" })
+  eq(t.edges.map((e) => e.role).join(), "n185=>n77", "a goal not started yet leaves a held provider's link out")
+  eq(heldBy(t, { "smelt~8": "g165" }) ?? "-", "-", "and is not held")
+  eq(g.edges.length, 2, "the design keeps both")
+  const grow = { kind: "grow", nodes: [], edges: [plate, ore] } as unknown as GoalSpec
+  eq(trimHeld([grow], { "smelt~8": "g165" })[0].edges.length, 2, "a growth is left alone")
 })
 
 test("B291: a sealed provider's hold lasts while its goal builds, at most twice stall-ticks", () => {

@@ -1084,7 +1084,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     ctx.waiting.push("no stage target")
     return
   }
-  const specs = (d as Design & { goals?: GoalSpec[] }).goals ?? []
+  const specs = GH.trimHeld((d as Design & { goals?: GoalSpec[] }).goals ?? [], GH.sealHeld(f, ctx.tick, ctx.config.stallTicks))
   if (d.errors.length > 0) ctx.waiting.push(`design: ${d.errors.join("; ")}`)
   const snapshot = selectionSnapshot(ctx.faction.name, f, specs, researchedTechs(ctx.force), `stock:${ctx.entities["construction-robot"] ?? "construction-robot"}`)
   const selection = selectGoals(snapshot.specs, snapshot.state)
@@ -2087,15 +2087,29 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
     }
     if (busyOnly) {
       RT.removePlan(entry.id)
-      transitionGoal(g, "failed")
-      g.deferred = true
-      g.busyWait = true
+      const blocked: Record<string, boolean> = {}
+      for (const x of failures) blocked[x.key] = true
+      const free = contest === undefined ? GH.withoutBusyEdges(g, blocked) : undefined
+      if (free === undefined) {
+        transitionGoal(g, "failed")
+        g.deferred = true
+        g.busyWait = true
+      }
       // P80: the goals an urgent one waits for go ahead of other builds too (power is above them already).
       if (g.restores === true) for (const e of g.edges) {
         const by = failures.some((x) => x.key === e.role) ? f.goals.find((o) => o !== g && o.status === "building" && o.id === f.sealHolds?.[e.from]?.goal) : undefined
         if (by === undefined || by.kind === "power" || by.hurried === true) continue
         const n = GH.hurryGoal(ctx.faction.board.jobs, by, GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY), by.plan !== undefined ? RT.getPlannerEntry(by.plan)?.build : undefined, by.growBuild)
         log(`[rival-engineers] faction ${ctx.faction.name}: goal ${by.id} goes ahead of other builds: urgent goal ${g.id} waits for its route (P80, ${n} jobs raised)`)
+      }
+      if (free !== undefined) {
+        // B442: planned again at once without them; each round leaves out at least one, so this ends.
+        log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} goes on with ${free.length} of ${g.edges.length} connections; left out for now: ${why.join("; ")} (B442)`)
+        g.edges = free
+        g.plan = undefined
+        g.attempts--
+        planGoal(ctx, g)
+        return
       }
       g.reason = `waits for a route another goal is still building: ${why.join("; ")}`
       log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} ${g.reason} (B316)`)

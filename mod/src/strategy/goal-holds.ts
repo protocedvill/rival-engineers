@@ -405,6 +405,18 @@ export function heldBy(spec: Pick<GoalSpec, "kind" | "edges">, held: Record<stri
   return undefined
 }
 
+/** B442: a goal not started yet leaves the connections from held providers out, where it can go on without them. */
+export function trimHeld(specs: GoalSpec[], held: Record<string, string>): GoalSpec[] {
+  // Copies: the specs belong to the cached design, which still wants the edges left out here.
+  return specs.map((spec) => {
+    if (spec.kind === "grow") return spec
+    const busy: Record<string, boolean> = {}
+    for (const e of spec.edges) if (held[e.from] !== undefined) busy[e.role] = true
+    const free = withoutBusyEdges(spec, busy)
+    return free === undefined ? spec : { ...spec, edges: free }
+  })
+}
+
 /**
  * B300 (acc11 seed 3333): the battery rows feeding the robot row were planned at 11 h but built at 15 h, their place
  * jobs queued behind ~1,900 others of the same priority. A goal that brings construction robots gets this much more
@@ -433,6 +445,23 @@ export function growthPriority(f: { graph: FactoryState["graph"] }, node: string
     return math.max(build, math.min(build + RELIEF_JOB_BONUS, power - 1))
   }
   return build
+}
+
+/**
+ * B442 (user, in-session 2026-12-22; `mf23` seed 222 g203): the edges a goal goes on with when a plan found others that may
+ * only start or merge on another goal's unbuilt route (`busy`, by role): an urgent ore link waited two hours for a plate
+ * link it had nothing to do with. The design asks for the ones left out again. Undefined when nothing is left to build, or
+ * when one of them reaches a module of this goal (a new module would be built without its input or outlet).
+ */
+export function withoutBusyEdges(g: { nodes: { role: string }[]; edges: FactoryGoal["edges"] }, busy: Record<string, boolean>): FactoryGoal["edges"] | undefined {
+  const own: Record<string, boolean> = {}
+  for (const n of g.nodes) own[n.role] = true
+  const left: FactoryGoal["edges"] = []
+  for (const e of g.edges) {
+    if (busy[e.role] !== true) left.push(e)
+    else if (own[e.from] || own[e.to]) return undefined
+  }
+  return left.length > 0 && left.length < g.edges.length ? left : undefined
 }
 
 /**
