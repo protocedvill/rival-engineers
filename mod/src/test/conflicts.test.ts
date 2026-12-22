@@ -23,7 +23,7 @@ import { sealedConsumers } from "../strategy/fuel"
 import { claimOreField } from "../world/claims"
 import { at, createLab, Lab } from "./lab"
 import { followRoute } from "./route-lab"
-import { getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBelts } from "../planner/runtime"
+import { deferUntilSwapped, getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBelts } from "../planner/runtime"
 import { FactoryGoal, growNode, growNow, reroute, startFactory, updateGrowing, upgradeUnfinished } from "../strategy/factory"
 import { getConfig } from "../config"
 import { goalId } from "../shared/ids"
@@ -1133,6 +1133,12 @@ describe("faction conflicts", () => {
     tapRoute("b415-tap-fallback", false, false, false, true)
   })
 
+  // B441 (mf23 seed 222 g165): the belt under the tap's splitter was deferred until every tier swap of the build was done, and
+  // with it all the build's new pieces (3.9 h). With no fast belt in stock the swaps stay open: the tap is built regardless.
+  test("B441: a tap on a line whose belts wait for their tier swaps is built before those swaps", () => {
+    tapRoute("b441-tap", false, false, false, false, true)
+  })
+
   // B69 (soak vps-d66 seed 5387208): the tapped route's belt was still another build's ghost when the tap was stamped;
   // the splitter ghost could not go over it and the build finished without its tap.
   test("B69: a tap on a belt another build has not placed yet waits for it, picks it up, then builds the splitter", () => {
@@ -1374,7 +1380,7 @@ describe("faction conflicts", () => {
 })
 
 /** B19/B69: a new smelter taps the built ore route; `unbuilt`: the tapped belt is still a ghost with a place job. */
-function tapRoute(id: string, unbuilt: boolean, abandon = false, abandonTrunk = false, failSwap = false): void {
+function tapRoute(id: string, unbuilt: boolean, abandon = false, abandonTrunk = false, failSwap = false, openSwaps = false): void {
   const lab = createLab(64)
   const f = faction(lab, "tap", 10, 0, false)
   f.brain!.goals = []
@@ -1402,6 +1408,7 @@ function tapRoute(id: string, unbuilt: boolean, abandon = false, abandonTrunk = 
   let trunk: { x: number; y: number } | undefined
   let swapFailed = false
   let abandoned: { clearJobs: JobId[] } | undefined
+  const tierSwaps: JobId[] = []
   async(60 * 60 * 30)
   on_tick(() => {
     const e = getPlannerEntry(id)!
@@ -1435,7 +1442,20 @@ function tapRoute(id: string, unbuilt: boolean, abandon = false, abandonTrunk = 
         assert(addPlaceJob(f, g, { priority: 10 }) !== undefined, "a place job for the tapped belt's ghost")
       }
       if (!unbuilt) trunk = { x: belts[0].position.x, y: belts[0].position.y }
-      startBuild(e, { parts, priority: 90 })
+      const build = startBuild(e, { parts, priority: 90 })
+      if (openSwaps) {
+        // As a rework does: the trunk's other belts get a tier swap, its belt under the splitter is a removed piece.
+        for (const s of partEntities(layout, { modules: [], routes: [routeId("route:ore")], poles: [] })) {
+          if (s.x === belts[0].position.x && s.y === belts[0].position.y) continue
+          for (const o of lab.surface.find_entities_filtered({ type: "transport-belt", position: { x: s.x, y: s.y }, force: f.force, limit: 1 })) {
+            const swap = addUpgradeJob(f, o, "fast-transport-belt", 90)
+            if (swap !== undefined) tierSwaps.push(swap)
+          }
+        }
+        assert(tierSwaps.length > 0, "the trunk has tier swaps")
+        build.upgradeJobs = [...tierSwaps]
+        deferUntilSwapped(f, build, [belts[0]], game.tick, job.layout)
+      }
       building = true
       return
     }
@@ -1448,6 +1468,13 @@ function tapRoute(id: string, unbuilt: boolean, abandon = false, abandonTrunk = 
     // B415: the trunk is never cut: its belt stands until the splitter takes its place.
     if (trunk !== undefined && !failSwap && abandoned === undefined) {
       assert(lab.surface.count_entities_filtered({ type: ["transport-belt", "splitter"], force: f.force, position: trunk }) === 1, "a belt or the splitter carries the trunk")
+    }
+    if (openSwaps && tierSwaps.some((j) => getJob(f.board, j)?.status !== "failed")) {
+      assert(e.build!.phase !== "done", "the build does not finish while its swaps are open")
+      for (const j of tierSwaps) assert(getJob(f.board, j)?.status !== "done", "no fast belt exists: the tier swaps stay open")
+      if (followRoute(lab.surface, job.layout, job.layout.routes["route:ore2"]) !== undefined) return
+      for (const j of tierSwaps) failJob(f.board, j, "test", game.tick)
+      return
     }
     if (e.build!.phase !== "done") return
     if (lab.surface.count_entities_filtered({ type: "entity-ghost", force: f.force }) > 0) return

@@ -1251,8 +1251,18 @@ function anyUnfinished(faction: FactionState, ids: JobId[]): boolean {
  * eff6 seed 3333 (g94): pieces a rework removes wait for its in-place swaps (`upgradeJobs`). `startBuild` may already
  * have queued a clear job for one (B19: a belt under a new tap's splitter; B56: own pieces on a new route's tiles); an
  * open one is withdrawn, so the line keeps running while the swaps are made. A claimed one stays (it is under way).
+ * B441 (`mf23` seed 222 g165, 10.8-14.7 h): a belt under a new tap's splitter does not wait. The splitter is swapped in over
+ * it (B415, `tapsPending`), so the line is never cut; deferring it held every new piece of the build until all 2,658
+ * swaps were done, for two belts (a build with nothing deferred goes on at once, B380).
  */
-export function deferUntilSwapped(faction: FactionState, b: BuildState, pieces: LuaEntity[], tick: number): void {
+export function deferUntilSwapped(faction: FactionState, b: BuildState, pieces: LuaEntity[], tick: number, layout?: LayoutState): void {
+  const taps: Record<number, number> = {}
+  if (layout !== undefined) {
+    for (const spot of tapSpots(layout, b.parts)) {
+      const s = tapSplitter(layout, spot.route)
+      if (s !== undefined) taps[tkey(math.floor(spot.x), math.floor(spot.y))] = s.dir
+    }
+  }
   for (const e of pieces) {
     if (!e.valid) continue
     const id = clearJobFor(faction, e)
@@ -1262,6 +1272,7 @@ export function deferUntilSwapped(faction: FactionState, b: BuildState, pieces: 
       const i = b.clearJobs.indexOf(id as JobId)
       if (i >= 0) b.clearJobs.splice(i, 1)
     } else if (job !== undefined) continue
+    if (e.type === "transport-belt" && taps[tkey(math.floor(e.position.x), math.floor(e.position.y))] === e.direction) continue
     ;(b.clearAfterUpgrade ??= []).push(e)
   }
 }

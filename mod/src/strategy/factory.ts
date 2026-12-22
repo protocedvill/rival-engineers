@@ -2676,7 +2676,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
       if (e === undefined || !e.valid || (e.type !== "transport-belt" && e.type !== "underground-belt" && e.type !== "splitter")) continue
       if (reworkTile[`${math.floor(e.position.x)},${math.floor(e.position.y)}`] && removed.indexOf(e) < 0) removed.push(e)
     }
-    RT.deferUntilSwapped(ctx.faction, b, removed, ctx.tick)
+    RT.deferUntilSwapped(ctx.faction, b, removed, ctx.tick, layout)
   }
   else for (const e of removed) AR.queueClear(ctx.faction, b, e, jobPriority)
   transitionGoal(g, "building")
