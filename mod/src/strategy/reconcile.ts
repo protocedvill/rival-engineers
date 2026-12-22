@@ -478,6 +478,20 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
         const sub = traceInputs(t, prod, missingItems(t, prod), depth + 1)
         return sub.what !== "unknown" && sub.what !== "below plan" && sub.what !== "filling" ? sub : undefined
       }
+      // One more unit of a producer that runs flat out.
+      const askGrowth = (): void => {
+        // Unless one of this producer's belts is already full: then the group remedy below covers it, and growing the
+        // producer would not widen a belt that is at capacity.
+        // B349: a pipe is never "full" at a belt's capacity (a pipe carries ~1000/s): only belts can be the group's limit.
+        if (t.input.isFluid?.(item) === true || !anyFull(t.g, prod, item, t.input.tick, p)) remedy(t, { key: `grow:${prod.id}`, kind: "grow", node: prod.id, why: `${label(prod)} runs flat out (${fmt(rateIn(prod.measured?.outputs ?? [], prod.item ?? ""))}/s) and ${label(n)} still lacks ${item}` })
+      }
+      // B445 (`mr23` seed 8646103, 9.8 h to the end): steel smelter n57 ran flat out at 1/s with belts planned for 2.09/s;
+      // its other consumers took it all, the engine row at the end of the line got 0-0.2/s, and the trace called that a
+      // broken belt ("nothing missing") or a filling one, so it never grew. A flat-out producer whose belts are planned
+      // for more than it can make is undersized whatever one belt brings.
+      let booked = 0
+      for (const o of beltsFrom(t.g, prod)) if (o.item === item) booked += o.plannedRate
+      const oversold = shares(prod).working >= p.busyShare && booked > rateIn(prod.capacity.outputs, item) + 1e-6
       // The producer makes more than arrives: the belt between is still filling (or losing items). Wait.
       const made = rateIn(prod.measured?.outputs ?? [], item)
       // B96 (sweep 3e1c4d7 seed 1264816): a shared producer's other belts of this item carry the rest of its output;
@@ -515,13 +529,14 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       if (made > 0 && e.measuredRate === 0 && forThis * (p.probeTicks / 60) >= LOST_MIN_ITEMS) {
         if (unread !== undefined) return wantProbe(t, unread)
         remedy(t, { key: `repair:${e.id}`, kind: "repair", edge: e.id, why: `${label(prod)} makes ${fmt(made)}/s of ${item} but none reaches ${label(n)}` })
+        if (oversold) askGrowth()
         return { kind: "edge", id: e.id, what: "broken", why: `${e.role}: nothing arrives while ${label(prod)} makes ${fmt(made)}/s` }
       }
       // B349 (b349r seed 3333, 14-16 h): a pipe does not fill over minutes. A flat-out pumpjack field made 42/s while
       // an oil complex drew 20/s of the 0.34/s planned for it and the two plastic chains got 8.3 of their 12-14/s; the
       // trace called their pipes "filling" for game-hours and blue science stayed at 15/min. A fluid edge skips the
       // wait: the checks below find a broken pipe, a dry well field, or a flat-out producer to grow.
-      if (forThis > 0 && (e.measuredRate ?? 0) < p.arrivedShare * forThis && t.input.isFluid?.(item) !== true) {
+      if (!oversold && forThis > 0 && (e.measuredRate ?? 0) < p.arrivedShare * forThis && t.input.isFluid?.(item) !== true) {
         const held = heldBack()
         if (held !== undefined) return held
         passive ??= { kind: "edge", id: e.id, what: "filling", why: `${label(prod)} makes ${fmt(made)}/s of ${item}, ${fmt(forThis)}/s of it for this belt, but ${fmt(e.measuredRate)}/s arrive: the belt is filling` }
@@ -544,10 +559,7 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
         continue
       }
       if (shares(prod).working >= p.busyShare) {
-        // Unless one of this producer's belts is already full: then the group remedy below covers it, and growing the
-        // producer would not widen a belt that is at capacity.
-        // B349: a pipe is never "full" at a belt's capacity (a pipe carries ~1000/s): only belts can be the group's limit.
-        if (t.input.isFluid?.(item) === true || !anyFull(t.g, prod, item, t.input.tick, p)) remedy(t, { key: `grow:${prod.id}`, kind: "grow", node: prod.id, why: `${label(prod)} runs flat out (${fmt(rateIn(prod.measured?.outputs ?? [], prod.item ?? ""))}/s) and ${label(n)} still lacks ${item}` })
+        askGrowth()
         return { kind: "node", id: prod.id, what: "undersized", why: `${label(prod)} runs flat out and ${label(n)} still lacks ${item}` }
       }
       const held = heldBack()

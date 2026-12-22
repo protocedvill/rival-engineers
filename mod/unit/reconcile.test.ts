@@ -600,6 +600,22 @@ test("B69: nothing arrives while the producer makes the item (its other belts ta
   eq(r.remedies[0].edge, "ore", "the silent edge")
 })
 
+test("B445: a flat-out producer whose belts are planned for more than it makes grows, whatever one belt brings", () => {
+  // mr23 seed 8646103, 9.8 h to the end: a steel smelter made its 1/s with belts planned for 2.09/s; the engine row at the end
+  // of the line read "none reaches" or "filling" and the smelter never grew. The mine here makes 2/s at most.
+  const mk = (rate: number, planned: number) => {
+    const g = chain(st({ working: 0.97 }), 2, st({ starved: 1 }), rate, st({ working: 0.95 }), 1)
+    belt(g, "ore", "mine", "smelt", "iron-ore", planned, { rate, from: 0, to: 0 })
+    const { r } = settle(g)
+    return { what: g.nodes.smelt.cause!.what, grow: r.remedies.filter((x) => x.kind === "grow" && x.node === "mine").length, repair: r.remedies.filter((x) => x.kind === "repair").length }
+  }
+  const trickle = mk(0.4, 5)
+  eq(`${trickle.what} ${trickle.grow} ${trickle.repair}`, "undersized 1 0", "a trickle: not a filling belt")
+  const none = mk(0, 5)
+  eq(`${none.what} ${none.grow} ${none.repair}`, "broken 1 1", "nothing at all: the belt is checked and the producer grows")
+  eq(mk(0.4, 2).grow, 0, "planned for what it makes: the belt fills")
+})
+
 test("D51 (c): nothing arrives while the producer's own buffer chest fills → filling, no repair", () => {
   // advprobe seed 44444: an advanced-circuit block's buffer chest took all 154 circuits it made for ~20 game-min while
   // three repairs re-laid the intact belt to the blue-science module ("makes 0.333/s but none reaches").
