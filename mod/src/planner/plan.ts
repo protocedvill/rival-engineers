@@ -255,6 +255,8 @@ export interface PlanJob {
    */
   wantGround?: { x: number; y: number }[]
   groundRounds?: number
+  /** The ground a failed long pipe search was guided over (`PipeSearch.corridorBox`): the failure's capture holds it. */
+  searchedBox?: { x: number; y: number; w: number; h: number }
   /** B383 review: only a job the runtime steps (it scans what `wantGround` asks for) may ask; comparison and growth jobs may not. */
   scanGround?: boolean
   /**
@@ -1062,6 +1064,7 @@ function pipeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy:
     const cb = pipeCallbacks(job, terrain, facts, policy, pj)
     const failure = pipeEvidence(job, pj.conn, s)
     if (failure.sealed !== undefined && !failure.sealed.edge && tryReplace(job, c, facts, policy, failure.sealed)) return used
+    if (s.corridorBox !== undefined) job.searchedBox = job.searchedBox === undefined ? s.corridorBox : FL.unionRect(job.searchedBox, s.corridorBox)
     const st = s.p.start
     const routeTerrain = pipeTerrain(terrain, f)
     const k = tkey(st.x, st.y)

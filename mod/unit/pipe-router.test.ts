@@ -3,7 +3,7 @@ import { asciiTerrain, DX, DY, FREE, OWN, tkey, UNKNOWN } from "../src/planner/g
 import { fluidExtent, fluidTile, joinedFluidBounds } from "../src/planner/fluids"
 import { fluidSegments, overlongTaps } from "../src/planner/plan"
 import { LayoutState, RouteStep } from "../src/planner/layout"
-import { newPipeSearch, PipeRequest, PipeResult, PipeStep, provePipeSeal, routePipe, stepPipeSearch, unknownFrontier } from "../src/planner/pipe-router"
+import { newPipeSearch, pipeFailureNotes, PipeRequest, PipeResult, PipeStep, provePipeSeal, routePipe, stepPipeSearch, unknownFrontier } from "../src/planner/pipe-router"
 
 // T1: M7b pipe router. One fluid from a pipe-out port to a pipe-in port, preferring pipe-to-ground pairs, never letting
 // a plain pipe touch another fluid, with a pump at least every pipeline extent.
@@ -470,6 +470,20 @@ test("pipe router: B383 a search stopped by unknown ground names its chunks, and
   const again = newPipeSearch(s.p)
   while (again.status === "running") stepPipeSearch(again, open, 5000)
   eq(again.status, "found", "a fresh search over the scanned ground goes round the lake")
+})
+
+test("pipe router: a long search that gives up its corridor says where the corridor stopped leading on", () => {
+  // No pump can stand anywhere and the extent is short: the corridor round the lake is open, but no segment reaches.
+  const open = request(lakeAcross(true), { x: 2, y: 48, dir: 1 }, { x: 157, y: 48, dir: 1 }, { budget: 60000, extent: 70, geometry: true, pole: () => false, ...COARSE })
+  const s = newPipeSearch(open)
+  while (s.status === "running") stepPipeSearch(s, open, 5000)
+  eq(s.status, "failed", "no way within the extent")
+  const box = s.corridorBox!
+  ok(box.x <= 2 && box.x + box.w > 157 && (box.y < 16 || box.y + box.h > 80), `the box holds the way round (${box.x},${box.y} ${box.w}x${box.h})`)
+  const notes = pipeFailureNotes(s, open)
+  const m = string.match(notes, "corridor over .- (%d+) of (%d+) cells left at (%d+),")
+  ok(m[0] !== undefined, notes)
+  ok(tonumber(m[0])! > 0 && tonumber(m[0])! < tonumber(m[1])!, `it got part of the way: ${notes}`)
 })
 
 run("pipe-router")

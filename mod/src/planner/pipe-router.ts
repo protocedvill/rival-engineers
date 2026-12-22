@@ -171,6 +171,10 @@ export interface PipeSearch {
   cdi?: number
   /** The corridor search ran out and the tile search was run again without it. */
   widened?: boolean
+  /** The corridor's cells, in tiles: the ground a long line was guided over (a failure's capture must hold it). */
+  corridorBox?: { x: number; y: number; w: number; h: number }
+  /** Where the corridor search stood when it was given up, for the failure message (`corridorNotes`). */
+  corridorEnd?: string
   /** The first step has set up the coarse pass or the tile search. */
   started?: boolean
   /** B156: the goal-side flood proved the port sealed after the search failed (`provePipeSeal`). */
@@ -499,6 +503,40 @@ function setCorridor(s: PipeSearch, co: PipeCoarse, last: number): void {
   mark(co.goal, r + 1)
   for (const n of co.starts) mark(n, r + 1)
   s.corridor = corridor
+  let x1 = math.huge
+  let y1 = math.huge
+  let x2 = -math.huge
+  let y2 = -math.huge
+  for (const [k] of pairs(corridor)) {
+    x1 = math.min(x1, keyX(k))
+    y1 = math.min(y1, keyY(k))
+    x2 = math.max(x2, keyX(k))
+    y2 = math.max(y2, keyY(k))
+  }
+  s.corridorBox = { x: s.p.goal.x + x1 * C, y: s.p.goal.y + y1 * C, w: (x2 - x1 + 1) * C, h: (y2 - y1 + 1) * C }
+}
+
+/**
+ * `fx10` seed 222: a crude line round a lake failed "budget exhausted ... pass widened", and the nodes of the widened
+ * search hid where the corridor had stopped leading on. The tile it came closest at (in corridor cells to the goal).
+ */
+function corridorNotes(s: PipeSearch): string {
+  let near = math.huge
+  let at = "-"
+  let far = 0
+  for (let i = 0; i < s.nx.length; i++) {
+    const node = coarseNode(s, s as { comps: Record<number, number[]> }, s.nx[i], s.ny[i])
+    const cells = node !== undefined ? s.cd?.[node] : undefined
+    if (cells === undefined) continue
+    if (cells > far) far = cells
+    if (cells < near) {
+      near = cells
+      at = `${s.nx[i]},${s.ny[i]}`
+    }
+  }
+  const b = s.corridorBox
+  const box = b !== undefined ? ` over ${b.x},${b.y} ${b.w}x${b.h}` : ""
+  return `corridor${box} ${heapSize(s) === 0 ? "ran out" : "used its share"} after ${s.nx.length} nodes, ${near === math.huge ? "-" : near} of ${far} cells left at ${at}`
 }
 
 /** Whether the ends are far enough apart for the tile search to keep to the corridor. */
@@ -850,6 +888,7 @@ export function stepPipeSearch(s: PipeSearch, cb: PipeCallbacks, budget: number)
     if (heapSize(s) === 0 || widen) {
       if (s.corridor !== undefined) {
         // The corridor search ran out (or used its share): search without it (the coarse path exists, so there is one).
+        s.corridorEnd = corridorNotes(s)
         s.corridor = undefined
         s.cd = undefined
         s.widened = true
@@ -907,7 +946,7 @@ export function pipeFailureNotes(s: PipeSearch, cb: PipeCallbacks): string {
     rows.push(row)
   }
   const pass = s.coarse !== undefined ? "coarse" : s.cdq !== undefined ? "corridor distances" : s.corridor !== undefined ? "corridor" : s.widened ? "widened" : "tiles"
-  return `pass ${pass}, ${s.nx.length} nodes, nearest ${near === math.huge ? "-" : `${near} at ${at}`}, ${runs}, goal dir ${g.dir} open ${open}/25 [${rows.join("/")}]`
+  return `pass ${pass}, ${s.corridorEnd !== undefined ? `${s.corridorEnd}, ` : ""}${s.nx.length} nodes, nearest ${near === math.huge ? "-" : `${near} at ${at}`}, ${runs}, goal dir ${g.dir} open ${open}/25 [${rows.join("/")}]`
 }
 
 /**

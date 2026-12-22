@@ -23,7 +23,7 @@ import { allParts, BuildParts, EntitySpec, layoutTiles, partEntities, partTiles,
 import { beltTiers, BeltTier, tierByBelt } from "./capacity"
 import { buildGraph, FactoryGraph } from "./graph"
 import { claimed, otherClaims, otherOreFields } from "../world/claims"
-import { boxTiles, CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, OWN, Rect, ROCK, isWet, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
+import { boxTiles, CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, OWN, Rect, ROCK, isWet, TerrainView, tkey, TREE, unionRect, UNKNOWN, Vec, WATER } from "./grid"
 import { findModule, isPoleTag, LayoutState } from "./layout"
 import { newPlanJob, PlanJob, PlanRequest, stepPlan } from "./plan"
 import { LayoutPolicy, selectPolicy } from "./policy"
@@ -1414,6 +1414,12 @@ export function exportPlanInput(entry: PlannerEntry, file: string, maxSide = 400
         if (next.w <= maxSide && next.h <= maxSide) area = next
       }
     }
+  }
+  // `fx10` seed 222: a crude line's way round a lake left the region, and the replay without that ground searched another.
+  const searched = entry.job?.searchedBox
+  if (searched !== undefined) {
+    const next = unionRect(area, inflate(searched, EXPORT_SOURCE_MARGIN))
+    if (next.w <= maxSide && next.h <= maxSide) area = next
   }
   const view = factionView(entry, terrainView(t))
   const blockChars = [".", "T", "R", "#", "X", "~", "C", "?"]
