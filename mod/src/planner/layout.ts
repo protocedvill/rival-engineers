@@ -10,6 +10,7 @@ import type { ConnectionId, LayoutClaimTag, ModuleId, PoleId, PoleLineId, RouteI
 import { claimInteractionTile, claimMineTile, claimModuleTile, claimPoleTile, claimRouteTile, claimSoftTile, releaseInteractionTile, releaseMineClaims, releaseModuleTile, releasePoleTile, releaseReservation, releaseRouteTile, releaseSoftClaims, reserveFreeTile, reserveTile } from "./claims"
 import { isPoleTag, moduleTag, poleTag, portTag } from "./claim-tags"
 import { CLIFF, DX, DY, FOREIGN, keyX, keyY, OWN, Rect, rectContains, TerrainView, tkey, UNKNOWN, Vec, WATER } from "./grid"
+import { moduleTunnelEnds, routeTunnelMaps, tunnelCuts } from "./tunnel-cuts"
 import { cache as registerCache } from "../cache-registry"
 
 export { isPoleTag, portTag }
@@ -1308,6 +1309,17 @@ export function checkLayout(state: LayoutState, terrain: TerrainView, maxUndergr
     for (const k of moduleTiles(m)) {
       if (foot[k] !== undefined) problems.push(`modules ${foot[k]} and ${m.id} overlap`)
       foot[k] = m.id
+    }
+  }
+  // B406: a module's own underground pieces inside a route's tunnel cut it (the reconciler routes a flagged route again).
+  const tunnels = routeTunnelMaps(state)
+  for (const m of state.modules) {
+    const ends = moduleTunnelEnds(m.def)
+    if (ends.length === 0) continue
+    const cuts = tunnelCuts(ends, m.origin, tunnels)
+    for (const rid of state.routeOrder) {
+      const at = cuts[rid]
+      if (at !== undefined) problems.push(`${rid}: its tunnel is cut by an underground of module ${m.id} at ${at.x},${at.y}`)
     }
   }
   const used: Record<number, string> = {}

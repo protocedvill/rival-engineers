@@ -7,7 +7,8 @@ import { entityDiff, EntitySpec, factoryReserveTiles, partEntities, routeEntitie
 import { DX, DY, FOREIGN, FREE, keyX, keyY, OWN, TerrainView, tkey, UNKNOWN, WATER } from "../src/planner/grid"
 import { adoptLegacyCellGrowth, interruptingPickups, limitUnderground, maxExpandable, planGrowth } from "../src/planner/grow"
 import { checkLayout, checkLayoutIndexes, commitModule, commitRoute, findModule, growthUnitRects, LayoutState, layoutRevision, newLayout, PlacedModule, portFeedsRoute, portOutside, portRate, PortRef, ripRoute, RouteStep, routesLand, sealedGoalPorts, tapTree } from "../src/planner/layout"
-import { tryExpand } from "../src/planner/placement"
+import { growthRouteBlockers, placeNow, tryExpand } from "../src/planner/placement"
+import { moduleTunnelEnds, TunnelEnd } from "../src/planner/tunnel-cuts"
 import { planReroute } from "../src/planner/reroute"
 import { ConnectionRequest, fluidSegments, newRoutingJob, runJob } from "../src/planner/plan"
 import { preparePlanDelta } from "../src/planner/plan-delta"
@@ -855,6 +856,64 @@ function pipeRouteForGrowth(layout: LayoutState, id: string, fluid: string, step
     fluid: { name: fluid, pipe: "pipe", underground: "pipe-to-ground", pump: "pump", extent: 320, maxUnderground: 10 },
   })
 }
+
+/** B406: a two-ended tunnel along `axis` through (x, y), its ends `reach` tiles to either side. */
+function tunnelRoute(layout: LayoutState, id: string, pipe: boolean, axis: number, x: number, y: number, reach: number): void {
+  const dir = axis === 1 ? 1 : 2
+  const a = { x: x - DX[dir] * reach, y: y - DY[dir] * reach }
+  const b = { x: x + DX[dir] * reach, y: y + DY[dir] * reach }
+  pipeRouteForGrowth(layout, id, "crude-oil", [{ kind: pipe ? "pipe-ug-in" : "ug-in", ...a, dir }, { kind: pipe ? "pipe-ug-out" : "ug-out", ...b, dir }], { module: "field", port: "out" }, { module: "far", port: "in" })
+}
+
+const cutProblems = (l: LayoutState): string[] => checkLayout(l, free(200, 200), () => 10).problems.filter((p) => p.includes("tunnel is cut"))
+
+test("B406: a module is not placed where its own pipe-to-ground would cut a route's tunnel", () => {
+  // rx10 seed 7587711: a sulfuric acid plant stood over the crude trunk's tunnel; its own pair took both ends over.
+  const view = free(200, 200)
+  const def = chemRow(F, { recipe: "sulfuric-acid", chemPlants: 1 })
+  const req = { id: "acid", def, targets: {}, center: { x: 100, y: 100 }, region: { x: 0, y: 0, w: 200, h: 200 } }
+  const at = (l: LayoutState): PlacedModule => {
+    const p = placeNow(req, l, view, POLICY).result
+    ok(p !== undefined, "placed")
+    return p!
+  }
+  const first = at(newLayout())
+  const end = moduleTunnelEnds(first.def).find((e) => e.pipe)!
+  ok(end !== undefined, "the plant has a pipe-to-ground of its own")
+  const x = first.origin.x + end.x
+  const y = first.origin.y + end.y
+  for (const [pipe, axis, cut] of [[true, end.axis, true], [true, 1 - end.axis, false], [false, end.axis, false]] as [boolean, number, boolean][]) {
+    const l = newLayout()
+    tunnelRoute(l, "crude", pipe, axis, x, y, 14)
+    const there = newLayout()
+    tunnelRoute(there, "crude", pipe, axis, x, y, 14)
+    commitModule(there, first, F, 2)
+    // Another end of the plant may lie on the crossing tunnel's line: only the aligned pipe tunnel must be flagged here.
+    if (cut || moduleTunnelEnds(first.def).every((e) => e.pipe !== pipe || e.axis !== axis)) eq(cutProblems(there).length > 0, cut, `standing there, pipe ${pipe} axis ${axis}: ${cutProblems(there).join("; ")}`)
+    commitModule(l, at(l), F, 2)
+    eq(cutProblems(l).length, 0, `placed clear of it, pipe ${pipe} axis ${axis}: ${cutProblems(l).join("; ")}`)
+  }
+})
+
+test("B406: a growth does not put a pipe-to-ground into a kept route's tunnel, and names the route to move", () => {
+  const view = free(200, 200)
+  const def = chemRow(F, { recipe: "sulfur", chemPlants: 1 })
+  const probe = newLayout()
+  place(probe, "sulfur", def, 80, 80)
+  // The new unit's pair lands on a column the smaller row already covers, without an underground there before.
+  const old: Record<number, boolean> = {}
+  for (const e of moduleTunnelEnds(def)) old[tkey(80 + e.x, 80 + e.y)] = true
+  ok(tryExpand(probe, view, F, POLICY, "sulfur", 1).ok, "grows on free ground")
+  const m = findModule(probe, "sulfur")!
+  const added: TunnelEnd = moduleTunnelEnds(m.def).find((e) => e.pipe && !old[tkey(m.origin.x + e.x, m.origin.y + e.y)])!
+  ok(added !== undefined, "the new unit brings a pipe-to-ground")
+  const layout = newLayout()
+  const s = place(layout, "sulfur", def, 80, 80)
+  tunnelRoute(layout, "crude", true, added.axis, m.origin.x + added.x, m.origin.y + added.y, 14)
+  const r = tryExpand(layout, view, F, POLICY, "sulfur", 1)
+  ok(!r.ok && r.reason?.startsWith("tunnel-cut") === true, `refused: ${r.reason}`)
+  eq(growthRouteBlockers(layout, s, 1, "auto", F).crude, true, "the crude route is one the growth must move")
+})
 
 test("legacy engine cells and chem rows regain growth only when their stored geometry matches", () => {
   const layout = newLayout()

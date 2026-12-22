@@ -167,6 +167,13 @@ export function overlayTerrain(base: TerrainView, blocks: Record<number, number>
   }
 }
 
+/** The smallest rectangle holding both. */
+export function unionRect(a: Rect, b: Rect): Rect {
+  const x = math.min(a.x, b.x)
+  const y = math.min(a.y, b.y)
+  return { x, y, w: math.max(a.x + a.w, b.x + b.w) - x, h: math.max(a.y + a.h, b.y + b.h) - y }
+}
+
 /** Grows a rectangle by `n` tiles on every side. */
 export function inflate(r: Rect, n: number): Rect {
   return { x: r.x - n, y: r.y - n, w: r.w + 2 * n, h: r.h + 2 * n }

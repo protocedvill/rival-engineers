@@ -24,6 +24,7 @@ import { CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, manhattan, OWN, Rect
 import { commitModule, dependentRoutes, findModule, isPoleTag, Route, growthEnd, growthStrip, LayoutState, layoutMargins, lineKey, markModule, PlacedModule, pipeLine, portApproach, portOutside, portTag, portTile, spanConflicts, unmarkModule } from "./layout"
 import { CandidateFeatures, LayoutPolicy, packingScorer, placementTerms } from "./policy"
 import { CandidateTrace, describeTile, newPlacementAcc, noteFeasible, noteReject, PlacementAcc, planTrace, RejectTrace, traceEvent } from "./trace"
+import { moduleTunnelEnds, routeTunnelMaps, TunnelEnd, tunnelCut, tunnelCuts, TunnelMaps } from "./tunnel-cuts"
 import { claimPart, connectedPatch, materializeMinePlan, patchDrillCount, patchOfKeys, planWholePatch } from "./mine-plan"
 
 export interface PlacementRequest {
@@ -77,6 +78,8 @@ interface TDef {
   ports: { id: string; ox: number; oy: number; nx: number; ny: number; pipe: boolean; item?: string }[]
   /** B295: local tiles and faces a module pipe can join from outside the footprint. */
   pipeRim?: { ox: number; oy: number; dir: number; fluid?: string }[]
+  /** B406: the module's own underground ends (undefined in a search saved before them). */
+  tunnelEnds?: TunnelEnd[]
 }
 
 export interface PlacementSearch {
@@ -135,6 +138,8 @@ export interface PlacementSearch {
   /** Legacy placement cache, superseded by the directional map. */
   fluidPipes?: Record<number, string>
   fluidFaces?: Record<number, string>
+  /** B406: the tiles over the routes' tunnels, once per placement. */
+  tunnels?: TunnelMaps
   /** B157 phase 3: per fluid item, the tiles a pipe of it may not take (other routes and other pipe ports' moats). */
   fluidConflicts?: Record<string, Record<number, boolean>>
   /** Candidates scored (work counters, SPEC §9). */
@@ -205,7 +210,7 @@ function tdefOf(def: ModuleDef, t: Transform): TDef {
   const faces = modulePipeRim(d)
   const carries = faces.length > 0 ? defPipeFluids(d) : {}
   const pipeRim = faces.map((f) => ({ ox: f.x, oy: f.y, dir: f.dir, fluid: carries[f.inside] }))
-  return { t, def: d, ports, pipeRim }
+  return { t, def: d, ports, pipeRim, tunnelEnds: moduleTunnelEnds(d) }
 }
 
 function portFluidConflict(p: TDef["ports"][number], x: number, y: number, routes: Record<number, string>): boolean {
@@ -255,6 +260,14 @@ export function moduleFluidBlocker(state: LayoutState, def: ModuleDef, origin: V
   }
   if (rimFluidConflict(td, origin.x, origin.y, maps.faces, terrain)) return "rim-fluid: module pipe beside incompatible or untracked plumbing"
   return undefined
+}
+
+/** B406: a route tunnel that `def`'s own undergrounds would cut at `origin`. */
+function moduleTunnelBlocker(state: LayoutState, def: ModuleDef, origin: Vec): string | undefined {
+  const ends = moduleTunnelEnds(def)
+  if (ends.length === 0) return undefined
+  const rid = tunnelCut(ends, origin, routeTunnelMaps(state))
+  return rid === undefined ? undefined : `tunnel-cut: an underground of the module stands in the tunnel of ${rid}`
 }
 
 export function newPlacement(req: PlacementRequest): PlacementSearch {
@@ -1421,6 +1434,12 @@ function evaluate(s: PlacementSearch, policy: LayoutPolicy, td: TDef, ox: number
   }
   // B295: no other fluid route beside a plain pipe on the module's edge (it would join that line).
   if (s.fluidFaces !== undefined && rimFluidConflict(td, ox, oy, s.fluidFaces)) return reject(s, "rim-fluid", ox, oy)
+  // B406: nor an underground end of the module inside a route's tunnel (it would cut it).
+  const ends = (td.tunnelEnds ??= moduleTunnelEnds(td.def))
+  if (ends.length > 0) {
+    s.tunnels ??= routeTunnelMaps(state)
+    if (tunnelCut(ends, { x: ox, y: oy }, s.tunnels) !== undefined) return reject(s, "tunnel-cut", ox, oy)
+  }
   // B45: nor wall in another module's unconnected port lane (its margin ring reads as own ground to later plans).
   const escape = policy.placement.portEscape ?? 0
   if (escape > 0 && sealsPortLane(s, state, inflate(rect, 1), escape, candidateMoats(td.ports, ox, oy))) {
@@ -2123,7 +2142,8 @@ export function tryExpand(state: LayoutState, terrain: TerrainView, facts: Proto
   const g = grownGeometry(m, k, end, facts)
   if (typeof g === "string") return refused(g)
   const why = newGroundBlocker(state, terrain, policy, m, g.rect) ?? growthOreBlocker(terrain, facts, m, g, k, end) ??
-    growthRingBlocker(state, m, g.rect, policy.corridor.min) ?? grownPortBlocker(state, terrain, m, g) ?? moduleFluidBlocker(state, g.placed, g.origin, terrain, id)
+    growthRingBlocker(state, m, g.rect, policy.corridor.min) ?? grownPortBlocker(state, terrain, m, g) ?? moduleFluidBlocker(state, g.placed, g.origin, terrain, id) ??
+    moduleTunnelBlocker(state, g.placed, g.origin)
   if (why !== undefined) return refused(why)
   const before: Record<string, Vec> = {}
   for (const p of m.def.ports) before[p.id] = portTile(m, p)
@@ -2164,6 +2184,9 @@ export function growthRouteBlockers(state: LayoutState, m: PlacedModule, k: numb
       if (!rectContains(m.rect, x, y)) hit(state.routeOcc[tkey(x, y)])
     }
   }
+  // B406: a route whose tunnel the grown module's undergrounds would cut moves too.
+  const ends = moduleTunnelEnds(g.placed)
+  if (ends.length > 0) for (const [rid] of pairs(tunnelCuts(ends, g.origin, routeTunnelMaps(state)))) hits[rid as string] = true
   const grown: PlacedModule = { ...m, def: g.placed, origin: g.origin, rect: g.rect }
   for (const p of grown.def.ports) {
     if (!routePort(p)) continue

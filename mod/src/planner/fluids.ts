@@ -4,8 +4,12 @@
 
 import { DX, DY, opposite, tkey } from "./grid"
 import { portOutside } from "./layout"
+import { modulePipeDirection } from "./tunnel-cuts"
 import type { LayoutState, PlacedModule, RouteStep } from "./layout"
-import type { ModuleDef, ModuleEntity, Port } from "../modules/types"
+import type { ModuleDef, Port } from "../modules/types"
+
+/** Re-exported for `plan.ts`, which imports this module as a namespace (Lua's limit on locals per file). */
+export { unionRect } from "./grid"
 
 /** Engine default for fluid routes saved before their pipeline extent was recorded. */
 export const DEFAULT_PIPELINE_EXTENT = 320
@@ -110,13 +114,6 @@ export function fluidConflicts(state: LayoutState, item: string, routes: Record<
 
 /** How far behind a pipe-to-ground end its partner may be (vanilla pipe-to-ground reach is 10 tiles between). */
 const UG_PARTNER_REACH = 11
-
-/** The module pipe's open direction, or -1 for all sides of a plain pipe. */
-function modulePipeDirection(def: ModuleDef, e: ModuleEntity): number | undefined {
-  if (e.name === "pipe" || e.name === def.params?.pipe) return -1
-  if (e.name === def.params?.pipeToGround || string.find(e.name, "pipe-to-ground", 1, true)[0] !== undefined) return math.floor((e.dir ?? 0) / 4) % 4
-  return undefined
-}
 
 /** The pipes and bounding rectangle of a port segment, in module-local tile coordinates. */
 export function defPortSegment(def: ModuleDef, p: Port): { bounds?: FluidBounds; tiles: Record<number, boolean> } {
