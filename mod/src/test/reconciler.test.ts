@@ -25,7 +25,7 @@ import { beginRetire, checkMineOre, powerFuelled, serviceRetiring } from "../str
 import { FactoryGoal, FactoryState, getFactory, growNow, reconcileNow, refuelBoilers, remedyNow, replanGhostsNow, startFactory } from "../strategy/factory"
 import { describeMachines, newMeter, sampleNodes } from "../strategy/measure"
 import { reservePoints, selfFuelled, updateFuelReserve } from "../strategy/fuel-reserve"
-import { fuelAsks } from "../strategy/stage"
+import { feedAsks } from "../strategy/stage"
 import { sameItemChests } from "../jobs/crew"
 import { setSupplies } from "../jobs/supply"
 import { at, createLab, everyTickFor, Lab } from "./lab"
@@ -712,14 +712,19 @@ describe("M5b reconciler", () => {
     assert(f.fuelAsk?.[role] === true, `the smelter is asked for (${said.join("; ")})`)
     remedyNow(faction, f, { key: "upkeep:pw", kind: "upkeep", node: "pw", why: "B443 test" })
     assert(Object.keys(f.fuelAsk ?? {}).length === 1, "the steam block is the crew's")
-    const asks = fuelAsks(f, "coal")
+    const asks = feedAsks(f, "coal")
     assert(asks.length === 1 && asks[0].to === role && asks[0].toPort === "in-fuel" && asks[0].rate > 0, "one ask, at the smelter's fuel port")
+    // B447: an ore belt is asked for too, at the planned rate, not the full one.
+    f.graph.nodes["sm"].planned = { inputs: [{ item: "copper-ore", perSecond: 0.2 }], outputs: [] }
+    remedyNow(faction, f, { key: "feed:sm:copper-ore", kind: "upkeep", node: "sm", item: "copper-ore", why: "B447 test" })
+    const both = feedAsks(f, "coal")
+    assert(both.length === 2 && both[1].item === "copper-ore" && both[1].toPort === "in-ore" && both[1].rate === 0.2, `fuel and ore (${both.map((a) => `${a.item} ${a.rate}`).join(", ")})`)
     ;(f.retiring ??= {})[role] = {} as never
-    assert(fuelAsks(f, "coal").length === 0, "not while it is on its way out")
+    assert(feedAsks(f, "coal").length === 0, "not while it is on its way out")
     assert(f.fuelAsk?.[role] === true, "still asked if it stays after all")
     delete f.graph.nodes["sm"]
     f.graph.nodeOrder.splice(f.graph.nodeOrder.indexOf(moduleId("sm")), 1)
-    assert(fuelAsks(f, "coal").length === 0 && f.fuelAsk?.[role] === undefined, "the ask ends with its module")
+    assert(feedAsks(f, "coal").length === 0 && f.fuelAsk?.[role] === undefined && f.feedAsk?.[role] === undefined, "the asks end with their module")
   })
   test("D54: an empty boiler gets a whole stack of coal by hand, once; a boiler with any coal does not", () => {
     const lab = createLab(32)

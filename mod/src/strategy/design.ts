@@ -220,8 +220,9 @@ export interface DesignContext {
   /**
    * B443: built modules that ran dry of burner fuel with no fuel belt while a starved module waits for their product. The
    * design may have moved their demand to newer providers, so they are not among its nodes and nothing asked fuel for them.
+   * B447: the same for a smelter that lost the belt of another input (its ore).
    */
-  fuelAsks?: { to: string; toPort: string; rate: number }[]
+  feedAsks?: { to: string; toPort: string; rate: number; item: string }[]
   /** B57/B61: consumer ports proved sealed while their module waits to relocate; plan no provider for them. */
   noFeed?: Record<string, boolean>
   /**
@@ -2938,9 +2939,9 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
     let short = false
     const bookedRates: Record<string, number> = {}
     for (let c = 1; c <= clusters; c++) walks.push(designCluster(ctx, target, order, c, clusters, bookedRates))
-    // B443: a module the design does run asks for its own fuel.
-    for (const a of ctx.fuelAsks ?? []) {
-      if (!walks.some((w) => w.nodes.some((n) => n.role === a.to))) addDemand(walks[0], ctx.fuel, a.rate, a.to, a.toPort)
+    // B443: a module the design does run asks for its own inputs.
+    for (const a of ctx.feedAsks ?? []) {
+      if (!walks.some((w) => w.nodes.some((n) => n.role === a.to))) addDemand(walks[0], a.item, a.rate, a.to, a.toPort)
     }
     oilBurners(ctx, walks)
     // One steam block (in cluster 1) for every cluster: the other clusters mine their own fuel (their electric coal

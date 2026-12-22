@@ -225,27 +225,57 @@ function tappable(f: FactoryState, role: string): boolean {
 /** M7c: steps per item/s of over-planned measured draw in the design cache key (agent guess: a quarter item/s). */
 const DRAW_KEY_STEPS = 4
 
+/** B443, B447: what a built module may be asked a belt for: its role, and the item (`fuel` for `fuelAsk`). */
+interface FeedAsk {
+  to: string
+  toPort: string
+  rate: number
+  item: string
+}
+
 /** B443: the asked roles whose module stands and stays; an ask ends with its module (a later one may take the role). */
-function activeFuelAsks(f: FactoryState): LogicalNode[] {
+function activeAsks(f: FactoryState, asks: Record<string, unknown> | undefined): LogicalNode[] {
   const out: LogicalNode[] = []
-  for (const role of Object.keys(f.fuelAsk ?? {}).sort()) {
+  for (const role of Object.keys(asks ?? {}).sort()) {
     const n = nodeByRole(f.graph, role)
-    if (n === undefined) delete f.fuelAsk![role]
+    if (n === undefined) delete asks![role]
     else if (n.lifecycle === "built" && f.retiring?.[role] === undefined) out.push(n)
   }
   return out
 }
 
-/** B443: the fuel belts the design is asked for (`FactoryState.fuelAsk`). */
-export function fuelAsks(f: FactoryState | undefined, fuel: string): { to: string; toPort: string; rate: number }[] {
-  const out: { to: string; toPort: string; rate: number }[] = []
+/** The ask for a belt of `item` to `n`, at `rate`; undefined when it has no belt port for it. */
+function feedAsk(f: FactoryState, n: LogicalNode, item: string, rate: number): FeedAsk | undefined {
+  const port = findModule(f.layout, n.id)?.canonical.ports.find((p) => p.kind === "belt-in" && p.item === item)
+  return port !== undefined && rate > 0 ? { to: n.role, toPort: port.id, rate, item } : undefined
+}
+
+/**
+ * B443, B447: the belts the design is asked for: fuel (`FactoryState.fuelAsk`, at the module's full draw) and other
+ * inputs (`feedAsk`, at the rate it was last planned for, so a small share does not call for a whole new mine).
+ */
+export function feedAsks(f: FactoryState | undefined, fuel: string): FeedAsk[] {
+  const out: FeedAsk[] = []
   if (f === undefined) return out
-  for (const n of activeFuelAsks(f)) {
-    const port = findModule(f.layout, n.id)?.canonical.ports.find((p) => p.kind === "belt-in" && p.item === fuel)
-    const rate = rateIn(n.capacity.inputs, fuel)
-    if (port !== undefined && rate > 0) out.push({ to: n.role, toPort: port.id, rate })
+  for (const n of activeAsks(f, f.fuelAsk)) {
+    const a = feedAsk(f, n, fuel, rateIn(n.capacity.inputs, fuel))
+    if (a !== undefined) out.push(a)
+  }
+  for (const n of activeAsks(f, f.feedAsk)) {
+    for (const item of Object.keys(f.feedAsk![n.role]).sort()) {
+      const full = rateIn(n.capacity.inputs, item)
+      const planned = rateIn(n.planned.inputs, item)
+      const a = feedAsk(f, n, item, planned > 0 ? math.min(planned, full) : full)
+      if (a !== undefined) out.push(a)
+    }
   }
   return out
+}
+
+/** B443, B447: the asks' part of the design cache key. */
+function feedAskKey(f: FactoryState): string {
+  const feeds = activeAsks(f, f.feedAsk).map((n) => `${n.role}:${Object.keys(f.feedAsk![n.role]).sort().join(",")}`)
+  return `${activeAsks(f, f.fuelAsk).map((n) => n.role).join(";")}|${feeds.join(";")}`
 }
 
 /**
@@ -268,7 +298,7 @@ export function designSignals(f: FactoryState): string {
     const d = f.graph.nodes[id].measured?.depotDraw
     if (d !== undefined && d > 0) depots.push(`${id}:${math.floor(d * DRAW_KEY_STEPS)}`)
   }
-  return `${runningOut.join(";")}|${draws.join(";")}|${depots.join(";")}|${activeFuelAsks(f).map((n) => n.role).join(";")}`
+  return `${runningOut.join(";")}|${draws.join(";")}|${depots.join(";")}|${feedAskKey(f)}`
 }
 
 /**

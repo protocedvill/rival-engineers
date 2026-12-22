@@ -117,7 +117,7 @@ test("B443: a built smelter the design no longer runs gets the fuel belt it is a
   const before = design(contextOf(c), c.target)
   ok(!before.nodes.some((n) => n.role === role) && !before.edges.some((e) => e.to === role), "the design leaves it out")
   const ctx = contextOf(c)
-  ctx.fuelAsks = [{ to: role, toPort: "in-fuel", rate: 0.036 }]
+  ctx.feedAsks = [{ to: role, toPort: "in-fuel", rate: 0.036, item: "coal" }]
   const after = design(ctx, c.target)
   const fuel = after.edges.filter((e) => e.to === role)
   eq(fuel.length, 1, "one fuel edge")
@@ -125,9 +125,16 @@ test("B443: a built smelter the design no longer runs gets the fuel belt it is a
   eq(after.errors.join("; "), before.errors.join("; "), "no new errors")
   const extra = after.nodes.filter((n) => !before.nodes.some((b) => b.role === n.role)).map((n) => n.role)
   print(`  fuel from ${fuel[0].from}; new modules: ${extra.join(", ")}`)
+  // B447 (sf25 seed 46464): the same for its ore, when its mine was worked out.
+  ctx.feedAsks = [{ to: role, toPort: "in-ore", rate: 1.26, item: "copper-ore" }]
+  const fed = design(ctx, c.target)
+  const ore = fed.edges.filter((e) => e.to === role)
+  eq(ore.map((e) => `${e.item} ${e.toPort}`).join("; "), "copper-ore in-ore", "one ore edge")
+  eq(fed.errors.join("; "), before.errors.join("; "), "no new errors for the ore")
+  print(`  ore from ${ore[0].from}`)
   // A module the design runs asks for itself: not twice.
   const run = before.edges.find((e) => e.item === "coal" && e.toPort === "in-fuel")!
-  ctx.fuelAsks = [{ to: run.to, toPort: "in-fuel", rate: 1 }]
+  ctx.feedAsks = [{ to: run.to, toPort: "in-fuel", rate: 1, item: "coal" }]
   eq(design(ctx, c.target).edges.filter((e) => e.to === run.to && e.item === "coal").length, before.edges.filter((e) => e.to === run.to && e.item === "coal").length, "not asked twice")
 })
 

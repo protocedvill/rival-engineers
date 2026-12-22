@@ -59,6 +59,8 @@ export interface Remedy {
   /** grow / deplete / upkeep / parallel: the node; repair: the edge whose physical parts (route, pole lines) are re-placed. */
   node?: string
   edge?: string
+  /** B447 (upkeep): the input `node` has no belt for; its fuel when unset. */
+  item?: string
   why: string
   /** B102: the node whose trace found this root cause (its recovery ends the episode). */
   for?: string
@@ -351,6 +353,12 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       continue
     }
     if (edges.length === 0) {
+      // B447 (`sf25` seed 46464, 10.5 h to the end): copper smelter n57 lost its ore belt with its worked-out mine and the
+      // design ran another smelter instead, while circuit rows still waited on n57's belts. A smelter is never supplied
+      // by the crew: when another module's trace ends here, the design is asked for the belt (as for fuel, B443).
+      if (n.generator === "smelter-column" && t.origin !== n.id && !t.input.isFuel(item)) {
+        remedy(t, { key: `feed:${n.id}:${item}`, kind: "upkeep", node: n.id, item, why: `${label(n)} has no ${item} belt` })
+      }
       external = external ?? { kind: "external", what: "no producer", why: `${label(n)} lacks ${item}, which no graph node produces (crew-supplied)` }
       continue
     }

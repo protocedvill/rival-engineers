@@ -616,6 +616,20 @@ test("B445: a flat-out producer whose belts are planned for more than it makes g
   eq(mk(0.4, 2).grow, 0, "planned for what it makes: the belt fills")
 })
 
+test("B447: a smelter with no ore belt, reached from a starved consumer, is asked one of the design", () => {
+  // sf25 seed 46464, 10.5 h to the end: the copper mine was worked out and its belt went with it; the design ran another
+  // smelter, and circuit rows starved on this one's empty belts ("no producer (crew-supplied)", no remedy).
+  const mk = (generator: string, consumer: boolean) => {
+    const g = chain(st({ working: 1 }), 2, st({ starved: 1 }), 0, st({ starved: 1 }), 0)
+    g.nodes.smelt.generator = generator
+    if (consumer) belt(g, "plates", "smelt", "gears", "iron-plate", 2, { rate: 0, from: 0, to: 0 })
+    return settle(g).r.remedies.filter((x) => x.item !== undefined).map((x) => `${x.kind} ${x.node} ${x.item} ${x.key}`).join("; ")
+  }
+  eq(mk("smelter-column", true), "upkeep smelt iron-ore feed:smelt:iron-ore", "asked, once")
+  eq(mk("smelter-column", false), "", "nobody waits for it: left alone")
+  eq(mk("assembler-row", true), "", "only smelters: the crew may supply other modules")
+})
+
 test("D51 (c): nothing arrives while the producer's own buffer chest fills → filling, no repair", () => {
   // advprobe seed 44444: an advanced-circuit block's buffer chest took all 154 circuits it made for ~20 game-min while
   // three repairs re-laid the intact belt to the blue-science module ("makes 0.333/s but none reaches").
