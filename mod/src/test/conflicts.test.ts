@@ -9,7 +9,7 @@ import { prototypeFacts } from "../modules/prototype-facts"
 import { EAST, ModuleDef } from "../modules/types"
 import { allParts, partEntities } from "../planner/build-list"
 import { beltTiers } from "../planner/capacity"
-import { abandonParts, applyDiff, checkBuild, cloggedBelts, ghostBlockerKind, hardGhostFailure, mergeBranchOutlet, mergeTrunkSide, routeCheck, staleUnderRoutes, tuneMergeSplitters } from "../planner/conflicts"
+import { abandonParts, applyDiff, checkBuild, cloggedBelts, ghostBlockerKind, ghostKey, hardGhostFailure, mergeBranchOutlet, mergeTrunkSide, routeCheck, specKey, staleUnderRoutes, tuneMergeSplitters } from "../planner/conflicts"
 import { boxTiles, FOREIGN, FREE, keyX, keyY, OWN, TerrainView, tkey, TREE, Vec } from "../planner/grid"
 import { commitModule, findModule, growthUnitRects, LayoutState, newLayout, PlacedModule } from "../planner/layout"
 import { addEdge, addNode } from "../planner/logical"
@@ -637,6 +637,23 @@ describe("faction conflicts", () => {
     assert(n === 1, `one pole ghost (${n})`)
   })
 
+  test("B417: a fast underground's ghost is its own planned piece, not an orphan", () => {
+    const lab = createLab(64)
+    const a = faction(lab, "b417fast", 30, 0)
+    const s = lab.surface
+    const { layout } = smeltingLab(lab, a.force)
+    const x = math.floor(lab.origin.x) + 25.5
+    const y = math.floor(lab.origin.y) + 9.5
+    for (const name of ["underground-belt", "fast-underground-belt"]) {
+      for (const ioType of ["input", "output"] as const) {
+        const spec = { name, x, y, dir: 4, ioType, owner: "route:b417" }
+        const ghost = applyDiff(s, a, [], [spec], {}, layout).ghosts[0]
+        assert(ghost !== undefined && ghostKey(ghost) === specKey(spec), `${name} ${ioType}: ${ghost !== undefined ? ghostKey(ghost) : "no ghost"} is not ${specKey(spec)}`)
+        ghost.destroy()
+      }
+    }
+  })
+
   test("review fix (risk 7): a multi-tile orphan ghost covering a spec tile is found, removed and reported", () => {
     const lab = createLab(64)
     const a = faction(lab, "orphan3x3", 30, 0)
@@ -1109,6 +1126,12 @@ describe("faction conflicts", () => {
     tapRoute("b19-tap", false)
   })
 
+  // B415 (rx12 seed 5581724): the swap that sets the splitter over the trunk's belt fails: the belt is picked up and the
+  // splitter ghosted, as before the swap existed.
+  test("B415: a tap whose in-place swap fails is still built", () => {
+    tapRoute("b415-tap-fallback", false, false, false, true)
+  })
+
   // B69 (soak vps-d66 seed 5387208): the tapped route's belt was still another build's ghost when the tap was stamped;
   // the splitter ghost could not go over it and the build finished without its tap.
   test("B69: a tap on a belt another build has not placed yet waits for it, picks it up, then builds the splitter", () => {
@@ -1238,6 +1261,11 @@ describe("faction conflicts", () => {
     const d = applyDiff(s, a, [], specs, {}, layout)
     assert(d.failed.length === 0 && d.ghosts.length === 2, `both ghosts stand under the car (${d.failed.join("; ")})`)
     assert(car.valid, "the car is untouched")
+    // A driver left in a car keeps its force when `freeStaleForces` (lab.ts) merges it away: the game then crashes in the
+    // character's update (SIGSEGV in `Character::getLootPickupDistance`).
+    car.set_driver(undefined)
+    driver.destroy()
+    car.destroy()
   })
 
   // B381 (fx4 seed 555555, 6.6-8.3 h): a tier rework queued 665 in-place swaps on a mine's ore routes; the layout said
@@ -1317,7 +1345,7 @@ describe("faction conflicts", () => {
 })
 
 /** B19/B69: a new smelter taps the built ore route; `unbuilt`: the tapped belt is still a ghost with a place job. */
-function tapRoute(id: string, unbuilt: boolean, abandon = false, abandonTrunk = false): void {
+function tapRoute(id: string, unbuilt: boolean, abandon = false, abandonTrunk = false, failSwap = false): void {
   const lab = createLab(64)
   const f = faction(lab, "tap", 10, 0, false)
   f.brain!.goals = []
@@ -1342,6 +1370,8 @@ function tapRoute(id: string, unbuilt: boolean, abandon = false, abandonTrunk = 
   if (getPlannerEntry(id) !== undefined) removePlan(id)
   startPlan({ id, surface: lab.surface.name, force: f.force, faction: f.name, baseFaction: "b19-base", topology: "splitter-tap", request: { modules: [{ id: moduleId("smelt2"), def }], connections: [{ id: connectionId("ore2"), from: { module: moduleId("mine"), port: "out" }, to: { module: moduleId("smelt2"), port: "in-ore" } }], center: { x: ox + 10, y: oy - 20 }, region: { x: ox - 60, y: oy - 60, w: 120, h: 120 } } })
   let building = false
+  let trunk: { x: number; y: number } | undefined
+  let swapFailed = false
   let abandoned: { clearJobs: JobId[] } | undefined
   async(60 * 60 * 30)
   on_tick(() => {
@@ -1375,12 +1405,24 @@ function tapRoute(id: string, unbuilt: boolean, abandon = false, abandonTrunk = 
         const g = lab.surface.create_entity({ name: "entity-ghost", inner_name: spot.name, position: spot.position, direction: spot.direction, force: f.force })!
         assert(addPlaceJob(f, g, { priority: 10 }) !== undefined, "a place job for the tapped belt's ghost")
       }
+      if (!unbuilt) trunk = { x: belts[0].position.x, y: belts[0].position.y }
       startBuild(e, { parts, priority: 90 })
       building = true
       return
     }
+    if (failSwap && !swapFailed) {
+      for (const [, j] of pairs(e.build!.tapSwaps ?? {})) {
+        failJob(f.board, j as JobId, "test", game.tick)
+        swapFailed = true
+      }
+    }
+    // B415: the trunk is never cut: its belt stands until the splitter takes its place.
+    if (trunk !== undefined && !failSwap && abandoned === undefined) {
+      assert(lab.surface.count_entities_filtered({ type: ["transport-belt", "splitter"], force: f.force, position: trunk }) === 1, "a belt or the splitter carries the trunk")
+    }
     if (e.build!.phase !== "done") return
     if (lab.surface.count_entities_filtered({ type: "entity-ghost", force: f.force }) > 0) return
+    assert(!failSwap || swapFailed, "the swap was failed")
     const problems: string[] = []
     for (const rid of ["route:ore", "route:ore2"]) {
       const p = followRoute(lab.surface, job.layout, job.layout.routes[rid])

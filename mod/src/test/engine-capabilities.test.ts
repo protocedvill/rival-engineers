@@ -935,6 +935,27 @@ describe("M7d armour, cliffs and landfill", () => {
     for (const r of results) assert(string.find(r, "failed", 1, true)[0] === undefined, r)
   })
 
+  test("B415 finding: a player-less character fast-replaces one belt of a line with a splitter, and the line goes on", () => {
+    const lab = createLab(32)
+    const s = lab.surface
+    const f = game.forces["m7d-upgrade"] ?? game.create_force("m7d-upgrade")
+    const north = defines.direction.north
+    const ch = s.create_entity({ name: "character", position: at(lab, 4, 0), force: f })!
+    const x = math.floor(at(lab, 0, 0).x)
+    const y = math.floor(at(lab, 0, 0).y)
+    const line: LuaEntity[] = []
+    for (let i = 2; i >= -2; i--) line.push(s.create_entity({ name: "transport-belt", position: { x: x + 0.5, y: y + i + 0.5 }, direction: north, force: f })!)
+    for (const side of [1, 0]) {
+      const old = line[side === 1 ? 2 : 3]
+      const row = old.position.y
+      // The splitter's other half goes on the free tile east (1), then west (0) of the line.
+      const made = s.create_entity({ name: "splitter", position: { x: x + side, y: row }, direction: north, force: f, fast_replace: true, character: ch, raise_built: true } as never)
+      assert(made !== undefined && made.valid && !old.valid, `the splitter took the belt's place (side ${side}: ${made !== undefined ? "made" : "failed"}, old ${old.valid ? "kept" : "gone"})`)
+      assert(made!.position.x === x + side && made!.belt_neighbours.inputs.length === 1 && made!.belt_neighbours.outputs.length === 1, `the line runs through it (${made!.position.x - x}, ${made!.belt_neighbours.inputs.length} in, ${made!.belt_neighbours.outputs.length} out)`)
+    }
+    assert(ch.get_main_inventory()!.get_item_count("transport-belt") === 2, "the old belts come back to the pocket")
+  })
+
   test("B408: the terrain scan's cliff tiles hold every tile a build finds the cliff on, for every cliff shape", () => {
     const lab = createLab(32)
     const s = lab.surface

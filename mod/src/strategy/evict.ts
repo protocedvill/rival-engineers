@@ -59,7 +59,9 @@ export function evictSites(faction: FactionState, surface: LuaSurface, keys: Rec
     // B345 (d97f seed 3333, 9-10 h): a retired site's parts wait for low-priority retire jobs and can stand for hours;
     // a repair whose pieces went over two of them failed "structure" again and again while the science lines starved.
     // A build that needs their tiles picks them up itself, at its own priority (the retire jobs may race it harmlessly).
-    if (site.status === "retired") {
+    // B416 (nx15 seed 3333, 2.8-10.2 h): a failed site's too. Site 18's drill could not be placed after its furnace stood;
+    // nothing picks a failed site up, so the furnace blocked one underground belt of the coal trunk for good.
+    if (site.status === "retired" || site.status === "failed") {
       for (const part of site.parts) {
         if (part.built === undefined || !part.built.valid) continue
         let hit = false
@@ -81,6 +83,8 @@ export function evictSites(faction: FactionState, surface: LuaSurface, keys: Rec
       for (const part of site.parts) {
         const ghost = findEntities(surface, { type: "entity-ghost", position: part.position, force: faction.force, limit: 1 })[0]
         if (ghost !== undefined) destroyEntity(ghost)
+        // B416: a site evicted half built leaves nothing standing.
+        if (part.built !== undefined && part.built.valid) out.push(part.built)
       }
     }
     // Its tiles are the factory's now (the caller reserves what it builds).

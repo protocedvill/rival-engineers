@@ -1,0 +1,30 @@
+-- Debug probe (soak.py --helper-lua tools/harness/probes/crew-board.lua), for B418: every 5 game-minutes what each crew
+-- member does and carries (remote crew_debug) and the job board by group (remote board_summary, the 12 largest groups).
+-- One file, because soak.py takes one probe. `memory-census.lua` is not included.
+script.on_nth_tick(18000, function(e)
+  local ok, crew = pcall(remote.call, "rival-engineers", "crew_debug")
+  if ok then
+    for _, m in pairs(crew) do log(string.format("[probe-crew] tick=%d %s", e.tick, string.sub(serpent.line(m), 1, 1500))) end
+  else
+    log("[probe-crew] " .. tostring(crew))
+  end
+  local bok, boards = pcall(remote.call, "rival-engineers", "board_summary")
+  if not bok then
+    log("[probe-board] " .. tostring(boards))
+    return
+  end
+  for name, s in pairs(boards) do
+    log(string.format("[probe-board] tick=%d faction=%s crew=%d active=%d", e.tick, name, s.crew, s.active))
+    local names = {}
+    for k in pairs(s.groups) do names[#names + 1] = k end
+    table.sort(names, function(a, b)
+      if s.groups[a].jobs ~= s.groups[b].jobs then return s.groups[a].jobs > s.groups[b].jobs end
+      return a < b
+    end)
+    for i = 1, math.min(12, #names) do
+      local g = s.groups[names[i]]
+      log(string.format("[probe-board] tick=%d   %-50s jobs=%d claimed=%d deps=%d backoff=%d ready=%d stocked=%d prio=%d maxAge=%d need=%s",
+        e.tick, names[i], g.jobs, g.claimed, g.deps, g.backoff, g.ready, g.readyStocked, g.priority, g.maxAge, serpent.line(g.need)))
+    end
+  end
+end)

@@ -5,8 +5,8 @@
 // (`abandonParts`), and the crew picks up what became useless, like a player deconstructing.
 
 import { LuaEntity, LuaSurface } from "factorio:runtime"
-import { addClearJob, addPlaceJob } from "../jobs/faction"
-import { activeChanges, activeOfKind, getJob } from "../jobs/board"
+import { addClearJob, addPlaceJob, clearJobFor } from "../jobs/faction"
+import { activeChanges, activeOfKind, failJob, getJob } from "../jobs/board"
 import { FactionState } from "../jobs/types"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { registerBuffer } from "../modules/buffers"
@@ -236,8 +236,9 @@ export function specKey(e: EntitySpec): string {
 
 /** The tile key part a ghost would have as a planned spec (its direction and underground end included). */
 export function ghostKey(gh: LuaEntity): string {
-  // `belt_to_ground_type` errors on any entity that is not an underground belt.
-  const io = gh.ghost_name === "underground-belt" ? gh.belt_to_ground_type : undefined
+  // `belt_to_ground_type` errors on any entity that is not an underground belt. By type, not name: a fast underground's
+  // ghost missed its own planned key and was removed as an orphan (B417, nx14 seed 222).
+  const io = gh.ghost_type === "underground-belt" ? gh.belt_to_ground_type : undefined
   const name = gh.ghost_name ?? gh.name
   return `${name}@${math.floor(gh.position.x)},${math.floor(gh.position.y)}@${keyDir(name, gh.direction)}@${io === "input" || io === "output" ? io : ""}`
 }
@@ -1003,6 +1004,14 @@ export function abandonParts(surface: LuaSurface, faction: FactionState, layout:
   const going: EntitySpec[] = []
   for (const e of partEntities(layout, all)) if (keepTiles[tkey(math.floor(e.x), math.floor(e.y))] !== true) going.push(e)
   const tiles = partTiles(layout, all)
+  // B415: a tap's splitter not yet swapped in over the trunk's belt is not wanted any more; the belt stays.
+  const goingTile: Record<number, boolean> = {}
+  for (const e of going) if (prototypes.entity[e.name]?.type === "splitter") for (const k of specTiles(e)) goingTile[k] = true
+  for (const id of [...activeOfKind(faction.board, "upgrade")]) {
+    const p = faction.board.jobs[id]?.payload
+    if (p?.kind !== "upgrade" || p.at === undefined || !p.target.valid) continue
+    if (goingTile[tkey(math.floor(p.target.position.x), math.floor(p.target.position.y))] === true) failJob(faction.board, id, "its tap was abandoned", game.tick)
+  }
   const { clearJobs } = applyDiff(surface, faction, going, [], { priority }, layout)
   // B102 (sweep 628fa29 seed 1264816): a dropped tap's or merge's splitter stood on a kept route's tile in place of its
   // belt. Once the splitter is picked up, that belt goes back (else the kept route has a hole: cluster 2's ore stopped
@@ -1012,7 +1021,12 @@ export function abandonParts(surface: LuaSurface, faction: FactionState, layout:
   const keptBefore = routeEntities(layout).filter((e) => !dropped[e.owner])
   for (const rid of routes) ripRoute(layout, rid)
   const restore = entityDiff(keptBefore, routeEntities(layout)).add
-  if (restore.length > 0) restoreUnderSplitters(faction, restore, clearJobs, priority)
+  // B415: a belt whose splitter was never swapped in still stands: a ghost over it could never be revived.
+  const lost = restore.filter((e) => {
+    const at = findEntities(surface, { name: e.name, position: { x: e.x, y: e.y }, force: faction.force, limit: 1 })[0]
+    return at === undefined || at.direction !== e.dir || clearJobFor(faction, at) !== undefined
+  })
+  if (lost.length > 0) restoreUnderSplitters(faction, lost, clearJobs, priority)
   for (const id of parts.modules) removeModule(layout, id, prototypeFacts)
   removePoleLines(layout, bridge.dropLines)
   removePoles(layout, bridge.unbuilt)

@@ -257,10 +257,10 @@ export function addFillJob(faction: FactionState, surface: LuaSurface, position:
  * D82 a: a job replacing `target` where it stands with the better entity `name` (the crew fast-replaces it: recipe,
  * contents and connections stay). Its material is the new entity's item.
  */
-export function addUpgradeJob(faction: FactionState, target: LuaEntity, name: string, priority?: number): JobId | undefined {
+export function addUpgradeJob(faction: FactionState, target: LuaEntity, name: string, priority?: number, at?: { x: number; y: number }): JobId | undefined {
   const item = prototypes.entity[name]?.items_to_place_this?.[0]?.name
   if (item === undefined || !target.valid) return undefined
-  const job = addJob(faction.board, { kind: "upgrade", pos: { x: target.position.x, y: target.position.y }, priority, materials: [{ item, count: 1 }], payload: { kind: "upgrade", target, name, item } }, game.tick)
+  const job = addJob(faction.board, { kind: "upgrade", pos: { x: target.position.x, y: target.position.y }, priority, materials: [{ item, count: 1 }], payload: { kind: "upgrade", target, name, item, at } }, game.tick)
   return job.id
 }
 

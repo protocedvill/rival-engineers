@@ -6,7 +6,7 @@
 
 import * as PF from "../profiling"
 import { evictableTiles } from "../strategy/evict"
-import type { JobId } from "../shared/ids"
+import type { JobId, RouteId } from "../shared/ids"
 import { hardGhostFailure, obstaclesFor, preflightSpecs, specTiles, staleUnderRoutes, staleUnderSpecs, tuneMergeSplitters } from "./conflicts"
 
 export { tuneMergeSplitters }
@@ -14,7 +14,7 @@ export { requestCorridor } from "./terrain"
 import { LuaEntity, LuaForce, LuaSurface, MapPosition } from "factorio:runtime"
 import { Config, getConfig } from "../config"
 import { activeOfKind, failJob, getJob } from "../jobs/board"
-import { addClearJob, addFillJob, addPlaceJob, clearJobFor, getFaction } from "../jobs/faction"
+import { addClearJob, addFillJob, addPlaceJob, addUpgradeJob, clearJobFor, getFaction } from "../jobs/faction"
 import type { FactionState } from "../jobs/types"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { ownGhostAt, stampModule } from "../modules/stamp"
@@ -63,7 +63,9 @@ export interface BuildState {
   extraAdd?: EntitySpec[]
   /** Ghosts created (for re-planning their place jobs if jobs get dropped). */
   ghosts?: LuaEntity[]
-  /** B69: tapped belts (unit numbers) picked up after another build finished them. */
+  /** B415: tapped belts (unit numbers) and the job that swaps the tap's splitter in over each. */
+  tapSwaps?: Record<number, JobId>
+  /** B69/B415: tapped belts (unit numbers) picked up instead (once each: a pickup that failed is not queued again). */
   tapCleared?: Record<number, boolean>
   /** D71 (b): place jobs of the replacement poles (`poles` phase), and the evicted poles cleared once they are done. */
   poleJobs?: JobId[]
@@ -929,10 +931,9 @@ function newerSplitterTiles(entry: PlannerEntry, layout: LayoutState, built: Bui
   return out
 }
 
-/** Built belts where new splitter taps of `parts` go onto routes outside `parts` (the base layout's). */
-/** The tiles where new splitter taps of `parts` replace a belt of a route outside `parts`. */
-function tapSpots(layout: LayoutState, parts: BuildParts | undefined): { x: number; y: number }[] {
-  const out: { x: number; y: number }[] = []
+/** The new splitter taps of `parts` that replace a belt of a route outside `parts` (the base layout's), and that tile's centre. */
+function tapSpots(layout: LayoutState, parts: BuildParts | undefined): { x: number; y: number; route: RouteId }[] {
+  const out: { x: number; y: number; route: RouteId }[] = []
   if (parts === undefined) return out
   const mine: Record<string, boolean> = {}
   for (const id of parts.routes) mine[id] = true
@@ -941,38 +942,102 @@ function tapSpots(layout: LayoutState, parts: BuildParts | undefined): { x: numb
     if (r === undefined || r.tapOf === undefined || mine[r.tapOf]) continue
     const st = r.steps[0]
     if (st === undefined || st.kind !== "splitter") continue
-    out.push({ x: st.x + 0.5, y: st.y + 0.5 })
+    out.push({ x: st.x + 0.5, y: st.y + 0.5, route: id })
   }
   return out
 }
 
 export function tappedBelts(surface: LuaSurface, layout: LayoutState, parts: BuildParts | undefined, force: string): LuaEntity[] {
   const out: LuaEntity[] = []
-  for (const position of tapSpots(layout, parts)) for (const e of findEntities(surface, { type: "transport-belt", force, position, limit: 1 })) out.push(e)
+  for (const s of tapSpots(layout, parts)) for (const e of findEntities(surface, { type: "transport-belt", force, position: { x: s.x, y: s.y }, limit: 1 })) out.push(e)
   return out
 }
 
+/** The splitter a tap route starts with, as the entity to build. */
+function tapSplitter(layout: LayoutState, route: RouteId): EntitySpec | undefined {
+  for (const s of partEntities(layout, { modules: [], routes: [route], poles: [] })) if (prototypes.entity[s.name]?.type === "splitter") return s
+  return undefined
+}
+
 /**
- * B69 (soak vps-d66 seed 5387208): a tap on a route another build has not finished. The splitter's ghost cannot go over
- * that route's belt ghost, and the build completed without its tap (the consumer never got the item). Waits while such
- * a ghost has a place job, then picks the built belt up like `startBuild` does (once per belt). True while waiting.
+ * B19: a new tap's splitter takes the place of a belt of a built route. B415 (`rx12` seed 5581724, 9.8-11.1 h): the belt was
+ * picked up before the build and the splitter then waited its turn among the goal's 2,535 pieces, so the circuits of the
+ * blue-science row stopped for 1.3 game-hours. The crew now sets the splitter over the belt as a player does (an
+ * in-place swap job), so the trunk runs until then; the stamp leaves its tiles to the swap (B380).
+ * B69 (soak vps-d66 seed 5387208): a tap on a route another build has not finished waits while that belt's ghost has a
+ * place job (the splitter's ghost cannot go over it, and the build completed without its tap).
+ * A belt that cannot be swapped (turned since, or its swap failed) is picked up first, as before. True while waiting.
  */
 function tapsPending(b: BuildState, surface: LuaSurface, force: string, layout: LayoutState): boolean {
   const faction = getFaction(b.faction)!
   let wait = false
-  for (const position of tapSpots(layout, b.parts)) {
+  for (const spot of tapSpots(layout, b.parts)) {
+    const position = { x: spot.x, y: spot.y }
     for (const g of findEntities(surface, { name: "entity-ghost", force, position, limit: 1 })) {
       if (g.ghost_type === "transport-belt" && faction.ghostJobs[g.unit_number!] !== undefined) wait = true
     }
     for (const e of findEntities(surface, { type: "transport-belt", force, position, limit: 1 })) {
-      b.tapCleared ??= {}
-      if (e.unit_number === undefined || b.tapCleared[e.unit_number]) continue
-      b.tapCleared[e.unit_number] = true
-      if (clearJobFor(faction, e) === undefined) b.clearJobs.push(addClearJob(faction, e, b.priority))
+      const unit = e.unit_number
+      if (unit === undefined) continue
+      const clearing = clearJobFor(faction, e) as JobId | undefined
+      if (clearing !== undefined) {
+        if (b.clearJobs.indexOf(clearing) < 0) b.clearJobs.push(clearing)
+        wait = true
+        continue
+      }
+      const tried = b.tapSwaps?.[unit]
+      if (tried !== undefined) {
+        const j = getJob(faction.board, tried)
+        if (j !== undefined && j.status !== "done" && j.status !== "failed") continue
+      }
+      const s = tapSplitter(layout, spot.route)
+      const swap = tried === undefined && s !== undefined && e.direction === s.dir ? addUpgradeJob(faction, e, s.name, b.priority, { x: s.x, y: s.y }) : undefined
+      if (swap !== undefined) {
+        ;(b.tapSwaps ??= {})[unit] = swap
+        ;(b.upgradeJobs ??= []).push(swap)
+        continue
+      }
+      if (b.tapCleared?.[unit] === true) continue
+      ;(b.tapCleared ??= {})[unit] = true
+      b.clearJobs.push(addClearJob(faction, e, b.priority))
       wait = true
     }
   }
   return wait
+}
+
+/**
+ * B415: a tap whose swap failed is built the old way: its belt is picked up, then the splitter ghosted. Called once every
+ * swap is over; true while a belt is still being picked up or a splitter was just ghosted.
+ */
+function retryTaps(entry: PlannerEntry, faction: FactionState, b: BuildState): boolean {
+  if (b.tapSwaps === undefined) return false
+  const surface = game.surfaces[entry.surface]
+  const layout = entry.job!.layout
+  // A belt that is not swapped yet gets its clear job here (its swap was tried).
+  if (tapsPending(b, surface, entry.force, layout)) return true
+  // It may have queued a swap for a belt placed since: that one runs first.
+  if (b.upgradeJobs !== undefined && anyUnfinished(faction, b.upgradeJobs)) return true
+  let queued = false
+  for (const spot of tapSpots(layout, b.parts)) {
+    const s = tapSplitter(layout, spot.route)
+    if (s === undefined) continue
+    if (findEntities(surface, { name: s.name, force: entry.force, position: { x: spot.x, y: spot.y }, limit: 1 }).some((e) => e.direction === s.dir)) continue
+    // `createSpec` returns the splitter's own ghost when it stands already.
+    const g = createSpec(surface, entry.force, s, true)
+    if (g === undefined) {
+      log(`[rival-engineers] plan ${entry.id}: the tap splitter at ${s.x},${s.y} could not be swapped in or ghosted (B415)`)
+      continue
+    }
+    if (g.unit_number !== undefined && faction.ghostJobs[g.unit_number] !== undefined) continue
+    ;(b.ghosts ??= []).push(g)
+    const id = addPlaceJob(faction, g, { priority: b.priority })
+    if (id !== undefined) {
+      b.placeJobs.push(id)
+      queued = true
+    }
+  }
+  return queued
 }
 
 /**
@@ -1004,12 +1069,9 @@ export function startBuild(entry: PlannerEntry, opts: { fuel?: { item: string; c
   for (const id of queueFills(faction, surface, wetSpecs(entry.job.layout, opts.parts), opts.priority, fillState)) clearJobs.push(id)
   // B15: entities of evicted bootstrap sites under the plan.
   for (const e of opts.clear ?? []) if (e.valid) queueClear(e)
-  // B19: a new splitter tap on a built route replaces that route's belt: pick the belt up first.
+  // B19/B415: a new splitter tap on a built route replaces that route's belt in place, once the clearing is done (`tapsPending`).
   const queued: Record<number, boolean> = {}
-  for (const e of tappedBelts(surface, entry.job.layout, opts.parts, faction.force)) {
-    if (e.unit_number !== undefined) queued[e.unit_number] = true
-    queueClear(e)
-  }
+  for (const e of tappedBelts(surface, entry.job.layout, opts.parts, faction.force)) if (e.unit_number !== undefined) queued[e.unit_number] = true
   // B56: the faction's own stale belt pieces on the new routes' tiles (an older copy of a rerouted connection).
   if (opts.parts !== undefined) {
     for (const e of staleUnderRoutes(surface, faction.force, entry.job.layout, opts.parts.routes)) {
@@ -1358,6 +1420,7 @@ export function stepBuild(entry: PlannerEntry): void {
 /** B380: true once the swaps the stamp left tiles for are finished; failed ones are reported (their pieces stay). */
 function skippedSwapsDone(entry: PlannerEntry, faction: FactionState, b: BuildState): boolean {
   if (b.upgradeJobs !== undefined && anyUnfinished(faction, b.upgradeJobs)) return false
+  if (retryTaps(entry, faction, b)) return false
   let failed = 0
   for (const id of b.upgradeJobs ?? []) if (getJob(faction.board, id)?.status === "failed") failed++
   if (failed > 0) log(`[rival-engineers] plan ${entry.id}: ${failed} in-place swap(s) failed; their pieces stay at the old tier until a repair replaces them (B380)`)

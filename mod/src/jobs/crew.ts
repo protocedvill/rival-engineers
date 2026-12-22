@@ -1673,7 +1673,7 @@ function enqueueWork(faction: FactionState, member: CrewMember, job: CrewJob): v
       push(enqueue(ctrl, { kind: "fill", position: payload.position, item: payload.item }))
       break
     case "upgrade":
-      push(enqueue(ctrl, { kind: "upgrade", target: payload.target, name: payload.name, item: payload.item }))
+      push(enqueue(ctrl, { kind: "upgrade", target: payload.target, name: payload.name, item: payload.item, at: payload.at }))
       break
     case "haul":
     case "deposit":

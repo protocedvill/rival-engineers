@@ -532,6 +532,11 @@ describe("burner bootstrap", () => {
         const again = evictSites(faction, lab.surface, { [k]: true }, "a second plan")
         // Only the parts in the way (a live site is evicted whole; a retired one is already going).
         assert(again.length === 1 && again[0] === drill && first.status === "retired", `the retired drill in the way: ${again.length}`)
+        // B416: a failed site's standing part too (its other part could not be placed; nothing else picks it up).
+        first.status = "failed"
+        const half = evictSites(faction, lab.surface, { [k]: true }, "a third plan")
+        assert(half.length === 1 && half[0] === drill, `the failed site's drill in the way: ${half.length}`)
+        first.status = "retired"
         const j1 = claimClearJob(faction, again[0], 77)
         const j2 = claimClearJob(faction, again[0], 50)
         assert(j1 === j2 && faction.board.jobs[j1].priority >= 77, `one clear job, raised: ${j1} ${j2} ${faction.board.jobs[j1].priority}`)
