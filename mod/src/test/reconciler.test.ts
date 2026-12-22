@@ -24,7 +24,7 @@ import { add as setConstraint } from "../strategy/constraints"
 import { beginRetire, checkMineOre, powerFuelled, serviceRetiring } from "../strategy/fuel"
 import { FactoryGoal, FactoryState, getFactory, growNow, reconcileNow, refuelBoilers, remedyNow, replanGhostsNow, startFactory } from "../strategy/factory"
 import { describeMachines, newMeter, sampleNodes } from "../strategy/measure"
-import { reservePoints, updateFuelReserve } from "../strategy/fuel-reserve"
+import { reservePoints, selfFuelled, updateFuelReserve } from "../strategy/fuel-reserve"
 import { sameItemChests } from "../jobs/crew"
 import { setSupplies } from "../jobs/supply"
 import { at, createLab, everyTickFor, Lab } from "./lab"
@@ -723,6 +723,22 @@ describe("M5b reconciler", () => {
     assert(jobs[0].target === boilers[0] && jobs[0].count === prototypes.item["coal"].stack_size, `a whole stack for the empty boiler (${jobs[0].count})`)
     refuelBoilers(ctx, "pw", "coal")
     assert(fuelJobs().length === 1, "not queued twice")
+    // B440: with a coal belt, an empty boiler is left to it while the fuelled ones carry the load; with none left it is not.
+    node(f.graph, steam, "power", "electricity", 0, game.tick)
+    const own = () => selfFuelled(faction, f, s, "coal", "boiler")["pw"] === true
+    assert(s.find_entities_filtered({ type: "generator", force: faction.force })[0]?.electric_network_id !== undefined, "the engines are on a network")
+    assert(!own(), "no coal belt: fed by hand")
+    addEdge(f.graph, { id: "e:coal", role: "coal>power=>power.in-fuel", kind: "belt", item: "coal", from: "mine", to: "pw" } as never)
+    assert(!own(), "a fuelled boiler without water makes nothing and does not count")
+    for (const b of boilers) b.insert_fluid({ name: "water", amount: 200 })
+    for (const b of boilers) b.insert({ name: "coal", count: 5 })
+    async(120)
+    after_ticks(5, () => {
+      assert(own(), "a coal belt and one boiler to spare: left to the belt")
+      for (const b of boilers) b.get_fuel_inventory()!.clear()
+      assert(!own(), "every boiler empty: fed by hand")
+      done()
+    })
   })
   test("P74 (c): a dead steam block with no coal in the depot is restarted from coal on an own belt and in an own chest", () => {
     // rx8 seed 2229258: the depot held 8 coal, no coal patch was left to gather, and the mall's coal belt stood backed up;

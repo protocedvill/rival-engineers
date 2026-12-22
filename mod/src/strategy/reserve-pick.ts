@@ -26,3 +26,12 @@ export function pickReserve(cands: ReserveCandidate[], need: number): number[] {
   }
   return out
 }
+
+/**
+ * B440 (user, in-session 2026-12-22): whether a network's `fuelled` boilers of `perBoiler` W each carry its steam `load`
+ * (W) with one of them to spare: an empty boiler then waits for its own belt. With no fuelled boiler the network is
+ * dead or about to be.
+ */
+export function boilersCover(fuelled: number, perBoiler: number, load: number): boolean {
+  return fuelled > 0 && (fuelled - 1) * perBoiler >= load
+}

@@ -26,7 +26,7 @@ import * as GH from "./goal-holds"
 import { BAD_SHARE, MIN_ACTIVE } from "./reconcile"
 
 /** P74 (c): re-exported for factory.ts (whose main chunk is at the local limit). */
-export { updateFuelReserve } from "./fuel-reserve"
+export { selfFuelled, updateFuelReserve } from "./fuel-reserve"
 
 // P36 (a, proposed; an exception to D28 limited to power fuel, like D43 for bootstrap sites): a steam block's fuel
 // producer (a coal outpost feeding a power node) whose drills have less than `factory-power-fuel-minutes` of ore left at

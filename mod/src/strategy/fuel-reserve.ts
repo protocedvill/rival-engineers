@@ -5,7 +5,7 @@ import { BELT_TYPE_LIST, beltCount, isBelt } from "../character/belt-items"
 import { findModule } from "../planner/layout"
 import * as LG from "../planner/logical"
 import { findEntities } from "../work"
-import { pickReserve, ReserveCandidate } from "./reserve-pick"
+import { boilersCover, pickReserve, ReserveCandidate } from "./reserve-pick"
 import type { FactoryState } from "./factory"
 
 // P74 (c) (user, in-session 2026-12-19: "p74 just (c), and a buffer is fine"; SPEC §11 P74, B395). A steam block that
@@ -117,4 +117,39 @@ export function updateFuelReserve(faction: FactionState, f: FactoryState, surfac
   if (picked.length === 0) return
   f.fuelReserve = []
   for (const id of picked) f.fuelReserve.push(found[id])
+}
+
+/**
+ * B440 (user, in-session 2026-12-22; narrows D54): the steam blocks whose empty boilers need no coal by hand now: a belt
+ * brings them `fuel`, and the fuelled boilers on their electric network carry its load without them. In seven soaks all
+ * 431 trips that only fuelled boilers were made with the other boilers at a third of their output. A block without a
+ * fuel belt is hand-fed as before. A fuelled boiler that gets no water makes nothing and is not counted.
+ */
+export function selfFuelled(faction: FactionState, f: Pick<FactoryState, "graph" | "layout">, surface: LuaSurface, fuel: string, boiler: string): Record<string, boolean> {
+  const nets: Record<number, { fuelled: number; watts: number; boilers: number; load: number }> = {}
+  const belted: { id: string; net: number }[] = []
+  for (const id of f.graph.nodeOrder) {
+    if (f.graph.nodes[id].kind !== "power") continue
+    const m = findModule(f.layout, id)
+    if (m === undefined) continue
+    const area = areaOf(m.rect.x, m.rect.y, m.rect.x + m.rect.w, m.rect.y + m.rect.h)
+    const engines = findEntities(surface, { type: "generator", force: faction.force, area })
+    const net = engines.length > 0 ? engines[0].electric_network_id : undefined
+    if (net === undefined) continue
+    const s = (nets[net] ??= { fuelled: 0, watts: 0, boilers: 0, load: 0 })
+    for (const e of engines) s.load += e.energy_generated_last_tick * 60
+    for (const e of findEntities(surface, { name: boiler, force: faction.force, area })) {
+      s.boilers++
+      s.watts += (e.prototype.get_max_energy_usage() ?? 0) * 60
+      if ((e.get_fuel_inventory()?.is_empty() ?? true) || e.status === defines.entity_status.no_input_fluid) continue
+      s.fuelled++
+    }
+    if (LG.edgesInto(f.graph, id).some((e) => e.kind === "belt" && e.item === fuel)) belted.push({ id, net })
+  }
+  const out: Record<string, boolean> = {}
+  for (const b of belted) {
+    const s = nets[b.net]
+    if (boilersCover(s.fuelled, s.watts / math.max(1, s.boilers), s.load)) out[b.id] = true
+  }
+  return out
 }

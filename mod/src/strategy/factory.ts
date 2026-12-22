@@ -4268,11 +4268,13 @@ function upkeep(ctx: Ctx): void {
   if (fuelValue <= 0) return
   let need = 0
   const dead: string[] = []
+  const selfFuelled = FU.selfFuelled(ctx.faction, f, ctx.surface, fuel, ctx.entities.boiler ?? "boiler")
   for (const id of f.graph.nodeOrder) {
     const n = f.graph.nodes[id]
     // D54: a steam block's boilers are hand-fed whatever feeds them, also while it grows: before electric drills it
-    // has no coal belt at all, and later an outage stops the electric coal mine that would refuel it.
-    if (n.kind === "power" && n.lifecycle !== "planned") {
+    // has no coal belt at all, and later an outage stops the electric coal mine that would refuel it. B440: not while a
+    // belt feeds it and the network's other boilers carry the load (`selfFuelled`).
+    if (n.kind === "power" && n.lifecycle !== "planned" && selfFuelled[id] !== true) {
       const wants = refuelBoilers(ctx, id, fuel)
       if (wants > 0) {
         need += wants
