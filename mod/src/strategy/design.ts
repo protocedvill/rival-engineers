@@ -2878,18 +2878,36 @@ export function design(ctx: DesignContext, target: DesignTarget): Design {
   for (const st of target.stock ?? []) have[st.item] = true
   const extra: StockItem[] = []
   // B185 (user, 2026-11-11): a design with a solar field stocks its buildings, made by machines.
-  if (d.nodes.some((n) => n.generator === "solar-field")) {
-    for (const st of powerStock(ctx, (r) => ctx.enabled[r] === true)) {
-      if (have[st.item]) continue
-      have[st.item] = true
-      extra.push(st)
-    }
+  const solar = (from: Design): boolean => from.nodes.some((n) => n.generator === "solar-field")
+  const solarRows = powerStock(ctx, (r) => ctx.enabled[r] === true).filter((st) => have[st.item] !== true)
+  let stocksSolar = solar(d)
+  const other: StockItem[] = []
+  if (stocksSolar) for (const st of solarRows) {
+    have[st.item] = true
+    extra.push(st)
   }
   // B205: and every building its modules place in numbers (the generated stock); once more with those rows.
   const generated = buildStock(ctx, d, target, have)
-  for (const st of generated) extra.push(st)
+  for (const st of generated) {
+    extra.push(st)
+    other.push(st)
+  }
   if (extra.length === 0) return d
-  const out = designWithReservations(ctx, { ...target, stock: [...(target.stock ?? []), ...extra] })
+  const withRows = (c: DesignContext, rows: StockItem[]): Design => designWithReservations(c, { ...target, stock: [...(target.stock ?? []), ...rows] })
+  let out = withRows(ctx, extra)
+  // B450 (`uf27` seed 3333, 5.2 h to the end): the extra rows' own power can be what brings the solar field in. Its
+  // buildings then had no rows, so its goal did not wait for them (B185) and stopped for good at five accumulators.
+  if (!stocksSolar && solar(out)) {
+    for (const st of solarRows) if (have[st.item] !== true) extra.push(st)
+    stocksSolar = true
+    out = withRows(ctx, extra)
+  }
+  // With those rows' power a steam block can be the faster choice again: then steam, and no rows for solar.
+  if (stocksSolar && !solar(out)) {
+    const steam = { ...ctx }
+    steam.coalDistance = undefined
+    out = withRows(steam, other)
+  }
   if (generated.length > 0) out.buildStock = generated.map((st) => st.item)
   return out
 }

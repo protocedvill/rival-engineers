@@ -50,6 +50,20 @@ test("B235: a member whose feed from the fresh group's built namesake was blocke
   eq(into("mall").join(","), "iron-plate*>mall", "the mall keeps the smelter built for it")
 })
 
+test("B450: a solar field brings the rows its buildings come from, whichever pass plans it (uf27 seed 3333, 5.25 h)", () => {
+  // The steam design's extra stock rows raised its power need, and only then was solar the faster choice: the field came
+  // without an accumulator row and its goal stood for 10 game-hours.
+  const c = load("b450-seed3333-solar")
+  const at = (coalDistance: number): string => {
+    const d = design({ ...contextOf(c), coalDistance }, c.target)
+    const has = (role: string): boolean => d.nodes.some((n) => n.role === role)
+    return `${d.nodes.some((n) => n.generator === "solar-field")},${has("stock:accumulator")},${has("stock:solar-panel")}`
+  }
+  const same = contextOf(c)
+  eq(at(same.coalDistance ?? 0), "false,false,false", "with the rows' power steam is faster: no field, no rows")
+  eq(at(math.huge), "true,true,true", "no coal known: the field with its rows")
+})
+
 test("B259: a sealed port fed by a retiring provider gets no new feed while it lives (seed 44444, min 306)", () => {
   // The premise of B259: the copper smelter's in-ore port takes no merge and its mine is retiring, so the design plans
   // no copper-ore for it at all. The fix retires such a provider at once instead of waiting for a replacement.
