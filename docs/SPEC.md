@@ -1204,6 +1204,11 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   555555, `mf23` 8080808, `fx12` 6666666); `cf20` 8080808 made 30.0/min of red and blue for two hours and used about that.
   Some of the six passed. Proposed: 33/min in the last stage only (agent guess, a magic number), pass mark unchanged. Cost:
   more ore, smelting and power on seeds that are short of them; compare with and without before adopting.
+- **P83, stop long belts from swallowing steel chests (proposed 2026-12-22, not approved; B446).** Options: (a) place a
+  steel-chest row directly beside the chest row it feeds, so the belt between them is a few tiles (recommended: the row
+  stops within minutes and no recipe or rate changes); (b) let the mall make storage and provider chests instead of
+  separate rows (bases hold tens of them; not checked whether the mall has room); (c) weigh belt tiles by what the
+  items on them cost, for every route (general, but it moves other modules too, and needs a new weight).
 - **P79, a one-unit growth that tears up hundreds of pieces (user-approved in-session 2026-12-22, on condition that its assumptions are checked first; the check failed, so not built).** The cap exists already: `factory-grow-max-pickup` (B242), which by the user's decision of 2026-12-06 (B342) counts only what a growth interrupts for other modules. Nor is the alternative faster: growths picking up 300-499 pieces finished in a median 15 min (48 of 52 finished), mine growths of 500 or more in 28 min (p90 85, 36 of 45 finished), new mines in 18 min (p90 148). The proposal as it was: over 720 growths in `fx12`,
   `fx12b`, `rx12`, `fx13` and `nx14`, 549 picked up fewer than 50 pieces (median 3 min to finish), but 25 picked up 500 or
   more, 24 of them to add a single unit, and 8 of those 25 did not finish. `rx12` seed 3891760 (0.96 of the target at 16 h)
