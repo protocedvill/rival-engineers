@@ -1078,6 +1078,10 @@ replay("m7-b208-g238-pump-pole", { expect: "done" })
 // B290 (acc9 seed 222 g86): a tap's route that loops back over its own splitter's tile to tunnel under the trunk is
 // retried with no splitter there, not with that tile avoided (which sealed the port's pocket: 4 failed attempts).
 replay("acc9-seed222-g86-selftap", { expect: "done" })
+// B414 (rx12 seed 3088988 g14, ~41 game-min): the pipe row's iron tap made a U-turn back over its own splitter's outer
+// tile at four splitter spots in a row and the plan failed "route crosses itself"; the retries grew the goal from 13 to
+// 36 modules and the seed stalled. A last retry counts that tile as part of the route.
+replay("rx12-seed3088988-g14-splitter-loop", { expect: "done" })
 // B295 (acc10b seed 44444 g109): oil complex #2 was placed with its west-edge water riser beside a built crude line's
 // pipe; crude filled its water network and a pump of the water line could never be placed (the replay's rim check).
 replay("acc10b-seed44444-g109-rim", { expect: "done" })

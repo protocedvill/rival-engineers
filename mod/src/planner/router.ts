@@ -85,6 +85,8 @@ export interface RouteRequest {
   taps?: string[]
   /** B172: tapped routes' tiles a splitter may not stand on (a retry after the tap's tunnel ran over its splitter). */
   noSplit?: Record<number, boolean>
+  /** B414: the search counts a tap splitter's outer tile as part of the route (`markHeld`): the last retry of a self-crossing tap. */
+  holdTap?: boolean
   tier: BeltTier
   /** Reserved tags this route may use (its own ports' outside tiles). */
   own: Record<string, boolean>
@@ -1212,6 +1214,14 @@ function markHeld(s: Search, st: number): number {
     const ct = math.floor(cur / 4)
     heldMark[ct] = heldStamp
     const mv = s.mv[cur]
+    if (mv === -2) {
+      // B414: a tap's splitter also takes the free tile behind its first state, straight behind it, so `headingAges`
+      // holds for it too. Only on request: a pocket whose one way out is that tile needs another splitter spot (B290),
+      // and here the nearest tap's states would own the pocket and the search would find no path.
+      const tap = s.taps[cur]
+      if (s.req.holdTap === true && tap !== undefined && inWindow(s, tap.x2, tap.y2)) heldMark[(tap.y2 - s.y0) * s.w + (tap.x2 - s.x0)] = heldStamp
+      break
+    }
     if (mv === undefined || (mv < 0 && mv !== MV_CROSS)) break
     // An underground's exit, or a tunnel cross's crossed tile, is one behind the state.
     if (mv > 0 || mv === MV_CROSS) {

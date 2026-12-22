@@ -262,7 +262,7 @@ export interface PlanJob {
   /**
    * `move`: the current search is a B394 move pass (`RouteRequest.move`).
    */
-  current?: { conn: string; search: Search; rip: boolean; avoid: Record<number, boolean>; noSplit?: Record<number, boolean>; retries: number; winScale?: number; mergeGoals?: NonNullable<RouteRequest["mergeGoals"]>; mergeTry?: number; work?: number; move?: boolean }
+  current?: { conn: string; search: Search; rip: boolean; avoid: Record<number, boolean>; noSplit?: Record<number, boolean>; holdTap?: boolean; retries: number; winScale?: number; mergeGoals?: NonNullable<RouteRequest["mergeGoals"]>; mergeTry?: number; work?: number; move?: boolean }
   /**
    * B394: built routes a move pass ripped, to be routed again: their connection (not in the request) by connection id,
    * and the connection whose route moved them (a moved route that cannot be routed again fails that one).
@@ -1336,7 +1336,7 @@ function promoteConnectedBelts(job: PlanJob, c: ConnectionRequest): BeltTier | P
   return tier
 }
 
-function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, avoid: Record<number, boolean>, winScale?: number, noSplit?: Record<number, boolean>): RouteRequest | PlanFailure {
+function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, avoid: Record<number, boolean>, winScale?: number, noSplit?: Record<number, boolean>, holdTap?: boolean): RouteRequest | PlanFailure {
   const to = resolve(job, c.to)
   const tm = findModule(job.layout, to.module)
   const tp = tm ? findPort(tm, to.port) : undefined
@@ -1386,6 +1386,7 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
       if (taps.length < compatible.length) (job.busyFiltered ??= {})[c.id] = true
       req.taps = taps
       req.noSplit = noSplit
+      req.holdTap = holdTap
     } else {
       const o = portOutside(fm, fp)
       req.start = { x: o.x, y: o.y, dir: dirIndex(fp.dir) }
@@ -2131,7 +2132,7 @@ function endRouting(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy): n
 /** Searches the current connection again (`rip` mode, `retry` after "no path"), or fails it if its request can't be made. */
 function restartRoute(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy, cur: CurrentRoute, rip: boolean, retry = false): void {
   const c = connection(job, cur.conn)
-  const req = routeRequest(job, c, policy, cur.avoid, cur.winScale, cur.noSplit)
+  const req = routeRequest(job, c, policy, cur.avoid, cur.winScale, cur.noSplit, cur.holdTap)
   if (isPlanFailure(req)) {
     fail(job, cur.conn, req)
     traceRouteFailure(job.layout, terrain, policy, cur.conn, req.reason, job.compareProbe ? "compare" : "plan")
@@ -2175,7 +2176,7 @@ function searchFailed(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, pol
         return
       }
     }
-    const req = routeRequest(job, c, policy, cur.avoid, cur.winScale, cur.noSplit)
+    const req = routeRequest(job, c, policy, cur.avoid, cur.winScale, cur.noSplit, cur.holdTap)
     if (!isPlanFailure(req) && req.mergeGoals !== undefined) {
       applyMergeGoal(req, cur.mergeGoals[cur.mergeTry])
       cur.rip = false
@@ -2238,7 +2239,7 @@ function widenSearch(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy, c
   if (cur.search.reason !== "no path" || job.compareProbe || (cur.winScale ?? 1) >= 9 || sealedInside) return false
   cur.winScale = (cur.winScale ?? 1) * 3
   cur.rip = false
-  const req = routeRequest(job, c, policy, {}, cur.winScale)
+  const req = routeRequest(job, c, policy, {}, cur.winScale, undefined, cur.holdTap)
   if (isPlanFailure(req)) return false
   cur.search = newSearch(job.layout, terrain, policy, req, false, true)
   job.stats.searches++
@@ -2268,6 +2269,11 @@ function searchFound(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, poli
       // "no path" at 1.7-3.2M work, 33 game-min an attempt. Only that splitter spot is ruled out.
       if (res.selfTap !== undefined) (cur.noSplit ??= {})[res.selfTap] = true
       else cur.avoid[res.selfCross] = true
+      restartRoute(job, terrain, policy, cur, cur.rip)
+    } else if (res.selfTap !== undefined && cur.holdTap !== true) {
+      // B414 (rx12 seed 3088988 g14): the cheapest way back was a U-turn over the splitter, and each retry only ruled out
+      // one splitter spot: the next one along the trunk made the same loop. Once more, with that tile held by the search.
+      cur.holdTap = true
       restartRoute(job, terrain, policy, cur, cur.rip)
     } else {
       fail(job, cur.conn, "route crosses itself")
