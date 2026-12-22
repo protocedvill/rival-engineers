@@ -47,7 +47,11 @@ export function feedsBuilding(f: FactoryState, spec: GoalSpec, stalled = false):
  * down (B51); its replacement chain waited for the oil complex, whose refinery craft waited for that steel.
  */
 export function feedsBuildingAll(f: FactoryState, specs: GoalSpec[], stalled: boolean): boolean[] {
-  const out = specs.map((s) => s.kind === "production" && feedsBuilding(f, s, stalled))
+  return upstreamOf(specs, specs.map((s) => s.kind === "production" && feedsBuilding(f, s, stalled)))
+}
+
+/** `out` with the production specs upstream of a flagged one flagged too. */
+function upstreamOf(specs: GoalSpec[], out: boolean[]): boolean[] {
   for (let changed = true; changed; ) {
     changed = false
     for (let i = 0; i < specs.length; i++) {
@@ -61,6 +65,26 @@ export function feedsBuildingAll(f: FactoryState, specs: GoalSpec[], stalled: bo
     }
   }
   return out
+}
+
+/**
+ * B450 (`uc27`, `uf27` seed 3333, 5.2 h to the end): the production specs a stalled power goal waits for: the stock rows
+ * of the buildings its solar fields lack, and everything upstream of them. The field waited for five accumulators, their
+ * batteries for a battery row, and that row, like all production, for the power goal; the crew idled for 10 game-hours.
+ * These pass a stalled power goal (`feedsBuilding`); other production still waits for it.
+ */
+export function feedsStalledPower(f: FactoryState, specs: GoalSpec[], tick: number, stallTicks: number, itemOf: (this: void, entity: string) => string): boolean[] {
+  const stock: Record<string, boolean> = {}
+  for (const g of f.goals) {
+    if (g.kind !== "power" || !goalStalled(tick, stallTicks, g)) continue
+    for (const m of f.layout.modules) {
+      const n = f.graph.nodes[m.id]
+      if (n === undefined || n.goal !== g.id || n.lifecycle === "built" || n.generator !== "solar-field") continue
+      for (const e of m.canonical.entities) stock[`stock:${itemOf(e.name)}`] = true
+    }
+  }
+  const out = specs.map((s) => s.kind === "production" && s.nodes.some((n) => stock[n.role] === true))
+  return upstreamOf(specs, out)
 }
 
 /** What a belt is there to carry: its plan, or what it brings now if that is more. */

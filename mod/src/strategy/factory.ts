@@ -906,6 +906,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
   const activeGrowth = activeGoal(f, "grow")
   // B321: any stalled goal (labs, radar: their pole crafts waited for steel), not only production.
   const feeds = GH.feedsBuildingAll(f, specs, f.goals.some((g) => GH.goalStalled(game.tick, getConfig().stallTicks, g)))
+  const forPower = GH.feedsStalledPower(f, specs, game.tick, getConfig().stallTicks, (e) => prototypeFacts.itemToPlace(e) ?? e)
   const robots = GH.buildsRobotsAll(f, specs, robotRole)
   const restoring = GH.restoresSupplyAll(f, specs)
   const sealHeld = GH.sealHeld(f, game.tick, getConfig().stallTicks)
@@ -917,7 +918,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       kind: spec.kind,
       cluster: spec.cluster,
       techs: spec.techs,
-      feedsBuilding: spec.kind === "production" ? feeds[i] : undefined,
+      feedsBuilding: spec.kind === "production" ? feeds[i] || forPower[i] : undefined,
       restoresSupply: restoring[i] ? true : undefined,
       buildsRobots: robots[i] ? true : undefined,
       heldBy: GH.heldBy(spec, sealHeld),

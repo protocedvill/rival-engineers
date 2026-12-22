@@ -1,4 +1,4 @@
-import { goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, goalStalled, placingOwners, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -89,6 +89,21 @@ test("B198: with a production goal stalled, a chain restoring a built module's u
   eq(feedsBuildingAll(f, [mine, smelter, other], false).join(","), "false,false,false", "no stalled production: built modules wait their turn")
 })
 
+
+test("B450 (uc27 seed 3333): the rows a stalled solar field's missing buildings come from may start, with their suppliers", () => {
+  const g = newGraph()
+  addNode(g, { id: "n77", role: "power#3", kind: "power", generator: "solar-field", goal: "g81", lifecycle: "building" } as never)
+  const field = goal("building", { id: "g81" as never, kind: "power", plannedTick: 0, progressTick: 500 })
+  const f = { graph: g, goals: [field], layout: { modules: [{ id: "n77", canonical: { entities: [{ name: "solar-panel" }, { name: "accumulator" }] } }] } } as unknown as FactoryState
+  const battery = { kind: "production", nodes: [{ role: "battery" }], edges: [], techs: [] } as unknown as GoalSpec
+  const row = { kind: "production", nodes: [{ role: "stock:accumulator" }], edges: [{ from: "battery", to: "stock:accumulator", toPort: "in" }], techs: [] } as unknown as GoalSpec
+  const gears = { kind: "production", nodes: [{ role: "gears" }], edges: [], techs: [] } as unknown as GoalSpec
+  const at = (tick: number) => feedsStalledPower(f, [battery, row, gears], tick, 54000, (e) => e).join(",")
+  eq(at(60000), "true,true,false", "the accumulator row and its batteries; not the gears")
+  eq(at(1000), "false,false,false", "a field still being placed holds production as before")
+  g.nodes["n77"].generator = "steam-block"
+  eq(at(60000), "false,false,false", "only solar fields have stock rows")
+})
 
 test("B330 / D92 (c4 seed 3333): a goal restoring a built input fed only by retiring providers, or by nothing, restores supply", () => {
   const g = newGraph()
