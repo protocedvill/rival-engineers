@@ -119,6 +119,13 @@ export function orderDepotUpgrades(faction: FactionState, surface: LuaSurface, f
     const chest = findEntities(surface, { type: CHEST_TYPES, force, position: pending[i], limit: 1 })[0]
     if (chest !== undefined && chest.valid && chest.to_be_upgraded()) continue
     // Upgraded, or gone (mined, cancelled): either way the order is over.
+    // B453 (`xf30` seed 46464, 9.5-11.4 h): the upgraded chest is a new entity; its bootstrap site still held the old one,
+    // so evicting the depot picked nothing up and the chest blocked a planned splitter for good.
+    if (chest !== undefined && chest.valid && chest.name === store) {
+      for (const site of faction.brain?.sites ?? []) if (site.kind === "depot" && site.status === "built") for (const part of site.parts) {
+        if (part.built !== undefined && !part.built.valid && part.position.x === chest.position.x && part.position.y === chest.position.y) part.built = chest
+      }
+    }
     if (chest !== undefined && chest.valid && chest.name === store && faction.stockpiles.indexOf(chest) < 0) {
       addStockpile(faction, chest)
       log(`[rival-engineers] faction ${faction.name}: B203 depot chest at (${chest.position.x}, ${chest.position.y}) is a ${store} now`)

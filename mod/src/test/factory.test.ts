@@ -789,6 +789,8 @@ describe("M5a power and growth", () => {
     s.create_entity({ name: "small-electric-pole", position: { x: x + 8.5, y: y + 0.5 }, force })
     const overPlanned = s.create_entity({ name: "entity-ghost", inner_name: "wooden-chest", position: { x: x + 8.5, y: y + 0.5 }, force })!
     const planned = layoutEntityKeys(layout)
+    // B453: a robot flying over the ghost is not a stray.
+    s.create_entity({ name: "construction-robot", position: { x: x + 0.5, y: y + 0.5 }, force })
     const strays = strayUnder(s, force.name, planned, ghost)
     assert(strays.length === 1 && strays[0] === belt, `the belt is the one stray (${strays.length})`)
     assert(strayUnder(s, force.name, planned, overBuilt).length === 0, "a built planned pole under its own ghost is not a stray")

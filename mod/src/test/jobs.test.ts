@@ -967,11 +967,20 @@ describe("job board", () => {
     // Outside the network: robots can't reach it, so it stays as it is.
     const far = stockpile(lab, faction, 90.5, -90.5, { "iron-plate": 10 })
     const pos = depot.position
+    // B453 (`xf30` seed 46464): the depot's bootstrap site follows the chest, or evicting the site picks nothing up.
+    const part: { position: MapPosition; built?: LuaEntity } = { position: pos, built: depot }
+    // An earlier depot's part on the same tile is not the new chest.
+    const gone: { position: MapPosition; built?: LuaEntity } = { position: pos, built: depot }
     async(3600)
     on_tick(() => {
+      // Only for the call: a brain changes how the crew works.
+      faction.brain = { sites: [{ kind: "depot", status: "built", parts: [part] }, { kind: "depot", status: "retired", parts: [gone] }] } as unknown as NonNullable<typeof faction.brain>
       orderDepotUpgrades(faction, lab.surface, game.forces[faction.force], "storage-chest")
+      faction.brain = undefined
       const now = lab.surface.find_entities_filtered({ position: pos, force: faction.force, type: ["container", "logistic-container"] })[0]
       if (now === undefined || now.name !== "storage-chest" || faction.stockpiles.indexOf(now) < 0) return
+      assert(part.built !== undefined && part.built.valid && part.built === now, "the site's part is the new chest")
+      assert(gone.built?.valid !== true, "a retired site's part is left alone")
       assert(now.get_item_count("iron-gear-wheel") === 50, `contents kept (${now.get_item_count("iron-gear-wheel")})`)
       assert(far.valid && far.name === "iron-chest" && !far.to_be_upgraded(), "the depot chest outside the network is left alone")
       assert((faction.depotUpgrades ?? []).length === 0, "no order left waiting")

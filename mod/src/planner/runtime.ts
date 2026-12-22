@@ -736,8 +736,8 @@ export function layoutEntityKeys(layout: LayoutState): Record<string, boolean> {
   return keys
 }
 
-/** Types under a ghost that are not built structures. */
-const NOT_STRUCTURES = ["entity-ghost", "tile-ghost", "character", "character-corpse", "item-request-proxy", "item-entity"]
+/** Types under a ghost that are not built structures (B453: a robot flying over is not in the way). */
+const NOT_STRUCTURES = ["entity-ghost", "tile-ghost", "character", "character-corpse", "item-request-proxy", "item-entity", "construction-robot", "logistic-robot"]
 
 /**
  * B42: the faction's own built entities under `ghost` that the layout (`layoutEntityKeys`) does not plan: an obsolete
