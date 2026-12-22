@@ -12,8 +12,35 @@ import { tkey } from "./grid"
 import { commitRoute, ripRoute, spanConflicts } from "./layout"
 import type { PlanJob } from "./plan"
 import type { LayoutPolicy } from "./policy"
-import type { RouteRequest } from "./router"
+import { RouteRequest, samePocket } from "./router"
 import { planTrace, traceEvent } from "./trace"
+
+/**
+ * B428: a merge spot's search failed. A spot not proved boxed in may only have been cut off by the window: `openGoals`
+ * keeps it for `widenSearch`. The next spots in the pocket just proved closed fail the same way: `mergeTry` moves past
+ * them. The rip pass tries the first spot again; one it found a way out of (into the window's edge) is kept, first.
+ */
+export function mergeSpotFailed(cur: NonNullable<PlanJob["current"]>): void {
+  const goals = cur.mergeGoals
+  if (goals === undefined) return
+  const sealed = cur.search.sealed
+  const isOpen = sealed === undefined || sealed.edge
+  if (isOpen) {
+    const g = goals[cur.rip ? 0 : (cur.mergeTry ?? 0)]
+    const open = (cur.openGoals ??= [])
+    if (open.indexOf(g) < 0) {
+      if (cur.rip) open.unshift(g)
+      else open.push(g)
+    }
+  }
+  if (cur.rip) return
+  let n = cur.mergeTry ?? 0
+  while (n + 1 < goals.length && samePocket(cur.search, goals[n + 1])) {
+    n++
+    if (isOpen) (cur.openGoals ??= []).push(goals[n])
+  }
+  cur.mergeTry = n
+}
 
 /**
  * B394: a moved built route (connection `conn`) that cannot be routed again goes back where it was, and the connection

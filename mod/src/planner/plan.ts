@@ -19,7 +19,7 @@ import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch
 import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
 import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicFront, organicPolicy } from "./policy"
 import { BuiltPole, newPoleJob, PoleJob, stepPoles } from "./power"
-import { exposeTap, minTileCost, newSearch, proveBeltClosed, retargetSearch, RouteRequest, samePocket, Search, searchResult, stepSearch, tileCost, underPassable } from "./router"
+import { exposeTap, minTileCost, newSearch, proveBeltClosed, retargetSearch, RouteRequest, Search, searchResult, stepSearch, tileCost, underPassable } from "./router"
 import { newPipeSearch, pipeFailureNotes, provePipeSeal, proveStartEnclosed, stepPipeSearch, unknownFrontier } from "./pipe-router"
 import type { PipeCallbacks, PipeSearch, PipeStep } from "./pipe-router"
 import type { RouteFailure } from "./route-failure"
@@ -2167,25 +2167,8 @@ function searchFailed(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, pol
   routeEvidence(job, cur.conn, cur.search, cur.rip, cur.winScale)
   // B394: a failed move pass goes on as a failed rip pass (wider windows, then re-placement).
   cur.move = false
-  // B428: a merge spot not proved boxed in may only have been cut off by the window: `widenSearch` tries it again.
-  // The rip pass tries the first spot again; one it found a way out of (into the window's edge) counts too, first.
-  if (cur.mergeGoals !== undefined && (cur.search.sealed === undefined || cur.search.sealed.edge)) {
-    const g = cur.mergeGoals[cur.rip ? 0 : (cur.mergeTry ?? 0)]
-    const open = (cur.openGoals ??= [])
-    if (open.indexOf(g) < 0) {
-      if (cur.rip) open.unshift(g)
-      else open.push(g)
-    }
-  }
-  // The next spots in the pocket just proved closed fail the same way: no search for them.
-  if (cur.mergeGoals !== undefined && !cur.rip) {
-    let n = cur.mergeTry ?? 0
-    while (n + 1 < cur.mergeGoals.length && samePocket(cur.search, cur.mergeGoals[n + 1])) {
-      n++
-      if (cur.search.sealed?.edge === true) (cur.openGoals ??= []).push(cur.mergeGoals[n])
-    }
-    cur.mergeTry = n
-  }
+  // B428: which spots a wider window tries, and which need no search.
+  MV.mergeSpotFailed(cur)
   // B60: the nearest merge point may be inside the built factory. Try the other free sides of the existing route
   // before the general rip/widen retries (a new coal mine can approach a different part of the same trunk).
   if (cur.mergeGoals !== undefined && (cur.mergeTry ?? 0) + 1 < cur.mergeGoals.length) {
