@@ -225,6 +225,8 @@ export interface Config {
   moduleBufferMinutes: number
   /** D51 / M7c.8: the products whose assembler rows get a buffer depot (comma-separated items). */
   moduleBufferRows: string
+  /** P84: belt lines that only change tier do not hold their goal up; the crew swaps them from spare belts. */
+  beltSwapsBackground: boolean
   /** D38: temporary chest-fed assembler cells per product (item=count, empty = none). */
   bootstrapFactories: string
   /** D38: seconds of a temporary factory's output the economy waits for before hand-crafting the rest. */

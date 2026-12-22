@@ -8,7 +8,7 @@ import { addJob, failJob, getJob } from "../jobs/board"
 import { crewFreeStacks, crewInsertable, ROBOT_STORAGE_RESERVE, sweepOrders } from "../jobs/robot-orders"
 import { orderDepotUpgrades } from "../strategy/provider-chests"
 import { bufferChests, registerBuffer } from "../modules/buffers"
-import { addClearJob, addFillJob, addPlaceJob, addStockpile, addUpgradeJob, createFaction, destroyFaction, planGhosts } from "../jobs/faction"
+import { addBackgroundSwaps, addClearJob, addFillJob, addPlaceJob, addStockpile, addUpgradeJob, createFaction, destroyFaction, planGhosts } from "../jobs/faction"
 import { FactionState, JobPayload } from "../jobs/types"
 import { setAiProfiler } from "../profiling"
 import { latePoleFlowing, LATE_POLE_START_POLES } from "../strategy/late-pole"
@@ -662,6 +662,59 @@ describe("job board", () => {
       assert(left === 0, `no yellow belt left (${left})`)
       const batches = member.stats.batches - before
       assert(batches <= 6, `40 swaps in ${batches} batches`)
+    })
+  })
+
+  // P84 (B451, tf26 seed 222): 2,658 belt swaps held an urgent goal for 4 hours, and the crew hand-crafted their belts.
+  test("P84: background swaps use only the belts no open build needs", () => {
+    const lab = createLab(32)
+    const faction = createFaction(newFactionName("swap-spare"), { position: at(lab, -4, 0), crew: 1 })
+    stockpile(lab, faction, -6, 2, { "fast-transport-belt": 3 })
+    const s = lab.surface
+    const force = faction.force
+    const y = math.floor(at(lab, 0, -4).y) + 0.5
+    const x0 = math.floor(at(lab, 0, 0).x) + 0.5
+    const east = defines.direction.east
+    // The line to swap is nearer than the build's two ghosts: without the reserve the swaps would take all three belts.
+    const swaps = [0, 1, 2, 3].map((dx) => ({ from: { name: "transport-belt", x: x0 + dx, y, dir: east, owner: "r" }, to: { name: "fast-transport-belt", x: x0 + dx, y, dir: east, owner: "r" } }))
+    for (const sw of swaps) s.create_entity({ name: "transport-belt", position: { x: sw.from.x, y }, direction: east, force })
+    assert(addBackgroundSwaps(faction, s, swaps, 50) === 4, "four pieces wait")
+    assert(addBackgroundSwaps(faction, s, swaps, 50) === 4 && faction.board.active.length === 4, "queued once")
+    const ghosts = [0, 1].map((dx) => s.create_entity({ name: "entity-ghost", inner_name: "fast-transport-belt", position: { x: x0 + 14 + dx, y }, direction: east, force })!)
+    const place = ghosts.map((g) => addPlaceJob(faction, g, { priority: 50 })!)
+    const count = (x: number, n: number, name: string): number => s.count_entities_filtered({ area: [{ x: x - 0.4, y: y - 0.4 }, { x: x + n - 0.6, y: y + 0.4 }], force, name })
+    after_ticks(3600, () => {
+      for (const id of place) assert(getJob(faction.board, id)?.status === "done", `the build got its belts (${getJob(faction.board, id)?.status})`)
+      const fast = count(x0, 4, "fast-transport-belt")
+      assert(fast === 1 && count(x0, 4, "transport-belt") === 3, `one spare belt, one swap (${fast})`)
+    })
+  })
+
+  test("P84: both ends of an underground belt are swapped by one job, and only with two belts to spare", () => {
+    const lab = createLab(32)
+    const faction = createFaction(newFactionName("swap-pair"), { position: at(lab, -4, 0), crew: 1 })
+    stockpile(lab, faction, -6, 2, { "fast-underground-belt": 1 })
+    const s = lab.surface
+    const force = faction.force
+    const y = math.floor(at(lab, 0, -4).y) + 0.5
+    const x0 = math.floor(at(lab, 0, 0).x) + 0.5
+    const east = defines.direction.east
+    const end = (name: string, dx: number, ioType: "input" | "output"): { name: string; x: number; y: number; dir: number; owner: string; ioType: "input" | "output" } => ({ name, x: x0 + dx, y, dir: east, owner: "r", ioType })
+    for (const [dx, io] of [[0, "input"], [5, "output"]] as [number, "input" | "output"][]) s.create_entity({ name: "underground-belt", position: { x: x0 + dx, y }, direction: east, type: io, force })
+    const swaps = [{ from: end("underground-belt", 0, "input"), to: end("fast-underground-belt", 0, "input") }, { from: end("underground-belt", 5, "output"), to: end("fast-underground-belt", 5, "output") }]
+    assert(addBackgroundSwaps(faction, s, swaps, 50) === 2 && faction.board.active.length === 1, "one job for the pair")
+    const old = (): number => s.count_entities_filtered({ name: "underground-belt", force, area: [{ x: x0 - 1, y: y - 1 }, { x: x0 + 7, y: y + 1 }] })
+    let stocked = false
+    after_ticks(900, () => {
+      assert(old() === 2, `one belt to spare is not enough for a pair (${old()} old ends)`)
+      stockpile(lab, faction, -6, 5, { "fast-underground-belt": 1 })
+      stocked = true
+    })
+    after_ticks(3600, () => {
+      assert(stocked && old() === 0, `both ends swapped (${old()} old ends left)`)
+      const a = s.find_entities_filtered({ name: "fast-underground-belt", force, position: { x: x0, y }, limit: 1 })[0]
+      const b = a?.neighbours as LuaEntity | undefined
+      assert(b !== undefined && b.position.x === x0 + 5, "the new ends connect")
     })
   })
 

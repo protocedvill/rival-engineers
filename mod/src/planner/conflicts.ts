@@ -122,6 +122,8 @@ export function pendingSwaps(force: string): Record<number, string> {
       if (j === undefined || j.status === "done" || j.status === "failed" || j.payload.kind !== "upgrade" || !j.payload.target.valid) continue
       const n = j.payload.target.unit_number
       if (n !== undefined) into[n] = j.payload.name
+      const other = j.payload.pair
+      if (other !== undefined && other.valid && other.unit_number !== undefined) into[other.unit_number] = j.payload.name
     }
   }
   swapCache.set(force, { epoch, into })

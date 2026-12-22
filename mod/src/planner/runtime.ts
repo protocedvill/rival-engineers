@@ -14,7 +14,7 @@ export { requestCorridor } from "./terrain"
 import { LuaEntity, LuaForce, LuaSurface, MapPosition } from "factorio:runtime"
 import { Config, getConfig } from "../config"
 import { activeOfKind, failJob, getJob } from "../jobs/board"
-import { addClearJob, addFillJob, addPlaceJob, addUpgradeJob, clearJobFor, getFaction } from "../jobs/faction"
+import { addClearJob, addFillJob, addPlaceJob, addUpgradeJob, clearJobFor, dropBackgroundSwap, getFaction } from "../jobs/faction"
 import type { FactionState } from "../jobs/types"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { ownGhostAt, stampModule } from "../modules/stamp"
@@ -952,6 +952,20 @@ function tapSpots(layout: LayoutState, parts: BuildParts | undefined): { x: numb
   return out
 }
 
+/**
+ * P84: whether a reworked line only changes tier: nothing to build, and nothing to pick up but a belt under a new tap's
+ * splitter (swapped in over it, B415). Its swaps can wait: the line runs at the old speed until they are made.
+ */
+export function onlySwaps(layout: LayoutState, parts: BuildParts | undefined, t: { swaps: unknown[]; remove: EntitySpec[]; add: EntitySpec[] }): boolean {
+  if (t.swaps.length === 0 || t.add.length > 0) return false
+  const taps: Record<number, number> = {}
+  for (const spot of tapSpots(layout, parts)) {
+    const s = tapSplitter(layout, spot.route)
+    if (s !== undefined) taps[tkey(math.floor(spot.x), math.floor(spot.y))] = s.dir
+  }
+  return t.remove.every((e) => prototypes.entity[e.name]?.type === "transport-belt" && taps[tkey(math.floor(e.x), math.floor(e.y))] === e.dir)
+}
+
 export function tappedBelts(surface: LuaSurface, layout: LayoutState, parts: BuildParts | undefined, force: string): LuaEntity[] {
   const out: LuaEntity[] = []
   for (const s of tapSpots(layout, parts)) for (const e of findEntities(surface, { type: "transport-belt", force, position: { x: s.x, y: s.y }, limit: 1 })) out.push(e)
@@ -996,6 +1010,7 @@ function tapsPending(b: BuildState, surface: LuaSurface, force: string, layout: 
         if (j !== undefined && j.status !== "done" && j.status !== "failed") continue
       }
       const s = tapSplitter(layout, spot.route)
+      dropBackgroundSwap(faction, e)
       const swap = tried === undefined && s !== undefined && e.direction === s.dir ? addUpgradeJob(faction, e, s.name, b.priority, { x: s.x, y: s.y }) : undefined
       if (swap !== undefined) {
         ;(b.tapSwaps ??= {})[unit] = swap

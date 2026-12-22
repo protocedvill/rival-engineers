@@ -733,6 +733,11 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
     const rate = n / math.max(60, game.tick / 60)
     if (handMade[r] === undefined ? n >= DS.BUILD_STOCK_HAND_MIN : rate >= 2 * handMade[r]) handMade[r] = rate
   }
+  // P84: belts the background swaps wait for: nobody hand-crafts them, so the waiting swaps ask for the row.
+  for (const [item, n] of pairs(JF.backgroundItems(ctx.faction))) {
+    const r = prototypeFacts.recipeForItem(item) ?? item
+    if (handMade[r] === undefined && n >= DS.BUILD_STOCK_HAND_MIN) handMade[r] = DS.BUILD_STOCK / DS.STOCK_FILL_SECONDS
+  }
   const handKeys: string[] = []
   for (const [r, v] of pairs(handMade)) handKeys.push(`${r}=${string.format("%.3g", v)}`)
   handKeys.sort()
@@ -2650,6 +2655,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   // mine-completion way. Its old belts there are picked up first (the clear phase), then its underground ends are
   // ghosted with the plan's own parts (`extraAdd`), so the crossing belt and the pair go up together.
   const removed: LuaEntity[] = []
+  const tapped: LuaEntity[] = []
   for (const rw of delta.reworked) {
     let cleared = 0
     // eff1 seed 11: a tier upgrade swaps each piece in place (fast-replace) so the line keeps running; only what is not
@@ -2657,6 +2663,12 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     // stamping picks up (`stepBuild`), as before.
     const t = BL.tierSwaps(rw.remove, rw.add, (name) => prototypes.entity[name]?.type)
     let swapped = 0
+    if (ctx.config.beltSwapsBackground && RT.onlySwaps(layout, b.parts, t)) {
+      swapped = JF.addBackgroundSwaps(ctx.faction, ctx.surface, t.swaps, ctx.config.factoryBuildPriority)
+      for (const s of t.remove) for (const e of findEntities(ctx.surface, { name: s.name, position: { x: s.x, y: s.y }, force: ctx.faction.force, limit: 1 })) tapped.push(e)
+      log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} reworks ${rw.route}: ${swapped} pieces swapped in the background (P84)`)
+      continue
+    }
     for (const sw of t.swaps) {
       // Pre-soak review: a resumed adoption queued its swaps already (their new pieces are in `extraAdd`).
       if (alreadyAdded[`${sw.to.name}@${sw.to.x},${sw.to.y}`]) continue
@@ -2685,6 +2697,8 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     b.extraAdd = [...(b.extraAdd ?? []), ...add]
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} reworks ${rw.route}: ${swapped} pieces swapped in place, ${cleared} to pick up, ${add.length - swapped} to build`)
   }
+  // P84: a pick-up `startBuild` queued for a belt under a new tap is withdrawn, as for a waiting rework (B441).
+  if (tapped.length > 0) RT.deferUntilSwapped(ctx.faction, b, tapped, ctx.tick, layout)
   if (b.upgradeJobs !== undefined) {
     // Pre-soak review D1: startBuild cleared a reworked route's own belt under a new tap's splitter (B19) before this
     // loop; that clear waits for the swaps too.

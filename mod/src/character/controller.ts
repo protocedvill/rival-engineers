@@ -656,7 +656,8 @@ function stepUpgrade(character: LuaEntity, action: ActionRecord, spec: Extract<A
     return "running"
   }
   const main = character.get_main_inventory()!
-  if (main.get_item_count(spec.item) < 1) return fail("missing-item", spec.item)
+  const pair = spec.pair !== undefined && spec.pair.valid ? spec.pair : undefined
+  if (main.get_item_count(spec.item) < (pair !== undefined ? 2 : 1)) return fail("missing-item", spec.item)
   // eff1 seed 11: an underground end is replaced only as the same end (`type`); without it the swap failed cannot-place.
   const ioType = target.type === "underground-belt" ? target.belt_to_ground_type : undefined
   // B438 (`mf23` seed 11, 5.4 h): a splitter set over a belt while another splitter stands on its second tile takes the
@@ -675,6 +676,13 @@ function stepUpgrade(character: LuaEntity, action: ActionRecord, spec: Extract<A
   main.remove({ name: spec.item, count: 1 })
   action.placed = made
   action.stats.items = 1
+  if (pair !== undefined) {
+    // P84: the underground's other end right after, so the line is cut only for the walk between them.
+    spec.target = pair
+    spec.pair = undefined
+    action.phase = "start"
+    return "running"
+  }
   return "done"
 }
 

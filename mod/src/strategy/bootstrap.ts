@@ -1176,6 +1176,8 @@ function scanJobs(ctx: Ctx): void {
     if (p.kind === "haul" || p.kind === "deposit" || p.kind === "transfer") continue
     // B38: a feed moves ore the depot already holds into a furnace; as demand it sent the crew hand-mining ore for it.
     if (isOreFeed(ctx, p)) continue
+    // P84: a background swap waits for spare belts; as demand it had the crew hand-craft thousands (B451).
+    if (p.kind === "upgrade" && p.background === true) continue
     for (const m of job.materials) addDemand(ctx, m.item, m.count)
   }
 }

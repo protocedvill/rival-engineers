@@ -902,6 +902,14 @@ data.extend([
     order: "m-a-b",
   },
   {
+    // P84 (user, 2026-12-22): off while it is compared with the present behaviour.
+    type: "bool-setting",
+    name: Settings.beltSwapsBackground,
+    setting_type: "runtime-global",
+    default_value: false,
+    order: "l-kd",
+  },
+  {
     type: "int-setting",
     name: Settings.moduleBufferSlots,
     setting_type: "runtime-global",

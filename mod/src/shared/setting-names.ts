@@ -105,6 +105,7 @@ export const Settings = {
   moduleBufferSlots: "rival-engineers-module-buffer-slots",
   moduleBufferMinutes: "rival-engineers-module-buffer-minutes",
   moduleBufferRows: "rival-engineers-module-buffer-rows",
+  beltSwapsBackground: "rival-engineers-belt-swaps-background",
   bootstrapFactories: "rival-engineers-bootstrap-factories",
   bootstrapFactoryWaitSeconds: "rival-engineers-bootstrap-factory-wait-seconds",
   bootstrapTempCellFeedPriority: "rival-engineers-bootstrap-temp-cell-feed-priority",
