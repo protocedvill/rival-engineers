@@ -1188,7 +1188,7 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   built, "flat out" is `BUSY_SHARE` (85% working), "lacks" is `MIN_ACTIVE` (10% of the time) at a built consumer, the
   jobs go 5 above other builds; in-place upgrades keep the normal priority. Of 546 growths in the four sweeps 114 would
   have qualified, five of those that took over 50 min among them.
-- **P80, a build that an urgent goal waits for becomes urgent (agent proposal, not approved; B413):** D92 starts a goal that
+- **P80, a build that an urgent goal waits for becomes urgent (user-approved in-session 2026-12-22, on condition that its assumptions are checked first; the user wrote "p70", read as P80; not built yet; B413).** Check over the finished `fx12`, `fx12b`, `rx12`, `fx13`, `nx14` and `nx15` runs: 236 goals were deferred for a route another goal was building; for 26 the first and last deferral lay 30 min or more apart, for 13 an hour or more. So it is rare but long. The logs do not say which of them were D92 goals. A gap in the proposal: a D92 goal only *starts* first, its own pieces are placed at the normal build priority (`startBuild` in `factory.ts`), so raising only the build it waits for would put that build ahead of the urgent goal itself: D92 starts a goal that
   restores a lost supply ahead of the queue, but if one of its routes may only start on a route another goal is still
   building it is deferred (B316) until that whole goal is done. `rx12` seed 7587711: the goal restoring blue science's
   copper was deferred four times behind g150, a 1,845-piece build at normal priority (9.8 to 12.9 h). Over the finished
@@ -1196,7 +1196,7 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   that route (or of the goal building it) go ahead of other builds, below power, as P78 does for small growths; and
   such a wait does not count as a failure that costs the goal its first turn. Changes what the crew builds first, so
   nothing is built until the user decides.
-- **P79, a one-unit growth that tears up hundreds of pieces (agent proposal, not approved):** over 720 growths in `fx12`,
+- **P79, a one-unit growth that tears up hundreds of pieces (user-approved in-session 2026-12-22, on condition that its assumptions are checked first; the check failed, so not built).** The cap exists already: `factory-grow-max-pickup` (B242), which by the user's decision of 2026-12-06 (B342) counts only what a growth interrupts for other modules. Nor is the alternative faster: growths picking up 300-499 pieces finished in a median 15 min (48 of 52 finished), mine growths of 500 or more in 28 min (p90 85, 36 of 45 finished), new mines in 18 min (p90 148). The proposal as it was: over 720 growths in `fx12`,
   `fx12b`, `rx12`, `fx13` and `nx14`, 549 picked up fewer than 50 pieces (median 3 min to finish), but 25 picked up 500 or
   more, 24 of them to add a single unit, and 8 of those 25 did not finish. `rx12` seed 3891760 (0.96 of the target at 16 h)
   had two on its iron: g93 (820 picked up, given up, B410) and g141 (1795 picked up, still open 147 min later at the end).
