@@ -1092,7 +1092,8 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
   const keptClaims = carry ? member.claims : []
   let craftPriority = -math.huge
   for (const id of keptClaims) {
-    const job = board.jobs[id]
+    const job: CrewJob | undefined = board.jobs[id]
+    if (job === undefined) continue
     craftPriority = math.max(craftPriority, job.priority)
     const p = job.payload
     if (p.kind === "craft" && p.item !== undefined && held[p.item] !== undefined) held[p.item] = math.max(0, held[p.item] - p.count * craftYield(p.recipe, p.item))
