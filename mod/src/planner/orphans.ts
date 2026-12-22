@@ -172,10 +172,12 @@ function swapNames(layout: LayoutState, r: Route, m: Route, t: Route, renamed: R
   rename(layout, t, conn, renamed)
 }
 
-/** The provider's part of a connection's name (`<provider role>=><consumer role>.<port>`). */
+/** The provider role in a connection's name (`<provider role>=><consumer role>.<port>`), without `freeName`'s number. */
 function providerOf(conn: string): string {
   const at = conn.indexOf("=>")
-  return at >= 0 ? conn.substring(0, at) : conn
+  const provider = at >= 0 ? conn.substring(0, at) : conn
+  const [role] = string.match(provider, "^(.-)%+%d+$")
+  return role ?? provider
 }
 
 /** A connection name for `provider` to the port `conn` is for that no route has yet (numbered if it must be). */
@@ -203,18 +205,14 @@ function rename(layout: LayoutState, r: Route, conn: ConnectionId, renamed: Reco
  * role, and its connections would meet these routes under their own names. Adds the new names to `renamed`.
  */
 function handOverTaps(layout: LayoutState, mid: string, renamed: Record<string, RouteId>): void {
-  // The provider's name for each route handed over here (its own connection may carry a number).
-  const providers: Record<string, string> = {}
   for (const rid of [...layout.routeOrder]) {
     const r = layout.routes[rid]
     if (r === undefined || r.fluid !== undefined || r.from?.module !== mid || r.tapOf === undefined) continue
     let root: Route | undefined = layout.routes[r.tapOf]
     for (let d = 0; d < 16 && root !== undefined && root.from?.module === mid; d++) root = root.tapOf !== undefined ? layout.routes[root.tapOf] : undefined
     if (root === undefined || root.from === undefined || root.from.module === mid) continue
-    const provider = providers[root.id] ?? providerOf(root.conn)
     r.from = { module: root.from.module, port: root.from.port }
-    rename(layout, r, freeName(layout, provider, r.conn), renamed)
-    providers[r.id] = provider
+    rename(layout, r, freeName(layout, providerOf(root.conn), r.conn), renamed)
   }
 }
 

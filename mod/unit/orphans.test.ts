@@ -181,7 +181,7 @@ test("B430: taps of taps on a handed-over tail become the replacement's too, und
 })
 
 /** A trunk of the old mine to c (y = 0, x = 0-9) with a tap to e at x = 7, joined at x = `at` by the new mine's merge for e. */
-function joinedForTap(at: number): { layout: LayoutState; renamed: Record<string, string> } {
+function joinedForTap(at: number, provider = "new"): { layout: LayoutState; renamed: Record<string, string> } {
   const layout = newLayout()
   const trunk: RouteStep[] = []
   for (let x = 0; x < 10; x++) trunk.push({ kind: "belt", x, y: 0, dir: 1 })
@@ -191,7 +191,7 @@ function joinedForTap(at: number): { layout: LayoutState; renamed: Record<string
   const merge: RouteStep[] = []
   for (let x = 0; x < at; x++) merge.push({ kind: "belt", x, y: 1, dir: 1 })
   merge.push({ kind: "splitter", ...ms })
-  commitRoute(layout, laid("route:new=>e.in", "new", "e", merge, { conn: "new=>e.in" as ConnectionId, mergeSplitter: ms }))
+  commitRoute(layout, laid(`route:${provider}=>e.in`, "new", "e", merge, { conn: `${provider}=>e.in` as ConnectionId, mergeSplitter: ms }))
   return { layout, renamed: rerootOutputs(layout, "old") }
 }
 
@@ -205,6 +205,12 @@ test("B313/B430: a merge that joins the trunk to reach one of its taps keeps bot
   eq(`${renamed["route:old=>c.in"]} ${renamed["route:new=>e.in"]} ${renamed["route:old=>e.in"]}`, "route:new=>c.in route:new=>c.in route:new=>e.in", "every old name leads to the belt that carries it")
   eq(layout.routeOcc[tkey(1, 0)] ?? "-", "-", "the trunk's first part goes")
   eq(checkLayoutIndexes(layout).problems.join("; "), "", "the layout's indexes agree")
+})
+
+test("B430: a numbered merge names the trunk it takes over after its provider, without the number", () => {
+  const { layout } = joinedForTap(5, "new+2")
+  eq(layout.routes["route:new=>c.in" as RouteId]?.to.module ?? "-", "c", "the trunk")
+  eq(layout.routes["route:new+2=>e.in" as RouteId]?.tapOf ?? "-", "route:new=>c.in", "the tap keeps the merge's own name")
 })
 
 test("B313: a merge that joins the trunk below the tap it was for leaves the trunk to the relocation", () => {

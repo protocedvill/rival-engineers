@@ -653,9 +653,8 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
     const a = f.graph.nodes[id]
     if (a === undefined || drop.indexOf(a) >= 0 || findModule(f.layout, a.id) !== undefined) continue
     // D103: a rebuild's replacement already feeds every old port; what shared the old module shares it now.
-    if (heir !== undefined) {
-      if (a.alias === n.id) a.alias = heir as ModuleId
-    } else drop.push(a)
+    if (heir !== undefined && a.alias === n.id) a.alias = heir as ModuleId
+    else if (drop.some((d) => d.id === a.alias)) drop.push(a)
   }
   // B202: a dropped alias takes all its edges, and their surviving routes go with what taps them (planner/orphans.ts).
   const orphans = dropOrphans(f.graph, f.layout, drop.map((d) => d.id), droppedRoles, gone)
