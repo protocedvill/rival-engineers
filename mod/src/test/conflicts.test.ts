@@ -26,6 +26,7 @@ import { followRoute } from "./route-lab"
 import { deferUntilSwapped, getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBelts } from "../planner/runtime"
 import { FactoryGoal, growNode, growNow, reroute, startFactory, updateGrowing, upgradeUnfinished } from "../strategy/factory"
 import { getConfig } from "../config"
+import { openJobsStocked } from "../strategy/upgrade-wait"
 import { goalId } from "../shared/ids"
 import { addClearJob, addPlaceJob, addStockpile, addUpgradeJob } from "../jobs/faction"
 import { failJob, getJob } from "../jobs/board"
@@ -543,6 +544,52 @@ describe("faction conflicts", () => {
     upgradeUnfinished(ctx, g)
     assert(g.status === "failed" && g.growBuild!.upgrade === undefined, `the restore ends and the goal fails (${g.status})`)
     assert((node as { lifecycle: string }).lifecycle === "built", "the module is built again")
+  })
+
+  test("B461: a stalled upgrade with its items in stock goes ahead of other builds once; without them it rolls back", () => {
+    const lab = createLab(64)
+    const a = faction(lab, "b461", 30, 0)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const t = scan(lab, `conf-b461-${++seq}`, a.force)
+    const layout = newLayout()
+    place(layout, "smelt", "smelter-column", { recipe: "iron-plate", furnaces: 4 }, { x: ox - 5, y: oy - 30 })
+    const r = stampParts(s, a.force, layout, allParts(layout), false)
+    assert(r.failed.length === 0, r.failed.join("; "))
+    const force = game.forces[a.force]
+    force.recipes["steel-furnace"].enabled = true
+    const def = findModule(layout, moduleId("smelt"))!.canonical
+    const node = { id: "smelt", role: "iron-plate>smelt", kind: "module", item: "iron-plate", lifecycle: "built", capacity: { inputs: def.rates.inputs, outputs: def.rates.outputs } } as never
+    const f = { layout, graph: { nodes: { smelt: node }, nodeOrder: ["smelt"], edges: {}, edgeOrder: [] }, center: { x: ox, y: oy }, terrain: t.id, goals: [] as FactoryGoal[], nextGoal: 1, reconciler: { remedies: {} } } as never
+    const ctx = { faction: a, f, force, config: getConfig(), surface: s, tick: game.tick, entities: {}, waiting: [] as string[] } as never
+    growNode(ctx, { key: "b461", kind: "grow", node: "smelt", why: "test" } as never, () => undefined, node, false)
+    const g = (f as { goals: FactoryGoal[] }).goals[0]
+    const up = g?.growBuild?.upgrade
+    assert(up !== undefined && up.swaps.length === 4, `an upgrade of 4 furnaces is started (${up?.swaps.length})`)
+    const ids = g.growBuild!.clearJobs
+    const min = getConfig().supplyMinTake
+    const chest = s.create_entity({ name: "iron-chest", position: at(lab, 0.5, 20.5), force: a.force })!
+    addStockpile(a, chest)
+    assert(!openJobsStocked(a, ids, min), "no steel furnace in stock: it would roll back")
+    chest.insert({ name: up!.swaps[0].to, count: 4 })
+    // The crew's holdings are read once per game tick.
+    after_ticks(1, () => {
+      assert(openJobsStocked(a, ids, min), "all four in stock")
+      const before = a.board.jobs[ids[0]].priority
+      g.progressTick = game.tick - getConfig().stallTicks
+      const now = { ...(ctx as object), tick: game.tick } as never
+      updateGrowing(now, g)
+      assert(g.growBuild!.upgrade?.restoring !== true && g.growBuild!.upgrade !== undefined, "not rolled back")
+      assert(ids.every((id) => a.board.jobs[id].status === "open" && a.board.jobs[id].priority > before), `its jobs go ahead (${before} -> ${a.board.jobs[ids[0]].priority})`)
+      updateGrowing(now, g)
+      assert(g.growBuild!.upgrade?.restoring !== true, "it gets its time again")
+      g.progressTick = game.tick - getConfig().stallTicks
+      updateGrowing(now, g)
+      assert(g.growBuild!.upgrade?.restoring === true || g.growBuild!.upgrade === undefined, "stalled once more: it rolls back")
+      done()
+    })
+    async(60)
   })
 
   test("B56: own stale belt pieces on a route's tiles are found, picked up, and the planned pieces then placed; M7c.8: a jobless ghost is missing", () => {

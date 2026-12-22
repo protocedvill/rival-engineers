@@ -1647,6 +1647,8 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     // rounds only count once the jobs are through, so it never rolled back, and as the active growth it held every other
     // growth (the steam block's too, so all production). Open jobs with no progress for `stall-ticks` roll it back.
     if (b.upgrade !== undefined && GH.upgradeStalled(g, open, ctx.tick, ctx.config.stallTicks)) {
+      // B461: its items are in stock, only the crew was busy: it goes ahead of other builds once.
+      if (FU.hurryStockedUpgrade(ctx.faction, g, ctx.config.supplyMinTake, ctx.tick, GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY))) return
       g.reason = `upgrade made no progress for ${ctx.config.stallTicks} ticks: ${failureReasons(ctx, b.clearJobs)}`
       upgradeUnfinished(ctx, g, true)
       return
