@@ -3815,21 +3815,25 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       }
       handOver([...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec), ...clogged.map((c) => c.spec)].map((x) => x.owner))
       const clearJobs: IDS.JobId[] = []
+      // B454 (`wr29` seed 5387208, 11.3-14.3 h): emptying a belt takes it out of a line that starves. At the plain build
+      // priority its 74 belts waited hours behind urgent builds with belts in stock: it goes ahead like any goal that
+      // restores a supply (P80).
+      const priority = clogged.length > 0 ? GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY) : ctx.config.factoryBuildPriority
       // B370 (`b368` seed 3333, 9.6-10.1 h): a clear job another goal already scheduled is waited for too. A repair that only
       // added jobs for entities without one went straight to placing over a stale splitter the previous repair's job had
       // not picked up yet; two repairs in a row placed nothing for 10 rounds each and steel had no iron for 30 game-min.
-      for (const w of check.misdirected) clearJobs.push(JF.claimClearJob(ctx.faction, w.entity, ctx.config.factoryBuildPriority))
-      for (const s of check.stale) for (const e of s.entities) clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
+      for (const w of check.misdirected) clearJobs.push(JF.claimClearJob(ctx.faction, w.entity, priority))
+      for (const s of check.stale) for (const e of s.entities) clearJobs.push(JF.claimClearJob(ctx.faction, e, priority))
       // B306: a ghost intruder has nothing to mine: it is removed at once. B310: the log below reads the first one's
       // position, so it is taken before (reading a destroyed ghost killed the game: b309r seed 44444, 7.7 h).
       const firstIntruder = check.intruders.length > 0 ? `${check.intruders[0].position.x},${check.intruders[0].position.y}` : ""
       for (const e of check.intruders) if (e.type === "entity-ghost") e.destroy()
-      else clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
-      for (const c of clogged) clearJobs.push(JF.claimClearJob(ctx.faction, c.entity, ctx.config.factoryBuildPriority))
+      else clearJobs.push(JF.claimClearJob(ctx.faction, e, priority))
+      for (const c of clogged) clearJobs.push(JF.claimClearJob(ctx.faction, c.entity, priority))
       // B345: bootstrap sites (live or retired) standing where the pieces go make way first, as for a reroute (B296).
       const under: Record<number, boolean> = {}
       for (const sp of [...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec)]) under[tkey(math.floor(sp.x), math.floor(sp.y))] = true
-      for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${r.edge ?? r.key} (B345)`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
+      for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${r.edge ?? r.key} (B345)`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, priority))
       const g: FactoryGoal = {
         id: IDS.goalId(`g${f.nextGoal++}`),
         kind: "repair",
@@ -3845,7 +3849,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         rounds: 0,
         reason: r.why,
         // B101: the missing pieces too go through the clear phase (trees in their way are cleared before their ghosts).
-        growBuild: { phase: "clear", clearJobs, add: [...check.misdirected.map((w) => w.spec), ...check.stale.map((s) => s.spec), ...check.missing, ...clogged.map((c) => c.spec)], ghosts: [], placeJobs: [] },
+        growBuild: { phase: "clear", clearJobs, add: [...check.misdirected.map((w) => w.spec), ...check.stale.map((s) => s.spec), ...check.missing, ...clogged.map((c) => c.spec)], ghosts: [], placeJobs: [], priority },
       }
       f.goals.push(g)
       let turned = check.misdirected.length > 0 ? `, turns ${check.misdirected.length} facing the wrong way (first ${check.misdirected[0].spec.name} at ${check.misdirected[0].spec.x},${check.misdirected[0].spec.y})` : ""
@@ -3896,7 +3900,9 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
           }
           handOver(clog.map((c) => c.spec.owner))
           const clearJobs: IDS.JobId[] = []
-          for (const c of clog) if (JF.clearJobFor(ctx.faction, c.entity) === undefined) clearJobs.push(JF.addClearJob(ctx.faction, c.entity, ctx.config.factoryBuildPriority))
+          // B454: ahead of other builds, as above.
+          const priority = GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY)
+          for (const c of clog) clearJobs.push(JF.claimClearJob(ctx.faction, c.entity, priority))
           const g: FactoryGoal = {
             id: IDS.goalId(`g${f.nextGoal++}`),
             kind: "repair",
@@ -3911,7 +3917,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
             placed: 0,
             rounds: 0,
             reason: r.why,
-            growBuild: { phase: "clear", clearJobs, add: clog.map((c) => c.spec), ghosts: [], placeJobs: [] },
+            growBuild: { phase: "clear", clearJobs, add: clog.map((c) => c.spec), ghosts: [], placeJobs: [], priority },
           }
           f.goals.push(g)
           say(`goal ${g.id} empties ${clog.length} belt(s) holding a foreign item or another input on both lanes (first ${clog[0].spec.owner} at ${clog[0].spec.x},${clog[0].spec.y}) (B340, B107, B124)`)
