@@ -70,6 +70,8 @@ export interface BuildState {
   /** D71 (b): place jobs of the replacement poles (`poles` phase), and the evicted poles cleared once they are done. */
   poleJobs?: JobId[]
   breakAfter?: LuaEntity[]
+  /** B483: replacement poles whose ground is still being cleared; the evicted poles stay up for them too. */
+  poleWait?: PoleWait
   /**
    * eff6 seed 3333 (g94, 9.2 h): a tier rework's in-place swaps (upgrade jobs). The pieces the rework removes are picked up
    * only after every swap is done (`clearAfterUpgrade`): picked up at once, the tap's trunk tile stayed empty for the
@@ -85,6 +87,12 @@ export interface BuildState {
    * when its flow needs it. (Settling it here was tried; review: it could finish with holes or ghost over live belts.)
    */
   swapSkipped?: EntitySpec[]
+}
+
+/** B483: replacement poles that wait for clear or fill jobs on their tiles, and those jobs. */
+export interface PoleWait {
+  specs: EntitySpec[]
+  blockers: JobId[]
 }
 
 export interface PlannerEntry {
@@ -1104,11 +1112,13 @@ export function startBuild(entry: PlannerEntry, opts: { fuel?: { item: string; c
   // only after the plan's new poles stand; until then they keep the modules they served powered (two-faction seed 222:
   // a goal that evicted 22 poles left most of the factory dark for ~30 game-min while its 153-entity build went up).
   const breakAfter = (opts.breakAfter ?? []).filter((e) => e.valid)
-  const poleJobs = breakAfter.length > 0 && opts.parts !== undefined ? placeReplacementPoles(surface, faction, partEntities(entry.job.layout, { modules: [], routes: [], poles: opts.parts.poles }), clearJobs, opts) : []
-  if (poleJobs.length > 0) {
+  const poleWait: PoleWait = { specs: [], blockers: [] }
+  const poleJobs = breakAfter.length > 0 && opts.parts !== undefined ? placeReplacementPoles(surface, faction, partEntities(entry.job.layout, { modules: [], routes: [], poles: opts.parts.poles }), clearJobs, opts, poleWait) : []
+  if (poleJobs.length > 0 || poleWait.specs.length > 0) {
     entry.build.phase = "poles"
     entry.build.poleJobs = poleJobs
     entry.build.breakAfter = breakAfter
+    entry.build.poleWait = poleWait
   } else for (const e of breakAfter) queueClear(e)
   return entry.build
 }
@@ -1116,10 +1126,10 @@ export function startBuild(entry: PlannerEntry, opts: { fuel?: { item: string; c
 /**
  * D71 (b): ghosts the electric poles among `specs` whose tiles nothing still has to be cleared from (`clearJobs`), with
  * place jobs, so they stand before the poles they replace are picked up. Poles where an obstacle or an old entity goes
- * first wait for the normal stamp (which reuses a live pole or ghost at its spot).
+ * first are left out; `wait` collects those whose tiles a job is clearing (B483), for `stagedPolesPending`.
  */
-export function placeReplacementPoles(surface: LuaSurface, faction: FactionState, specs: EntitySpec[], clearJobs: JobId[], opts: { fuel?: { item: string; count: number }; priority?: number }): JobId[] {
-  return placeBeforeBreak(surface, faction, specs, clearJobs, [], POLE_ONLY, opts)
+export function placeReplacementPoles(surface: LuaSurface, faction: FactionState, specs: EntitySpec[], clearJobs: JobId[], opts: { fuel?: { item: string; count: number }; priority?: number }, wait?: PoleWait): JobId[] {
+  return placeBeforeBreak(surface, faction, specs, clearJobs, [], POLE_ONLY, opts, wait)
 }
 
 const POLE_ONLY: Record<string, boolean> = { "electric-pole": true }
@@ -1170,8 +1180,8 @@ const BELTISH: Record<string, boolean> = { "transport-belt": true, "underground-
  * D71 (b) / B360 make before break: places the specs whose prototype type is in `types` and whose box is clear of
  * `clearJobs`' targets and of `old` (pieces still to be picked up), as ghosts with place jobs. Returns the jobs.
  */
-export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, specs: EntitySpec[], clearJobs: JobId[], old: LuaEntity[], types: Record<string, boolean>, opts: { fuel?: { item: string; count: number }; priority?: number }): JobId[] {
-  const blocked: { x1: number; y1: number; x2: number; y2: number }[] = []
+export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, specs: EntitySpec[], clearJobs: JobId[], old: LuaEntity[], types: Record<string, boolean>, opts: { fuel?: { item: string; count: number }; priority?: number }, wait?: PoleWait): JobId[] {
+  const blocked: { x1: number; y1: number; x2: number; y2: number; job?: JobId }[] = []
   for (const e of old) {
     if (!e.valid) continue
     const b = e.bounding_box
@@ -1181,14 +1191,16 @@ export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, spe
     const j = getJob(faction.board, id)
     // B327: a tile still to be filled blocks a replacement pole too (it was ghosted on water before its landfill).
     if (j !== undefined && j.payload.kind === "fill") {
+      // B483 (review): filled ground blocks nothing any more.
+      if (j.status === "done") continue
       const p = j.payload.position
-      blocked.push({ x1: p.x, y1: p.y, x2: p.x + 1, y2: p.y + 1 })
+      blocked.push({ x1: p.x, y1: p.y, x2: p.x + 1, y2: p.y + 1, job: id })
       continue
     }
     const t = j !== undefined && j.payload.kind === "clear" ? j.payload.target : undefined
     if (t === undefined || !t.valid) continue
     const b = t.bounding_box
-    blocked.push({ x1: b.left_top.x, y1: b.left_top.y, x2: b.right_bottom.x, y2: b.right_bottom.y })
+    blocked.push({ x1: b.left_top.x, y1: b.left_top.y, x2: b.right_bottom.x, y2: b.right_bottom.y, job: id })
   }
   // Pre-soak review D7 (fx1 seed 11 g85): another build's pieces queued for pickup block an early piece too.
   for (const id of activeOfKind(faction.board, "clear")) {
@@ -1196,7 +1208,7 @@ export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, spe
     const t = j.payload.kind === "clear" && j.status !== "done" && j.status !== "failed" ? j.payload.target : undefined
     if (t === undefined || !t.valid || LEAVING_TYPES.indexOf(t.type) < 0) continue
     const b = t.bounding_box
-    blocked.push({ x1: b.left_top.x, y1: b.left_top.y, x2: b.right_bottom.x, y2: b.right_bottom.y })
+    blocked.push({ x1: b.left_top.x, y1: b.left_top.y, x2: b.right_bottom.x, y2: b.right_bottom.y, job: id as JobId })
   }
   const out: JobId[] = []
   for (const spec of specs) {
@@ -1204,7 +1216,20 @@ export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, spe
     if (proto === undefined || types[proto.type] !== true) continue
     const hw = (proto?.tile_width ?? 1) / 2
     const hh = (proto?.tile_height ?? 1) / 2
-    if (blocked.some((b) => spec.x + hw > b.x1 && spec.x - hw < b.x2 && spec.y + hh > b.y1 && spec.y - hh < b.y2)) continue
+    const over = blocked.filter((b) => spec.x + hw > b.x1 && spec.x - hw < b.x2 && spec.y + hh > b.y1 && spec.y - hh < b.y2)
+    if (over.length > 0) {
+      // B483: a pole waits only for open jobs. Ground under a piece that goes with the break, or whose clearing failed,
+      // is left to the normal stamp.
+      if (wait === undefined || proto.type !== "electric-pole" || over.some((b) => b.job === undefined)) continue
+      const open = over.filter((b) => {
+        const s = getJob(faction.board, b.job!)?.status
+        return s !== undefined && s !== "done" && s !== "failed"
+      })
+      if (open.length < over.length) continue
+      wait.specs.push(spec)
+      for (const b of open) if (wait.blockers.indexOf(b.job!) < 0) wait.blockers.push(b.job!)
+      continue
+    }
     if (findEntities(surface, { name: spec.name, position: { x: spec.x, y: spec.y }, force: faction.force, limit: 1 }).length > 0) continue
     if (touchesLiveLine(surface, faction, spec, proto.type)) continue
     const g = createSpec(surface, faction.force, spec, true)
@@ -1297,15 +1322,34 @@ export function deferUntilSwapped(faction: FactionState, b: BuildState, pieces: 
   }
 }
 
+/**
+ * B483: `polesPending`, and the replacement poles whose ground was still being cleared (`poleWait`): each gets its ghost
+ * once the jobs on its tiles have ended. Until then the poles they replace stay up (jj71 seed 44444: a 33-pole line had
+ * only its poles on free ground when the old one went, and two iron mines had no power for an hour).
+ */
+export function stagedPolesPending(surface: LuaSurface, faction: FactionState, b: { clearJobs: JobId[]; poleJobs?: JobId[]; poleWait?: PoleWait }, opts: { fuel?: { item: string; count: number }; priority?: number }): boolean {
+  const jobs = (b.poleJobs ??= [])
+  if (polesPending(faction, jobs, opts)) return true
+  const w = b.poleWait
+  if (w === undefined || w.specs.length === 0) return false
+  if (anyUnfinished(faction, w.blockers)) return true
+  const next: PoleWait = { specs: [], blockers: [] }
+  const placed = placeReplacementPoles(surface, faction, w.specs, b.clearJobs, opts, next)
+  for (const id of placed) jobs.push(id)
+  b.poleWait = next
+  return placed.length > 0 || next.specs.length > 0
+}
+
 export function stepBuild(entry: PlannerEntry): void {
   const b = entry.build!
   const faction = getFaction(b.faction)
   if (faction === undefined) return
   if (b.phase === "poles") {
-    if (polesPending(faction, (b.poleJobs ??= []), { fuel: b.fuel, priority: b.priority })) return
+    if (stagedPolesPending(game.get_surface(entry.surface)!, faction, b, { fuel: b.fuel, priority: b.priority })) return
     // The replacement poles stand: now the evicted ones go (with the rest of the clearing).
     for (const e of b.breakAfter ?? []) if (e.valid && clearJobFor(faction, e) === undefined) b.clearJobs.push(addClearJob(faction, e, b.priority))
     b.breakAfter = undefined
+    b.poleWait = undefined
     b.phase = "clear"
     return
   }

@@ -144,7 +144,7 @@ export interface FactoryGoal {
   /** Growth goals: the node and units, and their own build (pick up moved entities, then build the new ones). */
   growth?: { node: string; units: number }
   /** A growth or repair build: `poles` (D71 b) stages compatible replacements before the entities in `breakAfter` are picked up. */
-  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; breakAfter?: LuaEntity[]; priority?: number; /** P78: the priority of its pick-ups and clearing (absent: `factory-build-priority`). */ clearPriority?: number; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
+  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; poleWait?: RT.PoleWait; breakAfter?: LuaEntity[]; priority?: number; /** P78: the priority of its pick-ups and clearing (absent: `factory-build-priority`). */ clearPriority?: number; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
   /** Conflict repairs (M5a.2): reroutes and relocations so far, and a reroute waiting for its pick-ups. */
   repairs?: number
   /** D36 / B2: given up because undergrounds or splitters were worth researching first (planned again after it). */
@@ -1613,11 +1613,13 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   resyncReserved(ctx.faction, f.layout)
   const priority = NF.servesPower(node, gr.role) ? POWER_JOB_PRIORITY : buildPriority
   const buildOpts = { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority }
+  const poleWait: RT.PoleWait = { specs: [], blockers: [] }
   const poleJobs = breakAfter.length === 0 ? [] : replacesRoutes
-    ? RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add.filter((e) => e.owner !== gr.node || prototypes.entity[e.name]?.type === "electric-pole"), clearJobs, old, RT.BEFORE_BREAK_TYPES, buildOpts)
-    : RT.placeReplacementPoles(ctx.surface, ctx.faction, plan.add, clearJobs, buildOpts)
-  if (poleJobs.length === 0) for (const e of breakAfter) clearJobs.push(JF.addClearJob(ctx.faction, e, buildPriority))
-  g.growBuild = { phase: poleJobs.length > 0 ? "poles" : "clear", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs, breakAfter: poleJobs.length > 0 ? breakAfter : undefined, priority, clearPriority: buildPriority }
+    ? RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add.filter((e) => e.owner !== gr.node || prototypes.entity[e.name]?.type === "electric-pole"), clearJobs, old, RT.BEFORE_BREAK_TYPES, buildOpts, poleWait)
+    : RT.placeReplacementPoles(ctx.surface, ctx.faction, plan.add, clearJobs, buildOpts, poleWait)
+  const staged = poleJobs.length > 0 || poleWait.specs.length > 0
+  if (!staged) for (const e of breakAfter) clearJobs.push(JF.addClearJob(ctx.faction, e, buildPriority))
+  g.growBuild = { phase: staged ? "poles" : "clear", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs, poleWait, breakAfter: staged ? breakAfter : undefined, priority, clearPriority: buildPriority }
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} grows ${gr.role} by ${gr.units} units${buildPriority > ctx.config.factoryBuildPriority ? " ahead of other builds (P78)" : ""}: ${plan.remove.length} entities to pick up, ${plan.add.length} to build, rerouted ${plan.rerouted.join(", ")}${plan.keptWhy !== undefined ? ` (routes not kept: ${plan.keptWhy})` : ""}`)
   return true
 }
@@ -1653,9 +1655,10 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     for (const id of b.poleJobs ?? []) if (getJob(board, id)?.status === "done") placed++
     if (placed > (b.polesDone ?? 0)) g.progressTick = ctx.tick
     b.polesDone = placed
-    if (RT.polesPending(ctx.faction, (b.poleJobs ??= []), { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority })) return
+    if (RT.stagedPolesPending(ctx.surface, ctx.faction, b, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority })) return
     for (const e of b.breakAfter ?? []) if (e.valid) b.clearJobs.push(JF.claimClearJob(ctx.faction, e, b.clearPriority ?? ctx.config.factoryBuildPriority))
     b.breakAfter = undefined
+    b.poleWait = undefined
     b.phase = "clear"
     return
   }
@@ -3761,8 +3764,10 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       const under: Record<number, boolean> = {}
       for (const sp of plan.add) under[tkey(math.floor(sp.x), math.floor(sp.y))] = true
       for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${tree[0]} (B296)`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
-      const early = RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add, clearJobs, old, RT.BEFORE_BREAK_TYPES, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: ctx.config.factoryBuildPriority })
-      if (early.length === 0) for (const e of old) clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
+      const poleWait: RT.PoleWait = { specs: [], blockers: [] }
+      const early = RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add, clearJobs, old, RT.BEFORE_BREAK_TYPES, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: ctx.config.factoryBuildPriority }, poleWait)
+      const staged = early.length > 0 || poleWait.specs.length > 0
+      if (!staged) for (const e of old) clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
       const g: FactoryGoal = {
         id: IDS.goalId(`g${f.nextGoal++}`),
         kind: "repair",
@@ -3777,8 +3782,8 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         placed: 0,
         rounds: 0,
         reason: why,
-        growBuild: early.length > 0
-          ? { phase: "poles", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs: early, breakAfter: old, priority: ctx.config.factoryBuildPriority }
+        growBuild: staged
+          ? { phase: "poles", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs: early, poleWait, breakAfter: old, priority: ctx.config.factoryBuildPriority }
           : { phase: clearJobs.length > 0 ? "clear" : "place", clearJobs, add: plan.add, ghosts: [], placeJobs: [] },
       }
       f.goals.push(g)

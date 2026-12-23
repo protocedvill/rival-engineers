@@ -22,9 +22,9 @@ import { cloneLayout, newRoutingJob, runJob } from "../planner/plan"
 import { commitPlacement, placeNow } from "../planner/placement"
 import { polesNow, unpoweredModules } from "../planner/power"
 import { selectPolicy } from "../planner/policy"
-import { claimView, layoutEntityKeys, PlannerEntry, polesPending, stampParts, startBuild, stepBuild, strayUnder } from "../planner/runtime"
+import { claimView, layoutEntityKeys, PlannerEntry, placeReplacementPoles, polesPending, PoleWait, stagedPolesPending, stampParts, startBuild, stepBuild, strayUnder } from "../planner/runtime"
 import { claim, complete, failJob, getJob } from "../jobs/board"
-import { clearJobFor } from "../jobs/faction"
+import { addFillJob, clearJobFor } from "../jobs/faction"
 import { rerootOutputs } from "../planner/orphans"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { dumpEntities } from "../telemetry"
@@ -634,13 +634,62 @@ describe("M5a power and growth", () => {
       claim(f.board, [id], 1, game.tick)
       complete(f.board, id, 1, game.tick)
     }
+    // B483: the pole behind the old chest counts too: the old line stays until it stands.
+    stepBuild(entry)
+    assert(b.phase === "poles" && clearJobFor(f, old) === undefined, "waits for the pole whose ground is still being cleared")
+    const siteJob = clearJobFor(f, site)!
+    site.destroy()
+    claim(f.board, [siteJob], 1, game.tick)
+    complete(f.board, siteJob, 1, game.tick)
+    stepBuild(entry)
+    const late = s.find_entities_filtered({ ghost_name: "small-electric-pole", force: f.force })
+    assert(late.length === 1 && late[0].position.x === x + 6.5, `the late pole is ghosted once its ground is free (${late.length})`)
+    assert(b.phase === "poles" && clearJobFor(f, old) === undefined, "and the old pole still stands")
+    late[0].revive({ raise_revive: true })
+    for (const id of b.poleJobs ?? []) {
+      if (getJob(f.board, id)?.status === "done") continue
+      claim(f.board, [id], 1, game.tick)
+      complete(f.board, id, 1, game.tick)
+    }
     stepBuild(entry)
     assert(b.phase === "clear", `then the clearing (${b.phase})`)
-    assert(clearJobFor(f, old) !== undefined, "the evicted pole is picked up once its replacement stands")
+    assert(clearJobFor(f, old) !== undefined, "the evicted pole is picked up once every replacement stands")
     // Without an eviction the build is unchanged: clearing first.
     const plain = startBuild({ ...(entry as object), build: undefined } as never as PlannerEntry, { parts, priority: 90 })
     assert(plain.phase === "clear", `no eviction: no poles phase (${plain.phase})`)
     destroyFaction("d71b")
+  })
+
+  test("B483: a replacement pole on ground still to be filled is waited for, and ghosted once the fill is done", () => {
+    const lab = createLab(16)
+    const f = createFaction("b483", { position: at(lab, 0, 0), crew: 0 })
+    const s = lab.surface
+    const x = math.floor(lab.origin.x)
+    const y = math.floor(lab.origin.y)
+    const fill = addFillJob(f, s, { x: x + 4, y }, "landfill")
+    const poleWait: PoleWait = { specs: [], blockers: [] }
+    const spec = { name: "small-electric-pole", x: x + 4.5, y: y + 0.5, dir: 0, owner: "" }
+    const poleJobs = placeReplacementPoles(s, f, [spec], [fill], {}, poleWait)
+    const b = { clearJobs: [fill], poleJobs, poleWait }
+    const ghosts = (): LuaEntity[] => s.find_entities_filtered({ ghost_name: "small-electric-pole", force: f.force })
+    assert(poleJobs.length === 0 && poleWait.specs.length === 1 && poleWait.blockers.length === 1, "the pole waits for the fill")
+    assert(stagedPolesPending(s, f, b, {}) && ghosts().length === 0, "still waiting, no ghost on the water")
+    claim(f.board, [fill], 1, game.tick)
+    complete(f.board, fill, 1, game.tick)
+    assert(stagedPolesPending(s, f, b, {}) && ghosts().length === 1, `the fill is done: the pole is ghosted and waited for (${ghosts().length})`)
+    const id = b.poleJobs[0]
+    claim(f.board, [id], 1, game.tick)
+    complete(f.board, id, 1, game.tick)
+    assert(!stagedPolesPending(s, f, b, {}), "it stands: the old line may go")
+    // Clearing that failed ends the wait: such a pole is left to the normal stamp.
+    const lost = addFillJob(f, s, { x: x + 8, y }, "landfill")
+    const wait2: PoleWait = { specs: [], blockers: [] }
+    const b2 = { clearJobs: [lost], poleJobs: placeReplacementPoles(s, f, [{ ...spec, x: x + 8.5 }], [lost], {}, wait2), poleWait: wait2 }
+    assert(stagedPolesPending(s, f, b2, {}), "waits for the second fill")
+    claim(f.board, [lost], 1, game.tick)
+    failJob(f.board, lost, "test", game.tick)
+    assert(!stagedPolesPending(s, f, b2, {}), "a failed fill is not waited for")
+    destroyFaction("b483")
   })
 
   test("B207: an evicted pole on a new pole's tile of another kind is cleared before the ghosts", () => {
