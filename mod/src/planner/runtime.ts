@@ -7,9 +7,9 @@
 import * as PF from "../profiling"
 import { evictableTiles } from "../strategy/evict"
 import type { JobId, RouteId } from "../shared/ids"
-import { hardGhostFailure, obstaclesFor, preflightSpecs, specTiles, staleUnderRoutes, staleUnderSpecs, tuneMergeSplitters } from "./conflicts"
+import { hardGhostFailure, obstaclesFor, preflightSpecs, specTiles, staleUnderRoutes, staleUnderSpecs, tuneMergeSplitters, tuneTapSplitters } from "./conflicts"
 
-export { tuneMergeSplitters }
+export { tuneMergeSplitters, tuneTapSplitters }
 export { requestCorridor } from "./terrain"
 import { LuaEntity, LuaForce, LuaSurface, MapPosition } from "factorio:runtime"
 import { Config, getConfig } from "../config"

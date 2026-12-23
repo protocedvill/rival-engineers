@@ -2079,7 +2079,7 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 
 | Name | Where | Value | Why | Setting? |
 |---|---|---|---|---|
-| Goals at once with an upgrade (P93) | setting `rival-engineers-upgrade-goals-at-once` | 0 (off); 2 in the comparison | the user asked for a limit and the number was missing; 2 is one build and one upgrade, the smallest that changes anything. Agent guess, to confirm | yes |
+| Goals at once with an upgrade (P93) | setting `rival-engineers-upgrade-goals-at-once` | 0 (off); 2 in the comparison | the user asked for a limit and the number was missing; 2 is one build and one upgrade, the smallest that changes anything. Agent guess, confirmed by the user 2026-12-23 | yes |
 | Search key numbering (B485) | `router.ts` `LARGE_WINDOW`, `pipe-router.ts` `NEAR`, `NEAR_SPAN` | 2^20 states; 7,000 tiles; 14,143 | only how searches number their positions, never which route they find: 2^20 is where the slow table size starts, 7,000 tiles keeps the numbers under 2^31, 14,143 was the best of 14 multipliers tried | no |
 | Bottleneck readings (P94) | `strategy/bottleneck.ts` `LIMIT_READ_TICKS`, `LIMIT_READS` | every 10 game-min, mean of 3 | the top cause stayed the same 10 min later in 64% of single readings, 80% of means of 3, 87% of 6; 6 would react only after an hour. Agent guess | no |
 | Score step (P94) | `strategy/bottleneck.ts` `LIMIT_STEP` | 0.1 | goals in the same tenth keep the design's order, so small differences do not reshuffle the queue. Agent guess | no |

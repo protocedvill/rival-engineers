@@ -9,6 +9,7 @@ import type { GoalSpec } from "./design"
 import type { FactoryGoal, FactoryState } from "./factory"
 import { flatOut, MIN_ACTIVE } from "./reconcile"
 
+export { tapSplitters, uses } from "./stock-yield"
 export { byLimit, limitOf, limitPriority, limitScores, trackLimits } from "./bottleneck"
 
 /**

@@ -985,6 +985,14 @@ data.extend([
     order: "l-km",
   },
   {
+    // P97 (user, 2026-12-23): off while it is compared with the present behaviour.
+    type: "bool-setting",
+    name: Settings.scienceBeforeStock,
+    setting_type: "runtime-global",
+    default_value: false,
+    order: "l-kn",
+  },
+  {
     type: "int-setting",
     name: Settings.moduleBufferSlots,
     setting_type: "runtime-global",

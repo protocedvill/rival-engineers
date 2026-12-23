@@ -245,6 +245,8 @@ export interface Config {
   noOverbooking: boolean
   /** P93: an in-place upgrade starts beside other builds while no more than this many goals run, itself included (0: it waits for all). */
   upgradeGoalsAtOnce: number
+  /** P97: where a belt splits between science and stock rows, science goes first. */
+  scienceBeforeStock: boolean
   /** D38: temporary chest-fed assembler cells per product (item=count, empty = none). */
   bootstrapFactories: string
   /** D38: seconds of a temporary factory's output the economy waits for before hand-crafting the rest. */
