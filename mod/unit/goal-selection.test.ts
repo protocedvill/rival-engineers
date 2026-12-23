@@ -194,4 +194,24 @@ test("B330 / D92: a goal restoring supply starts while power, labs or other prod
   eq(selectGoals([grow, repl], state({ growsStarved: true })).decisions.find((d) => d.index === 1)!.action, "skip", "growth's B288 turn still holds it")
 })
 
+test("P93 (rr68 seed 4819313): an upgrade starts beside other builds, up to the limit; growths and plans still hold", () => {
+  const up = (upgrade: boolean, power = false): GoalSelectionSpec => ({ kind: "grow", techs: [], growth: { role: "plates", have: 1, need: 2, units: upgrade ? 0 : 1, power, failed: 0, upgrade } }) as GoalSelectionSpec
+  const act = (spec: GoalSelectionSpec, o: Partial<GoalSelectionState>): string => selectGoals([spec], state({ built: { power: true }, powerNodeExists: true, ...o })).decisions[0]?.action ?? "none"
+  const building = { active: { production: true }, running: 1 }
+  eq(act(up(true), building), "skip", "off: it waits")
+  eq(act(up(true), { ...building, upgradeGoalsAtOnce: 2 }), "start", "one build and the upgrade")
+  eq(act(up(false), { ...building, upgradeGoalsAtOnce: 2 }), "skip", "a growth moves belts and waits")
+  eq(act(up(true), { active: { production: true, repair: true }, running: 2, upgradeGoalsAtOnce: 2 }), "skip", "two already run")
+  eq(act(up(true), { active: { production: true, repair: true }, running: 2, upgradeGoalsAtOnce: 3 }), "start")
+  eq(act(up(true), { active: { grow: true }, running: 1, upgradeGoalsAtOnce: 3 }), "skip", "one growth or upgrade at a time")
+  eq(act(up(true), { ...building, planning: true, upgradeGoalsAtOnce: 2 }), "none", "not while a plan is searched")
+  const power = spec("power")
+  eq(act(power, { active: { grow: true }, running: 1 }), "skip", "power waits for a growth")
+  eq(act(power, { active: { grow: true }, running: 1, upgradeGoalsAtOnce: 2 }), "skip")
+  eq(act(power, { active: { grow: true }, running: 1, upgradeGoalsAtOnce: 2, growMovesNothing: true }), "start", "but not for an upgrade")
+  eq(act(power, { active: { grow: true }, running: 1, upgradeGoalsAtOnce: 1, growMovesNothing: true }), "skip", "the upgrade alone fills a limit of 1")
+  eq(act(power, { active: { grow: true, production: true }, running: 2, upgradeGoalsAtOnce: 2, growMovesNothing: true }), "skip", "no room beside the upgrade and a build")
+  eq(act(spec("production", { cluster: 2 }), { active: { grow: true }, running: 1, upgradeGoalsAtOnce: 2, growMovesNothing: true }), "start")
+})
+
 run("goal-selection")

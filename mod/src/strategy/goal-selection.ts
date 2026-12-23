@@ -66,6 +66,12 @@ export interface GoalSelectionState {
   restoring?: boolean
   /** P94 (`Config.rankByLimit`): production, mall and growth goals go by `limits`; urgent, robot, power and labs goals keep their place. */
   rankByLimit?: boolean
+  /** P93 (`Config.upgradeGoalsAtOnce`): the most goals that may run once an upgrade starts beside them; 0 or absent: it waits. */
+  upgradeGoalsAtOnce?: number
+  /** P93: goals planning or building now, but stalled ones and robot cells. */
+  running?: number
+  /** P93: the active growth is an upgrade: it moves no belt, so power and later clusters need not wait for it while there is room. */
+  growMovesNothing?: boolean
 }
 
 export interface GoalDecision {
@@ -128,6 +134,8 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
     if (spec.kind === "production" && (earlierProduction === undefined || (spec.cluster ?? 1) < earlierProduction)) earlierProduction = spec.cluster ?? 1
   }
 
+  const room = (state.running ?? 0) < (state.upgradeGoalsAtOnce ?? 0)
+  const growing = state.active.grow === true && !(state.growMovesNothing === true && room)
   const decisions: GoalDecision[] = []
   for (const { spec, index } of pending) {
     if (state.active[spec.kind] && !urgent(spec) && !(spec.kind === "production" && (spec.feedsBuilding === true || spec.buildsRobots === true))) {
@@ -153,7 +161,7 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
       // could take (5/5/5 per minute for 3 game-hours). After `holdsExpired` only active goals hold them.
       const pendingHolds = state.holdsExpired !== true
       if (spec.kind === "labs" && (state.active.production || (pendingHolds && earlierProduction !== undefined && earlierProduction < cluster))) blocked.push("the previous cluster's production")
-      if ((pendingHolds && anyGrow) || state.active.grow) blocked.push("growth of the built modules")
+      if ((pendingHolds && anyGrow) || growing) blocked.push("growth of the built modules")
       if (blocked.length > 0) {
         decisions.push({ index, action: "skip", waiting: `${spec.kind} #${cluster} waits for ${blocked.join(", ")}` })
         continue
@@ -161,7 +169,7 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
     }
     // B60: a parallel provider for a power port must not plan while the steam block's growth is rerouting that same
     // port. Its merge target is the old route; planning into a half-rerouted layout fails with a misleading `no path`.
-    if (spec.kind === "power" && (state.active.grow || state.growingPower)) {
+    if (spec.kind === "power" && (growing || state.growingPower)) {
       decisions.push({ index, action: "skip", waiting: "power waits for the steam block's growth" })
       continue
     }
@@ -175,7 +183,9 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
       // leave no old copy of a rerouted route; up to `factory-roboport-goals` of them built back to back for 3 game-hours
       // and every growth (and the labs behind it) waited while 41 design nodes stayed unbuilt.
       const before: GoalKind[] = spec.kind === "production" ? ["power", "labs"] : spec.kind === "grow" ? ["power", "labs", "production", "mall", "repair", "temp", "radar"] : ["power", "labs", "production"]
-      for (const kind of before) {
+      // P93 (B487): an upgrade swaps machines where they stand and moves no belt, so B52's reason does not hold for it.
+      const beside = spec.growth?.upgrade === true && room
+      if (!beside) for (const kind of before) {
         // B29: a power/fuel growth is the critical path out of a power-short production stall. An active production
         // building must not block it; `startGrow` still waits if its reroute would touch that production's route (B52).
         if (spec.kind === "grow" && spec.growth?.power === true && kind === "production") continue

@@ -563,3 +563,19 @@ export function hurryGoal(jobs: Record<number, { status: string; priority: numbe
   raise(grow)
   return n
 }
+
+/** P93: what `selectGoals` needs to start an upgrade beside other builds. */
+export function upgradeRoom(f: FactoryState, tick: number, stallTicks: number, most: number): { upgradeGoalsAtOnce: number; running: number; growMovesNothing?: boolean } {
+  let running = 0
+  let moves = false
+  let upgrades = false
+  for (const g of f.goals) {
+    if (g.status !== "planning" && g.status !== "building") continue
+    if (g.kind === "grow") {
+      if (g.growBuild?.upgrade !== undefined) upgrades = true
+      else moves = true
+    }
+    if (g.kind !== "robots" && !goalStalled(tick, stallTicks, g)) running++
+  }
+  return { upgradeGoalsAtOnce: most, running, growMovesNothing: (upgrades && !moves) || undefined }
+}

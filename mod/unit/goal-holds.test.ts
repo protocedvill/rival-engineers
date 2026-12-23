@@ -1,4 +1,4 @@
-import { goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -355,6 +355,17 @@ test("P90: a hurried build's late swaps stay just below its new pieces", () => {
   eq(jobs[3].priority, 89, "a finished swap is left alone")
   hurryGoal(jobs, {}, 97, { placeJobs: [1], upgradeJobs: [2] })
   eq(jobs[2].priority, 97, "without the mark they rise with the rest")
+})
+
+test("P93: robot cells and stalled goals take no place; only an upgrade counts as moving nothing", () => {
+  const f = (goals: FactoryGoal[]): FactoryState => ({ goals }) as unknown as FactoryState
+  const up = goal("building", { kind: "grow", growBuild: { upgrade: { prev: {}, swaps: [] } } as never, progressTick: 900 })
+  const grow = goal("building", { kind: "grow", growBuild: {} as never, progressTick: 900 })
+  const room = upgradeRoom(f([goal("done"), goal("planning"), goal("building", { kind: "robots", progressTick: 900 }), goal("building", { progressTick: 0 }), up]), 1000, 500, 2)
+  eq(room.running, 2, "the plan and the upgrade")
+  eq(room.growMovesNothing, true)
+  eq(upgradeRoom(f([grow]), 1000, 500, 2).growMovesNothing, undefined)
+  eq(upgradeRoom(f([]), 1000, 500, 2).growMovesNothing, undefined)
 })
 
 run("goal-holds")

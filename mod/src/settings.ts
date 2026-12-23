@@ -975,6 +975,16 @@ data.extend([
     order: "l-kl",
   },
   {
+    // P93 (user, 2026-12-23): 0 while it is compared with the present behaviour.
+    type: "int-setting",
+    name: Settings.upgradeGoalsAtOnce,
+    setting_type: "runtime-global",
+    default_value: 0,
+    minimum_value: 0,
+    maximum_value: 10,
+    order: "l-km",
+  },
+  {
     type: "int-setting",
     name: Settings.moduleBufferSlots,
     setting_type: "runtime-global",

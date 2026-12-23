@@ -243,6 +243,8 @@ export interface Config {
   partsFollowRank: boolean
   /** P96: a module whose consumers are already planned to take more than it can make gets no new ones until it has grown. */
   noOverbooking: boolean
+  /** P93: an in-place upgrade starts beside other builds while no more than this many goals run, itself included (0: it waits for all). */
+  upgradeGoalsAtOnce: number
   /** D38: temporary chest-fed assembler cells per product (item=count, empty = none). */
   bootstrapFactories: string
   /** D38: seconds of a temporary factory's output the economy waits for before hand-crafting the rest. */

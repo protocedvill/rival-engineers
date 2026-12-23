@@ -114,6 +114,7 @@ export const Settings = {
   rankByLimit: "rival-engineers-rank-by-bottleneck",
   partsFollowRank: "rival-engineers-parts-follow-rank",
   noOverbooking: "rival-engineers-no-overbooking",
+  upgradeGoalsAtOnce: "rival-engineers-upgrade-goals-at-once",
   bootstrapFactories: "rival-engineers-bootstrap-factories",
   bootstrapFactoryWaitSeconds: "rival-engineers-bootstrap-factory-wait-seconds",
   bootstrapTempCellFeedPriority: "rival-engineers-bootstrap-temp-cell-feed-priority",
