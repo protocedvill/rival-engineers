@@ -1,6 +1,6 @@
 import { assemblerRow, chemRow, labArray, miningOutpost, smelterColumn, steamBlock } from "../src/modules/generators"
 import { IDENTITY, Transform, transformModule } from "../src/modules/geometry"
-import { connectionId, moduleId, routeId, poleId, poleLineId, layoutClaimTag } from "../src/shared/ids"
+import { connectionId, moduleId, RouteId, routeId, poleId, poleLineId, layoutClaimTag } from "../src/shared/ids"
 import { EAST, ModuleDef, NORTH, Port, SOUTH } from "../src/modules/types"
 import { availableTiers, beltTiers, checkEdge, decideOverflow, tierByBelt } from "../src/planner/capacity"
 import { checkClaimOwners, claimPoleTile } from "../src/planner/claims"
@@ -11,6 +11,7 @@ import { rerootInputs } from "../src/planner/orphans"
 import { bumpLayout, checkLayout, checkLayoutIndexes, commitModule, commitRoute, findModule, landsDownstream, layoutRevision, lineKey, LayoutState, newLayout, PlacedModule, pointFeeds, portApproach, rerootTap, Route, unmarkModule } from "../src/planner/layout"
 import { LANE_HOP, laneWayOut, openPortEnds, placedPatch, placeNow, wholePatchCandidate } from "../src/planner/placement"
 import { preparePlanDelta } from "../src/planner/plan-delta"
+import { cutsOwnTrunk, ripWithJoins } from "../src/planner/move"
 import { planReroute } from "../src/planner/reroute"
 import { cloneLayout, ConnectionRequest, newPlanJob, newRoutingJob, planNow, PlanRequest, replacementAvoid, ripForReplace, runJob } from "../src/planner/plan"
 import { EARLY_COMPACT, LayoutPolicy, packingScorer, placementTerms, policyIds, registerPolicy, selectPolicy } from "../src/planner/policy"
@@ -867,6 +868,50 @@ test("B158: moving a module rips a merge join on its trunk too (seed 11 g203)", 
   ok(removed.indexOf(routeId("route:mb")) >= 0, `the merge dependent goes with the trunk (${removed.join(",")})`)
   const problems = checkLayoutIndexes(state).problems
   eq(problems.length, 0, problems.join("; "))
+})
+
+test("B473: a ripped trunk takes the plan's merges onto it along; a merge never rips the belt it joins", () => {
+  const terrain = asciiTerrain(field(40, 30))
+  const setup = (): LayoutState => {
+    const state = newLayout()
+    const a = source("a", EAST)
+    const b = sink("b", EAST)
+    const m = source("m", EAST)
+    const n = source("n", EAST)
+    place(state, a, 2, 10)
+    place(state, b, 30, 10)
+    place(state, m, 2, 2)
+    place(state, n, 2, 20)
+    eq(runJob(newRoutingJob(request([a, b], [conn("ab", "a", "b")], 40, 30), YELLOW, state, ["ab"]), terrain, F, policy()).phase, "done", "trunk")
+    for (const [id, from] of [["mb", m], ["nb", n]] as [string, ModuleDef][]) {
+      const c: ConnectionRequest = { ...conn(id, from.id, "b"), merge: true }
+      eq(runJob(newRoutingJob(request([a, b, m, n], [c], 40, 30), YELLOW, state, [id]), terrain, F, policy()).phase, "done", `merge ${id}`)
+    }
+    return state
+  }
+  const rid = (c: string): RouteId => routeId(`route:${c}`)
+  const s = setup()
+  const removed = ripWithJoins(s, rid("ab"))
+  eq(removed.join(","), "route:ab,route:mb,route:nb", "the trunk, then what joined it")
+  eq(checkLayoutIndexes(s).problems.length, 0, "clean indexes")
+  // A built merge stays (nothing rips it), and ripping a merge leaves its trunk.
+  const s2 = setup()
+  s2.routes["route:mb"].fixed = true
+  eq(ripWithJoins(s2, rid("ab")).join(","), "route:ab,route:nb", "a built merge stays")
+  eq(ripWithJoins(setup(), rid("mb")).join(","), "route:mb", "only the merge")
+  // The guard: ripping the trunk is refused, ripping another belt is not.
+  const s3 = setup()
+  ok(cutsOwnTrunk(s3, s3.routes["route:mb"], [rid("ab")]) !== undefined, "it would rip its trunk")
+  eq(cutsOwnTrunk(s3, s3.routes["route:mb"], [rid("nb")]), undefined, "another merge may go")
+  eq(cutsOwnTrunk(s3, s3.routes["route:ab"], [rid("mb")]), undefined, "a plain route joins nothing")
+  // Review: a trunk that is itself a tap of one belt and merges into another depends on both.
+  const mb = s3.routes["route:mb"]
+  const nb = s3.routes["route:nb"]
+  const cur: Route = { ...nb, id: rid("cur"), merge: undefined, mergeSplitter: undefined }
+  cur.merge = { x: mb.steps[0].x, y: mb.steps[0].y, side: "left" } as Route["merge"]
+  mb.tapOf = rid("nb")
+  ok(cutsOwnTrunk(s3, cur, [rid("ab")]) !== undefined, "the belt its trunk merges into")
+  ok(cutsOwnTrunk(s3, cur, [rid("nb")]) !== undefined, "the belt its trunk taps")
 })
 
 test("B428: a merge tries the spots its window cut off in a wider one, though the nearest spot is boxed in", () => {

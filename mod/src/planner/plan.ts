@@ -1918,7 +1918,7 @@ function guardNewLanes(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy)
         if (r !== undefined && victims.indexOf(r) < 0) victims.push(r)
       }
       for (const v of victims) {
-        for (const removed of ripRoute(layout, v)) {
+        for (const removed of MV.ripWithJoins(layout, v)) {
           const conn = removed.substring("route:".length)
           job.stats.ripups++
           if (ripped.indexOf(conn) < 0) ripped.push(conn)
@@ -2322,6 +2322,17 @@ function searchFound(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, poli
     } else failRoute(job, terrain, policy, cur, "splitter tap would rip its own route")
     return
   }
+  // B473: nor may a merge rip the belt it joins, or one that belt depends on.
+  const cut = MV.cutsOwnTrunk(job.layout, route, res.victims.map((v) => routeId(v)))
+  if (cut !== undefined) {
+    routeEvidence(job, cur.conn, cur.search, cur.rip, cur.winScale, "merge would rip its own trunk")
+    if (cur.retries < 3) {
+      cur.retries++
+      for (const k of cut) cur.avoid[k] = true
+      restartRoute(job, terrain, policy, cur, cur.rip)
+    } else failRoute(job, terrain, policy, cur, "merge would rip its own trunk")
+    return
+  }
   // B172 (m7-benchLayers14 g227): a tap that tunnels under its own trunk next to its splitter would put the tunnel's
   // underground end on the splitter's tile; the splitter replaces it and cuts the trunk. The search can't see it (its
   // states don't carry their tap start), so retry with no splitter on that run: the crossing itself stays allowed.
@@ -2398,7 +2409,7 @@ function searchFound(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, poli
     if (planTrace.sink !== undefined) traceEvent(`B394: ${cur.conn} moves the built route ${v} (routed again)`)
   }
   for (const v of res.victims) {
-    for (const removed of ripRoute(job.layout, routeId(v))) {
+    for (const removed of MV.ripWithJoins(job.layout, routeId(v))) {
       const conn = removed.substring("route:".length)
       job.ripCount[conn] = (job.ripCount[conn] ?? 0) + 1
       job.stats.ripups++

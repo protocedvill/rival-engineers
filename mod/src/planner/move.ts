@@ -6,10 +6,10 @@
 //
 // Pure: no Factorio globals (T1: mod/unit/move-fixed.test.ts).
 
-import { routeId } from "../shared/ids"
+import { RouteId, routeId } from "../shared/ids"
 import { isPoleTag } from "./claim-tags"
 import { tkey } from "./grid"
-import { commitRoute, ripRoute, spanConflicts } from "./layout"
+import { commitRoute, dependentRoutes, LayoutState, ripRoute, Route, spanConflicts } from "./layout"
 import type { PlanJob } from "./plan"
 import type { LayoutPolicy } from "./policy"
 import { RouteRequest, samePocket } from "./router"
@@ -59,7 +59,7 @@ export function undoMove(job: PlanJob, conn: string, mover: string): boolean {
     if ((on !== undefined && on !== moverId) || (L.occ[k] !== undefined && !isPoleTag(L.occ[k]))) return false
   }
   for (const sp of old.spans) for (const id of spanConflicts(L, sp.line, sp.span.a, sp.span.b)) if (id !== moverId) return false
-  const ripped = L.routes[moverId] !== undefined ? ripRoute(L, moverId) : []
+  const ripped = L.routes[moverId] !== undefined ? ripWithJoins(L, moverId) : []
   commitRoute(L, old)
   const queued = job.queue.indexOf(conn)
   if (queued >= 0) job.queue.splice(queued, 1)
@@ -126,4 +126,52 @@ export function moveOption(job: PlanJob, policy: LayoutPolicy, req?: RouteReques
 export function canMove(job: PlanJob, policy: LayoutPolicy, cur: NonNullable<PlanJob["current"]>): boolean {
   if (job.compareProbe || cur.search.reason !== "no path" || job.moved?.[cur.conn] !== undefined || job.noMove?.[cur.conn] === true) return false
   return moveOption(job, policy) !== undefined
+}
+
+/**
+ * B473 (`bg63` seed 222): rips plan route `id` with its taps, and the plan's own routes that end on their belts (a merge,
+ * a joining fluid line; at any depth). `ripRoute` alone left those standing: their trunk was routed again elsewhere and
+ * they ended at nothing. Two green rows' belts to one lab block did, and every later belt into that port found "no path".
+ * Built routes stay (B394 never moves one that others join). Returns the removed ids, dependents after their trunk.
+ */
+export function ripWithJoins(layout: LayoutState, id: RouteId): RouteId[] {
+  const joins: RouteId[] = []
+  for (const d of dependentRoutes(layout, [id])) {
+    const r = layout.routes[d]
+    if (d !== id && r.fixed !== true && (r.merge !== undefined || r.mergeSplitter !== undefined || r.joins !== undefined)) joins.push(d)
+  }
+  const removed = ripRoute(layout, id)
+  for (const d of joins) for (const r of ripRoute(layout, d)) removed.push(r)
+  return removed
+}
+
+/**
+ * B473: the tiles of the found merge `route` that stand on the belts carrying it to its port (the trunk it joins, that
+ * trunk's own trunk, ...), when one of them is among `victims`: it would rip what it joins. All its tiles when it only
+ * crosses their spans. Undefined when its trunk stays. (B58 is the same rule for splitter taps.)
+ */
+export function cutsOwnTrunk(layout: LayoutState, route: Route, victims: RouteId[]): number[] | undefined {
+  const carriers: Record<string, boolean> = {}
+  let cut = false
+  const at = (r: Route): RouteId | undefined => {
+    const join = r.merge ?? r.mergeSplitter
+    return join !== undefined ? layout.routeOcc[tkey(join.x, join.y)] : undefined
+  }
+  // A carrier may both tap one belt and merge into another: ripping either takes it along.
+  const todo: RouteId[] = []
+  const first = at(route)
+  if (first !== undefined) todo.push(first)
+  for (let i = 0; i < todo.length; i++) {
+    const id = todo[i]
+    const r: Route | undefined = layout.routes[id]
+    if (r === undefined || id === route.id || carriers[id] === true) continue
+    carriers[id] = true
+    if (victims.indexOf(id) >= 0) cut = true
+    const joined = at(r)
+    if (joined !== undefined) todo.push(joined)
+    if (r.tapOf !== undefined) todo.push(r.tapOf)
+  }
+  if (!cut) return undefined
+  const on = route.tiles.filter((k) => carriers[layout.routeOcc[k] ?? ""] === true)
+  return on.length > 0 ? on : route.tiles
 }

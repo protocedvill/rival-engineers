@@ -11,7 +11,7 @@ import { BeltTier, beltTiers, tierByBelt } from "../src/planner/capacity"
 import { routeId, layoutClaimTag } from "../src/shared/ids"
 import { rekeyLayout, rekeyRequest } from "../src/planner/rekey"
 import { dirIndex, FOREIGN, FREE, keyX, keyY, OWN, ROCK, TerrainView, tkey, TREE, UNKNOWN } from "../src/planner/grid"
-import { checkLayoutIndexes, findModule, growthUnitRects, layoutMargins, LayoutState, moduleMargin, portOutside, portTag, ripRoute } from "../src/planner/layout"
+import { checkLayoutIndexes, findModule, growthUnitRects, layoutMargins, LayoutState, moduleMargin, portOutside, portTag, ripRoute, routeDangles } from "../src/planner/layout"
 import { CompareResult, logisticsFirst, newPlanJob, PlanRequest, runJob, stepPlan } from "../src/planner/plan"
 import { freeOrePatches, freePatchRate, laneLeadsOut, laneWayOut, layoutLaneGround, openPortEnds, sealedInputs } from "../src/planner/placement"
 import { EARLY_COMPACT, LayoutPolicy } from "../src/planner/policy"
@@ -266,6 +266,9 @@ function replay(name: string, opts: ReplayOptions = {}): void {
     const why: string[] = []
     for (const [k, v] of pairs(job.failures)) why.push(`${k as string}: ${v as string}`)
     print(`  ${name}: ${job.phase} (${job.stats.searches} searches, ${job.stats.ripups} rip-ups, ${job.stats.replacements} replacements)`)
+    // B473: routes of this plan that end on a belt that is gone.
+    const dead = job.layout.routeOrder.filter((id) => job.layout.routes[id].fixed !== true && routeDangles(job.layout, id))
+    if (dead.length > 0) print(`  DEAD ${dead.length} route(s) join nothing: ${dead.join(" ")}`)
     if (os.getenv("REPLAY_DUMP") !== undefined) for (const m of job.layout.modules) print(`    module ${m.id} ${m.canonical.id} at ${m.rect.x},${m.rect.y} ${m.rect.w}x${m.rect.h} rot ${m.transform.rot}${m.transform.mirror ? " mirror" : ""}`)
     const map = os.getenv("REPLAY_MAP")
     if (map !== undefined) printMap(job.layout, terrain, map)
@@ -291,6 +294,7 @@ function replay(name: string, opts: ReplayOptions = {}): void {
       // Problems the captured base already had are not the plan's (m6a2's base has two overlapping modules).
       const beforeIdx: Record<string, boolean> = {}
       if (fx.base !== undefined) for (const p of checkLayoutIndexes(fx.base).problems) beforeIdx[p] = true
+      ok(dead.length === 0, `B473: no route of the plan joins nothing: ${dead.slice(0, 3).join("; ")}`)
       const indexes = checkLayoutIndexes(job.layout).problems.filter((p) => !beforeIdx[p])
       ok(indexes.length === 0, `layout indexes valid: ${indexes.slice(0, 3).join("; ")}`)
       // M7c.8: nothing the plan adds is left off the network (each pump pole counts on its own).
@@ -1118,6 +1122,10 @@ replay("fx8-s44444-g68-walled", { expect: "any", failureExcludes: "labs.in-chemi
 // turns back over the route's own underground exit. No route exists; the search ran out of windows up to 463x518 to find
 // out (11.2M work), three times over. The pocket proof ends it at window 1 (0.72M).
 replay("rx12-seed1376111-g72-pocket", { expect: "failed", maxRouteWork: 2000000 })
+
+// B473: with the rip-up leaving merged belts behind, this plan ended with a belt that joined a trunk ripped after it
+// (every finished replay checks that none does).
+replay("pf19-seed46464-g18-dead-merge", { expect: "done" })
 // REPLAY_ADHOC=<file>[,<file>...]: replay soak captures by absolute path, reporting only (with REPLAY_SEARCHES=1, a
 // line per route search: where the work goes). Its test names hold the file name, so `-t` can pick one.
 for (const [f] of string.gmatch(os.getenv("REPLAY_ADHOC") ?? "", "([^,]+)")) replay(f, { expect: "any" })
