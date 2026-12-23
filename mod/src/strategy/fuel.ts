@@ -278,7 +278,7 @@ export function markUnreachableMinePatches(ctx: FuelCtx, goal: string, layout: L
     if (m.def.generator !== "mining-outpost" || site === undefined || stamp === undefined) continue
     ctx.f.deadPatches ??= {}
     ctx.f.deadPatches[site.key] = stamp(site.area)
-    log(`[rival-engineers] faction ${ctx.faction.name}: ${goal} outpost patch ${site.key} has no pole path; marking it dead for later plans`)
+    log(`[rival-engineers] faction ${ctx.faction.name}: ${goal} outpost patch ${site.key} ${why}; marking it dead for later plans`)
   }
 }
 

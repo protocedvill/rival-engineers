@@ -2317,6 +2317,9 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
       else {
         const roles = FR.unroutableFields(failures, g.nodes.filter((n) => n.generator === "pumpjack-field").map((n) => n.role))
         if (roles.length > 0) FU.markUnreachableMinePatches(ctx, g.id, entry.job!.layout, g.nodes.filter((n) => roles.indexOf(n.role) >= 0).map((n) => n.id), entry.job!.sitePatches, "has no pipe path out")
+        // B467: a new mine on ground no belt leads off is not placed on that patch again.
+        const cut = FR.cutOffMines(failures, entry.job?.evidence ?? [], g.nodes.filter((n) => n.generator === "mining-outpost").map((n) => n.role))
+        if (cut.length > 0) FU.markUnreachableMinePatches(ctx, g.id, entry.job!.layout, g.nodes.filter((n) => cut.indexOf(n.role) >= 0).map((n) => n.id), entry.job!.sitePatches, "has no belt path out")
       }
       // An idle provider an earlier layer goal built for a route that never came is moved, so the design plans it again
       // with that route toward its (built) consumer instead of leaving it unconnected.

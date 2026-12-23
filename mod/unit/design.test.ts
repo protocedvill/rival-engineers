@@ -7,7 +7,7 @@ import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, elasticF
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
 import { shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor } from "../src/strategy/design"
-import { parseStages, providerOverdraw, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
+import { fallbackProducers, parseStages, providerOverdraw, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
 import { add as markConstraint } from "../src/strategy/constraints"
 import type { FactoryState } from "../src/strategy/factory"
 import { nodeServes, rolePower as isPowerRole } from "../src/strategy/node-facts"
@@ -2017,6 +2017,23 @@ test("B318: a pumpjack field marked short still offers its spare crude; a short 
   near(s.spare["crude-oil"]?.["crude-oil*>plastic"] ?? 0, 50.7 - 24.6, 1e-9, "the short field's unbooked crude is spare")
   eq(s.spare["iron-plate"]?.["iron-plate>labs"], undefined, "a short belt provider with a consumer stays out (B265)")
   G.storage = saved
+})
+
+test("B467: a short mine that already feeds something is no fallback for new consumers; an idle one is", () => {
+  const g = newGraph()
+  const layout = newLayout()
+  const node = (id: string, role: string, x: number): void => {
+    addNode(g, { id: moduleId(id), role, kind: "outpost", item: "coal", generator: "mining-outpost", capacity: { inputs: [], outputs: [{ item: "coal", perSecond: 4 }] }, planned: { inputs: [], outputs: [{ item: "coal", perSecond: 4 }] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 } as never)
+    layout.modules.push({ id: moduleId(id), def: { params: {} }, canonical: { params: {} }, transform: { rot: 0, mirror: false }, rect: { x, y: 0, w: 4, h: 4 }, fixed: true } as never)
+  }
+  node("near", "coal>power", 0)
+  node("far", "coal>smelter", 100)
+  node("idle", "coal>idle", 200)
+  addNode(g, { id: moduleId("plates"), role: "smelter", kind: "module", item: "iron-plate", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 } as never)
+  for (const id of ["near", "far"]) addEdge(g, { id: `e-${id}`, role: `${id}=>smelter.in-${id}`, kind: "belt", item: "coal", from: moduleId(id), to: moduleId("plates"), toPort: `in-${id}`, plannedRate: 0.1 } as never)
+  const f = { faction: "x", graph: g, layout, center: { x: 0, y: 0 }, constraints: { fallback: { coal: true }, providerShort: { "coal>power": true, "coal>idle": true } } } as never
+  // Nearest first, `coal>power` led the list; the design then sent its new consumer to a parallel mine nobody can place.
+  eq(fallbackProducers(f)?.coal?.join(","), "coal>smelter,coal>idle")
 })
 
 test("B205 (user, 2026-11-12): once medium poles are researched every new module but the solar field uses them", () => {

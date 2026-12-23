@@ -333,6 +333,9 @@ export function fallbackProducers(f: FactoryState | undefined, extra: string[] =
       const n = f.graph.nodes[id]
       if (n.item !== item || (n.kind !== "module" && n.kind !== "outpost") || n.lifecycle !== "built" || !tappable(f, n.role)) continue
       if (!hasCapacity(f, id, item)) continue
+      // B467 (br40 seed 1459426): not a short producer that feeds something already. It sends every new consumer to a
+      // parallel producer (B301), the very one that could not be placed. `sharing` offers those by the same rule (B265).
+      if (n.generator !== "pumpjack-field" && CS.has(f.constraints, "providerShort", n.role) && hasBeltOut(f, id)) continue
       const m = findModule(f.layout, id)
       if (m === undefined) continue
       const dx = m.rect.x + m.rect.w / 2 - f.center.x

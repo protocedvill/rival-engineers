@@ -176,6 +176,24 @@ export function unroutableFields(failures: { key: string; failure: { reason: str
 }
 
 /**
+ * B467 (br40 seed 1459426, 688 failed plans in 13 game-hours): the new mines (outpost roles) whose own belt failed in a
+ * goal that spent its attempts, with the search from the mine's side run out: no belt leads off that ground (water
+ * around it), within the plan's window at least. Every later goal chose the same patch, the only free one; it is marked
+ * dead instead (`markUnreachableMinePatches`), so the exploration looks for another. A failure at the consumer's end says
+ * nothing about the mine.
+ */
+export function cutOffMines(failures: { key: string }[], evidence: { kind: string; subject: string; mode?: string; sealed?: { side: "start" | "goal" } }[], mineRoles: string[]): string[] {
+  const out: string[] = []
+  for (const ev of evidence) {
+    if (ev.kind !== "route" || ev.mode === "pipe" || ev.sealed?.side !== "start" || !failures.some((x) => x.key === ev.subject)) continue
+    const [src] = string.match(ev.subject, "^(.-)=>")
+    if (src !== undefined && mineRoles.indexOf(src) >= 0 && out.indexOf(src) < 0) out.push(src)
+  }
+  out.sort()
+  return out
+}
+
+/**
  * M7c.8: an outpost goal (one with a fixed site) whose only failures are pole lines (`power:<owner>`) fails the same way
  * on every attempt: the region radius ladder doesn't bound the pole search, the ground between site and base does.
  */

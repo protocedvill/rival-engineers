@@ -1,5 +1,5 @@
 import { eq, run, test } from "./harness"
-import { escalateWidenedSeals, unexpandableProvider, unprovenWalledGoals, FailedPlanFacts, idleProviderMoves, learnFromFailure, noFeedPorts, retryCannotHelp, SealEvidence, strongestReplan, unreachableFuel, unroutableFields } from "../src/strategy/failure-rules"
+import { cutOffMines, escalateWidenedSeals, unexpandableProvider, unprovenWalledGoals, FailedPlanFacts, idleProviderMoves, learnFromFailure, noFeedPorts, retryCannotHelp, SealEvidence, strongestReplan, unreachableFuel, unroutableFields } from "../src/strategy/failure-rules"
 import { EAST, ModuleDef, Port, WEST } from "../src/modules/types"
 import { IDENTITY } from "../src/modules/geometry"
 import { asciiTerrain } from "../src/planner/grid"
@@ -219,6 +219,17 @@ test("B315: a pinned crude field whose own pipe found no path is marked; other f
   // Roles are named by the chain they feed: the field feeding oil complex #4 is `crude-oil>oil-complex#4`.
   eq(unroutableFields(failures, ["crude-oil>oil-complex#4", "crude-oil#2>oil-complex#2"]).join(","), "crude-oil>oil-complex#4", "only the field whose own pipe has no path")
   eq(unroutableFields(failures, []).length, 0, "no pinned fields: nothing")
+})
+
+test("B467: a new mine whose belt found no way off its ground is marked; a walled-in consumer is not its fault", () => {
+  const key = "coal>power~2=>plastic-bar>labs.in-coal"
+  const ev = { kind: "route", subject: key, mode: "belt", sealed: { side: "start" as const, port: { module: "n243", port: "out" } as never, edge: true } }
+  const failures = [{ key }]
+  eq(cutOffMines(failures, [ev, ev], ["coal>power~2"]).join(","), "coal>power~2", "the mine's side ran out")
+  eq(cutOffMines(failures, [{ ...ev, sealed: { ...ev.sealed, side: "goal" as const } }], ["coal>power~2"]).length, 0, "the consumer's side ran out")
+  eq(cutOffMines(failures, [{ kind: "route", subject: key, mode: "belt" }], ["coal>power~2"]).length, 0, "no proof")
+  eq(cutOffMines([], [ev], ["coal>power~2"]).length, 0, "the route succeeded in the end")
+  eq(cutOffMines(failures, [ev], ["iron-ore>x"]).length, 0, "a built provider is not this goal's mine")
 })
 
 run("failure-rules")
