@@ -243,4 +243,15 @@ test("B481: a plan that failed the same way on the same layout and region is a r
   eq(sameFailure({ reason: a.reason, region }, { reason: a.reason, region }), false, "layout unknown")
 })
 
+test("P98 (jj71 seed 6666666): one failed route rules out that feed; the provider only when it is walled in or fails again", () => {
+  const f: FailedPlanFacts = facts({ edges: [A], provider: () => "built", failures: [{ key: A.role, failure: planFailure("other", "no pipe path (budget exhausted)") }] })
+  const feed = "providerNoTap:coal*>a=>a.in"
+  eq(kinds(f), `${feed} noTap:coal*>a`, "off: the first failure bans the provider")
+  eq(kinds({ ...f, failedFeeds: () => [] }), feed, "on: only the feed")
+  eq(kinds({ ...f, failedFeeds: () => ["a.in"] }), `${feed} noTap:coal*>a`, "the same feed again")
+  eq(kinds({ ...f, failedFeeds: () => ["a.in-2"] }), feed, "another port of the same consumer is no second consumer")
+  eq(kinds({ ...f, failedFeeds: () => ["b.in"] }), `${feed} noTap:coal*>a`, "a second consumer")
+  eq(kinds({ ...f, failedFeeds: () => [], failures: [{ key: A.role, failure: planFailure("other", "no start") }] }), `${feed} noTap:coal*>a`, "its port is walled in")
+})
+
 run("failure-rules")

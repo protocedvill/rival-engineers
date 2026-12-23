@@ -247,6 +247,8 @@ export interface Config {
   upgradeGoalsAtOnce: number
   /** P97: where a belt splits between science and stock rows, science goes first. */
   scienceBeforeStock: boolean
+  /** P98: a route that cannot be found rules out that feed, not its whole provider. */
+  banFailedFeedOnly: boolean
   /** D38: temporary chest-fed assembler cells per product (item=count, empty = none). */
   bootstrapFactories: string
   /** D38: seconds of a temporary factory's output the economy waits for before hand-crafting the rest. */

@@ -993,6 +993,14 @@ data.extend([
     order: "l-kn",
   },
   {
+    // P98 (user, 2026-12-23): off while it is compared with the present behaviour.
+    type: "bool-setting",
+    name: Settings.banFailedFeedOnly,
+    setting_type: "runtime-global",
+    default_value: false,
+    order: "l-ko",
+  },
+  {
     type: "int-setting",
     name: Settings.moduleBufferSlots,
     setting_type: "runtime-global",

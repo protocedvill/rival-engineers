@@ -51,6 +51,14 @@ export const CONSTRAINT_KINDS: ConstraintKind[] = ["noTap", "providerShort", "pr
 /** Flag kinds hold `true`; counting kinds (`growFails`, `cluster1Caps`) hold a number. */
 export type ConstraintStore = { [K in ConstraintKind]?: Record<string, number | true> }
 
+/** P98: the consumer ports (`role.port`) in `feed` constraints of `kind` whose provider is `from`. */
+export function feedsFrom(s: ConstraintStore | undefined, kind: ConstraintKind, from: string): string[] {
+  const prefix = `${from}=>`
+  const out: string[] = []
+  for (const k of keys(s, kind)) if (string.sub(k, 1, prefix.length) === prefix) out.push(string.sub(k, prefix.length + 1))
+  return out
+}
+
 export function feedKey(from: string, to: string, port: string): string {
   return `${from}=>${to}.${port}`
 }

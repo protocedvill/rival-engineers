@@ -116,6 +116,7 @@ export const Settings = {
   noOverbooking: "rival-engineers-no-overbooking",
   upgradeGoalsAtOnce: "rival-engineers-upgrade-goals-at-once",
   scienceBeforeStock: "rival-engineers-science-before-stock",
+  banFailedFeedOnly: "rival-engineers-ban-failed-feed-only",
   bootstrapFactories: "rival-engineers-bootstrap-factories",
   bootstrapFactoryWaitSeconds: "rival-engineers-bootstrap-factory-wait-seconds",
   bootstrapTempCellFeedPriority: "rival-engineers-bootstrap-temp-cell-feed-priority",

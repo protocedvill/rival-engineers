@@ -44,6 +44,33 @@ export interface FailedPlanFacts {
   connected?: (this: void, role: string) => boolean
   /** Whether provider `role` is already marked not to be tapped again (`noTap`). Absent: never. */
   untappable?: (this: void, role: string) => boolean
+  /** P98: the consumer ports (`role.port`) whose feed from provider `role` failed before (`providerNoTap`). Absent: P98 is off. */
+  failedFeeds?: (this: void, role: string) => string[]
+}
+
+/** P98: a provider is not tapped again once its routes to this many consumers have failed. */
+export const BAN_CONSUMERS = 2
+
+/**
+ * P98 (B491, `jj71` seed 6666666): whether a failed feed says something about the whole provider, not only about the feed.
+ * One pipe that ran out of search steps kept every other consumer off an oil field with 99% of its crude to spare. So:
+ * its port is walled in, the same feed has failed before, or routes to `BAN_CONSUMERS` consumers have failed.
+ */
+function bansProvider(f: FailedPlanFacts, e: { from: string; to: string; toPort: string }, failure: PlanFailure): boolean {
+  if (f.failedFeeds === undefined) return true
+  if (failure.reason === "no start" || failure.kind === "start-sealed") return true
+  const before = f.failedFeeds(e.from)
+  if (before.indexOf(portKey(e.to, e.toPort)) >= 0) return true
+  const consumers: string[] = [e.to]
+  const add = (to: string): void => {
+    if (consumers.indexOf(to) < 0) consumers.push(to)
+  }
+  for (const port of before) add(string.match(port, "^(.*)%.[^.]*$")[0] ?? port)
+  for (const x of f.failures) {
+    if (x.failure.kind === "busy" || x.failure.kind === "belt-tier") continue
+    for (const o of f.edges) if (o.role === x.key && o.from === e.from) add(o.to)
+  }
+  return consumers.length >= BAN_CONSUMERS
 }
 
 /** A built provider with no route out yet (see `FailedPlanFacts.connected`). */
@@ -61,7 +88,7 @@ function idle(f: FailedPlanFacts, role: string): boolean {
  * - B246: a route from a built provider already marked `noTap` that still finds no start (its port feeds another
  *   consumer, and taps are off) → `providerShort` (the design plans a parallel provider).
  * - B72: a new provider folded into a shared mine whose route failed → `ownSite`.
- * - B19: a failed connection from a provider the graph has → `noTap`.
+ * - B19: a failed connection from a provider the graph has → `noTap` (P98: only when `bansProvider`).
  */
 export function learnFromFailure(f: FailedPlanFacts): Learned[] {
   const out: Learned[] = []
@@ -101,7 +128,7 @@ export function learnFromFailure(f: FailedPlanFacts): Learned[] {
       }
     }
     for (const e of f.edges) {
-      if (e.role === key && f.provider(e.from) !== undefined && !idle(f, e.from)) out.push({ kind: "noTap", key: e.from, replan: "without taps", say: `${e.from} is not tapped again (${v})` })
+      if (e.role === key && f.provider(e.from) !== undefined && !idle(f, e.from) && bansProvider(f, e, failure)) out.push({ kind: "noTap", key: e.from, replan: "without taps", say: `${e.from} is not tapped again (${v})` })
     }
     // B246 (bench5 seed 44444, min 220): a built advanced-circuit provider fed one blue module; the design gave a second
     // blue module the same provider, whose port was taken, with taps off after the first "no start". Every replan
