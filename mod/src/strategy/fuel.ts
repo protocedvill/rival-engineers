@@ -582,7 +582,10 @@ export function serviceRetiring(ctx: FuelCtx): void {
     // P92: connected is not enough: together they must be able to make what the old mine still makes.
     // Only a mine that runs out (review): one retired for a better kind (D54) would otherwise stay for good.
     const resource = findModule(f.layout, n.id)?.def.anchor?.resource
-    if (ctx.config.mineOutputKept && (rec.early === true || rec.depleting === true) && heir !== undefined && heir !== "" && resource !== undefined && !fluidResource(resource) && !mineDry(ctx, n)) {
+    // B489 (`pp76rand` seed 6752307): a mine making 6.5 ore/s went for one making 2, as B486 lets it go for its sealed
+    // ports' sake. That case needs the same check, whatever P92's setting; one with only sealed ports goes at once (B259).
+    const forSealed = heir === "" && RE.hasOpenPort(rec, feeds, noMerge)
+    if (((ctx.config.mineOutputKept && heir !== "") || forSealed) && (rec.early === true || rec.depleting === true) && heir !== undefined && resource !== undefined && !fluidResource(resource) && !mineDry(ctx, n)) {
       const item = n.item ?? resource
       const capacity: Record<string, number> = {}
       // A replacement that is being replaced itself takes nothing over (review).
@@ -590,7 +593,7 @@ export function serviceRetiring(ctx: FuelCtx): void {
       const made = LG.rateIn(n.measured?.outputs ?? n.capacity.outputs, item)
       const shares = RE.takeOver(rec, feeds, made, capacity, (f.takenOver ??= {}))
       if (shares === undefined) {
-        if (rec.kept !== true) log(string.format("[rival-engineers] faction %s: %s (%s) stays: it makes %.1f/s, more than %s can take over (P92)", ctx.faction.name, n.role, n.id, made, heir))
+        if (rec.kept !== true) log(string.format("[rival-engineers] faction %s: %s (%s) stays: it makes %.1f/s, more than %s can take over (%s)", ctx.faction.name, n.role, n.id, made, forSealed ? "its open ports' new feeds" : heir, forSealed ? "B489" : "P92"))
         rec.kept = true
         continue
       }

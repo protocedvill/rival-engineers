@@ -1,5 +1,5 @@
 import { eq, ok, run, test } from "./harness"
-import { beginRetire, mineDrainRate, mineShortIn, pruneRetiring, replacement, RetireFeed, RetireRecord, shouldRebuild, shouldRetire, takeOver } from "../src/strategy/retire"
+import { hasOpenPort, beginRetire, mineDrainRate, mineShortIn, pruneRetiring, replacement, RetireFeed, RetireRecord, shouldRebuild, shouldRetire, takeOver } from "../src/strategy/retire"
 
 // T1: D76 retirement (replaces goalpost 1's verified handover). A retiring provider keeps producing until its drills run
 // dry or every consumer port it feeds is also fed by a built provider that did not feed that port when it began.
@@ -142,6 +142,20 @@ test("P92: connected replacements take over only what they can make together, le
   eq(two?.["ore~11"], 4, "two replacements together")
   eq(takeOver(r, [...now, feed("ore~11", "b.in", false)], 8, { "ore/3~2": 4, "ore~11": 10 }, {}), undefined, "one still being built does not count")
   ok(takeOver(r, now, 0, {}, {}) !== undefined, "a mine that makes nothing goes")
+})
+
+test("B489 (pp76rand seed 6752307): a mine freed for its sealed ports first needs its open ports' new feeds to match it", () => {
+  const records: Record<string, RetireRecord> = {}
+  const feeds = [feed("ore", "a.in"), feed("ore", "b.in"), feed("ore", "c.in")]
+  beginRetire(records, "ore", "n17", 0, "falls short", feeds, true)
+  const r = records.ore
+  const sealed = { "b.in": true, "c.in": true }
+  const now = [...feeds, feed("ore~3", "a.in")]
+  eq(replacement(r, now, sealed), "", "B486: free to go")
+  ok(hasOpenPort(r, now, sealed))
+  eq(takeOver(r, now, 6.5, { "ore~3": 2 }, {}), undefined, "6.5/s against 2/s: it stays")
+  eq(takeOver(r, now, 1.5, { "ore~3": 2 }, {})?.["ore~3"], 1.5, "nearly dry: it goes")
+  ok(!hasOpenPort(r, feeds, { "a.in": true, ...sealed }), "only sealed ports: B259 decides")
 })
 
 run("retire")

@@ -117,6 +117,15 @@ export function replacement(r: RetireRecord, feeds: RetireFeed[], noMerge?: Reco
 }
 
 /**
+ * B489: whether a port `r` feeds could get its new feed beside it (it takes merges). `replacement` lets such a mine go
+ * for its sealed ports' sake (B486); what the open ports' new feeds can make is then all its consumers have left.
+ */
+export function hasOpenPort(r: RetireRecord, feeds: RetireFeed[], noMerge?: Record<string, boolean>): boolean {
+  for (const port of portsOf(feeds, r.role)) if (noMerge?.[port] !== true) return true
+  return false
+}
+
+/**
  * P92 (B484; user, in-session 2026-12-23): what the new providers on `r`'s ports take over of the `made` items/s it still
  * makes: a share per role, or undefined while they cannot make that much together. `capacity` is what each role can make,
  * `booked` what it already took over from other retired providers. Three mines making 12 ore/s went for one that could
