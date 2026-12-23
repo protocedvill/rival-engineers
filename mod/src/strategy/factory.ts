@@ -1503,7 +1503,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   }
   // B479 (`rn60` seed 3891760, 8.8-9.3 h): B52 looks at nodes, and a repair has none. Growth g126 rerouted the iron ore
   // trunk that repair g122 was still placing; g126 met g122's ghosts and g122 met g126's layout, both were abandoned with
-  // the old trunk picked up, and iron never recovered. It waits as another repair would (B180).
+  // the old trunk picked up, and iron was short for five game-hours. It waits as another repair would (B180).
   const changed: string[] = []
   for (const e of [...plan.remove, ...plan.add]) if (changed.indexOf(e.owner) < 0 && (f.layout.routes[e.owner] !== undefined || LO.findModule(f.layout, e.owner) !== undefined)) changed.push(e.owner)
   const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
