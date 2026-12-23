@@ -63,7 +63,7 @@ end)
 
 -- Every 10 game-minutes from 5 h: belts whose lanes hold nothing the waiting inserter's machine can take, though both
 -- lanes hold items (a lane held by a foreign item, B107/B124): which items, on which lane, where.
-script.on_nth_tick(36001, function(e)
+local function lanes_held(e)
   if e.tick < 1080000 then return end
   local surface_forces = {}
   for _, f in pairs(game.forces) do if string.sub(f.name, 1, 5) == "rival" then surface_forces[#surface_forces + 1] = f end end
@@ -114,4 +114,8 @@ script.on_nth_tick(36001, function(e)
     lines = lines + 1
     if lines <= 16 then log(string.format("[probe-lanes] tick=%d %s inserters=%d first belt %.1f,%.1f", e.tick, k, groups[k].n, groups[k].x, groups[k].y)) end
   end
+end
+script.on_nth_tick(36001, function(e)
+  local ok, err = pcall(lanes_held, e)
+  if not ok then log("[probe-lanes] error " .. tostring(err)) end
 end)
