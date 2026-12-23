@@ -31,6 +31,29 @@ export function needsPower(e: ModuleEntity, facts: ProtoFacts): boolean {
   return f.electric === true || f.type === "generator"
 }
 
+/** B469: the first tile of a shortest chain (wire hops) from the `linked` tiles to one that `powers`, or -1. Ties: tile order. */
+function firstHop(tiles: { x: number; y: number }[], linked: boolean[], used: boolean[], powers: (this: void, ci: number) => boolean, reach: number): number {
+  const first: number[] = []
+  const queue: number[] = []
+  for (let ci = 0; ci < tiles.length; ci++) {
+    first[ci] = !used[ci] && linked[ci] ? ci : -1
+    if (first[ci] >= 0) queue.push(ci)
+  }
+  for (let qi = 0; qi < queue.length; qi++) {
+    const at = queue[qi]
+    if (powers(at)) return first[at]
+    for (let ci = 0; ci < tiles.length; ci++) {
+      if (used[ci] || first[ci] >= 0) continue
+      const dx = tiles[ci].x - tiles[at].x
+      const dy = tiles[ci].y - tiles[at].y
+      if (dx * dx + dy * dy > reach * reach + 1e-9) continue
+      first[ci] = first[at]
+      queue.push(ci)
+    }
+  }
+  return -1
+}
+
 /**
  * Returns new pole entities (in module-local coordinates) covering every powered entity of `entities` inside
  * `footprint`, or errors if it can't. `blocked` tiles (keys "x,y") are never used.
@@ -108,24 +131,11 @@ export function placePoles(
       }
     }
     if (bestGain === 0) {
-      // No tile in reach powers anything yet: step toward the nearest unpowered consumer (first such tile in order).
-      let bestDist = math.huge
-      for (let ci = 0; ci < candidates.length; ci++) {
-        if (used[ci] || (!linked[ci] && poles.length > 0)) continue
-        const c = candidates[ci]
-        let nearest = math.huge
-        for (let i = 0; i < consumers.length; i++) {
-          if (covered[i]) continue
-          const b = consumers[i]
-          const dx = Math.max(b.x1 - c.x, 0, c.x - b.x2)
-          const dy = Math.max(b.y1 - c.y, 0, c.y - b.y2)
-          nearest = Math.min(nearest, dx * dx + dy * dy)
-        }
-        if (nearest < bestDist) {
-          best = ci
-          bestDist = nearest
-        }
-      }
+      // No tile in reach powers anything yet: take the first pole of a shortest chain, in wire hops over free tiles, to a
+      // tile that does. B469 (`ar37` seed 6752307): stepping to the free tile nearest an unpowered drill filled the gap
+      // between two drill columns with 19 poles on neighbouring tiles; all their wires went to each other, none was left
+      // for the grid, and the mine stood 75% unpowered for 8 game-hours.
+      best = firstHop(candidates, linked, used, (ci) => coverList[ci].some((i) => !covered[i]), reach)
     }
     if (best < 0) error(`placePoles: no connected free tile left; ${remaining()} consumers unpowered`)
     const c = candidates[best]

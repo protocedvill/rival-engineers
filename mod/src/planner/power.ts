@@ -66,6 +66,8 @@ export interface PoleJob {
   current?: PoleSearch
   added: PoleId[]
   failures: Record<string, string>
+  /** B469: owners left with part of their poles off the grid, and why (`poleFailure`); logged, no plan failure. */
+  partial?: Record<string, string>
   work: number
   /** Module ids that ended up powered (or were). */
   connected: ModuleId[]
@@ -396,8 +398,11 @@ function ownerPowered(job: PoleJob, owner: string): boolean {
 
 /** An owner that could not be joined. B421: one with part of its poles on the grid is as it was, no reason to fail a plan. */
 function poleFailure(job: PoleJob, owner: ModuleId, why: string): void {
-  if (partlyPowered(job, owner)) job.connected.push(owner)
-  else job.failures[owner] = why
+  if (partlyPowered(job, owner)) {
+    job.connected.push(owner)
+    job.partial ??= {}
+    job.partial[owner] = why
+  } else job.failures[owner] = why
 }
 
 function ownerHasPoles(job: PoleJob, owner: string): boolean {

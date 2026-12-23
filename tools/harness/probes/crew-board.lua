@@ -45,3 +45,18 @@ script.on_nth_tick(215999, function(e)
     end
   end
 end)
+
+-- Every 10 game-minutes from 5 h: the pending goal specs and what the goal selection holds them against, for modules
+-- that never grow to their planned size (blue-science rows, B465).
+script.on_nth_tick(36000, function(e)
+  if e.tick < 1080000 then return end
+  local ok, s = pcall(remote.call, "rival-engineers", "goal_selection_snapshot", "1")
+  if not ok or s == nil then log("[probe-goals] " .. tostring(s)) return end
+  local st = { active = s.state.active, stalled = s.state.stalled, restoring = s.state.restoring, growsStarved = s.state.growsStarved, planning = s.state.planning }
+  log(string.format("[probe-goals] tick=%d state %s", e.tick, string.sub(serpent.line(st, { comment = false }), 1, 420)))
+  for i, sp in ipairs(s.specs) do
+    local c = {}
+    for k, v in pairs(sp) do if k ~= "techs" then c[k] = v end end
+    log(string.format("[probe-goals] tick=%d spec %d %s", e.tick, i, string.sub(serpent.line(c, { comment = false }), 1, 420)))
+  end
+end)

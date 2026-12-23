@@ -500,6 +500,32 @@ test("placePoles covers a row of inserters with connected poles", () => {
   ok(poles.length <= 4, `${poles.length} poles`)
 })
 
+test("B469 (ar37 seed 6752307): poles of a partly built mine step round its reserved drill tiles, not into a clump", () => {
+  // Two drill columns pairs; only the first pair's lower drills stand, every later drill's tiles are blocked.
+  const map = [
+    "..................", ".###.###..###.###.", ".#######..#######.", ".#######..#######.", ".###=###..#######.", ".###=#D#..#######.",
+    ".###=###..#######.", ".###=###..#######.", ".#D#=#D#..#######.", ".###=###..#######.", ".###=###..#######.", ".#D#=#D#..#######.",
+    ".###=###..#######.", ".###=###..#######.", ".###=#D#..#######.", ".###=###..#######.", ".###=###..#######.", ".###=#D#..#######.",
+    ".###=###..#######.", ".###=###..#######.", ".###=#D#..#######.", ".###=###..#######.", ".###=###.....#....", ".###=###.....#....",
+    ".###=###.....#....", "...#=........#....", "..===#########....", "..#...............",
+  ]
+  const ents: ModuleEntity[] = []
+  const blocked: Record<string, boolean> = {}
+  for (let y = 0; y < map.length; y++) {
+    for (let x = 0; x < 18; x++) {
+      const c = string.sub(map[y], x + 1, x + 1)
+      if (c === "D") ents.push({ name: "electric-mining-drill", x: x + 0.5, y: y + 0.5, dir: NORTH })
+      else if (c === "=") ents.push({ name: "transport-belt", x: x + 0.5, y: y + 0.5, dir: NORTH })
+      if (c !== ".") blocked[`${x},${y}`] = true
+    }
+  }
+  const poles = placePoles({ w: 18, h: 28 }, ents, F, "small-electric-pole", blocked)
+  const pc = powerCheck([...ents, ...poles], F)
+  eq(pc.unpowered.length, 0, "unpowered")
+  eq(pc.networks, 1, "one network")
+  ok(poles.length <= 8, `${poles.length} poles`)
+})
+
 test("m7-b222 (user, 2026-11-14: a plastic supply point): a buffered chem row keeps its pipe input on the west edge", () => {
   const plain = chemRow(F, { recipe: "plastic-bar", chemPlants: 2 })
   const row = chemRow(F, { recipe: "plastic-bar", chemPlants: 2, buffer: "passive-provider-chest" })

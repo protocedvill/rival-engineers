@@ -158,6 +158,7 @@ test("B421: a module partly on the grid that cannot be joined fails no plan", ()
     // budgeted steps
   }
   eq(job.failures[moduleId("labs")], undefined, "left as it was")
+  ok(job.partial?.[moduleId("labs")] !== undefined, "B469: and the job says why")
 })
 
 test("B210: a built pole with five wires is no source and no target", () => {

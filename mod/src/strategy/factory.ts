@@ -2734,6 +2734,8 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   g.progressTick = ctx.tick
   const s = job.stats
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} (${g.kind}) planned in ${entry.scanTicks + entry.planTicks} ticks (work ${s.work}, ${s.searches} searches, ${s.ripups} rip-ups): ${parts.modules.length} modules, ${parts.routes.length} routes, ${parts.poles.length} poles`)
+  // B469: an empty pole repair "built" every 70 min while 75% of a mine stood unpowered; the reason was never logged.
+  for (const [owner, why] of pairs(job.poleJob?.partial ?? {})) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} leaves part of ${owner} off the grid: ${why}`)
   ctx.faction.brain!.steps++
   mark(ctx.faction, `${g.kind}-planned`)
 }
