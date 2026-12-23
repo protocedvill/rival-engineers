@@ -8,12 +8,13 @@ import { routeEntities, splitterTiles } from "../src/planner/build-list"
 import { buildGraph } from "../src/planner/graph"
 import { asciiTerrain, boxTiles, FREE, keyX, keyY, TerrainView, tkey, WATER } from "../src/planner/grid"
 import { rerootInputs } from "../src/planner/orphans"
-import { bumpLayout, checkLayout, checkLayoutIndexes, commitModule, commitRoute, findModule, landsDownstream, layoutRevision, lineKey, LayoutState, newLayout, PlacedModule, pointFeeds, portApproach, rerootTap, Route, unmarkModule } from "../src/planner/layout"
+import { bumpLayout, checkLayout, checkLayoutIndexes, commitModule, commitRoute, findModule, landsDownstream, layoutRevision, lineKey, LayoutState, newLayout, PlacedModule, pointFeeds, portApproach, rerootTap, ripRoute, Route, unmarkModule } from "../src/planner/layout"
 import { LANE_HOP, laneWayOut, openPortEnds, placedPatch, placeNow, wholePatchCandidate } from "../src/planner/placement"
 import { preparePlanDelta } from "../src/planner/plan-delta"
 import { cutsOwnTrunk, ripWithJoins } from "../src/planner/move"
 import { planReroute } from "../src/planner/reroute"
-import { cloneLayout, ConnectionRequest, newPlanJob, newRoutingJob, planNow, PlanRequest, replacementAvoid, ripForReplace, runJob } from "../src/planner/plan"
+import { mergeGoals } from "../src/planner/merge"
+import { cloneLayout, ConnectionRequest, newPlanJob, newRoutingJob, planNow, PlanRequest, portFedByOther, replacementAvoid, ripForReplace, runJob } from "../src/planner/plan"
 import { EARLY_COMPACT, LayoutPolicy, packingScorer, placementTerms, policyIds, registerPolicy, selectPolicy } from "../src/planner/policy"
 import { newTraceSink, planTrace } from "../src/planner/trace"
 import { eq, near, ok, run, test } from "./harness"
@@ -912,6 +913,41 @@ test("B473: a ripped trunk takes the plan's merges onto it along; a merge never 
   mb.tapOf = rid("nb")
   ok(cutsOwnTrunk(s3, cur, [rid("ab")]) !== undefined, "the belt its trunk merges into")
   ok(cutsOwnTrunk(s3, cur, [rid("nb")]) !== undefined, "the belt its trunk taps")
+})
+
+test("B476: a merge above a ripped tap no longer feeds the tap's port: the reroute goes to the port, not onto that merge", () => {
+  // cb60 seed 3333 g143: a second mine's belt joined the trunk above the taps of a steel row and four others. Ripped and
+  // routed again, each tap counted that belt (it names the port) as the port's feed and merged onto it: five coal ports
+  // stood without coal for hours.
+  const terrain = asciiTerrain(field(40, 30))
+  const state = newLayout()
+  const a = source("a", EAST)
+  const b = sink("b", SOUTH)
+  const c = sink("c", EAST)
+  const m = source("m", EAST)
+  place(state, a, 2, 10)
+  place(state, b, 20, 22)
+  place(state, c, 30, 10)
+  place(state, m, 2, 2)
+  const tp = policy({ topology: "splitter-tap" })
+  const region = { x: 0, y: 0, w: 40, h: 30 }
+  eq(runJob(newRoutingJob(request([a, b, c], [conn("ac", "a", "c"), conn("ab", "a", "b")], 40, 30), YELLOW, state, ["ac", "ab"]), terrain, F, tp).phase, "done", "trunk and tap")
+  eq(state.routes["route:ab"].tapOf, "route:ac")
+  eq(runJob(newRoutingJob(request([a, b, c, m], [{ ...conn("mb", "m", "b"), merge: true }], 40, 30), YELLOW, state, ["mb"]), terrain, F, tp).phase, "done", "the second provider")
+  const mb = state.routes["route:mb"]
+  const join = (mb.merge ?? mb.mergeSplitter)!
+  eq(state.routeOcc[tkey(join.x, join.y)], "route:ac", "it joins the trunk above the tap")
+  const to = { module: moduleId("b"), port: "in" }
+  ok(landsDownstream(state, "route:mb", to), "its items reach b over the tap")
+  ok(portFedByOther(state, to, "ab"), "so it feeds the port")
+  const cut = cloneLayout(state)
+  ripRoute(cut, routeId("route:ab"))
+  eq(portFedByOther(cut, to, "ab"), false, "without the tap it does not")
+  eq(mergeGoals(cut, to, undefined).length, 0, "and nothing on its way leads to the port")
+  const plan = planReroute(state, terrain, F, tp, YELLOW, [routeId("route:ab")], region)
+  ok(plan.ok, plan.reason ?? "")
+  ok(landsDownstream(plan.layout, "route:ab", to), "the tap reaches its port again")
+  ok(landsDownstream(plan.layout, "route:mb", to), "and with it the second provider")
 })
 
 test("B428: a merge tries the spots its window cut off in a wider one, though the nearest spot is boxed in", () => {

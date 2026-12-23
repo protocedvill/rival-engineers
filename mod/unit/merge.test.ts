@@ -104,7 +104,7 @@ test("merge: the trunk must run straight through for a splitter, but a curve sti
 
 /** A consumer module taking `rate` coal/s on `in-coal` (what P44's side-load check reads). */
 function withConsumer(l: LayoutState, rate: number): LayoutState {
-  const m = { id: moduleId("consumer"), def: { ports: [{ id: "in-coal", kind: "belt-in", item: "coal" }], rates: { inputs: [{ item: "coal", perSecond: rate }], outputs: [] } }, rect: { x: 0, y: 30, w: 4, h: 4 } }
+  const m = { id: moduleId("consumer"), def: { ports: [{ id: "in-coal", kind: "belt-in", item: "coal", dir: 8, pos: { x: 0.5, y: 0.5 } }], rates: { inputs: [{ item: "coal", perSecond: rate }], outputs: [] } }, rect: { x: 10, y: 16, w: 4, h: 4 }, origin: { x: 10, y: 16 } }
   l.modules = [m as never]
   return l
 }

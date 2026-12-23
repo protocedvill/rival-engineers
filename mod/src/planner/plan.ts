@@ -612,7 +612,11 @@ export function portFedByOther(layout: LayoutState, to: PortRef, conn: string): 
     // B93 (sweep 3e1c4d7 seed 1376111): only the connection's own route (its id) is not a feed. (Route adoption, removed
     // by D76, kept routes under the replacement connection's name with an id of their own; skipping them by name routed
     // the replacement into the port they held.)
-    if (rid !== `route:${conn}`) return true
+    if (rid === `route:${conn}`) continue
+    // B476 (`cb60` seed 3333, 9.2 h): a merge names the port it was planned for, but its trunk may have led there only
+    // through a tap that was ripped since. It counted as a feed, so the port's own belt became a merge onto it, and five
+    // coal ports got nothing for hours: a merge feeds the port only if its items still arrive there.
+    if (r.fluid !== undefined || (r.merge ?? r.mergeSplitter) === undefined || landsDownstream(layout, rid, to)) return true
   }
   return false
 }

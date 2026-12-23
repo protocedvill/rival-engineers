@@ -1666,6 +1666,18 @@ export function pointFeeds(layout: LayoutState, x: number, y: number, to: PortRe
   return (r.merge ?? r.mergeSplitter) !== undefined && landsDownstream(layout, r.id, to, carries)
 }
 
+/**
+ * B476: whether items on route `r` at step `at` reach port `to`: over the route's end, a tap at or after the step, or the
+ * route it joins. A port that is not in the layout can't be judged: true.
+ */
+export function stepFeeds(layout: LayoutState, r: Route, at: number, to: PortRef): boolean {
+  const m = findModule(layout, to.module)
+  const p = m !== undefined ? findPort(m, to.port) : undefined
+  if (m === undefined || p === undefined) return true
+  if (reachesFrom(layout, r, at, to, portOutside(m, p), portTile(m, p), 0)) return true
+  return (r.merge ?? r.mergeSplitter) !== undefined && landsDownstream(layout, r.id, to)
+}
+
 function reachesFrom(layout: LayoutState, r: Route, from: number, to: PortRef, goal: { x: number; y: number }, inner: { x: number; y: number }, depth: number, carries?: (this: void, r: Route) => boolean): boolean {
   if (carries !== undefined && !carries(r)) return false
   if (endsAt(r, to, goal, inner)) return true

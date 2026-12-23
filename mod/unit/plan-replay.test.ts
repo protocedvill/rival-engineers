@@ -11,7 +11,7 @@ import { BeltTier, beltTiers, tierByBelt } from "../src/planner/capacity"
 import { routeId, layoutClaimTag } from "../src/shared/ids"
 import { rekeyLayout, rekeyRequest } from "../src/planner/rekey"
 import { dirIndex, FOREIGN, FREE, keyX, keyY, OWN, ROCK, TerrainView, tkey, TREE, UNKNOWN } from "../src/planner/grid"
-import { checkLayoutIndexes, findModule, growthUnitRects, layoutMargins, LayoutState, moduleMargin, portOutside, portTag, ripRoute, routeDangles } from "../src/planner/layout"
+import { checkLayoutIndexes, findModule, growthUnitRects, landsDownstream, layoutMargins, LayoutState, moduleMargin, portOutside, portTag, ripRoute, routeDangles } from "../src/planner/layout"
 import { CompareResult, logisticsFirst, newPlanJob, PlanRequest, runJob, stepPlan } from "../src/planner/plan"
 import { freeOrePatches, freePatchRate, laneLeadsOut, laneWayOut, layoutLaneGround, openPortEnds, sealedInputs } from "../src/planner/placement"
 import { EARLY_COMPACT, LayoutPolicy } from "../src/planner/policy"
@@ -96,6 +96,27 @@ function currentPolicy(captured: LayoutPolicy): LayoutPolicy {
     smelting: captured.smelting ?? p.smelting,
     utilization: captured.utilization,
   }
+}
+
+/** B476: the belt ports (`module.port`) some route's items reach. */
+function fedPorts(l: LayoutState): Record<string, boolean> {
+  const out: Record<string, boolean> = {}
+  for (const id of l.routeOrder) {
+    const r = l.routes[id]
+    if (r.fluid === undefined && landsDownstream(l, id, r.to)) out[`${r.to.module}.${r.to.port}`] = true
+  }
+  return out
+}
+
+/** Ports of `before` that a route of `l` still names but none reaches. */
+function cutPorts(before: Record<string, boolean>, l: LayoutState): string[] {
+  const now = fedPorts(l)
+  const out: string[] = []
+  for (const id of l.routeOrder) {
+    const k = `${l.routes[id].to.module}.${l.routes[id].to.port}`
+    if (before[k] === true && now[k] !== true && out.indexOf(k) < 0) out.push(k)
+  }
+  return out
 }
 
 interface ReplayOptions {
@@ -208,6 +229,7 @@ function replay(name: string, opts: ReplayOptions = {}): void {
     const ug = tonumber(os.getenv("REPLAY_UNDERGROUND") ?? "")
     if (ug !== undefined) fx.tiers = fx.tiers.map((t) => ({ ...t, maxUnderground: ug }))
     const tier = tierByBelt(fx.tiers, fx.belt) ?? fx.tiers[0]
+    const fedBefore = fx.base !== undefined ? fedPorts(fx.base) : {}
     const job = newPlanJob(fx.request, tier, fx.base, fx.tiers)
     const tJob = os.clock()
     const view = fixtureView(fx)
@@ -295,6 +317,8 @@ function replay(name: string, opts: ReplayOptions = {}): void {
       const beforeIdx: Record<string, boolean> = {}
       if (fx.base !== undefined) for (const p of checkLayoutIndexes(fx.base).problems) beforeIdx[p] = true
       ok(dead.length === 0, `B473: no route of the plan joins nothing: ${dead.slice(0, 3).join("; ")}`)
+      const cut = cutPorts(fedBefore, job.layout)
+      ok(cut.length === 0, `B476: no port the base fed is left without a belt: ${cut.slice(0, 3).join("; ")}`)
       const indexes = checkLayoutIndexes(job.layout).problems.filter((p) => !beforeIdx[p])
       ok(indexes.length === 0, `layout indexes valid: ${indexes.slice(0, 3).join("; ")}`)
       // M7c.8: nothing the plan adds is left off the network (each pump pole counts on its own).
@@ -1113,11 +1137,11 @@ replay("acc10b-seed44444-g109-rim", { expect: "done" })
 replay("eff3-seed11-g147-installed", { expect: "done" })
 // B394 (fx8 seed 44444 g68, ~6 h): the labs' blue input (-655,620) sat in a pocket whose only way in crossed the built
 // tap `iron-plate>...>stock:steam-engine.in-iron-plate` where no tunnel fits; every rip pass failed "no path" over windows
-// up to 577x433 (hours and 240 MB in game), and the plan re-placed the blue-pack row instead. The move pass moves that tap
-// (it taps its trunk again elsewhere) and the blue route goes in at window 1. The plan then fails on poles: the plan's
-// new routes evict the pole line to the oil complex (n67, n72, n74), and the capture's ground east of x -458 is unknown,
-// so it cannot be laid again here (a separate problem).
-replay("fx8-s44444-g68-walled", { expect: "any", failureExcludes: "labs.in-chemical-science-pack", moves: 1 })
+// up to 577x433 (hours and 240 MB in game), and the plan re-placed the blue-pack row instead. The move pass moved that tap
+// and the blue route went in at window 1. B476: only by cutting the steam-engine row off its iron: the moved tap was laid
+// as a merge onto the row's other feed, which had reached the port through that very tap. The tap has no other way to its
+// port, so the move is refused and the plan fails on the blue route again.
+replay("fx8-s44444-g68-walled", { expect: "failed", failureIncludes: "labs.in-chemical-science-pack" })
 // B419 (rx12 seed 1376111 g72, ~30 game-min in game): the green row's iron port opens on a 2x2 pocket whose only way on
 // turns back over the route's own underground exit. No route exists; the search ran out of windows up to 463x518 to find
 // out (11.2M work), three times over. The pocket proof ends it at window 1 (0.72M).

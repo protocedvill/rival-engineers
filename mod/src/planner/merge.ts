@@ -7,7 +7,7 @@
 // Pure: no Factorio globals (T1: mod/unit/merge.test.ts).
 
 import { ccw, cw, DX, DY, manhattan, tkey } from "./grid"
-import { findModule, LayoutState, pointFeeds, portRate, PortRef, Route, routeDangles } from "./layout"
+import { findModule, LayoutState, pointFeeds, portRate, PortRef, Route, routeDangles, stepFeeds } from "./layout"
 import { joinTiles } from "./tunnel"
 
 /** One place a second route can join an existing route to the same consumer. */
@@ -96,6 +96,17 @@ export function mergeGoals(layout: LayoutState, to: { module: string; port: stri
         consider(f, f.steps.length)
       }
     }
+    // B476: only the part of the belt whose items still reach the port (a tap further down may have been ripped, or lead
+    // elsewhere now). If a tile's items arrive, so do those of every tile before it: search for the last one.
+    let reach = 0
+    for (let lo = 0, hi = end; lo < hi;) {
+      const mid = math.floor((lo + hi) / 2)
+      if (stepFeeds(layout, r, mid, to as PortRef)) {
+        reach = mid + 1
+        lo = mid + 1
+      } else hi = mid
+    }
+    end = reach
     let heading = r.tapOf === undefined && r.startDir !== undefined ? r.startDir : -1
     for (let i = 0; i < end; i++) {
       const st = r.steps[i]
