@@ -1763,31 +1763,39 @@ function nearestFreeTree(ctx: Ctx, near: MapPosition, radius: number): LuaEntity
 }
 
 /** A resource entity of `name` near `near`, off reserved tiles, holding at least `count`. */
+/**
+ * An ore tile of `name` the crew may mine by hand: on the best patch near `near` that has one. B472 (`rn60` seed
+ * 6752307): only the best patch was tried, so once it was mined out or covered no hand mining was possible while
+ * another known patch held millions.
+ */
 function freeResource(ctx: Ctx, name: string, near: MapPosition, count: number): LuaEntity | undefined {
-  const patch = bestPatch(ctx.brain.patches, name, near, 1)
-  if (!patch) return undefined
-  const p = { x: math.min(math.max(near.x, patch.x1), patch.x2), y: math.min(math.max(near.y, patch.y1), patch.y2) }
+  const tried: Record<number, boolean> = {}
   const others = otherClaims(ctx.faction.name, ctx.faction.surface)
-  for (const radius of [10, 24, 64]) {
-    const found = findEntities(ctx.surface, { name, position: p, radius })
-    let best: LuaEntity | undefined
-    let bestD = 0
-    for (const e of found) {
-      if (e.amount < count) continue
-      if (ctx.brain.reserved[tkey(math.floor(e.position.x), math.floor(e.position.y))]) continue
-      // D46: never in another faction's field (nor on its claimed ground).
-      if (others.length > 0 && claimed(others, tkey(math.floor(e.position.x), math.floor(e.position.y)))) continue
-      const k = `res:${math.floor(e.position.x)},${math.floor(e.position.y)}`
-      if (keyActive(ctx, k)) continue
-      const d = positionDistance(e.position, near)
-      if (best === undefined || d < bestD) {
-        best = e
-        bestD = d
+  for (;;) {
+    const patch = bestPatch(ctx.brain.patches, name, near, 1, tried)
+    if (!patch) return undefined
+    tried[patch.id] = true
+    const p = { x: math.min(math.max(near.x, patch.x1), patch.x2), y: math.min(math.max(near.y, patch.y1), patch.y2) }
+    for (const radius of [10, 24, 64]) {
+      const found = findEntities(ctx.surface, { name, position: p, radius })
+      let best: LuaEntity | undefined
+      let bestD = 0
+      for (const e of found) {
+        if (e.amount < count) continue
+        if (ctx.brain.reserved[tkey(math.floor(e.position.x), math.floor(e.position.y))]) continue
+        // D46: never in another faction's field (nor on its claimed ground).
+        if (others.length > 0 && claimed(others, tkey(math.floor(e.position.x), math.floor(e.position.y)))) continue
+        const k = `res:${math.floor(e.position.x)},${math.floor(e.position.y)}`
+        if (keyActive(ctx, k)) continue
+        const d = positionDistance(e.position, near)
+        if (best === undefined || d < bestD) {
+          best = e
+          bestD = d
+        }
       }
+      if (best) return best
     }
-    if (best) return best
   }
-  return undefined
 }
 
 function gatherPriority(ctx: Ctx, item: string): number {

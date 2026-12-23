@@ -17,6 +17,8 @@ import { stampParts } from "../planner/runtime"
 import { FactoryState, startFactory } from "../strategy/factory"
 import { moduleFurnaces } from "../strategy/factory-report"
 import { ModuleDef } from "../modules/types"
+import { tkey } from "../planner/grid"
+import { scanPatches } from "../world/resources"
 import { hasCapacity } from "../strategy/stage"
 import * as CS from "../strategy/constraints"
 
@@ -112,6 +114,42 @@ describe("B17 material sources", () => {
       assert(watch.shuffles === 0, `no job moved plates to the depot (${msg})`)
       assert(watch.handSourcing === 0, `nothing was hand-mined (${msg})`)
       assert(furnace.get_item_count("iron-plate") === 40, `the craft's 60 plates came out of the furnace (${furnace.get_item_count("iron-plate")} left)`)
+    })
+  })
+
+  test("B472: with the near coal patch covered, the crew mines the next known one", () => {
+    const lab = createLab(64)
+    const faction = createFaction("b472", { position: at(lab, -50, 0), crew: 2, starterItems: {} })
+    const brain = startBootstrap(faction, at(lab, -50, 0))
+    const depot = chest(lab, at(lab, -52, 0), faction.force)
+    addStockpile(faction, depot)
+    // Two patches farther apart than the search radius (64); every tile of the near one is under a planned building.
+    for (let dx = 0; dx < 5; dx++) for (let dy = 0; dy < 5; dy++) {
+      lab.surface.create_entity({ name: "coal", position: at(lab, -44.5 + dx, dy + 0.5), amount: 5000 })
+      lab.surface.create_entity({ name: "coal", position: at(lab, 48.5 + dx, dy + 0.5), amount: 5000 })
+      const q = at(lab, -45 + dx, dy)
+      brain.reserved[tkey(q.x, q.y)] = true
+    }
+    brain.patches = scanPatches(lab.surface, lab.origin, 64)
+    brain.goals = []
+    brain.rescanAt = undefined
+    brain.nextThink = game.tick
+    addJob(faction.board, {
+      kind: "craft",
+      pos: depot.position,
+      materials: [{ item: "coal", count: 20 }],
+      payload: { kind: "craft", recipe: "iron-gear-wheel", count: 1, item: "iron-gear-wheel", deliverTo: depot },
+    }, game.tick)
+    const gathers = (): number[] => {
+      const xs: number[] = []
+      for (const id of faction.board.active) {
+        const p = faction.board.jobs[id].payload
+        if (p.kind === "gather" && p.item === "coal") xs.push(faction.board.jobs[id].pos.x - lab.origin.x)
+      }
+      return xs
+    }
+    waitFor(600, () => gathers().length > 0, () => "a coal gather job", () => {
+      for (const x of gathers()) assert(x > 40, `on the free patch, not the covered one (${x})`)
     })
   })
 
