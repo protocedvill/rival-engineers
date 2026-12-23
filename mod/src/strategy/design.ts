@@ -52,6 +52,8 @@ export interface DesignContext {
    * an impossible rate or replaces it.
    */
   providerShort?: Record<string, boolean>
+  /** B475: provider roles whose belts are not tapped again (`noTap`). */
+  untappable?: Record<string, boolean>
   /**
    * D76: roles being retired. Their consumers get a replacement under a distinct parallel role whose edge merges into
    * the belt the retiring provider still feeds, so both feed the consumer until the old one goes (its belt goes with it
@@ -1085,11 +1087,15 @@ function builtLeft(w: Walk, role: string): number | undefined {
  * consumers it already feeds (`feeds`), up to its capacity; every other consumer, and what is over its capacity, goes to
  * the parallel provider. A provider feeding none of them keeps the old capacity-only split (its own consumers are not in
  * this list; B97 keeps a built provider in the design).
+ * B475: unless its port is taken by a belt that is not tapped again (`untappable`: `noTap`): then it can serve no one new.
  */
-export function shortSplit(consumers: Demand[], capacity: number, feeds: Record<string, boolean> | undefined): { keep: Demand[]; rest: Demand[] } | undefined {
+export function shortSplit(consumers: Demand[], capacity: number, feeds: Record<string, boolean> | undefined, untappable = false): { keep: Demand[]; rest: Demand[] } | undefined {
   let rate = 0
   for (const c of consumers) rate += c.rate
   const unfed = feeds !== undefined ? consumers.filter((c) => feeds[`${c.to}.${c.toPort}`] !== true) : []
+  // `fa60` seed 11 (3.6 h): the plastic row fed only its stock chest, which is no consumer in this list, over a belt with
+  // no room for a splitter; the circuit row was given to it again after every "no start" (8 in a row, fail fast).
+  if (untappable && feeds !== undefined && unfed.length === consumers.length && next(feeds)[0] !== undefined) return { keep: [], rest: [...consumers] }
   const moved = unfed.length > 0 && unfed.length < consumers.length
   if (rate <= capacity + EPS && !moved) return undefined
   const split = splitDemand(moved ? consumers.filter((c) => unfed.indexOf(c) < 0) : consumers, capacity)
@@ -1286,7 +1292,7 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   // A short provider serves only the consumers it already feeds; every new one goes to the parallel provider.
   const feeds = ctx.providerFeeds?.[role]
   const short = fixedCapacity === undefined && capacity !== undefined && ctx.providerCaps?.[role] !== undefined && ctx.providerShort?.[role] === true
-  const split = short ? shortSplit(consumers, capacity!, feeds) : undefined
+  const split = short ? shortSplit(consumers, capacity!, feeds, ctx.untappable?.[role] === true) : undefined
   if (split !== undefined) {
     const mergePorts: Record<string, boolean> = {}
     for (const c of split.keep) mergePorts[`${c.to}.${c.toPort}`] = true

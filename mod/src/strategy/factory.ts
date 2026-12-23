@@ -646,6 +646,7 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     trackOilRebuilds: factory !== undefined,
     rebuilds: FU.activeRebuilds(factory),
     providerShort: CS.flags(getFactory(ctx.faction.name)?.constraints, "providerShort"),
+    untappable: CS.flags(getFactory(ctx.faction.name)?.constraints, "noTap"),
     noMerge: CS.flags(getFactory(ctx.faction.name)?.constraints, "noMerge"),
     minTopUp: ctx.config.factoryMinTopUp,
     ownSite: CS.flags(getFactory(ctx.faction.name)?.constraints, "ownSite"),

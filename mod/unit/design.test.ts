@@ -2437,6 +2437,27 @@ test("B301: a short provider with capacity to spare keeps only the consumers it 
   eq(`${s2.keep[0].rate}/${s2.rest.map((c) => `${c.to}:${c.rate}`).join(",")}`, "2/stock:plastic-bar:2,sulfur>battery:3", "over capacity: the fed consumer's excess moves too")
 })
 
+test("B475: a short provider whose taken port is not tapped again serves no new consumer, also when it feeds only a chest", () => {
+  // fa60 seed 11: the plastic row's one belt went to its stock chest (no consumer of this list); the circuit row was
+  // given to it again after every "no start".
+  const circuits = { item: "plastic-bar", rate: 1, to: "advanced-circuit>blue", toPort: "in-plastic-bar" }
+  const chest = { "stock:plastic-bar.in-plastic-bar": true }
+  const s1 = shortSplit([circuits], 0.9, chest, true)!
+  eq(`${s1.keep.length}/${s1.rest.map((c) => `${c.to}:${c.rate}`).join(",")}`, "0/advanced-circuit>blue:1", "all of it goes to the parallel provider")
+  eq(shortSplit([circuits], 5, chest, true)!.keep.length, 0, "capacity to spare does not matter")
+  eq(shortSplit([circuits], 5, chest), undefined, "it can still be tapped: the capacity rule (B60)")
+  eq(shortSplit([circuits], 5, {}, true), undefined, "nothing on its port: a route can start there (D84)")
+  eq(shortSplit([circuits], 5, { "advanced-circuit>blue.in-plastic-bar": true }, true), undefined, "a consumer it feeds stays")
+  // The whole design: a second row makes the item.
+  const target = { item: "iron-plate", perSecond: 2 }
+  const base = ctx({ enabled: ELECTRIC, sharing: { keep: {}, spare: {} } })
+  const role = design(base, target).nodes.find((n) => n.item === "iron-plate")!.role
+  const marked = { ...base, providerShort: { [role]: true }, providerCaps: { [role]: 2.5 }, providerFeeds: { [role]: { "stock:iron-plate.in-iron-plate": true } } }
+  const rows = (c: DesignContext): string => design(c, target).nodes.filter((n) => n.item === "iron-plate").map((n) => n.role).join(",")
+  eq(rows(marked), role, "tapped while it can be")
+  ok(rows({ ...marked, untappable: { [role]: true } }).split(",").indexOf(role) < 0, "else another row")
+})
+
 test("a retained producer books its generator capacity once across walks", () => {
   const role = "iron-plate>old"
   const d = design(ctx({
