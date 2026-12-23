@@ -15,7 +15,7 @@ import { destroyEntity, markDirty, newTerrain, scanChunk, terrainView } from "..
 import * as LIFT from "./lifted"
 import { DX, DY, keyX, keyY, Rect, tkey, Vec } from "../planner/grid"
 import * as LO from "../planner/layout"
-import type { LayoutState, PlacedModule, PlannedPole } from "../planner/layout"
+import type { LayoutState, PlacedModule } from "../planner/layout"
 import { preparePlanDelta } from "../planner/plan-delta"
 import type { PlanDelta } from "../planner/plan-delta"
 import { recordDiagnostic } from "../diagnostic-events"
@@ -1543,6 +1543,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   const replacesRoutes = plan.remove.some((e) => f.layout.routes[e.owner] !== undefined)
   f.layout = plan.layout
   // B37: the evicted poles are in `plan.remove`; the new lines join the power edges.
+  EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, f.layout, RT.getPlannerEntry)
   f.layout.evictedPoles = undefined
   powerEdges(f)
   const m = LO.findModule(f.layout, gr.node)!
@@ -2459,36 +2460,6 @@ function contested(ctx: Ctx, entry: NonNullable<ReturnType<typeof RT.getPlannerE
   return `contested: ${who.join(", ")}`
 }
 
-/** B46: removes the poles at `gone` (`name@x,y`) from a building goal's own layout and parts; returns how many. */
-export function dropPlannedPoles(layout: LayoutState, parts: BuildParts | undefined, gone: Record<string, boolean>): PlannedPole[] {
-  const drop: Record<string, boolean> = {}
-  const kept: PlannedPole[] = []
-  const dropped: PlannedPole[] = []
-  for (const p of layout.poles ?? []) {
-    if (!gone[`${p.name}@${p.x},${p.y}`]) {
-      kept.push(p)
-      continue
-    }
-    drop[p.id] = true
-    dropped.push(p)
-    LO.releasePoleTile(layout, tkey(p.x, p.y), p.line)
-  }
-  if (dropped.length === 0) return dropped
-  layout.poles = kept
-  if (parts !== undefined) parts.poles = parts.poles.filter((id) => !drop[id])
-  // B158: a line must not keep the id of a pole that no longer exists (`checkLayoutIndexes`: "names missing pole").
-  if (layout.poleLines !== undefined) {
-    const lines: typeof layout.poleLines = []
-    for (const line of layout.poleLines) {
-      const poles = line.poles.filter((id) => drop[id] !== true)
-      if (poles.length > 0) lines.push({ ...line, poles })
-    }
-    layout.poleLines = lines
-  }
-  LO.bumpLayout(layout)
-  return dropped
-}
-
 /**
  * A validated plan delta becomes the faction's layout; its new parts become graph nodes and edges and are built.
  *
@@ -2594,21 +2565,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     }
     for (const gh of findEntities(ctx.surface, { ghost_name: p.name, position: at, force: ctx.faction.force, limit: 1 })) destroyEntity(gh)
   }
-  // B46: a goal still building may have planned some of these poles. Its own copy of its plan drops them, so it neither
-  // ghosts them once its clearing is done nor re-places them in a leftover round (seed 11: g10's route evicted the
-  // mall's pole line while the mall was still clearing; the mall then ghosted a pole onto g10's built belt).
-  const gone: Record<string, boolean> = {}
-  for (const p of layout.evictedPoles ?? []) if (!relaid[`${p.name}@${p.x},${p.y}`]) gone[`${p.name}@${p.x},${p.y}`] = true
-  for (const other of f.goals) {
-    if (other === g || other.status !== "building" || other.plan === undefined) continue
-    const oe = RT.getPlannerEntry(other.plan)
-    if (oe?.job === undefined) continue
-    const dropped = dropPlannedPoles(oe.job.layout, oe.build?.parts, gone)
-    if (dropped.length > 0) {
-      const ghosts = EX.dropEvictedPoleGhosts(ctx.surface, ctx.faction, dropped, oe.build?.placeJobs)
-      log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} evicts ${dropped.length} poles goal ${other.id} has not built yet (B46)${ghosts > 0 ? ` (removes ${ghosts} ghost(s))` : ""}`)
-    }
-  }
+  EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, layout, RT.getPlannerEntry)
   if ((layout.evictedPoles?.length ?? 0) > 0) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} evicts ${layout.evictedPoles!.length} poles (B37)`)
   f.layout.evictedPoles = undefined
   AR.advance(intent, "world")
@@ -3816,6 +3773,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
           : { phase: clearJobs.length > 0 ? "clear" : "place", clearJobs, add: plan.add, ghosts: [], placeJobs: [] },
       }
       f.goals.push(g)
+      EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, plan.layout, RT.getPlannerEntry)
       say(`its routes do not reach their port in the layout: goal ${g.id} reroutes ${tree.length} routes in place (${plan.remove.length} entities to pick up, ${plan.add.length} to build, ${early.length} of them before the pick-up) (B83, B88, B360)`)
       return true
     }

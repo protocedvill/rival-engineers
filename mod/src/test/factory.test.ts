@@ -9,8 +9,8 @@ import { beltTiers } from "../planner/capacity"
 import { tkey, Vec } from "../planner/grid"
 import { planGrowth, planUpgrade } from "../planner/grow"
 import { commitModule, findModule, newLayout, PlacedModule, portOutside, portTile, routesLand } from "../planner/layout"
-import { designContext, dropPlannedPoles, FactoryGoal, getFactory, rework, startFactory } from "../strategy/factory"
-import { dropEvictedPoleGhosts } from "../strategy/ghost-adopt"
+import { designContext, FactoryGoal, getFactory, rework, startFactory } from "../strategy/factory"
+import { dropEvictedPoleGhosts, dropPlannedPoles, dropPolesFromBuilding } from "../strategy/ghost-adopt"
 import { restoreLifted } from "../strategy/lifted"
 import { placePendingGhosts } from "../jobs/crew"
 import { getConfig } from "../config"
@@ -726,6 +726,32 @@ describe("M5a power and growth", () => {
     assert(!gh.valid, "the ghost is gone")
     assert(faction.ghostJobs[unit] === undefined, "its job mapping is gone")
     assert(placeJobs.length === 0, "the build no longer waits on it")
+  })
+
+  test("B477: a growth still clearing drops the poles another plan evicted, and its stamped ones leave the world", () => {
+    // Seed 98765, 0.4 h: growth g7 kept a pole the lab plan had evicted, met the lab's inserter there and was abandoned.
+    const lab = createLab(16)
+    const faction = createFaction(`b477-${game.tick}`, { position: at(lab, 0, 0), crew: 1, starterItems: {} })
+    const s = lab.surface
+    const x = math.floor(lab.origin.x)
+    const y = math.floor(lab.origin.y)
+    const pole = (id: string, px: number) => ({ id: poleId(id), name: "small-electric-pole", x: px, y, line: poleLineId("poles:g7:4") })
+    const spec = (name: string, px: number, owner: string) => ({ name, x: px + 0.5, y: y + 0.5, dir: 0, owner })
+    const layout = newLayout()
+    layout.poles = [pole("again", x + 3)]
+    layout.evictedPoles = [pole("gone", x), pole("again", x + 3)]
+    const gh = s.create_entity({ name: "entity-ghost", inner_name: "small-electric-pole", position: { x: x + 0.5, y: y + 0.5 }, force: faction.force })!
+    const job = addPlaceJob(faction, gh, { priority: 90 })!
+    const goal = (id: string, phase: "clear" | "done") => ({ id, status: "building", growBuild: { phase, clearJobs: [], add: [spec("small-electric-pole", x, "gone"), spec("small-electric-pole", x + 3, "again"), spec("pipe", x, "n1")], ghosts: [gh], placeJobs: [job] } })
+    const growth = goal("g7", "clear")
+    const ended = goal("g3", "done")
+    const by = goal("g9", "clear")
+    dropPolesFromBuilding(s, faction, [growth, ended, by] as never, by as never, layout, () => undefined)
+    assert(growth.growBuild.add.length === 2, `the evicted pole is dropped, the re-laid pole and the pipe stay (${growth.growBuild.add.length})`)
+    assert(growth.growBuild.add[0].owner === "again" && growth.growBuild.add[1].name === "pipe", "the right piece went")
+    assert(!gh.valid && growth.growBuild.placeJobs.length === 0, "its stamped ghost and job are gone")
+    assert(ended.growBuild.add.length === 3 && by.growBuild.add.length === 3, "an ended build and the evicting goal keep theirs")
+    destroyFaction(faction.name)
   })
 
   test("B158: a lifted ghost comes back only while its plan part still exists", () => {

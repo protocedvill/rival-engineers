@@ -7,9 +7,13 @@ import { getJob } from "../jobs/board"
 import { addClearJob, addPlaceJob, clearJobFor } from "../jobs/faction"
 import type { FactionState } from "../jobs/types"
 import { prototypeFacts } from "../modules/prototype-facts"
-import type { LayoutState, PlannedPole } from "../planner/layout"
+import type { BuildParts, EntitySpec } from "../planner/build-list"
+import { bumpLayout, LayoutState, PlannedPole, releasePoleTile } from "../planner/layout"
+import type { PlannerEntry } from "../planner/runtime"
 import { destroyEntity } from "../planner/terrain"
-import type { JobId } from "../shared/ids"
+import type { JobId, PoleId, PoleLineId } from "../shared/ids"
+import { tkey } from "../planner/grid"
+import type { FactoryGoal } from "./factory"
 import { findEntities } from "../work"
 import { obstacleTypes } from "../character/cliffs"
 
@@ -85,4 +89,77 @@ export function dropEvictedPoleGhosts(surface: LuaSurface, faction: FactionState
     }
   }
   return removed
+}
+
+/** B46: removes the poles at `gone` (`name@x,y`) from a building goal's own layout and parts; returns how many. */
+export function dropPlannedPoles(layout: LayoutState, parts: BuildParts | undefined, gone: Record<string, boolean>): PlannedPole[] {
+  const drop: Record<string, boolean> = {}
+  const kept: PlannedPole[] = []
+  const dropped: PlannedPole[] = []
+  for (const p of layout.poles ?? []) {
+    if (!gone[`${p.name}@${p.x},${p.y}`]) {
+      kept.push(p)
+      continue
+    }
+    drop[p.id] = true
+    dropped.push(p)
+    releasePoleTile(layout, tkey(p.x, p.y), p.line)
+  }
+  if (dropped.length === 0) return dropped
+  layout.poles = kept
+  if (parts !== undefined) parts.poles = parts.poles.filter((id) => !drop[id])
+  // B158: a line must not keep the id of a pole that no longer exists (`checkLayoutIndexes`: "names missing pole").
+  if (layout.poleLines !== undefined) {
+    const lines: typeof layout.poleLines = []
+    for (const line of layout.poleLines) {
+      const poles = line.poles.filter((id) => drop[id] !== true)
+      if (poles.length > 0) lines.push({ ...line, poles })
+    }
+    layout.poleLines = lines
+  }
+  bumpLayout(layout)
+  return dropped
+}
+
+/** What `dropPolesFromBuilding` reads of a goal. */
+type BuildingGoal = Pick<FactoryGoal, "id" | "status" | "plan" | "growBuild">
+
+/**
+ * B46: a goal still building may have planned some of the poles `layout` evicted for `by`. Its own copy of its plan drops
+ * them, so it neither ghosts them once its clearing is done nor re-places them in a leftover round (seed 11: g10's route
+ * evicted the mall's pole line while the mall was still clearing; the mall then ghosted a pole onto g10's built belt).
+ * B477 (`fa60`, `bg63`, `hh67` seed 98765, 0.4 h): only plans were covered. Growth g7 of the first steam block had a pole
+ * at 894,7 in its `growBuild.add` when the lab plan g9 evicted it; g7 then met g9's planned inserter there and was
+ * abandoned ("growth blocked"), and the block's five later boilers stood without water for 15 game-hours. Growths and
+ * repairs drop them too.
+ */
+export function dropPolesFromBuilding(surface: LuaSurface, faction: FactionState, goals: BuildingGoal[], by: BuildingGoal, layout: LayoutState, entryOf: (this: void, id: string) => PlannerEntry | undefined): void {
+  if ((layout.evictedPoles?.length ?? 0) === 0) return
+  // A pole the new lines place at the same spot stays.
+  const stays: Record<string, boolean> = {}
+  for (const p of layout.poles ?? []) stays[`${p.name}@${p.x},${p.y}`] = true
+  const gone: Record<string, boolean> = {}
+  for (const p of layout.evictedPoles ?? []) if (!stays[`${p.name}@${p.x},${p.y}`]) gone[`${p.name}@${p.x},${p.y}`] = true
+  for (const other of goals) {
+    if (other === by || other.status !== "building") continue
+    let dropped: PlannedPole[] = []
+    let ghosts = 0
+    const entry = other.plan !== undefined ? entryOf(other.plan) : undefined
+    if (entry?.job !== undefined) {
+      dropped = dropPlannedPoles(entry.job.layout, entry.build?.parts, gone)
+      ghosts = dropEvictedPoleGhosts(surface, faction, dropped, entry.build?.placeJobs)
+    }
+    const b = other.growBuild
+    if (b !== undefined && b.phase !== "done") {
+      const isGone = (e: EntitySpec): boolean => gone[`${e.name}@${math.floor(e.x)},${math.floor(e.y)}`] === true
+      const poles: PlannedPole[] = []
+      for (const e of b.add) if (isGone(e)) poles.push({ id: e.owner as PoleId, name: e.name, x: math.floor(e.x), y: math.floor(e.y), line: e.owner as PoleLineId })
+      if (poles.length > 0) {
+        b.add = b.add.filter((e) => !isGone(e))
+        ghosts += dropEvictedPoleGhosts(surface, faction, poles, b.placeJobs)
+        for (const p of poles) dropped.push(p)
+      }
+    }
+    if (dropped.length > 0) log(`[rival-engineers] faction ${faction.name}: goal ${by.id} evicts ${dropped.length} poles goal ${other.id} has not built yet (B46)${ghosts > 0 ? ` (removes ${ghosts} ghost(s))` : ""}`)
+  }
 }
