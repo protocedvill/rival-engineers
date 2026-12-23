@@ -115,7 +115,17 @@ export function fluidConflicts(state: LayoutState, item: string, routes: Record<
 /** How far behind a pipe-to-ground end its partner may be (vanilla pipe-to-ground reach is 10 tiles between). */
 const UG_PARTNER_REACH = 11
 
-/** The pipes and bounding rectangle of a port segment, in module-local tile coordinates. */
+/** The three tiles a boiler's water runs through: the row behind its steam side (south of a north-facing boiler's middle). */
+function boilerWaterTiles(e: ModuleDef["entities"][number]): { x: number; y: number }[] {
+  const d = math.floor((e.dir ?? 0) / 4) % 4
+  const back = (d + 2) % 4
+  const side = (d + 1) % 4
+  const out: { x: number; y: number }[] = []
+  for (let i = -1; i <= 1; i++) out.push({ x: math.floor(e.x + DX[back] * 0.5 + DX[side] * i), y: math.floor(e.y + DY[back] * 0.5 + DY[side] * i) })
+  return out
+}
+
+/** The pipes (and boilers their water runs through) and bounding rectangle of a port segment, in module-local tile coordinates. */
 export function defPortSegment(def: ModuleDef, p: Port): { bounds?: FluidBounds; tiles: Record<number, boolean> } {
   const pipes: Record<number, boolean> = {}
   // Pipe-to-ground ends by tile: their open side (the entity's direction, as the generators place them).
@@ -125,6 +135,8 @@ export function defPortSegment(def: ModuleDef, p: Port): { bounds?: FluidBounds;
     const dir = modulePipeDirection(def, e)
     if (dir === -1) pipes[k] = true
     else if (dir !== undefined) ug[k] = dir
+    // B488: water runs on through a boiler, in at one end of its back row and out at the other.
+    else if (e.name === (def.params?.boiler ?? "boiler")) for (const b of boilerWaterTiles(e)) pipes[tkey(b.x, b.y)] = true
   }
   // An end's partner: the nearest end behind it facing the other way (span: tiles between, both ends included).
   const partner = (x: number, y: number, d: number): { x: number; y: number } | undefined => {

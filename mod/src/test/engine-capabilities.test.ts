@@ -681,6 +681,17 @@ describe("fluids", () => {
     assert(!view.untrackedFluidAt?.(x + 14, y, 0), "pump side is closed")
   })
 
+  test("B488: water runs on through a boiler, whose tiles count to the segment's extent", () => {
+    const lab = createLab(32)
+    const surface = lab.surface
+    // Three pipes, a boiler, a pipe, a boiler, a pipe: the row a steam block builds, 11 tiles.
+    const first = surface.create_entity({ name: "pipe", position: at(lab, 0.5, 11.5), force: "player" })!
+    for (const x of [1, 2, 6, 10]) surface.create_entity({ name: "pipe", position: at(lab, x + 0.5, 11.5), force: "player" })
+    for (const x of [3, 7]) surface.create_entity({ name: "boiler", position: at(lab, x + 1.5, 11), direction: defines.direction.north, force: "player" })
+    const box = first.fluidbox.get_fluid_segment_extent_bounding_box(1)!
+    assert(math.ceil(box.right_bottom.x - box.left_top.x) === 11, `the segment spans ${box.right_bottom.x - box.left_top.x} columns`)
+  })
+
   test("M7b finding: fluid flow through a long pipe-to-ground pipeline (pumps, tank at the end)", () => {
     async(3600 * 2)
     const surface = game.create_surface("m7b-pipes", { seed: 1, width: 4000, height: 400, autoplace_controls: {} } as never)

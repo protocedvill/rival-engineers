@@ -11,9 +11,9 @@ import { selectPolicy } from "../src/planner/policy"
 import { planReroute } from "../src/planner/reroute"
 import { rerootInputs } from "../src/planner/orphans"
 import { unpoweredModules } from "../src/planner/power"
-import { fluidChain, oilComplex, pumpjackField } from "../src/modules/generators"
+import { fluidChain, oilComplex, pumpjackField, steamBlock } from "../src/modules/generators"
 import { beltTiers } from "../src/planner/capacity"
-import { IDENTITY } from "../src/modules/geometry"
+import { IDENTITY, transformModule } from "../src/modules/geometry"
 import { connectionId, moduleId, routeId } from "../src/shared/ids"
 import { eq, ok, run, test } from "./harness"
 import { vanillaFacts as F } from "./vanilla-facts"
@@ -591,6 +591,18 @@ test("B398: the B248 repair reroutes a tap joined to its goal's manifold, and it
   eq(touches(plan.layout, "route:w-b398", manifold, { x: 23, y: 20 }).join(" "), "", "rerouted apart from the manifold")
   ok(maxSegment(plan.layout) <= 19, `within the extent (${maxSegment(plan.layout)})`)
   eq(overlongSegment(plan.layout, plan.routes).taps.length, 0, "the repair's check sees the fault gone")
+})
+
+test("B488 (hh67 seed 1212121): a steam block's water runs on through all its boilers", () => {
+  // The pipes spanned 301 tiles and the plan let the 6-boiler block join; its row made them 325 and the game stopped the
+  // water to every consumer for eight game-hours.
+  const def = steamBlock(F, { boilers: 6, water: "pipe" })
+  const port = def.ports.find((p) => p.id === "in-water")!
+  eq(fluidExtent(defPortSegment(def, port).bounds), 25, "the pipe and six boilers with a pipe behind each")
+  for (const dir of [1, 2, 3]) {
+    const turned = transformModule(def, { rot: dir, mirror: false } as never)
+    eq(fluidExtent(defPortSegment(turned, turned.ports.find((p) => p.id === "in-water")!).bounds), 25, `turned ${dir}`)
+  }
 })
 
 run("fluid-route")

@@ -245,6 +245,7 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
   The game marks such a segment's pipes `status == pipeline_overextended` (soak frame dumps record it: the first check
   for a starved fluid consumer). A module's edge pipes join any plain pipe beside them, its own port's segment included:
   a route that touches its destination's manifold before a pump arrival merges both sides of the pump (B398).
+  Water runs on through a boiler: a steam block's whole boiler row is in its water line's segment (B488, engine test).
   A pump occupies neither segment and separates its inlet from its outlet (B362). A pumped line carries
   ~1040-1140/s through 2200 tiles with a pump every 220. Within the extent a line carries ~1000-1170/s. Pinned by the
   engine-capabilities test "M7b finding". Measure fluids with a pushing source (an offshore pump): an `infinity-pipe`
