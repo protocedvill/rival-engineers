@@ -200,7 +200,8 @@ export interface FactoryState extends LatePoleState {
   poleAdoptVersion?: number
   nextGoal: number
   /** Last design (summary for telemetry and stall reports). */
-  design?: { cluster1Share?: number; stage: number; nodes: number; edges: number; electricW: number; techs: string[]; errors: string[]; overflow: Record<string, string>; clusters: number; missing: number; grow: number }
+  /** `short` (B470): roles the design wants to grow, i.e. it needs more of them than their capacity. */
+  design?: { cluster1Share?: number; short?: Record<string, boolean>; stage: number; nodes: number; edges: number; electricW: number; techs: string[]; errors: string[]; overflow: Record<string, string>; clusters: number; missing: number; grow: number }
   /** Why no goal is being worked on right now. */
   waiting: string[]
   jobKeys: Record<string, number>
@@ -792,7 +793,9 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
     missing: diff.missing.length,
     grow: diff.grow.length,
     cluster1Share: DS.clusterFraction(dctx, 1, d.clusters),
+    short: {},
   }
+  for (const gr of diff.grow) f.design.short![gr.role] = true
   const researched = researchedTechs(ctx.force)
   // B19 (like D36): splitters first when sharing providers saves at least `logistics-share-min-modules` modules.
   const spTech = unresearchedTech(ctx, "splitter")
@@ -3391,7 +3394,7 @@ function measureAndReconcile(ctx: Ctx): void {
     params.probeMaxAge = MS.probeMaxAgeFor(params.probeMaxAge, ctx.config.measureProbeTicks, ctx.config.brainIntervalTicks, MS.probeableCount(f.graph), ctx.config.measureProbeSlots)
     // B351: a reading older than that is dropped, for the reconciler and the design alike (it read 7 h old draws).
     MS.expireReadings(f.graph, ctx.tick, params.probeMaxAge)
-    const r = reconcile(f.graph, f.reconciler, { tick: ctx.tick, params, isFuel, isFluid: (item) => prototypes.fluid[item] !== undefined, crewSupplied, retiring })
+    const r = reconcile(f.graph, f.reconciler, { tick: ctx.tick, params, isFuel, isFluid: (item) => prototypes.fluid[item] !== undefined, crewSupplied, retiring, designShort: (n) => f.design?.short?.[n.role] === true })
     countWork("reconcilerEvaluations", f.graph.nodeOrder.length)
     MS.requestProbes(meter, r.probe)
     if (ctx.config.reconcileRemedies) for (const rem of r.remedies) applyRemedy(ctx, rem)

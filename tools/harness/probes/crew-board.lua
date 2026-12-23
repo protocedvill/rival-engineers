@@ -60,3 +60,58 @@ script.on_nth_tick(36000, function(e)
     log(string.format("[probe-goals] tick=%d spec %d %s", e.tick, i, string.sub(serpent.line(c, { comment = false }), 1, 420)))
   end
 end)
+
+-- Every 10 game-minutes from 5 h: belts whose lanes hold nothing the waiting inserter's machine can take, though both
+-- lanes hold items (a lane held by a foreign item, B107/B124): which items, on which lane, where.
+script.on_nth_tick(36001, function(e)
+  if e.tick < 1080000 then return end
+  local surface_forces = {}
+  for _, f in pairs(game.forces) do if string.sub(f.name, 1, 5) == "rival" then surface_forces[#surface_forces + 1] = f end end
+  local wants = {}
+  local function wanted(m, item)
+    local r = (m.type == "assembling-machine" or m.type == "furnace") and m.get_recipe() or nil
+    if r == nil and m.type == "furnace" and m.previous_recipe ~= nil then
+      local n = m.previous_recipe.name
+      r = prototypes.recipe[type(n) == "string" and n or n.name]
+    end
+    if r == nil then return nil end
+    local key = r.name
+    if wants[key] == nil then
+      wants[key] = {}
+      for _, i in pairs(r.ingredients) do wants[key][i.name] = true end
+    end
+    return wants[key][item] == true
+  end
+  local groups, order, lines = {}, {}, 0
+  for _, s in pairs(game.surfaces) do
+    for _, force in pairs(surface_forces) do
+      for _, ins in pairs(s.find_entities_filtered({ type = "inserter", force = force })) do
+        local b, m = ins.pickup_target, ins.drop_target
+        if ins.status == defines.entity_status.waiting_for_source_items and b ~= nil and m ~= nil and b.type == "transport-belt" then
+          local lanes, full, takes = {}, true, false
+          for l = 1, 2 do
+            local names = {}
+            for _, c in pairs(b.get_transport_line(l).get_contents()) do
+              names[#names + 1] = c.name .. "x" .. c.count
+              if wanted(m, c.name) ~= false then takes = true end
+            end
+            if #names == 0 then full = false end
+            table.sort(names)
+            lanes[l] = table.concat(names, "+")
+          end
+          if full and not takes then
+            local r = m.type == "assembling-machine" and m.get_recipe() or nil
+            local key = string.format("%s lanes[%s|%s]", r and r.name or m.name, lanes[1], lanes[2])
+            if groups[key] == nil then groups[key] = { n = 0, x = b.position.x, y = b.position.y }; order[#order + 1] = key end
+            groups[key].n = groups[key].n + 1
+          end
+        end
+      end
+    end
+  end
+  table.sort(order)
+  for _, k in ipairs(order) do
+    lines = lines + 1
+    if lines <= 16 then log(string.format("[probe-lanes] tick=%d %s inserters=%d first belt %.1f,%.1f", e.tick, k, groups[k].n, groups[k].x, groups[k].y)) end
+  end
+end)

@@ -108,6 +108,11 @@ export interface ReconcileInput {
    * deplete remedy: the retirement is that remedy.
    */
   retiring?: (this: void, n: LogicalNode) => boolean
+  /**
+   * B470: whether the current design wants more of node `n`'s item than its capacity (a pending design growth). An edge's
+   * planned rate is the one it was laid for, maybe a stage ago.
+   */
+  designShort?: (this: void, n: LogicalNode) => boolean
 }
 
 export interface ReconcileResult {
@@ -337,6 +342,11 @@ function brokenFeed(t: TraceCtx, n: LogicalNode, item: string, e: LogicalEdge, p
   return { kind: "edge", id: e.id, what: "broken", why: `${e.role}: items pile up at the producer and don't arrive (${fmt(e.measuredRate)}/s)` }
 }
 
+/** B470: a built producer that runs flat out while the current design wants more of it than its capacity. */
+function undersized(t: TraceCtx, prod: LogicalNode): boolean {
+  return prod.lifecycle === "built" && flatOut(prod, t.input.params.busyShare, t.input.params.badShare) && t.input.designShort?.(prod) === true && t.input.retiring?.(prod) !== true
+}
+
 /** A starved (or unfuelled) node: which of its inputs is short, and why. */
 function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number): RootCause {
   const p = t.input.params
@@ -360,7 +370,9 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
     // B367 (`b366pair` seed 3333, 3-16 h): labs take every pack that arrives, so they read "starved" of red and green
     // while blue holds them back. The trace then found each red/green row "flat out" and grew it (B331): upgrades and
     // parallel rows to 2-3x the stage target. Fed what its feeds were planned for, an elastic consumer is not short.
-    if (elasticFed(t.g, n, item, (e) => edgeVerdict(e, t.input.tick, p) !== "stale", 1 - p.shortfall)) {
+    // B470: unless a feed runs flat out below what the current design wants of it: then the old plan is the smaller one.
+    const outgrown = edges.some((e) => e.from !== undefined && t.g.nodes[e.from] !== undefined && undersized(t, physicalNode(t.g, t.g.nodes[e.from])))
+    if (!outgrown && elasticFed(t.g, n, item, (e) => edgeVerdict(e, t.input.tick, p) !== "stale", 1 - p.shortfall)) {
       passive ??= { kind: "node", id: n.id, what: "fed", why: `${label(n)} gets the ${item} its feeds were planned for (it takes whatever arrives)` }
       continue
     }
@@ -511,7 +523,10 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       // for more than it can make is undersized whatever one belt brings.
       let booked = 0
       for (const o of beltsFrom(t.g, prod)) if (o.item === item) booked += o.plannedRate
-      const oversold = flatOut(prod, p.busyShare, p.badShare) && booked > rateIn(prod.capacity.outputs, item) + 1e-6
+      // B470 (`bf42` seed 3333, 6-16 h): so is one the current design wants more of. The blue rows made 0.07-0.17/s flat out
+      // for belts planned in the stage before (0.18/s in all, 0.5 wanted); a 10 s probe of such a belt often sees no pack,
+      // the trace said "filling" (or the labs "fed") and neither row grew in ten game-hours.
+      const oversold = undersized(t, prod) || (flatOut(prod, p.busyShare, p.badShare) && booked > rateIn(prod.capacity.outputs, item) + 1e-6)
       // The producer makes more than arrives: the belt between is still filling (or losing items). Wait.
       const made = rateIn(prod.measured?.outputs ?? [], item)
       // B96 (sweep 3e1c4d7 seed 1264816): a shared producer's other belts of this item carry the rest of its output;

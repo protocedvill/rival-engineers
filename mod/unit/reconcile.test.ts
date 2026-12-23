@@ -637,6 +637,26 @@ test("B445: a flat-out producer whose belts are planned for more than it makes g
   eq(mk(0.4, 2).grow, 0, "planned for what it makes: the belt fills")
 })
 
+test("B470: a slow row that runs flat out below what the current design wants grows, though its belt plan is old", () => {
+  // bf42 seed 3333, 6-16 h: blue rows of 0.083 and 0.167/s fed the labs over belts laid for 0.03 and 0.15/s, a stage before
+  // the design wanted 0.45/s. A 10 s probe saw no pack ("filling") or all that was planned ("fed"): no growth in 10 h.
+  const mk = (rate: number, states: StateShares, short: boolean, retiring = false) => {
+    const g = newGraph()
+    node(g, "blue", "module", "chemical-science-pack", 0.15, states, 0.15, { measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "chemical-science-pack", perSecond: 0.15 }], machines: 4, states } })
+    node(g, "labs", "labs", "research-unit", 0.45, st({ working: 0.1, starved: 0.9 }), 0.05, { measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "research-unit", perSecond: 0.05 }], machines: 28, states: st({ working: 0.1, starved: 0.9 }), missing: { "chemical-science-pack": 0.9 } } })
+    belt(g, "packs", "blue", "labs", "chemical-science-pack", 0.15, { rate, from: 0, to: 0 })
+    const r = reconcile(g, newReconcileState(), { tick: TICK, params: P, isFuel, designShort: (n) => short && n.id === "blue", retiring: (n) => retiring && n.id === "blue" })
+    return `${g.nodes.labs.cause?.what} ${r.remedies.map((x) => x.key).join(",")}`
+  }
+  const busy = st({ working: 1 })
+  eq(mk(0, busy, true), "undersized grow:blue", "no pack in the probe")
+  eq(mk(0.15, busy, true), "undersized grow:blue", "all the old plan's packs arrive")
+  eq(mk(0, busy, true, true), "filling ", "a retiring row is not grown")
+  eq(mk(0, busy, false), "filling ", "the design wants no more: as before")
+  eq(mk(0.15, busy, false), "fed ", "B367 as before")
+  eq(mk(0.15, st({ working: 0.5, idle: 0.5 }), true), "fed ", "a row that does not run flat out is not the limit")
+})
+
 test("B447: a smelter with no ore belt, reached from a starved consumer, is asked one of the design", () => {
   // sf25 seed 46464, 10.5 h to the end: the copper mine was worked out and its belt went with it; the design ran another
   // smelter, and circuit rows starved on this one's empty belts ("no producer (crew-supplied)", no remedy).
