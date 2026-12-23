@@ -203,6 +203,25 @@ export function retryCannotHelp(outpost: boolean, failures: { key: string }[]): 
   return true
 }
 
+/** What a failed plan attempt was: its reason, the layout revision it planned on and its region. */
+export interface FailedAttempt {
+  reason: string
+  revision?: number
+  region?: { x: number; y: number; w: number; h: number }
+}
+
+/**
+ * B481 (`dg66`, `bg63` seed 3333, 6.9-7.4 h): a failed goal plans again with a 1.5 times wider radius, up to 4 attempts, but the
+ * region stops growing at its cap (480). The same crude pipe search then ran 4 times, 75 s of computing each, to the same node
+ * count. An attempt that fails for the same reason, on the same layout and region as the one before, will not do better.
+ */
+export function sameFailure(last: FailedAttempt | undefined, now: FailedAttempt): boolean {
+  if (last === undefined || last.reason !== now.reason || last.revision === undefined || last.revision !== now.revision) return false
+  const a = last.region
+  const b = now.region
+  return a !== undefined && b !== undefined && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
+}
+
 /** A failed route's seal evidence, as `PlanEvidence` carries it (only the fields the no-feed rule reads). */
 export interface SealEvidence {
   kind: string

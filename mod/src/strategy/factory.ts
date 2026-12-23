@@ -156,6 +156,8 @@ export interface FactoryGoal {
   hurried?: boolean
   /** P80: deferred only because another goal is still building a route it needs (B316): not a failure. */
   busyWait?: boolean
+  /** B481: the last failed plan attempt, to see one that repeats it. */
+  lastFail?: FR.FailedAttempt
   /** B20: leftover-ghost rounds in a row that placed nothing, and the leftover count of the last round. */
   stuck?: number
   lastLeft?: number
@@ -2336,7 +2338,12 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
     const fixedSite = g.site !== undefined || g.kind === "power" || g.nodes.some((n) => n.generator === "mining-outpost" || n.generator === "pumpjack-field" || n.generator === "water-pump" || n.generator === "steam-block")
     // B192: a roboport goal plans in its grid cell's fixed window (CELL_WINDOW): a wider radius searches the same tiles.
     const cannotHelp = FR.retryCannotHelp(fixedSite, failures) || (g.kind === "robots" && failures.length > 0 && !failures.some((x) => x.failure.kind !== "no-position"))
-    if (g.attempts >= MAX_PLAN_ATTEMPTS || cannotHelp) {
+    // B481: at the region cap a wider radius plans the same region again: the same failure twice is the last attempt.
+    const thisFail: FR.FailedAttempt = { reason: g.reason ?? "", revision: entry.job?.sourceRevision, region: { ...entry.request.region } }
+    const repeated = contest === undefined && FR.sameFailure(g.lastFail, thisFail)
+    g.lastFail = contest === undefined ? thisFail : undefined
+    if (repeated && g.attempts < MAX_PLAN_ATTEMPTS) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} failed twice the same way in the same region: not planned again (B481)`)
+    if (g.attempts >= MAX_PLAN_ATTEMPTS || cannotHelp || repeated) {
       if (cannotHelp) FU.markUnreachableMinePatches(ctx, g.id, entry.job!.layout, g.nodes.map((n) => n.id), entry.job!.sitePatches)
       // B315: a pinned crude field whose own pipe found no path on every attempt is not chosen again.
       else {
