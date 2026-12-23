@@ -70,6 +70,9 @@ function load(name: string, captured = false): PlanInput {
   // stay as captured. A test that pins a past decision pins its weights itself, saying why (compareReplay: B26, D59).
   // REPLAY_CAPTURED=1 replays with the captured policy instead.
   if (!captured && (os.getenv("REPLAY_CAPTURED") ?? "") === "") fx.policy = currentPolicy(fx.policy)
+  // REPLAY_BESIDE="steel-chest" (P83): plan as if `factory-beside-items` named this item (a connection id starts with it).
+  const beside = os.getenv("REPLAY_BESIDE") ?? ""
+  if (beside !== "") for (const c of fx.request.connections) if (string.find(c.id, `^${string.gsub(beside, "%-", "%%-")[0]}[*>]`)[0] !== undefined) c.beside = true
   // Experiments, for every replay: REPLAY_ROUTER="maxRipups=6,rip=10" overrides router weights, REPLAY_PLACEMENT=
   // "growthBand=4,growthBlocked=8" placement weights (B26 judged on several replays).
   for (const [k, v] of string.gmatch(os.getenv("REPLAY_ROUTER") ?? "", "(%w+)=([%d.]+)")) (fx.policy.router as unknown as Record<string, number>)[k] = tonumber(v)!

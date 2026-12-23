@@ -1821,4 +1821,31 @@ test("B400: a fixed-spot module blocked at its spot fails with the blocking tile
   ok(string.find(f?.reason ?? "", "structure at 6,6", 1, true)[0] !== undefined, `reason names the tile: ${f?.reason}`)
 })
 
+test("P83: a row that must stand beside the one it feeds is placed at that row, also on a grown base", () => {
+  const terrain = asciiTerrain(Array.from({ length: 200 }, () => ".".repeat(240)))
+  const row = box("chests", 6, 6, [
+    { id: "in", kind: "belt-in", pos: { x: 0.5, y: 2.5 }, dir: EAST as 0, item: "steel-plate" },
+    { id: "out", kind: "belt-out", pos: { x: 5.5, y: 2.5 }, dir: EAST as 0, item: "steel-chest" },
+  ])
+  const gap = (beside: boolean, organicMin: number): number => {
+    const base = newLayout()
+    place(base, source("smelter", EAST, "steel-plate"), 60, 100)
+    place(base, sink("robots", EAST, "steel-chest"), 215, 100)
+    place(base, box("hub", 4, 4, []), 118, 98)
+    const p = policy({ topology: "splitter-tap" })
+    p.placement = { ...p.placement, organicMin }
+    const job = newPlanJob(request([row], [conn("steel", "smelter", "chests"), { ...conn("chest", "chests", "robots"), beside: beside || undefined }], 240, 200), YELLOW, base, TIERS)
+    runJob(job, terrain, F, p)
+    eq(job.phase, "done", Object.values(job.failures ?? {}).join("; "))
+    const r = findModule(job.layout, "chests" as never)!.rect
+    return math.abs(215 - (r.x + r.w)) + math.max(0, math.max(r.y - 100, 100 - (r.y + r.h)))
+  }
+  for (const organicMin of [0, 1]) {
+    const far = gap(false, organicMin)
+    const close = gap(true, organicMin)
+    ok(far > 60, `without the rule the rows stand apart (${far}; organicMin ${organicMin})`)
+    ok(close <= 12, `beside the row it feeds (${close}; organicMin ${organicMin})`)
+  }
+})
+
 run("planner")

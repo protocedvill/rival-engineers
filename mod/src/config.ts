@@ -229,6 +229,8 @@ export interface Config {
   beltSwapsBackground: boolean
   /** P85: a worn-out mine's move to the next part of its patch obeys `factoryGrowMaxPickup`; over it, a new mine replaces it. */
   mineMovesCapped: boolean
+  /** P83: items whose maker is placed right beside the row it feeds, so the belt between them stays short (comma-separated; empty = none). */
+  factoryBesideItems: string
   /** D38: temporary chest-fed assembler cells per product (item=count, empty = none). */
   bootstrapFactories: string
   /** D38: seconds of a temporary factory's output the economy waits for before hand-crafting the rest. */

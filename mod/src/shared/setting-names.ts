@@ -107,6 +107,7 @@ export const Settings = {
   moduleBufferRows: "rival-engineers-module-buffer-rows",
   beltSwapsBackground: "rival-engineers-belt-swaps-background",
   mineMovesCapped: "rival-engineers-mine-moves-capped",
+  factoryBesideItems: "rival-engineers-factory-beside-items",
   bootstrapFactories: "rival-engineers-bootstrap-factories",
   bootstrapFactoryWaitSeconds: "rival-engineers-bootstrap-factory-wait-seconds",
   bootstrapTempCellFeedPriority: "rival-engineers-bootstrap-temp-cell-feed-priority",

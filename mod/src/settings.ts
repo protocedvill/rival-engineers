@@ -918,6 +918,15 @@ data.extend([
     order: "l-ke",
   },
   {
+    // P83 (user, 2026-12-22): empty while it is compared with the present behaviour ("steel-chest" in the comparison).
+    type: "string-setting",
+    name: Settings.factoryBesideItems,
+    setting_type: "runtime-global",
+    default_value: "",
+    allow_blank: true,
+    order: "l-kf",
+  },
+  {
     type: "int-setting",
     name: Settings.moduleBufferSlots,
     setting_type: "runtime-global",

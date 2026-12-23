@@ -64,6 +64,8 @@ export interface ConnectionRequest {
   belt?: string
   /** Promote the installed connection in place if its route is still present. */
   upgrade?: boolean
+  /** P83: whichever end is placed second (or again) looks for a site around the other's port. */
+  beside?: boolean
   /**
    * B60 provider groups: another provider already feeds this consumer. Join that route with a side-load instead of
    * routing a second belt into the input port.
@@ -1474,14 +1476,20 @@ function searchPlacement(job: PlanJob, s: PlacementSearch, terrain: TerrainView,
   if (s.phase === "done") return 0
   const c0 = s.candidates ?? 0
   const p = organicFor(job, policy)
+  // P83 (B446): a module whose partner must stand beside it searches around the partner's port. Each went to the growth
+  // front on the side of its other connections instead, a median 271 tiles apart, and the belt between filled up.
+  let near: Vec | undefined
+  if (s.organicFront !== true && s.req.def.site === undefined) {
+    for (const c of connectionsOf(job.request, s.req.id)) if (c.beside === true) near ??= s.req.targets[c.from?.module === s.req.id ? c.from.port : c.to.port]
+  }
   // D90: on an organic base a module without a site searches around the growth front, on the side of its connections;
   // the region grows to hold that search (the router has no region; unknown terrain is hard).
-  if (p.organic !== undefined && s.organicFront !== true && s.req.def.site === undefined) {
+  if ((p.organic !== undefined || near !== undefined) && s.organicFront !== true && s.req.def.site === undefined) {
     s.organicFront = true
     const fp = s.req.def.footprint
     const ts: Vec[] = []
     for (const [, t] of pairs(s.req.targets)) ts.push(t as Vec)
-    const f = organicFront(s.req.center, p.organic.envelope + (p.placement.crowdRing ?? 0) + math.ceil(math.max(fp.w, fp.h) / 2), ts)
+    const f = near !== undefined || p.organic === undefined ? { x: near!.x, y: near!.y } : organicFront(s.req.center, p.organic.envelope + (p.placement.crowdRing ?? 0) + math.ceil(math.max(fp.w, fp.h) / 2), ts)
     s.req.center = f
     s.target = f
     const half = ORGANIC_REGION_PAD
