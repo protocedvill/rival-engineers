@@ -1414,6 +1414,12 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   // had to wait for a goal still building is not planned again until that goal is done.
   const blocker = f.growWaits?.[gr.node]
   if (blocker !== undefined) {
+    // B479: or for a goal (a repair) placing belts it reroutes.
+    const held = f.goals.find((x) => x.id === blocker)
+    if (held?.status === "building" && !GH.goalStalled(ctx.tick, ctx.config.stallTicks, held)) {
+      ctx.waiting.push(`${gr.role} growth waits for ${blocker} to finish placing belts it reroutes (B479)`)
+      return "wait"
+    }
     if (f.graph.nodes[blocker]?.lifecycle === "building" && !GH.nodeGoalStalled(f, ctx.tick, ctx.config.stallTicks, blocker)) {
       ctx.waiting.push(`${gr.role} growth waits for ${f.graph.nodes[blocker].goal ?? blocker} to finish building`)
       return "wait"
@@ -1495,6 +1501,19 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
       return "wait"
     }
   }
+  // B479 (`rn60` seed 3891760, 8.8-9.3 h): B52 looks at nodes, and a repair has none. Growth g126 rerouted the iron ore
+  // trunk that repair g122 was still placing; g126 met g122's ghosts and g122 met g126's layout, both were abandoned with
+  // the old trunk picked up, and iron never recovered. It waits as another repair would (B180).
+  const changed: string[] = []
+  for (const e of [...plan.remove, ...plan.add]) if (changed.indexOf(e.owner) < 0 && (f.layout.routes[e.owner] !== undefined || LO.findModule(f.layout, e.owner) !== undefined)) changed.push(e.owner)
+  const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
+  const busy = changed.find((o) => placing[o] !== undefined)
+  if (busy !== undefined) {
+    ctx.waiting.push(`${gr.role} growth waits for ${placing[busy]} to finish placing ${busy} (B479)`)
+    f.growWaits ??= {}
+    f.growWaits[gr.node] = placing[busy]
+    return "wait"
+  }
   // B242 (after B52: Codex review, a route still being built is waited for, not counted) (bench seed 3333, game min 199): growing one steel smelter by a unit planned 2584 entities to pick up, half
   // the base, its power plant's coal lines too; the whole base lost power and science stopped for hours. A growth
   // that disrupts more than the cap is refused at once: the module keeps its capacity and the design plans a
@@ -1539,6 +1558,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     rounds: 0,
     growth: { node: gr.node, units: gr.units },
   }
+  EX.handOverStalled(ctx, changed, (o) => transitionGoal(o, "failed"))
   f.goals.push(g)
   const replacesRoutes = plan.remove.some((e) => f.layout.routes[e.owner] !== undefined)
   f.layout = plan.layout
@@ -3639,25 +3659,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
   // Repair: re-place the missing pieces of the edge's route (belt) or pole lines (power).
   repair: (ctx, r, say) => {
     const f = ctx.f
-    /** B379: stalled repair goals still holding pieces of `owners` end before this repair takes those pieces over. */
-    const handOver = (owners: string[]): void => {
-      const want: Record<string, boolean> = {}
-      for (const o of owners) want[o] = true
-      for (const g of GH.stalledRepairsHolding(f, ctx.tick, ctx.config.stallTicks, want)) {
-        const b = g.growBuild!
-        // Review: its pick-ups go on (the layout dropped those pieces; nothing else would take them away), and so do the
-        // old pieces still waiting for its early poles. Its placing stops, claimed or not (their ghosts go).
-        for (const e of b.breakAfter ?? []) if (e.valid && JF.clearJobFor(ctx.faction, e) === undefined) JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority)
-        for (const id of [...b.placeJobs, ...(b.poleJobs ?? [])]) {
-          const st = getJob(ctx.faction.board, id)?.status
-          if (st === "open" || st === "claimed") failJob(ctx.faction.board, id, "B379: handed over to a new repair", ctx.tick)
-        }
-        for (const gh of b.ghosts) if (gh.valid) destroyEntity(gh)
-        b.phase = "done"
-        transitionGoal(g, "failed")
-        log(`[rival-engineers] faction ${ctx.faction.name}: stalled goal ${g.id} hands its pieces over to a new repair (B379)`)
-      }
-    }
+    const handOver = (owners: string[]): void => EX.handOverStalled(ctx, owners, (g) => transitionGoal(g, "failed"))
     /**
      * B88: routes `routes` (and every route tapping them) again in place, to their ports as they are now, as a repair goal:
      * the old pieces the new routes don't reuse are picked up first, then the new ones placed. The graph keeps its edges;

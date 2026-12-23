@@ -747,8 +747,18 @@ describe("M5b reconciler", () => {
     // The setting off (today's D55): the same move goes ahead, whatever it picks up.
     f.retiring = {}
     setConfigOverride("mineMovesCapped", false)
+    // B479 (`rn60` seed 3891760): a repair is still placing the belt the move reroutes: the move waits for it.
+    const repair = { id: "g-b479", kind: "repair", status: "building", nodes: [], edges: [], techs: [], attempts: 1, radius: 0, createdTick: game.tick, plannedTick: game.tick, placed: 0, rounds: 0, growBuild: { phase: "clear", clearJobs: [], add: [{ name: "transport-belt", x: ox + 0.5, y: oy + 0.5, dir: 0, owner: "route:ore" }], ghosts: [], placeJobs: [] } } as unknown as FactoryGoal
+    f.goals.push(repair)
+    const waited = remedyNow(faction, f, remedy)
+    assert(f.goals.length === goals + 1 && f.growWaits?.["mine"] === "g-b479" && f.retiring["mine"] === undefined, `it waits for the repair (${waited.join("; ")})`)
+    assert(findModule(f.layout, moduleId("mine"))!.origin.x === placed.origin.x, "and has not moved")
+    // The repair stalls: it ends, and the move takes its pieces over.
+    repair.plannedTick = game.tick - 1000000
+    repair.createdTick = game.tick - 1000000
     const moved = remedyNow(faction, f, remedy)
-    assert(f.goals.length === goals + 1 && f.retiring["mine"] === undefined, `it moves (${moved.join("; ")})`)
+    assert(repair.status === "failed" && repair.growBuild!.phase === "done", `the stalled repair hands over (${repair.status})`)
+    assert(f.goals.length === goals + 2 && f.retiring["mine"] === undefined, `it moves (${moved.join("; ")})`)
     assert(findModule(f.layout, moduleId("mine"))!.origin.x !== placed.origin.x, "to another part of the patch")
     setConfigOverride("factoryGrowMaxPickup", undefined)
     setConfigOverride("mineMovesCapped", undefined)
