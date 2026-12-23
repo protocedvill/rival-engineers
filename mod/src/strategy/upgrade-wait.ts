@@ -8,33 +8,31 @@ import { takeable } from "../jobs/supply"
 import type { FactoryGoal } from "./factory"
 import { hurryGoal } from "./goal-holds"
 
-/** Whether the crew could take the items of every open job in `ids` now (false when none is open). */
-export function openJobsStocked(faction: FactionState, ids: number[], minTake: number): boolean {
-  const need: Record<string, number> = {}
-  let open = 0
-  for (const id of ids) {
-    const j = faction.board.jobs[id]
-    if (j === undefined || j.status !== "open") continue
-    open++
-    for (const m of j.materials) need[m.item] = (need[m.item] ?? 0) + m.count
-  }
-  if (open === 0) return false
+/**
+ * Whether the crew could take the items of an open job in `ids` now. B492 (`rr80up` seed 1212121): it was asked of every
+ * open job together, so an upgrade with 45 of 47 parts in stock was rolled back untouched for the other two. A swap done
+ * is progress: the missing parts get their time again while the rest goes in.
+ */
+export function openJobStocked(faction: FactionState, ids: number[], minTake: number): boolean {
   const have: Record<string, number> = {}
   for (const h of takeable(faction, minTake)) have[h.item] = (have[h.item] ?? 0) + h.amount
-  for (const [item, n] of pairs(need)) if ((have[item] ?? 0) < n) return false
-  return true
+  for (const id of ids) {
+    const j = faction.board.jobs[id]
+    if (j !== undefined && j.status === "open" && j.materials.every((m) => (have[m.item] ?? 0) >= m.count)) return true
+  }
+  return false
 }
 
 /**
- * A stalled upgrade that waits only for the crew goes ahead of other builds, once (`priority`), instead of being rolled
- * back. Returns false when it must be rolled back: an item is missing, or it was put ahead before and still stalled.
+ * A stalled upgrade with a swap the crew could make now goes ahead of other builds, once (`priority`), instead of being rolled
+ * back. Returns false when it must be rolled back: nothing for it is in stock, or it was put ahead before and still stalled.
  */
 export function hurryStockedUpgrade(faction: FactionState, g: FactoryGoal, minTake: number, tick: number, priority: number): boolean {
   const b = g.growBuild
-  if (b === undefined || g.hurried === true || !openJobsStocked(faction, b.clearJobs, minTake)) return false
+  if (b === undefined || g.hurried === true || !openJobStocked(faction, b.clearJobs, minTake)) return false
   const n = hurryGoal(faction.board.jobs, g, priority, undefined, b)
   if (n === 0) return false
   g.progressTick = tick
-  log(`[rival-engineers] faction ${faction.name}: goal ${g.id} upgrade waits only for the crew, its items are in stock: ${n} jobs go ahead of other builds (B461)`)
+  log(`[rival-engineers] faction ${faction.name}: goal ${g.id} upgrade waits for the crew with items in stock: ${n} jobs go ahead of other builds (B461)`)
   return true
 }

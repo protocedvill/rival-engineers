@@ -26,7 +26,7 @@ import { followRoute } from "./route-lab"
 import { deferUntilSwapped, getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBelts } from "../planner/runtime"
 import { FactoryGoal, growNode, growNow, reroute, startFactory, updateGrowing, upgradeUnfinished } from "../strategy/factory"
 import { getConfig } from "../config"
-import { openJobsStocked } from "../strategy/upgrade-wait"
+import { openJobStocked } from "../strategy/upgrade-wait"
 import { goalId } from "../shared/ids"
 import { addClearJob, addPlaceJob, addStockpile, addUpgradeJob } from "../jobs/faction"
 import { failJob, getJob } from "../jobs/board"
@@ -571,11 +571,12 @@ describe("faction conflicts", () => {
     const min = getConfig().supplyMinTake
     const chest = s.create_entity({ name: "iron-chest", position: at(lab, 0.5, 20.5), force: a.force })!
     addStockpile(a, chest)
-    assert(!openJobsStocked(a, ids, min), "no steel furnace in stock: it would roll back")
-    chest.insert({ name: up!.swaps[0].to, count: 4 })
+    assert(!openJobStocked(a, ids, min), "no steel furnace in stock: it would roll back")
+    // B492: one of the four is enough.
+    chest.insert({ name: up!.swaps[0].to, count: 1 })
     // The crew's holdings are read once per game tick.
     after_ticks(1, () => {
-      assert(openJobsStocked(a, ids, min), "all four in stock")
+      assert(openJobStocked(a, ids, min), "one of the four in stock")
       const before = a.board.jobs[ids[0]].priority
       g.progressTick = game.tick - getConfig().stallTicks
       const now = { ...(ctx as object), tick: game.tick } as never
