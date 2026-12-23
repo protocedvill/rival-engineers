@@ -125,6 +125,9 @@ interface PipeCoarse {
 
 export interface PipeSearch {
   p: PipeParams
+  /** B485: the tile the search's own keys count from (`pipeKey`). Absent in searches saved before it. */
+  ox?: number
+  oy?: number
   status: "running" | "found" | "failed"
   reason?: string
   result?: PipeResult
@@ -259,8 +262,25 @@ function perTile(p: PipeParams): number {
   return math.min(p.minCost, (2 * p.minCost + p.ugCost) / (p.maxUnderground + 1))
 }
 
+/**
+ * B485: Factorio's Lua places a number key by its leading 31 bits, and a tile key's round multiplier piles tiles onto the
+ * same slots: 60 to 174 steps a lookup for this search's states, from 16,000 of them on. Within `NEAR` tiles of the goal
+ * they are counted from it instead, from 2^30 up (never past 2^31): at most 1.8 steps in every table size tried. Farther
+ * tiles keep the tile key plus a half, which no near key can equal. `parts`: keys per tile (headings, axes), `i` which.
+ */
+const NEAR = 7000
+const NEAR_SPAN = 14143
+const NEAR_BASE = 1073741824
+export function pipeKey(s: Pick<PipeSearch, "ox" | "oy">, x: number, y: number, parts: number, i: number): number {
+  if (s.ox === undefined || s.oy === undefined) return tkey(x, y) * parts + i
+  const dx = x - s.ox + NEAR
+  const dy = y - s.oy + NEAR
+  if (dx >= 0 && dy >= 0 && dx < 2 * NEAR && dy < 2 * NEAR) return NEAR_BASE + (dx * NEAR_SPAN + dy) * parts + i
+  return tkey(x, y) * parts + i + 0.5
+}
+
 function cachedCost(s: PipeSearch, cb: PipeCallbacks, x: number, y: number): number {
-  const k = tkey(x, y)
+  const k = pipeKey(s, x, y, 1, 0)
   const c = s.tc[k]
   if (c !== undefined) return c
   const v = cb.cost(x, y)
@@ -269,7 +289,7 @@ function cachedCost(s: PipeSearch, cb: PipeCallbacks, x: number, y: number): num
 }
 
 function cachedUnder(s: PipeSearch, cb: PipeCallbacks, x: number, y: number, axis: number): boolean {
-  const k = tkey(x, y) * 2 + axis
+  const k = pipeKey(s, x, y, 2, axis)
   const u = s.uc[k]
   if (u !== undefined) return u
   const v = cb.under(x, y, axis)
@@ -291,7 +311,7 @@ function traversable(s: PipeSearch, cb: PipeCallbacks, x: number, y: number): bo
  * (seed 11's base edge) read as open: the corridor ran into it and the tile search flooded the ground in front of it.
  */
 function crossable(s: PipeSearch, cb: PipeCallbacks, x: number, y: number, axis: number): boolean {
-  const k = tkey(x, y) * 2 + axis
+  const k = pipeKey(s, x, y, 2, axis)
   const xc = (s.xc ??= {})
   const known = xc[k]
   if (known !== undefined) return known
@@ -639,7 +659,7 @@ function visit(s: PipeSearch, x: number, y: number, d: number, g: number, run: n
     cells = node !== undefined ? s.cd[node] : undefined
     if (cells === undefined) return
   }
-  const key = tkey(x, y) * 4 + d
+  const key = pipeKey(s, x, y, 4, d)
   const i = s.nx.length
   if (s.fronts !== undefined && s.nBounds !== undefined && s.superseded !== undefined) {
     // A shorter extent alone does not dominate: both axes must leave at least as much room in every direction.
@@ -864,7 +884,7 @@ function expand(s: PipeSearch, cb: PipeCallbacks, i: number): void {
 
 /** A new pipe search; step it with `stepPipeSearch`. */
 export function newPipeSearch(p: PipeParams): PipeSearch {
-  return { p, status: "running", work: 0, nx: [], ny: [], nd: [], ng: [], nrun: [], npar: [], nmv: [], hs: [], hf: [], best: {}, bestRun: {}, tc: {}, uc: {} }
+  return { p, ox: p.goal.x, oy: p.goal.y, status: "running", work: 0, nx: [], ny: [], nd: [], ng: [], nrun: [], npar: [], nmv: [], hs: [], hf: [], best: {}, bestRun: {}, tc: {}, uc: {} }
 }
 
 /** Advances the search by about `budget` work units; returns the work done. */
@@ -930,7 +950,7 @@ export function stepPipeSearch(s: PipeSearch, cb: PipeCallbacks, budget: number)
       break
     }
     const i = heapPop(s)
-    const key = tkey(s.nx[i], s.ny[i]) * 4 + s.nd[i]
+    const key = pipeKey(s, s.nx[i], s.ny[i], 4, s.nd[i])
     if (s.p.geometry === true) {
       if (s.superseded?.[i]) continue
     } else if (s.best[key] < s.ng[i] && (s.bestRun?.[key] ?? -1) < s.nrun[i]) continue

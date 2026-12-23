@@ -237,6 +237,10 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
 - **Construction robots work for a force with no players** (unlike radars, D62): a script-created force's roboport
   network builds ghosts from a storage chest and removes trees marked for deconstruction, and a player-less character's
   personal roboport (modular armour grid) builds from its main inventory. Pinned by two engine-capabilities tests ("M7d").
+- **Number keys in large tables: Factorio's Lua hashes them by the leading 31 bits** (`frexp` mantissa x 2147482623 + exponent,
+  modulo the slots minus one; read from the binary, B485). Keys counted from 0 in a table of 2^21 slots, and keys built with a
+  power-of-two multiplier or over 31 bits long, share slots by the hundred. Keys from 2^30 to 2^31 with an odd multiplier
+  spread well. Plain Lua hides it: time such code with Lua 5.2 built with `-DLUA_ANSI`.
 - **A 2.0 fluid segment longer than the pipeline extent carries nothing** (utility constant `default_pipeline_extent`,
   320 tiles per axis of the bounding rectangle; a fluid box may override it). Bends and branches take the union of
   their bounds. The engine exposes collision-box coordinates (12 vanilla pipes in an L measured 7.578125 × 4.578125,

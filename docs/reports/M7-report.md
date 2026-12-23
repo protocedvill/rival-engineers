@@ -2079,6 +2079,7 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 
 | Name | Where | Value | Why | Setting? |
 |---|---|---|---|---|
+| Search key numbering (B485) | `router.ts` `LARGE_WINDOW`, `pipe-router.ts` `NEAR`, `NEAR_SPAN` | 2^20 states; 7,000 tiles; 14,143 | only how searches number their positions, never which route they find: 2^20 is where the slow table size starts, 7,000 tiles keeps the numbers under 2^31, 14,143 was the best of 14 multipliers tried | no |
 | Bottleneck readings (P94) | `strategy/bottleneck.ts` `LIMIT_READ_TICKS`, `LIMIT_READS` | every 10 game-min, mean of 3 | the top cause stayed the same 10 min later in 64% of single readings, 80% of means of 3, 87% of 6; 6 would react only after an hour. Agent guess | no |
 | Score step (P94) | `strategy/bottleneck.ts` `LIMIT_STEP` | 0.1 | goals in the same tenth keep the design's order, so small differences do not reshuffle the queue. Agent guess | no |
 | Rank bonus (P95) | `strategy/bottleneck.ts` `LIMIT_JOB_BONUS` | 0 to 4 | the most that stays below urgent and robot builds (+5) and keeps crafts below hand-feeding. Agent guess | no |

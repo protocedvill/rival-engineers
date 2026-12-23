@@ -127,6 +127,8 @@ export interface Search {
   rip: boolean
   x0: number
   y0: number
+  /** B485: the row the keys count from, above the window in a large one (`keyRows`). Absent: `y0`. */
+  ky?: number
   w: number
   h: number
   g: Record<number, number>
@@ -296,8 +298,24 @@ function heapPop(s: Heap): number {
 
 // ---------------------------------------------------------------------------------------------------------
 
+/**
+ * B485 (`ll73` seed 4361783, 13.6 h: a game minute took 2 minutes, then a search hung the game for over ten): Factorio's
+ * Lua places a number key by its leading 31 bits, and in a table of 2^21 slots (1 to 2 million entries) whole numbers from
+ * 0 up share slots up to 512 at a time: 163 steps a lookup, measured in the running game, instead of about 1.5. Keys
+ * from 2^30 up take 1.5 at most in every table size. A window whose states can fill such a table counts its rows from
+ * this many above it; smaller ones keep keys from 0, which Lua can hold in arrays.
+ */
+const LARGE_WINDOW = 1048576
+export function keyRows(w: number, h: number): number {
+  return w * h * 4 > LARGE_WINDOW ? math.ceil(268435456 / w) : 0
+}
+
+function keyTop(s: Search): number {
+  return s.ky ?? s.y0
+}
+
 function encode(s: Search, x: number, y: number, d: number): number {
-  return ((y - s.y0) * s.w + (x - s.x0)) * 4 + d
+  return ((y - keyTop(s)) * s.w + (x - s.x0)) * 4 + d
 }
 
 function inWindow(s: Search, x: number, y: number): boolean {
@@ -565,6 +583,7 @@ export function newSearch(state: LayoutState, terrain: TerrainView, policy: Layo
     rip,
     x0: x1 - m,
     y0: y1 - m,
+    ky: y1 - m - keyRows(x2 - x1 + 2 * m + 1, y2 - y1 + 2 * m + 1),
     w: x2 - x1 + 2 * m + 1,
     h: y2 - y1 + 2 * m + 1,
     g: {},
@@ -685,7 +704,7 @@ export function retargetSearch(s: Search): boolean {
     if (!s.closed[st] || s.g[st] === undefined) continue
     delete s.closed[st]
     const t = math.floor(st / 4)
-    heapPush(s, st, s.g[st] + s.hMin * (math.abs(s.x0 + (t % s.w) - req.goal.x) + math.abs(s.y0 + math.floor(t / s.w) - req.goal.y)))
+    heapPush(s, st, s.g[st] + s.hMin * (math.abs(s.x0 + (t % s.w) - req.goal.x) + math.abs(keyTop(s) + math.floor(t / s.w) - req.goal.y)))
   }
   if (heapSize(s) === 0) {
     s.status = "failed"
@@ -722,7 +741,7 @@ export function samePocket(s: Search, g: { x: number; y: number; dir: number; si
 /** Tile index in the window (corridor ignored), or -1 outside. */
 function sealTile(s: Search, x: number, y: number): number {
   if (x < s.x0 || y < s.y0 || x >= s.x0 + s.w || y >= s.y0 + s.h) return -1
-  return (y - s.y0) * s.w + (x - s.x0)
+  return (y - keyTop(s)) * s.w + (x - s.x0)
 }
 
 function newSeal(s: Search, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, cap: number): Seal | undefined {
@@ -796,7 +815,7 @@ function spanListOk(s: Search, state: LayoutState, list: { a: number; b: number;
 
 /**
  * Expands one state of the flood from the starts: `stepSearch`'s moves. Perf: window-local coordinates (a tile is
- * inside the window when 0 <= lx < w and 0 <= ly < h; its state is (ly·w + lx)·4 + heading, as `encode`).
+ * inside the window when 0 <= lx < w and 0 <= ly < h; its state is as `encode`).
  */
 function sealForward(s: Search, seal: Seal, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, st: number): number {
   const d = st % 4
@@ -804,7 +823,8 @@ function sealForward(s: Search, seal: Seal, state: LayoutState, terrain: Terrain
   const W = s.w
   const H = s.h
   const lx = t % W
-  const ly = math.floor(t / W)
+  const rows = s.y0 - keyTop(s)
+  const ly = math.floor(t / W) - rows
   const x = s.x0 + lx
   const y = s.y0 + ly
   if (x === s.req.goal.x && y === s.req.goal.y) return 0
@@ -815,7 +835,7 @@ function sealForward(s: Search, seal: Seal, state: LayoutState, terrain: Terrain
     const nx = lx + DX[nd]
     const ny = ly + DY[nd]
     if (nx < 0 || ny < 0 || nx >= W || ny >= H) seal.fedge = true
-    else sealAddF(seal, (ny * W + nx) * 4 + nd)
+    else sealAddF(seal, ((ny + rows) * W + nx) * 4 + nd)
   }
   let work = ROUTER_MOVE_WORK * 3
   // Tunnel crossings (`stepSearch`'s cross move): over the crossed tile to the one past it.
@@ -853,7 +873,7 @@ function sealForward(s: Search, seal: Seal, state: LayoutState, terrain: Terrain
     const ox = ex + dx
     const oy = ey + dy
     if (ox < 0 || oy < 0 || ox >= W || oy >= H) seal.fedge = true
-    else sealAddF(seal, (oy * W + ox) * 4 + d)
+    else sealAddF(seal, ((oy + rows) * W + ox) * 4 + d)
   }
   return work
 }
@@ -866,7 +886,8 @@ function sealBackward(s: Search, seal: Seal, state: LayoutState, terrain: Terrai
   const H = s.h
   // A belt at P pointing d, arrived at heading d or turning into d.
   const lx = (t % W) - DX[d]
-  const ly = math.floor(t / W) - DY[d]
+  const rows = s.y0 - keyTop(s)
+  const ly = math.floor(t / W) - rows - DY[d]
   if (lx < 0 || ly < 0 || lx >= W || ly >= H) {
     seal.redge = true
     return 0
@@ -888,7 +909,7 @@ function sealBackward(s: Search, seal: Seal, state: LayoutState, terrain: Terrai
   }
   if (!sealPass(s, seal, state, terrain, policy, px, py)) return work
   const turns = TURNS[d]
-  const base = (ly * W + lx) * 4
+  const base = ((ly + rows) * W + lx) * 4
   for (let j = 0; j < 3; j++) sealAddR(seal, base + turns[j])
   // An underground ending at E = P, entered straight (heading d) at E − k·d.
   const maxK = s.req.tier.maxUnderground
@@ -909,7 +930,7 @@ function sealBackward(s: Search, seal: Seal, state: LayoutState, terrain: Terrai
     const wy = py - dy * k
     if (!sealPass(s, seal, state, terrain, policy, wx, wy)) continue
     if (list !== undefined && !spanListOk(s, state, list, d % 2 === 1 ? math.min(wx, px) : math.min(wy, py), d % 2 === 1 ? math.max(wx, px) : math.max(wy, py))) continue
-    sealAddR(seal, (iy * W + ix) * 4 + d)
+    sealAddR(seal, ((iy + rows) * W + ix) * 4 + d)
   }
   return work
 }
@@ -1057,7 +1078,7 @@ function beltMovesBack(s: Search, state: LayoutState, terrain: TerrainView, poli
       const d = st % 4
       const t = math.floor(st / 4)
       const px = s.x0 + (t % s.w) - DX[d]
-      const py = s.y0 + math.floor(t / s.w) - DY[d]
+      const py = keyTop(s) + math.floor(t / s.w) - DY[d]
       if (sealTile(s, px, py) < 0) {
         edge = true
         return
@@ -1310,7 +1331,7 @@ function markHeld(s: Search, st: number): number {
       // holds for it too. Only on request: a pocket whose one way out is that tile needs another splitter spot (B290),
       // and here the nearest tap's states would own the pocket and the search would find no path.
       const tap = s.taps[cur]
-      if (s.req.holdTap === true && tap !== undefined && inWindow(s, tap.x2, tap.y2)) heldMark[(tap.y2 - s.y0) * s.w + (tap.x2 - s.x0)] = heldStamp
+      if (s.req.holdTap === true && tap !== undefined && inWindow(s, tap.x2, tap.y2)) heldMark[(tap.y2 - keyTop(s)) * s.w + (tap.x2 - s.x0)] = heldStamp
       break
     }
     if (mv === undefined || (mv < 0 && mv !== MV_CROSS)) break
@@ -1404,7 +1425,7 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
     const d = cur % 4
     const t = math.floor(cur / 4)
     const x = s.x0 + (t % s.w)
-    const y = s.y0 + math.floor(t / s.w)
+    const y = keyTop(s) + math.floor(t / s.w)
     // The goal tile is the port's own tile (inside its module): nothing is placed there and nothing continues.
     if (x === gx && y === gy) continue
     const c = cost(x, y)
@@ -1436,7 +1457,7 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
       const nd = turns[j]
       const nx = x + DX[nd]
       const ny = y + DY[nd]
-      if ((wide || j === turnCheck) && inWindow(s, nx, ny) && heldMark[(ny - s.y0) * s.w + (nx - s.x0)] === held) continue
+      if ((wide || j === turnCheck) && inWindow(s, nx, ny) && heldMark[(ny - keyTop(s)) * s.w + (nx - s.x0)] === held) continue
       push(cur, nx, ny, nd, g + c + (nd === d ? 0 : w.turn), 0)
     }
     // Tunnel crossings: over another route's straight run, which becomes an underground pair around the crossed tile.
@@ -1448,7 +1469,7 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
         const ty = y + DY[nd]
         if (state.routeOcc[tkey(tx, ty)] === undefined || !inWindow(s, tx, ty) || !inWindow(s, tx + DX[nd], ty + DY[nd])) continue
         used += ROUTER_MOVE_WORK
-        if ((wide || j === turnCheck) && (heldMark[(ty - s.y0) * s.w + (tx - s.x0)] === held || heldMark[(ty + DY[nd] - s.y0) * s.w + (tx + DX[nd] - s.x0)] === held)) continue
+        if ((wide || j === turnCheck) && (heldMark[(ty - keyTop(s)) * s.w + (tx - s.x0)] === held || heldMark[(ty + DY[nd] - keyTop(s)) * s.w + (tx + DX[nd] - s.x0)] === held)) continue
         if (req.avoid?.[tkey(tx, ty)] || tunnelSite(state, tx, ty, nd, req.id, tun.busy, ownJoin(req)) === undefined) continue
         push(cur, tx + DX[nd], ty + DY[nd], nd, g + c + (nd === d ? 0 : w.turn) + 1 + tun.cost, MV_CROSS)
       }
@@ -1490,8 +1511,8 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
           extra = w.rip + (moved ? req.move!.cost : 0)
         }
       }
-      if (wide && heldMark[(ey - s.y0) * s.w + (ex - s.x0)] === held) continue
-      if (wide && inWindow(s, ex + DX[d], ey + DY[d]) && heldMark[(ey + DY[d] - s.y0) * s.w + (ex + DX[d] - s.x0)] === held) continue
+      if (wide && heldMark[(ey - keyTop(s)) * s.w + (ex - s.x0)] === held) continue
+      if (wide && inWindow(s, ex + DX[d], ey + DY[d]) && heldMark[(ey + DY[d] - keyTop(s)) * s.w + (ex + DX[d] - s.x0)] === held) continue
       push(cur, ex + DX[d], ey + DY[d], d, g + w.underground + c + ce + extra, k)
     }
   }
@@ -1520,7 +1541,7 @@ export function searchResult(s: Search, state: LayoutState, policy: LayoutPolicy
   if (s.found === undefined) return { victims: [] }
   const decode = (st: number): { x: number; y: number; d: number } => {
     const t = math.floor(st / 4)
-    return { x: s.x0 + (t % s.w), y: s.y0 + math.floor(t / s.w), d: st % 4 }
+    return { x: s.x0 + (t % s.w), y: keyTop(s) + math.floor(t / s.w), d: st % 4 }
   }
   const rev: RouteStep[] = []
   const tunnels: { x: number; y: number; dir: number }[] = []

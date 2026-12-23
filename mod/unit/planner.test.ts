@@ -19,6 +19,8 @@ import { EARLY_COMPACT, LayoutPolicy, packingScorer, placementTerms, policyIds, 
 import { newTraceSink, planTrace } from "../src/planner/trace"
 import { eq, near, ok, run, test } from "./harness"
 import { vanillaFacts as F } from "./vanilla-facts"
+import { keyRows, newSearch, stepSearch, searchResult, RouteRequest } from "../src/planner/router"
+import { pipeKey } from "../src/planner/pipe-router"
 
 const TIERS = beltTiers(F)
 const YELLOW = TIERS[0]
@@ -1927,6 +1929,41 @@ test("P83: a row that must stand beside the one it feeds is placed at that row, 
     ok(far > 60, `without the rule the rows stand apart (${far}; organicMin ${organicMin})`)
     ok(close <= 12, `beside the row it feeds (${close}; organicMin ${organicMin})`)
   }
+})
+
+test("B485: a window of over a million states counts its keys from 2^30, and finds as good a route", () => {
+  eq(keyRows(500, 500), 0, "a smaller window keeps keys from 0")
+  for (const w of [530, 1301, 4000]) {
+    const first = keyRows(w, w) * w * 4
+    ok(first >= 1073741824 && first + w * w * 4 < 2147483648, `width ${w}: keys ${first} up to ${first + w * w * 4}`)
+  }
+  // A wall with one gap; the wide margin makes the window large.
+  const terrain: TerrainView = { block: (x, y) => (x === 20 && y !== 14 ? WATER : FREE), ore: () => undefined }
+  const pol = policy()
+  const steps = (margin: number): string => {
+    const req = { id: "r", conn: "r", item: "iron-plate", to: { module: "m", port: "in" }, own: {}, start: { x: 5, y: 5, dir: 1 }, goal: { x: 40, y: 8, dir: 1 }, tier: YELLOW, windowMargin: margin } as never as RouteRequest
+    const s = newSearch(newLayout(), terrain, pol, req, false)
+    while (s.status === "running") stepSearch(s, newLayout(), terrain, pol, 100000)
+    eq(s.status, "found")
+    ok(s.ky! < s.y0 === margin > 1, `margin ${margin}: keys from row ${s.ky}, window from ${s.y0}`)
+    const r = searchResult(s, newLayout(), pol).route!
+    const last = r.steps[r.steps.length - 1]
+    // The windows differ in size, so ties may fall differently: the cost and the ends must not.
+    return `cost ${math.floor(s.g[s.found!] * 1000 + 0.5)} length ${r.length} from ${r.steps[0].x},${r.steps[0].y} to ${last.x},${last.y}`
+  }
+  eq(steps(math.ceil(300 / pol.router.margin)), steps(1), "a route of the same cost")
+})
+
+test("B485: a pipe search's keys are its own tile's and heading's only, near its goal and far from it", () => {
+  const seen: Record<number, string> = {}
+  const s = { ox: 1000, oy: -200 }
+  for (const x of [-32768, -32700, -6001, -6000, -5999, 0, 1, 999, 1000, 7999, 8000, 40000]) for (const y of [-7201, -7200, -7199, -1, 0, 1, 6799, 6800, 32767]) for (let d = 0; d < 4; d++) {
+    const k = pipeKey(s, x, y, 4, d)
+    eq(seen[k], undefined, `${x},${y},${d}`)
+    seen[k] = `${x},${y},${d}`
+    if (x >= -6000 && x < 8000 && y >= -7200 && y < 6800) ok(k >= 1073741824 && k < 2147483648, `near key ${k}`)
+  }
+  eq(pipeKey({}, 3, 4, 4, 1), tkey(3, 4) * 4 + 1, "a search saved before it keeps its keys")
 })
 
 run("planner")

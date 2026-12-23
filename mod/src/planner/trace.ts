@@ -185,7 +185,7 @@ export function traceRouteFailure(state: LayoutState, terrain: TerrainView, poli
   for (const [st] of pairs(search.closed)) {
     const idx = math.floor((st as number) / 4)
     const x = search.x0 + (idx % search.w)
-    const y = search.y0 + math.floor(idx / search.w)
+    const y = (search.ky ?? search.y0) + math.floor(idx / search.w)
     const k = tkey(x, y)
     if (!explored[k]) {
       explored[k] = true
