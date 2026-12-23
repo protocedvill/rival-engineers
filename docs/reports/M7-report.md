@@ -2079,6 +2079,7 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 
 | Name | Where | Value | Why | Setting? |
 |---|---|---|---|---|
+| Last stage's build target (P82) | `tools/harness/m7*.toml` `factoryTargets` | 33/min of each science (pass mark 30) | rows that add up to exactly 30 pass only with no interruption at all. The 10% margin is an agent guess; user-approved 2026-12-22 | yes (`factoryTargets`) |
 | Spare boilers before hand-feeding stops (B440) | `strategy/reserve-pick.ts` `boilersCover` | 1 | the fuelled boilers must carry the network's load with one of them to spare, so a block at its limit is still fed. Rule user-approved 2026-12-22, the spare is not | no (agent guess) |
 | `RELIEF_MAX_PIECES` (P78) | `strategy/goal-holds.ts` | 80 pieces picked up and built | a growth up to this size of a flat-out producer goes ahead of other builds; 361 past growths of this size took a median 3 min, so letting one through costs the large build little. Mechanism user-approved 2026-12-21, value not | no (agent guess) |
 | `RELIEF_JOB_BONUS` (P78) | `strategy/goal-holds.ts` | 5 (added to `factory-build-priority` 90) | above other builds, below power (100); same as `ROBOT_JOB_BONUS`. P80 reuses it for urgent supply goals and the goals they wait for (2026-12-22) | no (agent guess) |

@@ -1197,7 +1197,7 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   that route (or of the goal building it) go ahead of other builds, below power, as P78 does for small growths; and
   such a wait does not count as a failure that costs the goal its first turn. Changes what the crew builds first, so
   nothing is built until the user decides.
-- **P82, build the last stage for a little more than the pass mark (proposed 2026-12-22, not approved).** `factoryTargets` asks
+- **P82, build the last stage for a little more than the pass mark (user-approved in-session 2026-12-22, "P82 is fine").** *Done:* the m7 soak configs ask for 33/min in the last stage; the comparison with 30 runs on the same build. `factoryTargets` asks
   for exactly 30/min of each science, the same number D75 requires to be *used* for 30 game-minutes, so a science whose
   rows add up to exactly 30 passes only with no interruption at all. In 14 of the best games checked, 6 had red or blue
   capacity of exactly 30/min at their best half hour (red: `cf20` 8080808, `mr23` 2034469, `fx12` 8080808; blue: `mf23`
