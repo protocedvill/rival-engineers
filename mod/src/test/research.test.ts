@@ -1,5 +1,6 @@
 import { clearConfigOverrides } from "../config"
 import { computeResearchGoal } from "../strategy/research"
+import { packsAutomated } from "../strategy/lab-feed"
 import { INFINITE_RESEARCH, INFINITE_RESEARCH_BLUE, pickResearch, researchGoal } from "../strategy/research-queue"
 
 // SPEC §3.2 (D30): the v1 research goal is computed from prototypes, never hardcoded.
@@ -108,4 +109,15 @@ describe("research goal", () => {
     force.reset()
   })
 
+  test("B494: a science row that grows is still automated; one built for the first time is not yet", () => {
+    const blue = "chemical-science-pack"
+    const row = { id: "n1", kind: "module", item: blue, role: "blue", lifecycle: "built", builtTick: 100 } as { lifecycle: string; builtTick?: number }
+    const labs = { id: "n2", kind: "labs", role: "labs", lifecycle: "built" }
+    const f = { graph: { nodes: { n1: row, n2: labs }, nodeOrder: ["n1", "n2"], edges: { e: { id: "e", from: "n1", to: "n2" } }, edgeOrder: ["e"] } } as never
+    assert(packsAutomated(f)[blue] === true, "built: automated")
+    row.lifecycle = "building"
+    assert(packsAutomated(f)[blue] === true, "growing: still automated")
+    row.builtTick = undefined
+    assert(packsAutomated(f)[blue] === undefined, "never built: not automated")
+  })
 })

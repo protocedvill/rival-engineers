@@ -21,6 +21,10 @@ export { latePoleFlowing } from "./late-pole"
 /** Hand-fed labs: a feed job when a lab holds fewer than `low` of a pack; each job brings `feed`. */
 const LAB = { low: 2, feed: 5 }
 
+/**
+ * The packs a built row makes for the labs. B494 (`qq77all` seed 8080808): a built row that grows is "building" again but
+ * keeps working; not counted, the labs went over to red and green research and used no blue for an hour.
+ */
 export function packsAutomated(f: FactoryState): Record<string, boolean> {
   // Perf: the nodes with an edge into labs in one pass over the edges (it was one pass per node).
   const toLabs: Record<string, boolean> = {}
@@ -29,7 +33,10 @@ export function packsAutomated(f: FactoryState): Record<string, boolean> {
     if (e.from !== undefined && f.graph.nodes[e.to]?.kind === "labs") toLabs[e.from] = true
   }
   const out: Record<string, boolean> = {}
-  for (const n of LG.nodesOf(f.graph)) if (n.lifecycle === "built" && n.kind === "module" && n.item !== undefined && toLabs[n.id] === true) out[n.item] = true
+  for (const n of LG.nodesOf(f.graph)) {
+    const made = n.lifecycle === "built" || (n.lifecycle === "building" && n.builtTick !== undefined)
+    if (made && n.kind === "module" && n.item !== undefined && toLabs[n.id] === true) out[n.item] = true
+  }
   return out
 }
 
