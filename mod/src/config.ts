@@ -237,6 +237,12 @@ export interface Config {
   stockHandMadeBelts: boolean
   /** P92: a retiring mine stays until the mines that replace it can make what it still makes. */
   mineOutputKept: boolean
+  /** P94: production, mall and growth goals start in the order of how far they hold science back. */
+  rankByLimit: boolean
+  /** P95: that rank also orders the crew's build jobs, and a build's rank the crafts and gathers for its parts. */
+  partsFollowRank: boolean
+  /** P96: a module whose consumers are already planned to take more than it can make gets no new ones until it has grown. */
+  noOverbooking: boolean
   /** D38: temporary chest-fed assembler cells per product (item=count, empty = none). */
   bootstrapFactories: string
   /** D38: seconds of a temporary factory's output the economy waits for before hand-crafting the rest. */

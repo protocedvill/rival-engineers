@@ -1996,6 +1996,23 @@ test("review fix (Layers14): a built provider with no belt edge is offered as sp
   eq(s.spare.electricity, undefined, "power is not a tap")
 })
 
+test("P96 (rr68 seed 4819313): a row planned to give more than it makes gets no new consumers until it has grown", () => {
+  const spare = (cap: number, on: boolean): number | undefined => {
+    const g = newGraph()
+    const row = (id: string, item: string, out: number, planned: number) =>
+      addNode(g, { id: moduleId(id), role: id, kind: "module", item, capacity: { inputs: [], outputs: [{ item, perSecond: out }] }, planned: { inputs: [], outputs: [{ item, perSecond: planned }] }, powerW: 0, lifecycle: "built" } as never)
+    // The plan already counts on it growing to 4/s.
+    row("smelter", "iron-plate", cap, 4)
+    row("gears", "iron-gear-wheel", 1, 1)
+    addEdge(g, { id: "e", role: "smelter=>gears.in", kind: "belt", item: "iron-plate", from: moduleId("smelter"), to: moduleId("gears"), toPort: "in", plannedRate: 1.7 } as never)
+    const s = sharing({ config: { factorySharedProviders: 1, noOverbooking: on } as never, force: {} as never }, { faction: "x", graph: g, layout: newLayout() } as never, 0, true)!
+    return s.spare["iron-plate"]?.smelter
+  }
+  ok((spare(1.25, false) ?? 0) > 2, "off: offered on the growth it has not had")
+  eq(spare(1.25, true), undefined, "on: 1.7/s promised of 1.25/s")
+  ok((spare(2.5, true) ?? 0) > 2, "once it has grown it is offered again")
+})
+
 test("B318: a pumpjack field marked short still offers its spare crude; a short belt provider does not", () => {
   const g = newGraph()
   const crude = [{ item: "crude-oil", perSecond: 50.7 }]

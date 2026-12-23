@@ -186,6 +186,9 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
       // target) kept 26 of 50.7 crude/s unbooked while new sulfur and plastic rows waited for a field the search never
       // found. It offers that spare, never growth.
       if (short && p.generator !== "pumpjack-field" && ((used as number) > 0 || hasBeltOut(f, id as string) || sealedInput(f, p.role))) continue
+      // P96 (B487): not when its consumers are already planned to take more than it can make: the growth promised to them
+      // has not happened yet. n53 (1.25/s) was given eight more consumers, 6/s in all, and never grew.
+      if (ctx.config.noOverbooking && p.generator !== "pumpjack-field" && (used as number) > rateIn(p.capacity.outputs, p.item) + 1e-6) continue
       const grow = short ? 0 : growableInPlace(f, id as string, p.item)
       if (room + grow <= 0) continue
       spare[p.item] ??= {}

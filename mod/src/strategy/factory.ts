@@ -152,6 +152,8 @@ export interface FactoryGoal {
   rework?: { clearJobs: IDS.JobId[]; add: EntitySpec[]; obstacles?: boolean }
   /** B330 / D92: started to restore a lost or running-out supply (`GH.restoringEdges`); one at a time is urgent. */
   restores?: boolean
+  /** P95: how far it held science back when it started, 0-1. */
+  limits?: number
   /** P80: a restoring goal waits for a route of this one: its jobs go ahead of other builds. */
   hurried?: boolean
   /** P80: deferred only because another goal is still building a route it needs (B316): not a failure. */
@@ -272,6 +274,8 @@ export interface FactoryState extends LatePoleState {
   retiring?: Record<string, RetireRecord>
   /** P92: items/s each mine took over from the retired mines it replaced. */
   takenOver?: Record<string, number>
+  /** P94: the last readings of what holds science back (`strategy/bottleneck.ts`). */
+  limits?: import("./bottleneck").LimitReading[]
   rebuildFailedNeed?: Record<string, Record<string, number>>
   /**
    * B330 / D92: consumer ports (`role.port`) whose feeding provider was relocated or retired (`fuel.ts` `relocate`), with
@@ -923,6 +927,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
   const forPower = GH.feedsStalledPower(f, specs, game.tick, getConfig().stallTicks, (e) => prototypeFacts.itemToPlace(e) ?? e)
   const robots = GH.buildsRobotsAll(f, specs, robotRole)
   const restoring = GH.restoresSupplyAll(f, specs)
+  const limits = getConfig().rankByLimit || getConfig().partsFollowRank ? GH.limitScores(f, specs) : undefined
   const sealHeld = GH.sealHeld(f, game.tick, getConfig().stallTicks)
   return {
     version: 1,
@@ -935,6 +940,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       feedsBuilding: spec.kind === "production" ? feeds[i] || forPower[i] : undefined,
       restoresSupply: restoring[i] ? true : undefined,
       buildsRobots: robots[i] ? true : undefined,
+      limits: limits?.[i],
       heldBy: GH.heldBy(spec, sealHeld),
       waitsFor: spec.kind === "power" ? GH.stockWaits(f, specs, spec, (e) => prototypeFacts.itemToPlace(e) ?? e, (item) => (prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item) ?? "") !== "" && researched[prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item)!] !== true) : undefined,
       growth: spec.growth === undefined ? undefined : {
@@ -959,6 +965,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       holdsExpired: getConfig().factoryStageMaxMinutes > 0 && game.tick - (f.stageStartTick ?? 0) >= getConfig().factoryStageMaxMinutes * 3600,
       growsStarved: GH.growsStarved(f.growWaitSince, game.tick, getConfig().stallTicks),
       restoring: f.goals.some((g) => g.restores === true && (g.status === "planning" || g.status === "building")) || undefined,
+      rankByLimit: getConfig().rankByLimit || undefined,
     },
   }
 }
@@ -1168,6 +1175,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     if (startGoal(ctx, spec)) {
       // B300: remember a goal that brings construction robots (its build jobs go first).
       if (snapshot.specs[decision.index].buildsRobots === true) f.goals[f.goals.length - 1].robots = true
+      if (ctx.config.partsFollowRank) f.goals[f.goals.length - 1].limits = snapshot.specs[decision.index].limits
       // D92/D94 (Codex review): an urgent goal upstream of a restoration holds the one-at-a-time urgent turn too.
       if (snapshot.specs[decision.index].restoresSupply === true) f.goals[f.goals.length - 1].restores = true
       if (f.goals[f.goals.length - 1].restores === true) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${f.goals[f.goals.length - 1].id} is urgent (D92/D94)`)
@@ -1279,7 +1287,7 @@ function startUpgrade(ctx: Ctx, gr: NonNullable<GoalSpec["growth"]>): boolean {
   setNodeDef(node, m.canonical)
   node.lifecycle = "building"
   node.goal = g.id
-  const priority = NF.servesPower(node, gr.role) ? POWER_JOB_PRIORITY : ctx.config.factoryBuildPriority
+  const priority = NF.servesPower(node, gr.role) ? POWER_JOB_PRIORITY : GH.limitPriority(ctx.config.factoryBuildPriority, ctx.config.partsFollowRank ? GH.limitOf(f, gr.role) : 0)
   const jobs: IDS.JobId[] = []
   for (let k = 0; k < plan.swaps.length; k++) {
     const id = JF.addUpgradeJob(ctx.faction, olds[k], plan.swaps[k].to, priority)
@@ -1547,7 +1555,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role} growth by ${gr.units} units would pick up ${plan.remove.length} entities, ${interrupts} of other flows (cap ${maxPickup}); planning a parallel provider instead (B242, B342)`)
     return false
   }
-  const buildPriority = GH.growthPriority(f, gr.node, plan.remove.length + plan.add.length, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY)
+  const buildPriority = math.max(GH.growthPriority(f, gr.node, plan.remove.length + plan.add.length, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY), GH.limitPriority(ctx.config.factoryBuildPriority, ctx.config.partsFollowRank ? GH.limitOf(f, gr.role) : 0))
   const g: FactoryGoal = {
     id: IDS.goalId(`g${f.nextGoal++}`),
     kind: "grow",
@@ -3372,6 +3380,10 @@ function measureAndReconcile(ctx: Ctx): void {
   if (ctx.tick - meter.lastSample >= ctx.config.measureIntervalTicks) {
     meter.lastSample = ctx.tick
     MS.sampleNodes(meter, f.graph, f.layout, ctx.surface, ctx.faction.force, ctx.tick, ctx.config.measureWindowSamples)
+    if (ctx.config.rankByLimit || ctx.config.partsFollowRank) {
+      const stages = ST.parseStages(ctx.config.factoryTargets)
+      GH.trackLimits(f, stages[math.min(f.stage, stages.length - 1)] ?? [], ctx.tick)
+    }
     // B125: built merge splitters get their filter and trunk-side priority (the crew sets them like a player would).
     const tuned = RT.tuneMergeSplitters(ctx.surface, ctx.faction.force, f.layout)
     if (tuned > 0) log(`[rival-engineers] faction ${ctx.faction.name}: ${tuned} merge splitter(s) set to their item, trunk side first (B125)`)

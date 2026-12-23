@@ -4,9 +4,12 @@
 import type { BuildParts } from "../planner/build-list"
 import * as LG from "../planner/logical"
 import type { GoalId } from "../shared/ids"
+import { limitPriority } from "./bottleneck"
 import type { GoalSpec } from "./design"
 import type { FactoryGoal, FactoryState } from "./factory"
 import { flatOut, MIN_ACTIVE } from "./reconcile"
+
+export { byLimit, limitOf, limitPriority, limitScores, trackLimits } from "./bottleneck"
 
 /**
  * M7c (user-approved 2026-11-02): a building goal that has placed nothing for `stallTicks`. Growths stop waiting for it
@@ -521,8 +524,8 @@ export function withoutBusyEdges(g: { nodes: { role: string }[]; edges: FactoryG
  * relieves the measured bottleneck (D92/D94), and one such a goal waits for (`hurried`), goes ahead of other builds,
  * below power. Before, an urgent goal only started first: its pieces then waited their turn (B418).
  */
-export function goalPriority(g: Pick<FactoryGoal, "restores" | "hurried" | "robots">, build: number, power: number): number {
-  if (g.restores !== true && g.hurried !== true) return build + (g.robots === true ? ROBOT_JOB_BONUS : 0)
+export function goalPriority(g: Pick<FactoryGoal, "restores" | "hurried" | "robots" | "limits">, build: number, power: number): number {
+  if (g.restores !== true && g.hurried !== true) return g.robots === true ? build + ROBOT_JOB_BONUS : limitPriority(build, g.limits ?? 0)
   return math.min(build + math.max(RELIEF_JOB_BONUS, g.robots === true ? ROBOT_JOB_BONUS : 0), power - 1)
 }
 

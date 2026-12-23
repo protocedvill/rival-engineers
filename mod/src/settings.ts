@@ -951,6 +951,30 @@ data.extend([
     order: "l-ki",
   },
   {
+    // P94 (user, 2026-12-23): off while it is compared with the present behaviour.
+    type: "bool-setting",
+    name: Settings.rankByLimit,
+    setting_type: "runtime-global",
+    default_value: false,
+    order: "l-kj",
+  },
+  {
+    // P95 (user, 2026-12-23): off while it is compared with the present behaviour.
+    type: "bool-setting",
+    name: Settings.partsFollowRank,
+    setting_type: "runtime-global",
+    default_value: false,
+    order: "l-kk",
+  },
+  {
+    // P96 (user, 2026-12-23): off while it is compared with the present behaviour.
+    type: "bool-setting",
+    name: Settings.noOverbooking,
+    setting_type: "runtime-global",
+    default_value: false,
+    order: "l-kl",
+  },
+  {
     type: "int-setting",
     name: Settings.moduleBufferSlots,
     setting_type: "runtime-global",

@@ -1,3 +1,4 @@
+import { partBonus } from "./bottleneck"
 import { BoundingBox, LuaEntity, LuaForce, LuaInventory, LuaSurface, MapPosition } from "factorio:runtime"
 import { tkey } from "../planner/grid"
 import { keyTaken, pruneFailedKeys } from "../jobs/keys"
@@ -237,6 +238,8 @@ interface Ctx {
   powerItems: Record<string, boolean>
   /** P90: items only the late belt swaps ask for: crafted after everything else. */
   lateItems: Record<string, boolean>
+  /** P95: the highest priority of the build jobs that wait for an item, or for something made from it. */
+  itemRank: Record<string, number>
   /** B399: resources a site goal found no placeable patch of this think, with the home zone already explored. */
   patchless: Record<string, boolean>
 }
@@ -256,6 +259,7 @@ function think(faction: FactionState, brain: BrainState, config: Config, tick: n
     order: [],
     powerItems: {},
     lateItems: {},
+    itemRank: {},
     patchless: {},
     oreInbound: {},
     shortfalls: {},
@@ -1191,6 +1195,45 @@ function scanJobs(ctx: Ctx): void {
   }
   for (const job of late) for (const m of job.materials) if (ctx.demand[m.item] === undefined) ctx.lateItems[m.item] = true
   for (const job of late) for (const m of job.materials) addDemand(ctx, m.item, m.count)
+  if (ctx.config.partsFollowRank) rankItems(ctx)
+}
+
+/** P95: the parts of the highest-ranked builds are asked for, and so crafted and given stock, first. */
+function rankItems(ctx: Ctx): void {
+  const board = ctx.faction.board
+  const raise = (item: string, rank: number): void => {
+    ctx.itemRank[item] = math.max(ctx.itemRank[item] ?? 0, rank)
+  }
+  for (const id of board.active) {
+    const job = board.jobs[id]
+    const k = job.payload.kind
+    if (k !== "place" && k !== "upgrade" && k !== "fill") continue
+    if (job.payload.kind === "upgrade" && job.payload.background === true) continue
+    for (const m of job.materials) raise(m.item, job.priority)
+  }
+  // A craft already on the board passes the rank of what it makes on to its materials, until none rises (review: a part's
+  // craft may stand before the craft that needs it), and takes it itself.
+  const crafts = board.active.map((id) => board.jobs[id]).filter((job) => job.payload.kind === "craft")
+  for (let changed = true; changed; ) {
+    changed = false
+    for (const job of crafts) {
+      const rank = ctx.itemRank[(job.payload as { item: string }).item]
+      if (rank === undefined) continue
+      for (const m of job.materials) {
+        if ((ctx.itemRank[m.item] ?? 0) >= rank) continue
+        ctx.itemRank[m.item] = rank
+        changed = true
+      }
+    }
+  }
+  for (const job of crafts) {
+    const bonus = partBonus(ctx.itemRank[(job.payload as { item: string }).item], ctx.config.factoryBuildPriority)
+    if (job.status === "open" && bonus > 0) job.priority = math.max(job.priority, PRIORITY.craft + bonus)
+  }
+  const place: Record<string, number> = {}
+  for (let i = 0; i < ctx.order.length; i++) place[ctx.order[i]] = i
+  const by = (item: string): number => partBonus(ctx.itemRank[item], ctx.config.factoryBuildPriority)
+  ctx.order.sort((a, b) => (by(a) !== by(b) ? by(b) - by(a) : place[a] - place[b]))
 }
 
 function keyActive(ctx: Ctx, key: string): boolean {
@@ -1444,7 +1487,7 @@ function reconcile(ctx: Ctx): void {
   const board = ctx.faction.board
   for (const id of board.active) {
     const j = board.jobs[id]
-    if (j.status === "open" && j.payload.kind === "gather" && ctx.powerItems[j.payload.item]) j.priority = math.max(j.priority, gatherPriority(ctx, j.payload.item))
+    if (j.status === "open" && j.payload.kind === "gather" && (ctx.powerItems[j.payload.item] || ctx.itemRank[j.payload.item] !== undefined)) j.priority = math.max(j.priority, gatherPriority(ctx, j.payload.item))
   }
 }
 
@@ -1720,7 +1763,7 @@ function craft(ctx: Ctx, item: string, recipeName: string, short: number): void 
   // B54 (user decision 2026-10-21): poles for a power network are crafted first, like their place jobs.
   const placed = prototypes.item[item]?.place_result
   const power = placed?.type === "electric-pole"
-  const priority = power ? math.max(PRIORITY.craft, ctx.config.factoryPowerBuildPriority) : ctx.lateItems[item] === true ? PRIORITY.craft - 1 : PRIORITY.craft
+  const priority = power ? math.max(PRIORITY.craft, ctx.config.factoryPowerBuildPriority) : ctx.lateItems[item] === true ? PRIORITY.craft - 1 : PRIORITY.craft + partBonus(ctx.itemRank[item], ctx.config.factoryBuildPriority)
   // ...and so is what they are made of (B54: the poles waited 25 game-min on wood gathered at priority 20).
   if (power) for (const r in one.raw) ctx.powerItems[r] = true
   while (crafts > 0) {
@@ -1732,6 +1775,7 @@ function craft(ctx: Ctx, item: string, recipeName: string, short: number): void 
     for (const r in exp.raw) names.push(r)
     names.sort()
     for (const r of names) materials.push({ item: r, count: exp.raw[r] })
+    if (ctx.itemRank[item] !== undefined) for (const r of names) ctx.itemRank[r] = math.max(ctx.itemRank[r] ?? 0, ctx.itemRank[item])
     addJob(
       ctx.faction.board,
       {
@@ -1810,7 +1854,7 @@ function freeResource(ctx: Ctx, name: string, near: MapPosition, count: number):
 }
 
 function gatherPriority(ctx: Ctx, item: string): number {
-  return ctx.powerItems[item] ? math.max(PRIORITY.gather, ctx.config.factoryPowerBuildPriority) : PRIORITY.gather
+  return ctx.powerItems[item] ? math.max(PRIORITY.gather, ctx.config.factoryPowerBuildPriority) : PRIORITY.gather + partBonus(ctx.itemRank[item], ctx.config.factoryBuildPriority)
 }
 
 /** Whether the bootstrap has a raw source for `item`: an ore patch product or a tree product. */

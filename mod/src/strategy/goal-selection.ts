@@ -3,6 +3,7 @@
 // Keep this module boring. factory.ts translates the live game into this snapshot, then executes the returned
 // decisions. That makes the ordering rules replayable in T1 without pretending Factorio objects can be serialized.
 
+import { byLimit } from "./bottleneck"
 import type { GoalKind } from "./design"
 
 export interface GoalSelectionSpec {
@@ -31,6 +32,8 @@ export interface GoalSelectionSpec {
    * It goes before the other production goals and, like `feedsBuilding`, may start while one builds.
    */
   buildsRobots?: boolean
+  /** P94: how far it holds science back, 0-1 (`limitScores`). */
+  limits?: number
 }
 
 export interface GoalSelectionState {
@@ -61,6 +64,8 @@ export interface GoalSelectionState {
   growsStarved?: boolean
   /** B330 / D92: an active goal was started to restore supply (`FactoryGoal.restores`); only one at a time is urgent. */
   restoring?: boolean
+  /** P94 (`Config.rankByLimit`): production, mall and growth goals go by `limits`; urgent, robot, power and labs goals keep their place. */
+  rankByLimit?: boolean
 }
 
 export interface GoalDecision {
@@ -106,7 +111,9 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
   // one cannot fill the queue with concurrent builds). Urgent goals go first, then (B271) the robot hub's; stable.
   const urgent = (sp: GoalSelectionSpec): boolean => sp.restoresSupply === true && state.restoring !== true
   const rank = (sp: GoalSelectionSpec): number => (urgent(sp) ? 0 : sp.buildsRobots === true ? 1 : 2)
-  const ordered = [...pending.filter((p) => rank(p.spec) === 0), ...pending.filter((p) => rank(p.spec) === 1), ...pending.filter((p) => rank(p.spec) === 2)]
+  const rest = pending.filter((p) => rank(p.spec) === 2)
+  const ranked = state.rankByLimit !== true ? rest : byLimit(rest, (p) => (p.spec.kind === "production" || p.spec.kind === "mall" || p.spec.kind === "grow") && p.spec.growth?.power !== true, (p) => p.spec.limits ?? 0)
+  const ordered = [...pending.filter((p) => rank(p.spec) === 0), ...pending.filter((p) => rank(p.spec) === 1), ...ranked]
   pending.length = 0
   for (const p of ordered) pending.push(p)
 

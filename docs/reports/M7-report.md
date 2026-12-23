@@ -2079,6 +2079,9 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 
 | Name | Where | Value | Why | Setting? |
 |---|---|---|---|---|
+| Bottleneck readings (P94) | `strategy/bottleneck.ts` `LIMIT_READ_TICKS`, `LIMIT_READS` | every 10 game-min, mean of 3 | the top cause stayed the same 10 min later in 64% of single readings, 80% of means of 3, 87% of 6; 6 would react only after an hour. Agent guess | no |
+| Score step (P94) | `strategy/bottleneck.ts` `LIMIT_STEP` | 0.1 | goals in the same tenth keep the design's order, so small differences do not reshuffle the queue. Agent guess | no |
+| Rank bonus (P95) | `strategy/bottleneck.ts` `LIMIT_JOB_BONUS` | 0 to 4 | the most that stays below urgent and robot builds (+5) and keeps crafts below hand-feeding. Agent guess | no |
 | Last stage's build target (P82) | `tools/harness/m7*.toml` `factoryTargets` | 33/min of each science (pass mark 30) | rows that add up to exactly 30 pass only with no interruption at all. The 10% margin is an agent guess; user-approved 2026-12-22 | yes (`factoryTargets`) |
 | Spare boilers before hand-feeding stops (B440) | `strategy/reserve-pick.ts` `boilersCover` | 1 | the fuelled boilers must carry the network's load with one of them to spare, so a block at its limit is still fed. Rule user-approved 2026-12-22, the spare is not | no (agent guess) |
 | `RELIEF_MAX_PIECES` (P78) | `strategy/goal-holds.ts` | 80 pieces picked up and built | a growth up to this size of a flat-out producer goes ahead of other builds; 361 past growths of this size took a median 3 min, so letting one through costs the large build little. Mechanism user-approved 2026-12-21, value not | no (agent guess) |
