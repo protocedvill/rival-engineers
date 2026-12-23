@@ -54,6 +54,8 @@ export interface RetireRecord {
   depleting?: boolean
   /** P68 (b): it retired because its output was about to fall short, with ore still left (see `mineShortIn`). */
   early?: boolean
+  /** P92: it was logged that its replacements cannot make what it makes. */
+  kept?: boolean
   rebuild?: Rebuild
 }
 
@@ -93,19 +95,44 @@ export function replacement(r: RetireRecord, feeds: RetireFeed[], noMerge?: Reco
   // provider's belt still holds it: the design plans that feed only once the provider is gone. Waiting for it kept a
   // dying mine as the port's only supply until its drills ran dry (a copper smelter starved for over an hour). A
   // depleting provider whose every port takes no merge goes now, and its consumers are fed again like any other.
-  // Only then: with an open port too, that port's replacement merges into this provider's belt and would go with it
-  // (Codex review); a provider retired for a better one (D54) still has ore and keeps producing.
+  // A provider retired for a better one (D54) still has ore and keeps producing.
+  // B486 (ll73 seed 6752307): an open port holds it only until that port has its new feed. That feed may merge into this
+  // provider's belt, but the relocation hands the belt over to it (B289). One open port, fed again since 6.2 h, held a
+  // mine with 90% of its drills dry until 14 h, the only supply of three sealed smelters.
   const ports = portsOf(feeds, r.role)
   if (ports.length === 0) return ""
-  if (r.depleting === true && noMerge !== undefined && ports.every((p) => noMerge[p] === true)) return ""
   let first: string | undefined
+  let sealed = false
   for (const port of ports) {
+    if (r.depleting === true && noMerge?.[port] === true) {
+      sealed = true
+      continue
+    }
     let by: string | undefined
     for (const f of feeds) if (f.built && f.port === port && f.role !== r.role && (r.rebuild === undefined || f.role === r.rebuild.role) && r.had.indexOf(`${f.role}@${port}`) < 0) by = by ?? f.role
     if (by === undefined) return undefined
     first = first ?? by
   }
-  return first
+  return sealed ? "" : first
+}
+
+/**
+ * P92 (B484; user, in-session 2026-12-23): what the new providers on `r`'s ports take over of the `made` items/s it still
+ * makes: a share per role, or undefined while they cannot make that much together. `capacity` is what each role can make,
+ * `booked` what it already took over from other retired providers. Three mines making 12 ore/s went for one that could
+ * make 4.
+ */
+export function takeOver(r: RetireRecord, feeds: RetireFeed[], made: number, capacity: Record<string, number>, booked: Record<string, number>): Record<string, number> | undefined {
+  const ports = portsOf(feeds, r.role)
+  const out: Record<string, number> = {}
+  let left = made
+  for (const f of feeds) {
+    if (!f.built || f.role === r.role || out[f.role] !== undefined || ports.indexOf(f.port) < 0 || r.had.indexOf(`${f.role}@${f.port}`) >= 0) continue
+    const share = math.min(left, math.max(0, (capacity[f.role] ?? 0) - (booked[f.role] ?? 0)))
+    out[f.role] = share
+    left -= share
+  }
+  return left > 1e-6 ? undefined : out
 }
 
 /** Whether the provider goes now: its drills ran dry, or its replacement feeds every consumer port it fed. */

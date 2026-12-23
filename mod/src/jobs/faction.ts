@@ -266,6 +266,17 @@ export function addUpgradeJob(faction: FactionState, target: LuaEntity, name: st
   return job.id
 }
 
+/** P90: puts a build's unfinished swaps just below its other jobs (`priority`), and marks them so their parts are crafted last. */
+export function swapsLast(faction: FactionState, b: { upgradeJobs?: JobId[]; swapsLast?: boolean }, priority: number): void {
+  b.swapsLast = true
+  for (const id of b.upgradeJobs ?? []) {
+    const j = faction.board.jobs[id]
+    if (j === undefined || j.status === "done" || j.status === "failed" || j.payload.kind !== "upgrade") continue
+    j.priority = priority - 1
+    j.payload.late = true
+  }
+}
+
 /** P84: the unfinished background swaps (open, or in a member's hands), in board order. */
 function openBackground(faction: FactionState): { id: JobId; job: Job<JobPayload>; p: Extract<JobPayload, { kind: "upgrade" }> }[] {
   const out: { id: JobId; job: Job<JobPayload>; p: Extract<JobPayload, { kind: "upgrade" }> }[] = []

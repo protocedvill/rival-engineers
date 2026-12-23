@@ -44,7 +44,7 @@ export type JobPayload =
   /** `at` (B415): a tap's splitter over the trunk belt `target`; it is two tiles wide, so its centre is not the belt's. */
   // P84: `background`: a belt line's tier swap no build waits for, made from spare stock only. `pair`: the other end of an
   // underground belt, swapped by the same job (two ends of different tiers do not connect).
-  | { kind: "upgrade"; target: LuaEntity; name: string; item: string; at?: { x: number; y: number }; pair?: LuaEntity; background?: boolean }
+  | { kind: "upgrade"; target: LuaEntity; name: string; item: string; at?: { x: number; y: number }; pair?: LuaEntity; background?: boolean; late?: boolean }
   /** M7d (D83): fill the water tile at `position` (its top-left corner) with `item` (landfill). */
   | { kind: "fill"; surface: string; position: MapPosition; item: string }
 

@@ -346,4 +346,15 @@ test("P78 (user, 2026-12-21): a small growth of a flat-out producer whose consum
   eq(at(1, 0.6, 47, 120), 120, "a build priority set above power's is not lowered")
 })
 
+test("P90: a hurried build's late swaps stay just below its new pieces", () => {
+  const jobs: Record<number, { status: string; priority: number }> = { 1: { status: "open", priority: 90 }, 2: { status: "open", priority: 89 }, 3: { status: "done", priority: 89 } }
+  const n = hurryGoal(jobs, {}, 95, { priority: 90, placeJobs: [1], upgradeJobs: [2, 3], swapsLast: true })
+  eq(n, 2)
+  eq(jobs[1].priority, 95)
+  eq(jobs[2].priority, 94)
+  eq(jobs[3].priority, 89, "a finished swap is left alone")
+  hurryGoal(jobs, {}, 97, { placeJobs: [1], upgradeJobs: [2] })
+  eq(jobs[2].priority, 97, "without the mark they rise with the rest")
+})
+
 run("goal-holds")

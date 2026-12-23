@@ -270,6 +270,8 @@ export interface FactoryState extends LatePoleState {
    * provider keeps producing until that replacement is built or its drills run dry.
    */
   retiring?: Record<string, RetireRecord>
+  /** P92: items/s each mine took over from the retired mines it replaced. */
+  takenOver?: Record<string, number>
   rebuildFailedNeed?: Record<string, Record<string, number>>
   /**
    * B330 / D92: consumer ports (`role.port`) whose feeding provider was relocated or retired (`fuel.ts` `relocate`), with
@@ -753,6 +755,7 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   const mall = mallId !== "" && ctx.faction.brain!.milestones["automated-science"] !== undefined ? { id: mallId, utilization: ctx.config.factoryMallUtilization } : undefined
   const dctx = designContext(ctx, stageIndex)
   dctx.handMade = handMade
+  dctx.stockHandMadeBelts = ctx.config.stockHandMadeBelts
   // M7d.5 (D77): construction robots and roboports are stocked once their technology is researched.
   // B185: a design with a solar field adds the stock rows of its buildings itself (`DS.design`).
   const d = DS.design(dctx, { item: items[0].item, perSecond: items[0].perSecond, also: items.slice(1), mall, stock })
@@ -2716,6 +2719,9 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
       if (reworkTile[`${math.floor(e.position.x)},${math.floor(e.position.y)}`] && removed.indexOf(e) < 0) removed.push(e)
     }
     RT.deferUntilSwapped(ctx.faction, b, removed, ctx.tick, layout)
+    // P90 (user, in-session 2026-12-23; B480, B451): the swaps rank just below the goal's new pieces. Not when pick-ups
+    // wait for the swaps: then the new pieces wait for them too.
+    if (ctx.config.newPiecesFirst && (b.clearAfterUpgrade ?? []).length === 0 && parts.modules.length + parts.routes.length > 0) JF.swapsLast(ctx.faction, b, jobPriority)
   }
   else for (const e of removed) AR.queueClear(ctx.faction, b, e, jobPriority)
   transitionGoal(g, "building")

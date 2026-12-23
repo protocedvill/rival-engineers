@@ -231,6 +231,12 @@ export interface Config {
   mineMovesCapped: boolean
   /** P83: items whose maker is placed right beside the row it feeds, so the belt between them stays short (comma-separated; empty = none). */
   factoryBesideItems: string
+  /** P90: a goal's belt swaps rank just below its new pieces, and the parts for new pieces are crafted first. */
+  newPiecesFirst: boolean
+  /** P91: belt tiers the crew keeps hand-crafting get a stock row also when only the route planner chose them. */
+  stockHandMadeBelts: boolean
+  /** P92: a retiring mine stays until the mines that replace it can make what it still makes. */
+  mineOutputKept: boolean
   /** D38: temporary chest-fed assembler cells per product (item=count, empty = none). */
   bootstrapFactories: string
   /** D38: seconds of a temporary factory's output the economy waits for before hand-crafting the rest. */

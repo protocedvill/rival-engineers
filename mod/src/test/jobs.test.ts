@@ -8,7 +8,7 @@ import { addJob, failJob, getJob } from "../jobs/board"
 import { crewFreeStacks, crewInsertable, ROBOT_STORAGE_RESERVE, sweepOrders } from "../jobs/robot-orders"
 import { orderDepotUpgrades } from "../strategy/provider-chests"
 import { bufferChests, registerBuffer } from "../modules/buffers"
-import { addBackgroundSwaps, addClearJob, addFillJob, addPlaceJob, addStockpile, addUpgradeJob, createFaction, destroyFaction, planGhosts } from "../jobs/faction"
+import { addBackgroundSwaps, addClearJob, addFillJob, addPlaceJob, addStockpile, addUpgradeJob, createFaction, destroyFaction, planGhosts, swapsLast } from "../jobs/faction"
 import { FactionState, JobPayload } from "../jobs/types"
 import { setAiProfiler } from "../profiling"
 import { latePoleFlowing, LATE_POLE_START_POLES } from "../strategy/late-pole"
@@ -663,6 +663,21 @@ describe("job board", () => {
       const batches = member.stats.batches - before
       assert(batches <= 6, `40 swaps in ${batches} batches`)
     })
+  })
+
+  test("P90: a goal's late swaps rank just below its other jobs; finished ones are left alone", () => {
+    const lab = createLab(16)
+    const faction = createFaction(newFactionName("late-swaps"), { position: at(lab, 0, 0), crew: 0 })
+    const belt = (dx: number): LuaEntity => lab.surface.create_entity({ name: "transport-belt", position: at(lab, dx, 0), force: faction.force })!
+    const ids = [addUpgradeJob(faction, belt(1), "fast-transport-belt", 90)!, addUpgradeJob(faction, belt(2), "fast-transport-belt", 90)!]
+    faction.board.jobs[ids[1]].status = "done"
+    const b: { upgradeJobs: typeof ids; swapsLast?: boolean } = { upgradeJobs: ids }
+    swapsLast(faction, b, 90)
+    const open = faction.board.jobs[ids[0]]
+    assert(b.swapsLast === true && open.priority === 89, `below the build's other jobs (${open.priority})`)
+    assert(open.payload.kind === "upgrade" && open.payload.late === true, "marked, so its parts are crafted last")
+    assert(faction.board.jobs[ids[1]].priority === 90, "a finished swap is left alone")
+    destroyFaction(faction.name)
   })
 
   // P84 (B451, tf26 seed 222): 2,658 belt swaps held an urgent goal for 4 hours, and the crew hand-crafted their belts.

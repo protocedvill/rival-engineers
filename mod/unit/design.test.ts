@@ -2103,6 +2103,16 @@ test("B326 (D91): before robots, a building the crew keeps hand-crafting gets a 
   ok(st !== undefined && math.abs(st.perSecond - 0.05) < 1e-9, `planned at the hand rate: ${st?.perSecond ?? "none"}`)
   c.handMade = undefined
   eq(design(c, target).nodes.some((n) => string.sub(n.role, 1, 6) === "stock:"), false, "nothing hand-crafted: no generated stock before robots")
+  // P91: a belt tier only the route planner chose.
+  c.enabled["fast-transport-belt"] = true
+  c.handMade = { "fast-transport-belt": 0.1 }
+  const fast = () => buildStock(c, first, target, {}).find((x) => x.item === "fast-transport-belt")
+  eq(first.edges.some((e) => e.belt === "fast-transport-belt"), false, "no design edge uses it")
+  eq(fast(), undefined, "setting off: no row")
+  c.stockHandMadeBelts = true
+  ok(math.abs((fast()?.perSecond ?? 0) - 0.1) < 1e-9, "setting on: a row at the hand rate")
+  c.handMade = { "stone-furnace": 0.05 }
+  eq(fast(), undefined, "a tier nobody hand-crafts gets none")
 })
 
 test("B211: each generated stock row plans as its own goal, with the rows only it needs, after every production layer", () => {

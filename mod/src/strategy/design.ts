@@ -155,6 +155,8 @@ export interface DesignContext {
   builtGenerators?: Record<string, string>
   /** B326 (D91): recipes the crew keeps hand-crafting, with their hand-craft rate (`FactoryState.handMade`). */
   handMade?: Record<string, number>
+  /** P91 (`Config.stockHandMadeBelts`): a hand-made belt tier counts as placed though no design edge uses it. */
+  stockHandMadeBelts?: boolean
   /** Science packs the labs take (one belt port each). */
   packs: string[]
   /** Seconds per research unit the lab count is sized for. */
@@ -382,6 +384,12 @@ export function buildStock(ctx: DesignContext, d: Design, target: DesignTarget, 
     if (ctx.facts.isFluid?.(e.item) === true) for (const part of ctx.fluidParts ?? []) place(part)
     else place(e.belt)
     place(ctx.pole ?? "small-electric-pole")
+  }
+  // P91 (user, in-session 2026-12-23; B482): the route planner raises routes a belt tier after the design, so the design's
+  // own edges miss the belts the crew then makes by hand all game.
+  if (ctx.stockHandMadeBelts === true) for (const t of ctx.tiers) {
+    const r = ctx.facts.recipeForItem(ctx.facts.itemToPlace(t.belt) ?? t.belt)
+    if (r !== undefined && ctx.handMade?.[r] !== undefined) place(t.belt)
   }
   items.sort()
   const out: StockItem[] = []

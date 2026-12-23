@@ -79,6 +79,8 @@ export interface BuildState {
    */
   upgradeJobs?: JobId[]
   clearAfterUpgrade?: LuaEntity[]
+  /** P90: its swaps rank just below its other jobs. */
+  swapsLast?: boolean
   upgraded?: boolean
   /**
    * B380 (`fx4` seed 11): route specs the stamp left out because one of this build's swaps was still open on their tiles

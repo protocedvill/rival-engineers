@@ -555,6 +555,9 @@ export function serviceRetiring(ctx: FuelCtx): void {
   const feeds = retireFeeds(f.graph)
   const noMerge = noMergePorts(f)
   const pending = pendingPorts(f)
+  const roleOf: Record<string, boolean> = {}
+  for (const r of roles) roleOf[r] = true
+  for (const [r] of pairs(f.takenOver ?? {})) if (roleOf[r as string] !== true) delete f.takenOver![r as string]
   const repairing = f.goals.some((g) => g.kind === "repair" && (g.status === "planning" || g.status === "building"))
   for (const [role] of pairs(f.retiring)) {
     const rec = f.retiring[role as string]
@@ -576,6 +579,23 @@ export function serviceRetiring(ctx: FuelCtx): void {
         continue
       }
     } else if (heir === undefined && !mineDry(ctx, n)) continue
+    // P92: connected is not enough: together they must be able to make what the old mine still makes.
+    // Only a mine that runs out (review): one retired for a better kind (D54) would otherwise stay for good.
+    const resource = findModule(f.layout, n.id)?.def.anchor?.resource
+    if (ctx.config.mineOutputKept && (rec.early === true || rec.depleting === true) && heir !== undefined && heir !== "" && resource !== undefined && !fluidResource(resource) && !mineDry(ctx, n)) {
+      const item = n.item ?? resource
+      const capacity: Record<string, number> = {}
+      // A replacement that is being replaced itself takes nothing over (review).
+      for (const id of f.graph.nodeOrder) if (f.retiring[f.graph.nodes[id].role] === undefined) capacity[f.graph.nodes[id].role] = LG.rateIn(f.graph.nodes[id].capacity.outputs, item)
+      const made = LG.rateIn(n.measured?.outputs ?? n.capacity.outputs, item)
+      const shares = RE.takeOver(rec, feeds, made, capacity, (f.takenOver ??= {}))
+      if (shares === undefined) {
+        if (rec.kept !== true) log(string.format("[rival-engineers] faction %s: %s (%s) stays: it makes %.1f/s, more than %s can take over (P92)", ctx.faction.name, n.role, n.id, made, heir))
+        rec.kept = true
+        continue
+      }
+      for (const [r, share] of pairs(shares)) f.takenOver![r as string] = (f.takenOver![r as string] ?? 0) + share
+    }
     delete f.retiring[role as string]
     const sealed = heir === "" && RE.replacement(rec, feeds) !== "" ? ": the ports it feeds take no merge, so their new feed waits for it to go (B259)" : ""
     relocate(ctx, n, `retire ${n.role}`, heir !== undefined ? `replaced${heir !== "" ? ` by ${heir}` : sealed} (${rec.why})` : `drills dry (${rec.why})`, 0, rec.rebuild !== undefined ? LG.nodeByRole(f.graph, rec.rebuild.role)?.id : undefined)
