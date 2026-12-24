@@ -1,4 +1,4 @@
-import { upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -297,6 +297,39 @@ test("B288: growths starve after stallTicks; the hold starts over after stallTic
   eq(growsStarved(100, 1100, 1000), true, "starved after stallTicks")
   eq(nextGrowWait(100, true, 2100, 1000), 2100, "after a hold of stallTicks it starts over (production never waits for good)")
   eq(nextGrowWait(100, false, 500, 1000), undefined, "a growth started or none pending: reset")
+})
+
+test("B465: the modules only a field with no ground can feed wait with it; the rest of the goals go on", () => {
+  const node = (role: string, item: string, generator = "chem-row") => ({ role, item, generator }) as never
+  const edge = (from: string, to: string, toPort: string) => ({ role: `${from}=>${to}.${toPort}`, from, to, toPort }) as never
+  const spec = (key: string, nodes: never[], edges: never[], kind = "production"): GoalSpec => ({ kind, key, nodes, edges, techs: [] }) as unknown as GoalSpec
+  const graph = newGraph()
+  addNode(graph, { id: "n1" as never, role: "water", kind: "module", item: "water", lifecycle: "built" } as never)
+  addNode(graph, { id: "n2" as never, role: "field-a", kind: "module", item: "crude-oil", lifecycle: "built" } as never)
+  const specs = [
+    spec("raw", [node("field-b", "crude-oil", "pumpjack-field"), node("mine", "iron-ore", "mining-outpost")], []),
+    spec("oil", [node("oil~2", "petroleum-gas", "oil-complex"), node("oil~3", "petroleum-gas", "oil-complex")], [
+      edge("field-b", "oil~2", "in-crude-oil"), edge("water", "oil~2", "in-water"),
+      edge("field-b", "oil~3", "in-crude-oil"), edge("field-a", "oil~3", "in-crude-oil"),
+    ]),
+    spec("chem", [node("plastic", "plastic-bar"), node("sulfur", "sulfur")], [
+      edge("oil~2", "plastic", "in-gas"), edge("oil~3", "sulfur", "in-gas"), edge("oil~2", "sulfur", "in-gas"),
+    ]),
+    spec("parts", [node("red", "advanced-circuit")], [edge("plastic", "red", "in-plastic-bar")]),
+  ]
+  const search = (extra: object = {}) => ({ graph, explore: { resource: "crude-oil", kind: "production", since: 0, phase: "outpost", outposts: 0, ...extra } }) as unknown as FactoryState
+  const r = trimUnsourced(search(), specs)
+  eq(r.held.join(","), "oil~2,plastic,red", "the complex and what only it feeds")
+  eq(r.specs.map((s) => `${s.key}:${s.nodes.map((n) => n.role).join("+")}:${s.edges.length}`).join(" "), "raw:field-b+mine:0 oil:oil~3:2 chem:sulfur:1", "the field's goal stays, the emptied goal goes")
+  eq(specs[1].nodes.length, 2, "the design's own goals are not changed")
+  eq(trimUnsourced(search({ ahead: true }), specs).held.length, 0, "a search started ahead holds nothing")
+  const mall = [spec("mall", [node("mine", "iron-ore", "mining-outpost")], [], "mall"), spec("metals", [node("smelt", "iron-plate")], [edge("mine", "smelt", "in-ore")])]
+  eq(trimUnsourced(search({ resource: "iron-ore", kind: "mall" }), mall).held.join(","), "smelt", "a production module behind another kind's held source")
+  eq(trimUnsourced(search({ resource: "iron-ore" }), mall).held.length, 0, "a source the search does not hold still plans")
+  eq(trimUnsourced(search({ resource: "coal" }), specs).held.length, 0, "no new source of it is wanted")
+  eq(trimUnsourced({ graph } as unknown as FactoryState, specs).held.length, 0, "no search")
+  const fuel = [spec("raw", [node("coal", "coal", "mining-outpost")], []), spec("metals", [node("smelt", "iron-plate")], [edge("coal", "smelt", "in-fuel")])]
+  eq(trimUnsourced(search({ resource: "coal" }), fuel).held.length, 0, "fuel can be brought by hand")
 })
 
 test("B442: a goal goes on without the connections another goal's unbuilt route blocks", () => {

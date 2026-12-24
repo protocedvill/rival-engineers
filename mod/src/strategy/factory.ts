@@ -308,7 +308,7 @@ export interface FactoryState extends LatePoleState {
    * D62: a search for ore past the home zone. `kind` goals wait while an outpost is built (`outpost`) and its radar's
    * nearby square is charted (`scan`), then plan again (`retry`); a plan of that kind ends the search.
    */
-  explore?: { resource: string; kind: GoalKind; since: number; phase: "outpost" | "scan" | "retry"; goal?: string; radar?: Vec; scanUntil?: number; outposts: number; need?: "required" | "extra capacity"; generating?: boolean; generatingRadius?: number; ahead?: boolean; prep?: EX.OutpostPrep }
+  explore?: { resource: string; kind: GoalKind; since: number; phase: "outpost" | "scan" | "retry"; goal?: string; radar?: Vec; scanUntil?: number; outposts: number; /** B465: the last modules logged as waiting for the resource. */ unsourced?: string; need?: "required" | "extra capacity"; generating?: boolean; generatingRadius?: number; ahead?: boolean; prep?: EX.OutpostPrep }
   /** P71 (a): the tick of the next explore-ahead check. */
   aheadNext?: number
   /**
@@ -1115,7 +1115,15 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     ctx.waiting.push("no stage target")
     return
   }
-  const specs = GH.trimHeld((d as Design & { goals?: GoalSpec[] }).goals ?? [], GH.sealHeld(f, ctx.tick, ctx.config.stallTicks))
+  // B465: nothing is built behind a mine or field the search has found no ground for.
+  const sourced = GH.trimUnsourced(f, (d as Design & { goals?: GoalSpec[] }).goals ?? [])
+  if (sourced.held.length > 0) {
+    const held = `${sourced.held.join(", ")}: waits for a new source of ${f.explore!.resource} (B465)`
+    ctx.waiting.push(held)
+    if (f.explore!.unsourced !== held) log(`[rival-engineers] faction ${ctx.faction.name}: ${held}`)
+    f.explore!.unsourced = held
+  } else if (f.explore !== undefined) f.explore.unsourced = undefined
+  const specs = GH.trimHeld(sourced.specs, GH.sealHeld(f, ctx.tick, ctx.config.stallTicks))
   if (d.errors.length > 0) ctx.waiting.push(`design: ${d.errors.join("; ")}`)
   const snapshot = selectionSnapshot(ctx.faction.name, f, specs, researchedTechs(ctx.force), `stock:${ctx.entities["construction-robot"] ?? "construction-robot"}`)
   const selection = selectGoals(snapshot.specs, snapshot.state)

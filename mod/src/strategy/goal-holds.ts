@@ -473,6 +473,64 @@ export function trimHeld(specs: GoalSpec[], held: Record<string, string>): GoalS
 }
 
 /**
+ * B465: while the goals' search (D62) finds no ground for a new mine or pumpjack field, the production modules that can
+ * only be fed by it wait with it, and those fed only by them. `exploreHolds` holds just the goal with the field itself;
+ * the oil complex behind it, a goal of its own, was built without its crude pipe and later rows were planned on its gas
+ * (`xx95p97` seed 1212121, 5.2 h; 23 of 140 games had such a complex). A module with one other feed for that port goes
+ * on, as does the rest of the goal. Fuel does not count (the crew can bring it). Returns the roles left out in `held`.
+ */
+export function trimUnsourced(f: Pick<FactoryState, "graph" | "explore">, specs: GoalSpec[]): { specs: GoalSpec[]; held: string[] } {
+  const ex = f.explore
+  const held: string[] = []
+  if (ex === undefined || ex.ahead === true) return { specs, held }
+  const out: Record<string, boolean> = {}
+  const wanted: Record<string, boolean> = {}
+  const edges: GoalSpec["edges"] = []
+  for (const spec of specs) {
+    for (const e of spec.edges) edges.push(e)
+    for (const n of spec.nodes) {
+      if (LG.nodeByRole(f.graph, n.role) !== undefined) continue
+      if (n.item === ex.resource && (n.generator === "mining-outpost" || n.generator === "pumpjack-field")) {
+        // Only a source the search holds: one in another kind's goal still plans.
+        if (spec.kind === ex.kind) out[n.role] = true
+      } else if (spec.kind === "production") wanted[n.role] = true
+    }
+  }
+  let changed = next(out)[0] !== undefined
+  if (!changed) return { specs, held }
+  while (changed) {
+    changed = false
+    // Per input port of a module not built yet: whether any of its feeds can come.
+    const fed: Record<string, boolean> = {}
+    for (const e of edges) if (wanted[e.to] && e.toPort !== "in-fuel") fed[`${e.to}|${e.toPort}`] = fed[`${e.to}|${e.toPort}`] === true || out[e.from] !== true
+    for (const e of edges) {
+      if (!wanted[e.to] || fed[`${e.to}|${e.toPort}`] !== false) continue
+      wanted[e.to] = false
+      out[e.to] = true
+      held.push(e.to)
+      changed = true
+    }
+  }
+  if (held.length === 0) return { specs, held }
+  held.sort()
+  const waits: Record<string, boolean> = {}
+  for (const r of held) waits[r] = true
+  // Copies: the specs belong to the cached design. A goal left with nothing to build is dropped.
+  const left: GoalSpec[] = []
+  for (const spec of specs) {
+    if (spec.kind === "grow") {
+      left.push(spec)
+      continue
+    }
+    const nodes = spec.nodes.filter((n) => waits[n.role] !== true)
+    const kept = spec.edges.filter((e) => waits[e.from] !== true && waits[e.to] !== true)
+    if (nodes.length === spec.nodes.length && kept.length === spec.edges.length) left.push(spec)
+    else if (nodes.length > 0 || kept.length > 0) left.push({ ...spec, nodes, edges: kept })
+  }
+  return { specs: left, held }
+}
+
+/**
  * B300 (acc11 seed 3333): the battery rows feeding the robot row were planned at 11 h but built at 15 h, their place
  * jobs queued behind ~1,900 others of the same priority. A goal that brings construction robots gets this much more
  * (below power's). D88 (user-approved 2026-12-01); the value is an agent guess in the M7 report's magic numbers.
