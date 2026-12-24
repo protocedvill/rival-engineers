@@ -12,6 +12,15 @@ function enter(lab: ReturnType<typeof createLab>, character: LuaEntity, dx: numb
   return car
 }
 
+/**
+ * B516: the last riding state persists while the driver sits in the car, so a car left at full throttle at the end of a
+ * test drove on into the next test's area and wrecked its machine about 1,000 ticks later.
+ */
+function removeCar(car: LuaEntity, driver: LuaEntity): void {
+  if (car.valid) car.destroy()
+  if (driver.valid) driver.destroy()
+}
+
 describe("proto: player-less character drives a car", () => {
   test("enters a car and drives with riding_state", () => {
     const lab = createLab(96)
@@ -49,6 +58,7 @@ describe("proto: player-less character drives a car", () => {
     after_ticks(300, () => {
       const left = victim.valid ? victim.health : 0
       log(`[car-proto] impact: victim ${victim.valid ? "alive" : "dead"} at ${left}/${hp} health (first hit tick ${first}), car speed ${car.valid ? car.speed : "-"}`)
+      removeCar(car, driver)
       assert(first !== undefined, "the victim took damage")
     })
   })
@@ -73,6 +83,7 @@ describe("proto: player-less character drives a car", () => {
     })
     after_ticks(300, () => {
       log(`[car-proto] building impact: machine ${machine.valid ? "standing" : "destroyed"} at ${machine.valid ? machine.health : 0}/${hp} health (first hit tick ${first}, peak car speed before it ${speed} tiles/tick), car health ${car.valid ? car.health : "-"}`)
+      removeCar(car, driver)
       assert(first !== undefined, "the machine took damage")
     })
   })
