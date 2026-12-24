@@ -505,6 +505,8 @@ const UNBOX_TREE_RADIUS = 3
 /** B22: most trees or rocks one escape mines before it gets back to work (the walk re-checks the rest). */
 const UNBOX_TREES_PER_ESCAPE = 16
 /** Entities a boxed-in member may pick up (and leave a ghost for), smallest first. */
+// B513 (`ch10fix` seed 98765, 10.8-16 h): only what stops a character counts (searches use its collision layer). A belt
+// does not, but it was taken before the pipe that did: 3,666 times, for 5 game-hours, on the coal belt of two boilers.
 // Bench12 seed 3333: 16 of 45 escapes picked up a pole (second in this order), and each cut power to the modules behind
 // it until the ghost was rebuilt (25 "lacks power" repairs in 2.4 game-hours). A pole goes last of the small types: a
 // belt, chest or pipe taken up for 30 s stops one line, a pole a whole branch.
@@ -545,11 +547,11 @@ function escapePlan(faction: FactionState, member: CrewMember): EscapeTarget[] {
     }
   }
   // Bench2 seed 3333: an own entity the member stands inside (built over it) is the blocker: nothing else frees it.
-  for (const e of findEntities(surface, { force: faction.force, position: p })) {
+  for (const e of findEntities(surface, { force: faction.force, position: p, collision_mask: "player" })) {
     if (e.type !== "character" && e.type !== "entity-ghost" && (UNBOX_TYPES.indexOf(e.type) >= 0 || UNBOX_BIG_TYPES.indexOf(e.type) >= 0) && c.can_reach_entity(e)) return [{ entity: e, act: "pickUp", rank: -1 }]
   }
-  for (const e of findEntities(surface, { force: faction.force, type: UNBOX_TYPES, area })) offer(e, UNBOX_TYPES.indexOf(e.type))
-  for (const e of findEntities(surface, { force: faction.force, type: UNBOX_BIG_TYPES, area })) offer(e, UNBOX_TYPES.length + UNBOX_BIG_TYPES.indexOf(e.type))
+  for (const e of findEntities(surface, { force: faction.force, type: UNBOX_TYPES, area, collision_mask: "player" })) offer(e, UNBOX_TYPES.indexOf(e.type))
+  for (const e of findEntities(surface, { force: faction.force, type: UNBOX_BIG_TYPES, area, collision_mask: "player" })) offer(e, UNBOX_TYPES.length + UNBOX_BIG_TYPES.indexOf(e.type))
   // Its own structures stand between it and the way out: open a hole one pick-up at a time.
   if (best !== undefined) return [best]
   const treeArea: BoundingBoxArray = [[p.x - UNBOX_TREE_RADIUS, p.y - UNBOX_TREE_RADIUS], [p.x + UNBOX_TREE_RADIUS, p.y + UNBOX_TREE_RADIUS]]
@@ -608,7 +610,7 @@ function pocketEscape(faction: FactionState, member: CrewMember): { entity: LuaE
   }
   let best: { entity: LuaEntity; stand: MapPosition; rank: number } | undefined
   for (const [bx, by, fx, fy] of edge) {
-    for (const e of findEntities(surface, { force: faction.force, area: [[bx + 0.1, by + 0.1], [bx + 0.9, by + 0.9]] })) {
+    for (const e of findEntities(surface, { force: faction.force, area: [[bx + 0.1, by + 0.1], [bx + 0.9, by + 0.9]], collision_mask: "player" })) {
       let slot = UNBOX_TYPES.indexOf(e.type)
       if (slot < 0) slot = UNBOX_BIG_TYPES.indexOf(e.type) >= 0 ? UNBOX_TYPES.length + UNBOX_BIG_TYPES.indexOf(e.type) : -1
       if (slot < 0) continue

@@ -1414,6 +1414,36 @@ describe("job board", () => {
     })
   })
 
+  // B513 (ch10fix seed 98765, 10.8-16 h): between two boilers and a pipe, with the boilers' coal belt in reach: the belt was
+  // picked up and re-placed for 5 game-hours, though a character walks over belts.
+  test("B513: a boxed-in member leaves belts alone and picks up what blocks it", () => {
+    const lab = createLab(24)
+    const faction = createFaction("b513-belts", { position: at(lab, 0, 0), crew: 1, starterItems: {} })
+    for (let x = -2; x <= 2; x++) {
+      for (let y = -2; y <= 2; y++) {
+        if (math.abs(x) !== 2 && math.abs(y) !== 2) continue
+        lab.surface.create_entity({ name: "pipe", position: at(lab, x, y), force: faction.force })
+      }
+    }
+    // Belt pieces inside the ring, nearer than any pipe.
+    const belts = [["transport-belt", 1.5, 1.5], ["transport-belt", -0.5, 1.5], ["underground-belt", 1.5, -0.5]].map(([name, x, y]) => lab.surface.create_entity({ name: name as string, position: at(lab, x as number, y as number), force: faction.force } as never)!)
+    const chest = lab.surface.create_entity({ name: "iron-chest", position: at(lab, 10.5, 0.5), force: faction.force })!
+    chest.insert({ name: "wooden-chest", count: 1 })
+    addStockpile(faction, chest)
+    lab.surface.create_entity({ name: "entity-ghost", inner_name: "wooden-chest", position: at(lab, 10.5, 6.5), force: faction.force })
+    planGhosts(faction)
+    awaitEscape(
+      faction,
+      60 * 60 * 5,
+      () => lab.surface.count_entities_filtered({ name: "wooden-chest", force: faction.force }) === 1,
+      () => {
+        const m = storage.crew[faction.crew[0]]
+        assert((m.stats.unboxed ?? 0) >= 1, "it picked something up to get out")
+        for (const b of belts) assert(b.valid, "a belt piece was picked up")
+      },
+    )
+  })
+
   test("B42: a boxed-in member that picks up an entity scheduled for removal does its clear job and does not re-place it", () => {
     const lab = createLab(24)
     const faction = createFaction("b42-cleared", { position: at(lab, 0, 0), crew: 1, starterItems: {} })
