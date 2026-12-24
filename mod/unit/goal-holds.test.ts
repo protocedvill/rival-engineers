@@ -1,4 +1,4 @@
-import { trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -162,6 +162,24 @@ test("B424 (fx12 seed 8080808): the larger replacement of a working provider (D1
   eq(restoresSupplyAll(larger, [spec]).join(","), "false", "the old complex works until the larger one stands")
   const dry = { graph: g, goals: [], retiring: { oil: { node: "n2" } } } as unknown as FactoryState
   eq(restoresSupplyAll(dry, [spec]).join(","), "true", "a worn-out provider is still a supply running out")
+})
+
+test("B518: the goal a busy connection waits for is the one re-laying its route, also when that is a growth", () => {
+  const g = newGraph()
+  for (const [id, role] of [["n1", "iron"], ["n2", "steel"], ["n3", "copper-ore"], ["n4", "copper-a"], ["n5", "copper-b"]]) addNode(g, { id, role, kind: "module", lifecycle: "built" } as never)
+  const routes = { "route:i": { from: { module: "n1" }, to: { module: "n2" } }, "route:c": { from: { module: "n3" }, to: { module: "n4" } }, "route:p": { from: { module: "n1" }, to: { module: "n5" } } }
+  const belts = { id: "g131", status: "building", edges: [{ from: "iron", to: "steel" }], growBuild: { add: [{ owner: "route:i" }] } }
+  const grow = { id: "g137", status: "building", edges: [], growBuild: { add: [{ owner: "n3" }, { owner: "route:c" }] } }
+  const wait = { id: "g143", status: "planning", edges: [{ from: "copper-ore", to: "copper-b" }] } as unknown as FactoryGoal
+  const f = (goals: object[]): FactoryState => ({ graph: g, layout: { routes }, goals: [...goals, wait] }) as unknown as FactoryState
+  const none = (): string[] => []
+  eq(routeHolder(f([belts, grow]), wait, "copper-ore", "copper-b", none)?.id, "g137", "the growth, not the first building goal")
+  eq(routeHolder(f([belts, { ...grow, status: "built" }]), wait, "copper-ore", "copper-b", none), undefined, "a finished one holds nothing")
+  eq(routeHolder(f([belts, { ...grow, growBuild: undefined, rework: { add: [{ owner: "route:c" }] } }]), wait, "copper-ore", "copper-b", none)?.id, "g137", "a rework")
+  const plan = { id: "g140", status: "building", edges: [], plan: "p1" }
+  const planned = (id: string): string[] => (id === "p1" ? ["route:p"] : [])
+  eq(routeHolder(f([belts, plan]), wait, "copper-ore", "copper-b", planned)?.id, "g140", "a plan's route into the same consumer")
+  eq(routeHolder(f([plan, grow]), wait, "copper-ore", "copper-b", planned)?.id, "g137", "the source's route before the consumer's")
 })
 
 test("P80 (user, 2026-12-22): a wait for another goal's route is no failure; failures still count", () => {

@@ -254,6 +254,29 @@ export function placingOwners(f: FactoryState, tick: number, stallTicks: number,
 }
 
 /**
+ * B518 (`di13fix` seed 98765, 8.2-9.4 h): the goal still building the route a "busy" connection (B316) met: one leaving
+ * `from` first (its tap was refused), else one into `to` (its merge was). A growth, rework or repair names no edges, only
+ * the pieces it re-places, so a search over the goals' edges missed it and took the first building goal instead: urgent
+ * goal g143 waited for the mine whose belt growth g137 was re-laying, and an unrelated belt job was hurried (P80).
+ * `planned`: the routes a goal's plan is still building.
+ */
+export function routeHolder(f: Pick<FactoryState, "goals" | "graph" | "layout">, g: FactoryGoal, from: string, to: string, planned: (this: void, plan: string) => string[]): FactoryGoal | undefined {
+  let into: FactoryGoal | undefined
+  for (const o of f.goals) {
+    if (o === g || o.status !== "building") continue
+    const ids: string[] = o.plan !== undefined ? [...planned(o.plan)] : []
+    for (const e of [...(o.growBuild?.add ?? []), ...(o.rework?.add ?? [])]) if (e.owner !== undefined) ids.push(e.owner)
+    for (const id of ids) {
+      const r = f.layout.routes[id]
+      if (r === undefined) continue
+      if (r.from !== undefined && f.graph.nodes[r.from.module]?.role === from) return o
+      if (into === undefined && f.graph.nodes[r.to.module]?.role === to) into = o
+    }
+  }
+  return into
+}
+
+/**
  * B379 (`fx3` seed 11, 6.5-8.6 h): `placingOwners` lets a stalled goal hold nothing (B180: no repair waits forever on a
  * dead build), but the stalled goal kept building. Repair g113 rerouted 9 coal routes in place (652 pieces to pick up);
  * while the crew was busy elsewhere for `stall-ticks` it counted as stalled, repairs g134/g135 re-placed pieces of the

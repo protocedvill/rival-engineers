@@ -2151,7 +2151,10 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
         continue
       }
       const e = g.edges.find((y) => y.role === x.key)
-      const by = e === undefined ? undefined : (f.goals.find((o) => o !== g && o.status === "building" && o.edges.some((y) => y.from === e.from || y.to === e.to)) ?? f.goals.find((o) => o !== g && o.status === "building"))
+      const by = e === undefined ? undefined : (GH.routeHolder(f, g, e.from, e.to, (id) => {
+        const b = RT.getPlannerEntry(id)?.build
+        return [...(b?.parts?.routes ?? []), ...(b?.extraAdd ?? []).filter((x) => x.owner !== undefined).map((x) => x.owner)]
+      }) ?? f.goals.find((o) => o !== g && o.status === "building" && o.edges.some((y) => y.from === e.from || y.to === e.to)) ?? f.goals.find((o) => o !== g && o.status === "building"))
       if (e !== undefined && by !== undefined) (f.sealHolds ??= {})[e.from] ??= { goal: by.id, tick: ctx.tick }
     }
     if (busyOnly) {
