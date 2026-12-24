@@ -113,6 +113,12 @@ export interface DesignContext {
    * row of their own: one producer serves the crew and the factory, sized for what the row would have made on top.
    */
   sharedStock?: string[]
+  /**
+   * P110 (`plan-for-final`; user, in-session 2026-12-24): the final target's whole demand per item (items/s, `finalTotals`),
+   * the planned rate of each maker already in the graph (by role) and their sum per item. A new maker's feeds are then
+   * planned for its machines' full rate, up to what the final total leaves over after the others.
+   */
+  horizon?: { rates: Record<string, number>; need: Record<string, number>; have: Record<string, number> }
   /** Burner fuel (coal) and entity choices (config defaults, from prototypes). */
   fuel: string
   assembler: string
@@ -908,6 +914,41 @@ export function maximumModuleRate(ctx: DesignContext, gen: ModuleKind, item: str
   return sizeModule(ctx, gen, item, math.huge)?.capacity ?? 0
 }
 
+/** P110: whether a generator's machines make something from fed inputs (not mines, wells, pumps, power, labs or curated lines). */
+export function isMaker(generator: string | undefined): boolean {
+  return generator === "smelter-column" || generator === "assembler-row" || generator === "circuit-block" || generator === "engine-cell" || generator === "red-line" || generator === "chem-row" || generator === "fluid-chain"
+}
+
+/**
+ * P110: every item's whole demand once `target` runs, from a design on an empty map with every recipe of `recipes` enabled.
+ * Undefined when that design has errors.
+ */
+export function finalTotals(ctx: DesignContext, target: DesignTarget, recipes: Record<string, boolean>): Record<string, number> | undefined {
+  // Tables spread in Lua keep a key set to undefined: copy, then clear what the map and the built factory add.
+  const c: DesignContext = { ...ctx, enabled: recipes, sharing: ctx.sharing !== undefined ? { keep: {}, spare: {} } : undefined }
+  for (const k of ["horizon", "providerShort", "untappable", "retiring", "rebuilds", "trackOilRebuilds", "providerCaps", "providerOverdraw", "labCounts", "labPacks", "installedSteam",
+    "providerFeeds", "noMerge", "ownSite", "oilLube", "oilCaps", "depotDraw", "builtGenerators", "taps", "powerCaps", "cluster1Max", "inlandPower", "solarPower", "steamCaps", "blockedSteam",
+    "coalDistance", "feedAsks", "noFeed"]) (c as unknown as Record<string, undefined>)[k] = undefined
+  const d = design(c, target)
+  if (d.errors.length > 0) return undefined
+  const rates: Record<string, number> = {}
+  for (const e of d.edges) rates[e.item] = (rates[e.item] ?? 0) + e.rate
+  return rates
+}
+
+/** P110: what a maker at `role` is planned for beyond `rate`, items/s: a planned one keeps its rate; a new one takes what is left of the total. */
+function planAhead(w: Walk, item: string, role: string, rate: number, booked: number): number {
+  const h = w.ctx.horizon
+  if (h === undefined) return 0
+  const before = h.need[role]
+  if (before !== undefined) return math.max(0, before - rate - booked)
+  return math.max(0, (h.rates[item] ?? 0) - (h.have[item] ?? 0) - (w.bookedRates[aheadKey(item)] ?? 0) - rate)
+}
+
+function aheadKey(item: string): string {
+  return `ahead:${item}`
+}
+
 /** P108: what the smallest stock row of `item` (the one `addStock` would place) makes at full speed; 0: none can. */
 function stockRowRate(ctx: DesignContext, item: string, category: string, buffer: string): number {
   const recipe = ctx.facts.recipeForItem(item)
@@ -1369,6 +1410,10 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   w.bookedRates[role] = booked + rate
   const fullCapacity = fixedCapacity !== undefined ? booked + fixedCapacity : s.capacity
   const util = fullCapacity > EPS ? math.min(1, rate / fullCapacity) : 1
+  // P110: its feeds are planned for what the final target still needs of the item, up to its machines' rate.
+  const ahead = fixedCapacity === undefined && isMaker(gen) ? planAhead(w, item, role, rate, booked) : 0
+  const planned = math.max(rate, math.min(fullCapacity - booked, rate + ahead))
+  if (ctx.horizon !== undefined && isMaker(gen) && ctx.horizon.need[role] === undefined) w.bookedRates[aheadKey(item)] = (w.bookedRates[aheadKey(item)] ?? 0) + planned
   const node: DesignNode = {
     role,
     kind: kindOf(gen),
@@ -1376,9 +1421,9 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
     params: s.params,
     def: s.def,
     item,
-    need: rate,
+    need: planned,
     capacity: fullCapacity,
-    inputs: inputPorts(s.def, s.capacity > EPS ? math.min(1, rate / s.capacity) : 1),
+    inputs: inputPorts(s.def, s.capacity > EPS ? math.min(1, planned / s.capacity) : 1),
     // D65 (user, 2026-10-28): a module draws power in proportion to how busy it is, like its inputs. Nameplate draw
     // sized power ~7x above the measured load and, once B66 let the excess plan real steam blocks, used up coal patches.
     powerW: powerOf(s.def.rates.inputs) * util,

@@ -6,8 +6,8 @@ import { beltTiers } from "../src/planner/capacity"
 import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, elasticFed, newGraph, sharersOf, spareCapacity } from "../src/planner/logical"
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
-import { shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor } from "../src/strategy/design"
-import { openSplits, fallbackProducers, parseStages, providerOverdraw, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
+import { shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor, finalTotals, isMaker } from "../src/strategy/design"
+import { horizon, openSplits, fallbackProducers, parseStages, providerOverdraw, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
 import { add as markConstraint } from "../src/strategy/constraints"
 import type { FactoryState } from "../src/strategy/factory"
 import { nodeServes, rolePower as isPowerRole } from "../src/strategy/node-facts"
@@ -2721,6 +2721,80 @@ test("P108: steel and engines are stocked by a chest on a shared producer's line
   const kept = design({ ...blue, sharedStock: items, builtGenerators: { "stock:steel-plate": "smelter-column" } }, early)
   eq(kept.nodes.find((n) => n.role === "stock:steel-plate")?.generator, "smelter-column", "a row that stands stays")
   eq(design({ ...blue, sharedStock: [] }, early).nodes.map((n) => n.role).join(","), old.nodes.map((n) => n.role).join(","), "an empty setting changes nothing")
+})
+
+test("P110: a new producer's feeds are planned for the final total, so a later demand finds room in it", () => {
+  const blue = ctx({
+    enabled: { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true },
+    resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"],
+    assemblers: ["assembling-machine-1", "assembling-machine-2"],
+    rowInputs: 3,
+    packs: [RED, "logistic-science-pack", "chemical-science-pack"],
+    sharing: { keep: {}, spare: {} },
+  })
+  const first = { item: RED, perSecond: 0.2, also: [{ item: "chemical-science-pack", perSecond: 0.17 }] }
+  const last = { item: RED, perSecond: 0.6, also: [{ item: "chemical-science-pack", perSecond: 0.6 }], stock: [{ item: "plastic-bar", perSecond: 0.13 }] }
+  // The totals come from a design of the last stage on an empty map, whatever stands and whatever is researched now.
+  const everything = blue.enabled
+  const rates = finalTotals(blue, last, everything)!
+  const early = { ...blue, enabled: { ...ELECTRIC }, builtGenerators: { "iron-plate*>labs": "smelter-column" }, providerShort: { "steel-plate>x": true }, solarPower: true, noFeed: { "a.b": true } }
+  const same = finalTotals(early, last, everything)!
+  for (const [item, r] of pairs(rates)) ok(math.abs((same[item as string] ?? 0) - r) < 1e-9, `${item}: the same total from the early factory`)
+  ok(rates["plastic-bar"] > 0.13 && rates["iron-plate"] > 1, `plastic ${rates["plastic-bar"]}/s, iron ${rates["iron-plate"]}/s`)
+  eq(finalTotals({ ...early, resources: ["iron-ore", "copper-ore", "coal", "stone"] }, last, { "iron-plate": true }) === undefined, true, "no totals when the last stage cannot be designed")
+  const today = design(blue, first)
+  const now = design({ ...blue, horizon: { rates, need: {}, have: {} } }, first)
+  eq(now.errors.join("; "), "", "no design error")
+  const plastic = (d: typeof now) => d.nodes.find((n) => n.item === "plastic-bar" && isMaker(n.generator))!
+  const drawn = (d: typeof now): number => d.edges.filter((e) => e.item === "plastic-bar").reduce((sum, e) => sum + e.rate, 0)
+  const packs = (d: typeof now): number => d.nodes.find((n) => n.item === "chemical-science-pack")!.capacity
+  eq(packs(now), packs(today), "the pack row is no larger; what feeds it may be, for the row's full rate")
+  ok(math.abs(plastic(today).need - drawn(today)) < 1e-9, "today it is planned for its consumers alone")
+  ok(math.abs(plastic(now).need - math.min(plastic(now).capacity, rates["plastic-bar"])) < 1e-9, `now for its machines: ${plastic(now).need} of ${plastic(now).capacity}/s`)
+  const crude = (d: typeof now): number => d.edges.filter((e) => e.item === "crude-oil" && e.to === plastic(d).role).reduce((sum, e) => sum + e.rate, 0)
+  ok(crude(now) > crude(today) * 1.2, `and its crude with it: ${crude(today)} -> ${crude(now)}/s`)
+  for (const n of now.nodes) if (n.kind !== "labs" && n.kind !== "power") ok(n.need <= n.capacity + 1e-6, `${n.role}: ${n.need} within ${n.capacity}/s`)
+  // It stands; the crew's stock chest comes.
+  const keep: Record<string, string> = {}
+  for (const e of now.edges) keep[`${e.item}@${e.to}@${e.toPort}`] = e.from
+  const generators: Record<string, string> = {}
+  const need: Record<string, number> = {}
+  const have: Record<string, number> = {}
+  const spare: Record<string, Record<string, number>> = {}
+  for (const n of now.nodes) {
+    generators[n.role] = n.generator
+    if (n.item === undefined || !isMaker(n.generator)) continue
+    need[n.role] = n.need
+    have[n.item] = (have[n.item] ?? 0) + n.need
+    const used = now.edges.filter((e) => e.from === n.role).reduce((sum, e) => sum + e.rate, 0)
+    if (n.need > used + 1e-9) (spare[n.item] ??= {})[n.role] = n.need - used
+  }
+  const later = design({ ...blue, builtGenerators: generators, sharing: { keep, spare }, horizon: { rates, need, have } }, { ...first, stock: [{ item: "plastic-bar", perSecond: 0.13 }] })
+  eq(later.errors.join("; "), "", "no design error with the chest")
+  eq(later.nodes.filter((n) => n.item === "plastic-bar" && isMaker(n.generator)).length, 1, "one plastic plant serves both")
+  ok(math.abs(plastic(later).need - plastic(now).need) < 1e-9, `planned as before: ${plastic(now).need} -> ${plastic(later).need}`)
+})
+
+test("P110: the look ahead counts what the makers in the graph are planned for, and computes the totals once", () => {
+  const node = (id: string, role: string, item: string, generator: string, rate: number) => ({ id, role, item, generator, planned: { inputs: [], outputs: [{ item, perSecond: rate }] } })
+  const nodes = [node("n1", "iron-plate>a", "iron-plate", "smelter-column", 2), node("n2", "iron-plate>b", "iron-plate", "smelter-column", 3), node("n3", "iron-plate>old", "iron-plate", "smelter-column", 5), node("n4", "iron-ore>a", "iron-ore", "mining-outpost", 9), node("n5", "stock:pipe", "pipe", "assembler-row", 1)]
+  const graph = { nodeOrder: nodes.map((n) => n.id), nodes: Object.fromEntries(nodes.map((n) => [n.id, n])) }
+  const f = { graph, retiring: { "iron-plate>old": true } } as never
+  let runs = 0
+  const totals = (): Record<string, number> => {
+    runs++
+    return { "iron-plate": 20 }
+  }
+  eq(horizon(f, 0, "k", isMaker, totals) === undefined, true, "not in the first stage")
+  eq(runs, 0, "and nothing computed")
+  const h = horizon(f, 1, "k", isMaker, totals)!
+  eq(h.have["iron-plate"], 5, "the retiring smelter is left out")
+  eq(Object.keys(h.need).sort().join(","), "iron-plate>a,iron-plate>b", "makers only")
+  horizon(f, 2, "k", isMaker, totals)
+  eq(runs, 1, "kept while the key is the same")
+  horizon(f, 2, "k2", isMaker, totals)
+  eq(runs, 2, "computed again for another target")
+  eq(horizon(f, 2, "k3", isMaker, () => undefined) === undefined, true, "no totals: no look ahead")
 })
 
 run("design")

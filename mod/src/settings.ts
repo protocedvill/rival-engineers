@@ -855,6 +855,14 @@ data.extend([
     order: "l-kt",
   },
   {
+    // P110 (user, in-session 2026-12-24): off while it is compared with the present behaviour.
+    type: "bool-setting",
+    name: Settings.planForFinal,
+    setting_type: "runtime-global",
+    default_value: false,
+    order: "l-ku",
+  },
+  {
     type: "double-setting",
     name: Settings.plannerPlacementCrowding,
     setting_type: "runtime-global",

@@ -200,6 +200,7 @@ export interface Config {
   finishCutGrowths: boolean
   foundSourceNext: boolean
   sharedStockItems: string
+  planForFinal: boolean
   /** D90 / P67: organic growth (crowding weight, organic threshold, spacing step and cap). */
   plannerPlacementCrowding: number
   layoutOrganicMinModules: number

@@ -99,6 +99,7 @@ export const Settings = {
   finishCutGrowths: "rival-engineers-finish-cut-growths",
   foundSourceNext: "rival-engineers-found-source-next",
   sharedStockItems: "rival-engineers-shared-stock-items",
+  planForFinal: "rival-engineers-plan-for-final",
   plannerPlacementCrowding: "rival-engineers-planner-placement-crowding",
   layoutOrganicMinModules: "rival-engineers-layout-organic-min-modules",
   layoutSpacingPerModules: "rival-engineers-layout-spacing-per-modules",

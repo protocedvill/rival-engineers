@@ -296,6 +296,28 @@ export function feedAsks(f: FactoryState | undefined, fuel: string): FeedAsk[] {
   return out
 }
 
+/**
+ * P110: the design's look ahead to the last stage: that stage's totals (kept in the factory's state per `key`, computed by
+ * `totals`) and what the makers in the graph, but retiring ones, are planned for. Undefined in the first stage, and while
+ * the last stage's design has errors (`key` holds the known resources: a newly found one tries again).
+ */
+export function horizon(f: FactoryState, stage: number, key: string, isMaker: (this: void, generator: string | undefined) => boolean, totals: (this: void) => Record<string, number> | undefined): { rates: Record<string, number>; need: Record<string, number>; have: Record<string, number> } | undefined {
+  if (stage < 1) return undefined
+  if (f.finalTotals === undefined || f.finalTotals.key !== key) f.finalTotals = { key, rates: totals() }
+  const rates = f.finalTotals.rates
+  if (rates === undefined) return undefined
+  const need: Record<string, number> = {}
+  const have: Record<string, number> = {}
+  for (const id of f.graph.nodeOrder) {
+    const n = f.graph.nodes[id]
+    if (n.item === undefined || !isMaker(n.generator) || string.sub(n.role, 1, 6) === "stock:" || f.retiring?.[n.role] !== undefined) continue
+    const rate = rateIn(n.planned.outputs, n.item)
+    need[n.role] = rate
+    have[n.item] = (have[n.item] ?? 0) + rate
+  }
+  return { rates, need, have }
+}
+
 /** B443, B447: the asks' part of the design cache key. */
 function feedAskKey(f: FactoryState): string {
   const feeds = activeAsks(f, f.feedAsk).map((n) => `${n.role}:${Object.keys(f.feedAsk![n.role]).sort().join(",")}`)

@@ -309,6 +309,8 @@ export interface FactoryState extends LatePoleState {
    * nearby square is charted (`scan`), then plan again (`retry`); a plan of that kind ends the search.
    */
   explore?: { resource: string; kind: GoalKind; since: number; phase: "outpost" | "scan" | "retry"; goal?: string; /** P107: `outposts` when its goal had its turn ahead of the others. */ foundTried?: number; radar?: Vec; scanUntil?: number; outposts: number; /** B465: the last modules logged as waiting for the resource. */ unsourced?: string; /** B521: whether the design still asks for a new source of it. */ wanted?: boolean; need?: "required" | "extra capacity"; generating?: boolean; generatingRadius?: number; ahead?: boolean; prep?: EX.OutpostPrep }
+  /** P110: every item's whole demand at the last stage, and what it was computed for (`ST.horizon`). */
+  finalTotals?: { key: string; rates?: Record<string, number> }
   /** P71 (a): the tick of the next explore-ahead check. */
   aheadNext?: number
   /**
@@ -770,6 +772,21 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   const dctx = designContext(ctx, stageIndex)
   dctx.handMade = handMade
   dctx.stockHandMadeBelts = ctx.config.stockHandMadeBelts
+  if (ctx.config.planForFinal) {
+    const end = stages[stages.length - 1].map((t) => ({ item: t.item, perSecond: (t.perMinute / 60) * margin }))
+    // The robot stock counts before its technology is researched: it always comes.
+    const rows = [...stock]
+    for (const st of DS.robotStock(() => true, () => true)) if (!rows.some((r) => r.item === st.item)) rows.push(st)
+    const mallAt = mallId !== "" ? { id: mallId, utilization: ctx.config.factoryMallUtilization } : undefined
+    const finalKey = `${end.map((t) => `${t.item}=${string.format("%.6g", t.perSecond)}`).join(",")}|${rows.map((st) => `${st.item}=${string.format("%.6g", st.perSecond)}`).join(",")}|${dctx.assembler}|${dctx.furnace}|${dctx.buffer ?? ""}|${mallId}|${dctx.resources.join(",")}`
+    dctx.horizon = ST.horizon(f, stageIndex, finalKey, DS.isMaker, () => {
+      const recipes: Record<string, boolean> = {}
+      for (const [name] of pairs(ctx.force.recipes)) recipes[name as string] = true
+      const rates = DS.finalTotals(dctx, { item: end[0].item, perSecond: end[0].perSecond, also: end.slice(1), mall: mallAt, stock: rows }, recipes)
+      log(`[rival-engineers] faction ${ctx.faction.name}: P110 the last stage's totals ${rates === undefined ? "not known (its design has errors)" : `per second: ${["iron-plate", "copper-plate", "steel-plate", "electronic-circuit", "plastic-bar"].map((i) => `${i} ${string.format("%.3g", rates[i] ?? 0)}`).join(", ")}`}`)
+      return rates
+    })
+  }
   // M7d.5 (D77): construction robots and roboports are stocked once their technology is researched.
   // B185: a design with a solar field adds the stock rows of its buildings itself (`DS.design`).
   const d = DS.design(dctx, { item: items[0].item, perSecond: items[0].perSecond, also: items.slice(1), mall, stock })
