@@ -664,6 +664,27 @@ describe("faction conflicts", () => {
     assert(made !== undefined && made.direction === defines.direction.north, "the planned belt ghost stands")
   })
 
+  test("B509: a stale belt's pick-up job is returned to the caller, and a retry reuses it", () => {
+    // `ae06fix` seed 3333 g129: undergrounds planned where the old copy's fast belts stood. Each round added new clear
+    // jobs, told nobody, and ten rounds later the growth was given up.
+    const lab = createLab(64)
+    const a = faction(lab, "b509stale", 30, 0)
+    const s = lab.surface
+    const { layout } = smeltingLab(lab, a.force)
+    const x = math.floor(lab.origin.x) + 25.5
+    const y = math.floor(lab.origin.y) + 0.5
+    const old = s.create_entity({ name: "transport-belt", position: { x, y }, direction: defines.direction.north, force: a.force })!
+    const spec = { name: "underground-belt", x, y, dir: 0, ioType: "input" as const, owner: "route:b509" }
+    const first = applyDiff(s, a, [], [spec], { priority: 90 }, layout)
+    assert(first.failed.length === 1 && first.clearJobs.length === 1, `failed ${first.failed.length}, clear jobs ${first.clearJobs.length}`)
+    const second = applyDiff(s, a, [], [spec], { priority: 95 }, layout)
+    assert(second.clearJobs.length === 1 && second.clearJobs[0] === first.clearJobs[0], "the retry reuses the open job")
+    assert(a.board.jobs[first.clearJobs[0]].priority === 95, "at the higher priority")
+    old.destroy()
+    const third = applyDiff(s, a, [], [spec], { priority: 90 }, layout)
+    assert(third.failed.length === 0 && third.clearJobs.length === 0 && third.placeJobs.length === 1, `placed: ${third.failed.join("; ")}`)
+  })
+
   test("B179: a pole ghost of a rotated module is its own planned piece, not an orphan", () => {
     // m7-fresh6 seed 44444 (g123/g124) and seed 11 (g83/g88): a rotated module's pole specs face east, the pole ghost reads
     // back facing north, and the next stamp on its tile reported its own planned pole "ORPHAN GHOST" and replaced it.
@@ -1370,7 +1391,7 @@ describe("faction conflicts", () => {
     const kept = ghostBlockerKind(s, a, now, spec, () => everything)
     delete storage.factories[a.name]
     assert(k.kind === "stale", `the old belt is stale (${k.kind}, ${k.blocker ?? "-"})`)
-    assert(d.failed.length === 1 && d.clearJobs.length === 0, `the piece waits for the belt (${d.failed.join("; ")})`)
+    assert(d.failed.length === 1 && d.clearJobs.length === 1, `the piece waits for the belt (${d.failed.join("; ")})`)
     let picks = 0
     for (const j of a.board.active.map((i) => a.board.jobs[i])) if (j.payload.kind === "clear" && j.payload.target === old) picks++
     assert(picks === 1, `the old belt is queued for pickup (${picks})`)

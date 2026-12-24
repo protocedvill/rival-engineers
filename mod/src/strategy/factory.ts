@@ -1713,6 +1713,9 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     // stuck ghost instead of silently finishing with a hole.
     b.failed = d.failed
     b.failedSpecs = d.failedSpecs
+    // B509 (`ae06fix` seed 3333, 9.8 h): old belts under this growth's undergrounds had pick-up jobs nobody waited for. Ten
+    // rounds of 30 s passed before the crew got there, and an ore line's growth was given up with its old belts gone.
+    for (const id of d.clearJobs) b.clearJobs.push(id)
     if (d.failed.length > 0) {
       // B144: a blocker a retry cannot clear rejects this growth at once (same cleanup as the stuck-round exit below).
       // B407 (`rx12` seed 8646103, 5.5 h): a growth has already picked up what it replaces. g84 had taken out 529 pieces
@@ -3100,6 +3103,7 @@ export function rework(ctx: Ctx, g: FactoryGoal, b: NonNullable<Entry["build"]>)
     // old path cleared `g.rework` and moved on, leaving every successful ghost jobless (the splitter at 350,-41.5).
     g.reason = `${d.failed.length} rerouted ghosts could not be created: ${d.failed.slice(0, 4).join("; ")}`
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id}: ${g.reason}`)
+    for (const id of d.clearJobs) w.clearJobs.push(id) // B509
     b.retryAt = ctx.tick + BUILD_ROUND_TICKS
     if (!stuckRound(ctx, g, d.failed.length)) return false
     // Persistent blocker: give the successful ghosts their jobs anyway rather than leaving them orphans; the failed

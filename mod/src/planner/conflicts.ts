@@ -5,7 +5,7 @@
 // (`abandonParts`), and the crew picks up what became useless, like a player deconstructing.
 
 import { LuaEntity, LuaSurface } from "factorio:runtime"
-import { addClearJob, addPlaceJob, clearJobFor } from "../jobs/faction"
+import { addClearJob, addPlaceJob, claimClearJob, clearJobFor } from "../jobs/faction"
 import { activeChanges, activeOfKind, failJob, getJob } from "../jobs/board"
 import { FactionState } from "../jobs/types"
 import { prototypeFacts } from "../modules/prototype-facts"
@@ -915,7 +915,11 @@ export function applyDiff(surface: LuaSurface, faction: FactionState, remove: En
         if (blocker.kind === "planned" || blocker.kind === "foreign" || blocker.kind === "structure") break
         if (blocker.kind === "stale") {
           // Own built belt pieces the plan does not want there: the crew picks them up first (B56). The retry stamps it.
-          for (const b of staleBeltsUnder(surface, force, e)) addClearJob(faction, b, opts.priority)
+          // B509: the caller gets these jobs too and waits for them; an open one is reused, not added again each round.
+          for (const b of staleBeltsUnder(surface, force, e)) {
+            const id = opts.priority === undefined ? (clearJobFor(faction, b) as JobId | undefined) ?? addClearJob(faction, b) : claimClearJob(faction, b, opts.priority)
+            if (clearJobs.indexOf(id) < 0) clearJobs.push(id)
+          }
           break
         }
         if (blocker.kind === "orphan") {

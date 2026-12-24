@@ -906,9 +906,15 @@ describe("M5a power and growth", () => {
     assert(rework(ctx, g, b) === false, "the partial add waits")
     assert(g.rework !== undefined, "the add list is kept for a retry")
     assert((b as unknown as { placeJobs: number[] }).placeJobs.length === 0, "no job while a ghost of the list is missing")
-    stale.destroy()
+    // B509: the old piece's pick-up job is the reroute's own, and it waits for it.
+    const picks = g.rework!.clearJobs
+    assert(picks.length === 1, `the old piece's pick-up job is waited for (${picks.length})`)
     ;(ctx as unknown as { tick: number }).tick += 2000
     ;(b as unknown as { retryAt?: number }).retryAt = undefined
+    const roundsBefore = g.stuck ?? 0
+    assert(rework(ctx, g, b) === false && (g.stuck ?? 0) === roundsBefore, "no stuck round is counted while the job is open")
+    stale.destroy()
+    failJob(faction.board, picks[0], "target-invalid", game.tick) // as the crew loop does for a target that is gone
     assert(rework(ctx, g, b) === true, "the retry completes")
     assert(g.rework === undefined && (b as unknown as { phase: string }).phase === "place", "the reroute proceeds")
     assert((b as unknown as { placeJobs: number[] }).placeJobs.length === 2, "both successful ghosts got jobs")
