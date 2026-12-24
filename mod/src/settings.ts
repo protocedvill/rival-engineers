@@ -951,27 +951,27 @@ data.extend([
     order: "l-ki",
   },
   {
-    // P94 (user, 2026-12-23): off while it is compared with the present behaviour.
+    // P94: on by default (user, in-session 2026-12-24: "BCD on by default is fine").
     type: "bool-setting",
     name: Settings.rankByLimit,
     setting_type: "runtime-global",
-    default_value: false,
+    default_value: true,
     order: "l-kj",
   },
   {
-    // P95 (user, 2026-12-23): off while it is compared with the present behaviour.
+    // P95: on by default (user, in-session 2026-12-24: "BCD on by default is fine").
     type: "bool-setting",
     name: Settings.partsFollowRank,
     setting_type: "runtime-global",
-    default_value: false,
+    default_value: true,
     order: "l-kk",
   },
   {
-    // P96 (user, 2026-12-23): off while it is compared with the present behaviour.
+    // P96: on by default (user, in-session 2026-12-24: "BCD on by default is fine").
     type: "bool-setting",
     name: Settings.noOverbooking,
     setting_type: "runtime-global",
-    default_value: false,
+    default_value: true,
     order: "l-kl",
   },
   {
