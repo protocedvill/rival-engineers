@@ -100,6 +100,7 @@ export const Settings = {
   foundSourceNext: "rival-engineers-found-source-next",
   sharedStockItems: "rival-engineers-shared-stock-items",
   planForFinal: "rival-engineers-plan-for-final",
+  plainRestoreBelts: "rival-engineers-plain-restore-belts",
   plannerPlacementCrowding: "rival-engineers-planner-placement-crowding",
   layoutOrganicMinModules: "rival-engineers-layout-organic-min-modules",
   layoutSpacingPerModules: "rival-engineers-layout-spacing-per-modules",

@@ -117,7 +117,7 @@ function roomFor(f: FactoryState, from: LG.LogicalNode, e: LG.LogicalEdge): numb
  * power goal. c4 seed 3333: the copper supply was dead 4.7 game-hours while its replacement waited behind a power build
  * and then other production.
  */
-export function restoringEdges(f: FactoryState, spec: GoalSpec, chain: { labs?: Record<string, boolean> } = {}): GoalSpec["edges"] {
+export function restoringEdges(f: FactoryState, spec: GoalSpec, chain: { labs?: Record<string, boolean> } = {}, lostOnly = false): GoalSpec["edges"] {
   const out: GoalSpec["edges"] = []
   for (const e of spec.edges) {
     const to = LG.nodeByRole(f.graph, e.to)
@@ -146,9 +146,19 @@ export function restoringEdges(f: FactoryState, spec: GoalSpec, chain: { labs?: 
       }
     }
     if (retiring ? left < math.max(planned, arrives) * (1 - MIN_ACTIVE) || !live : !live && f.lostFeeds?.[`${e.to}.${e.toPort}`] !== undefined) out.push(e)
-    else if (relievesBottleneck(f, spec, e, to, chain)) out.push(e)
+    else if (!lostOnly && relievesBottleneck(f, spec, e, to, chain)) out.push(e)
   }
   return out
+}
+
+/**
+ * P111 (user, in-session 2026-12-24; B524): what a goal that feeds a cut-off port again plans: its belts without the
+ * upgrades of built ones, all of them ordinary (`FactoryGoal.plainBelts`). The design asks for the faster tier again once
+ * they stand. Undefined when `spec` restores no lost supply (D94's relief of a bottleneck is none).
+ */
+export function plainEdges(f: FactoryState, spec: GoalSpec, isFluid: (this: void, item: string) => boolean): GoalSpec["edges"] | undefined {
+  if (!restoringEdges(f, spec, {}, true).some((e) => e.upgrade !== true && !isFluid(e.item))) return undefined
+  return spec.edges.filter((e) => e.upgrade !== true)
 }
 
 /** The nodes that feed a lab array, directly or through other nodes (the science chain): one walk back from the labs. */

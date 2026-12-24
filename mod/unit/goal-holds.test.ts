@@ -1,4 +1,4 @@
-import { foundSource, finishCut, powerPriority, powerShort, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { plainEdges, foundSource, finishCut, powerPriority, powerShort, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -471,6 +471,32 @@ test("P107: the goal with the new source goes next once the search has found gro
   eq(foundSource({ graph } as unknown as FactoryState, g), false, "no search")
   addNode(graph, { id: "n1", role: "field-b", kind: "outpost", generator: "pumpjack-field", params: {}, item: "crude-oil", capacity: { inputs: [], outputs: [] }, lifecycle: "building" } as never)
   eq(foundSource(at({}), g), false, "the field is there already")
+})
+
+test("P111 (B524): a goal that feeds a cut-off port again plans its new belts only; upgrades of built ones are left out", () => {
+  const g = newGraph()
+  addNode(g, { id: "n47", role: "copper", kind: "module", lifecycle: "built" } as never)
+  addNode(g, { id: "n18", role: "ore", kind: "outpost", lifecycle: "built" } as never)
+  addNode(g, { id: "n41", role: "circuits", kind: "module", lifecycle: "built" } as never)
+  addEdge(g, { id: "e1", role: "copper=>circuits.in-copper", kind: "belt", item: "copper-plate", from: "n47", to: "n41", toPort: "in-copper" } as never)
+  const f = { graph: g, goals: [], lostFeeds: {} } as unknown as FactoryState
+  const feed = { role: "ore~2=>copper.in-ore", item: "ore", from: "ore~2", to: "copper", toPort: "in-ore" }
+  const faster = { role: "copper=>circuits.in-copper", item: "copper-plate", from: "copper", to: "circuits", toPort: "in-copper", upgrade: true }
+  const spec = { kind: "production", nodes: [{ role: "ore~2" }], edges: [feed, faster], techs: [] } as unknown as GoalSpec
+  const roles = (): string => plainEdges(f, spec, (i) => i === "water")?.map((e) => e.role).join(",") ?? "as designed"
+  eq(roles(), "as designed", "the smelter never had a feed: no lost supply")
+  ;(f as unknown as { lostFeeds: Record<string, number> }).lostFeeds = { "copper.in-ore": 100 }
+  eq(roles(), feed.role, "its mine went: the new belt, without the upgrade")
+  eq(spec.edges.length, 2, "the design's own list stays whole")
+  const pipe = { kind: "production", nodes: [], edges: [{ ...feed, item: "water" }, faster], techs: [] } as unknown as GoalSpec
+  eq(plainEdges(f, pipe, (i) => i === "water") === undefined, true, "a cut-off pipe is no belt")
+  addEdge(g, { id: "e2", role: "ore=>copper.in-ore", kind: "belt", item: "ore", from: "n18", to: "n47", toPort: "in-ore" } as never)
+  eq(roles(), "as designed", "another live feed")
+  // The circuits' feed is cut off, and the goal only makes a built belt faster: nothing new to build plainly.
+  const only = { kind: "production", nodes: [], edges: [faster], techs: [] } as unknown as GoalSpec
+  const cut = newGraph()
+  addNode(cut, { id: "n41", role: "circuits", kind: "module", lifecycle: "built" } as never)
+  eq(plainEdges({ graph: cut, goals: [], lostFeeds: { "circuits.in-copper": 1 } } as unknown as FactoryState, only, () => false) === undefined, true, "an upgrade alone stays as designed")
 })
 
 run("goal-holds")

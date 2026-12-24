@@ -153,6 +153,8 @@ export interface FactoryGoal {
   rework?: { clearJobs: IDS.JobId[]; add: EntitySpec[]; obstacles?: boolean }
   /** B330 / D92: started to restore a lost or running-out supply (`GH.restoringEdges`); one at a time is urgent. */
   restores?: boolean
+  /** P111: it feeds a cut-off port again: its new belts are of the first tier, and upgrades wait for a later goal. */
+  plainBelts?: boolean
   /** P95: how far it held science back when it started, 0-1. */
   limits?: number
   /** P80: a restoring goal waits for a route of this one: its jobs go ahead of other builds. */
@@ -1247,12 +1249,13 @@ function startGoal(ctx: Ctx, spec: GoalSpec, site?: FactoryGoal["site"], anchor?
     ctx.waiting.push(`${spec.kind} waits for the reconciler's deferred reroute (${rw}; B253)`)
     return false
   }
+  const plain = ctx.config.plainRestoreBelts ? GH.plainEdges(f, spec, (item) => prototypeFacts.isFluid?.(item) === true) : undefined
   const g: FactoryGoal = {
     id: IDS.goalId(`g${f.nextGoal++}`),
     kind: spec.kind,
     status: "planning",
     nodes: goalNodes(spec, f),
-    edges: spec.edges,
+    edges: plain ?? spec.edges,
     techs: spec.techs,
     attempts: 0,
     radius: ctx.config.factoryRegionRadius,
@@ -1262,7 +1265,9 @@ function startGoal(ctx: Ctx, spec: GoalSpec, site?: FactoryGoal["site"], anchor?
     site,
     anchor,
     restores: GH.restoringEdges(f, spec).length > 0 || undefined,
+    plainBelts: plain !== undefined || undefined,
   }
+  if (plain !== undefined) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} restores a lost supply: ordinary belts, ${spec.edges.length - plain.length} belt upgrades left for later (P111)`)
   f.goals.push(g)
   planGoal(ctx, g)
   if (g.status === "failed") FU.failGoalRebuilds(ctx, g)
@@ -1916,7 +1921,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
     const from = fromNode !== undefined ? LG.connectModule(f.graph, fromNode, inLayout) ?? fromNode : undefined
     const to = toNode !== undefined ? LG.connectModule(f.graph, toNode, inLayout) ?? toNode : undefined
     if (from === undefined || to === undefined) continue
-    connections.push({ id: IDS.connectionId(e.role), from: { module: from, port: e.fromPort }, to: { module: to, port: e.toPort }, rate: e.rate, belt: e.belt, upgrade: e.upgrade, merge: e.merge === true, beside: string.find(`,${string.gsub(ctx.config.factoryBesideItems, "%s", "")[0]},`, `,${e.item},`, 1, true)[0] !== undefined || undefined, fluid: OIL.fluidConnection(e.item, ctx.entities.pole ?? "small-electric-pole") })
+    connections.push({ id: IDS.connectionId(e.role), from: { module: from, port: e.fromPort }, to: { module: to, port: e.toPort }, rate: e.rate, belt: g.plainBelts === true ? RT.tiers()[0].belt : e.belt, upgrade: e.upgrade, merge: e.merge === true, beside: string.find(`,${string.gsub(ctx.config.factoryBesideItems, "%s", "")[0]},`, `,${e.item},`, 1, true)[0] !== undefined || undefined, fluid: OIL.fluidConnection(e.item, ctx.entities.pole ?? "small-electric-pole") })
   }
   // D62: plan regions stay in the home zone, plus the ground explored past it: an outpost's arm strip, or for a goal
   // with a mine every outpost's radar reach and strip.
