@@ -29,7 +29,7 @@ import {
   Board,
   activeOfKind,
 } from "./board"
-import { addPlaceJob, clearJobFor, factionSurface, spawnCrew } from "./faction"
+import { addClearJob, addPlaceJob, clearJobFor, factionSurface, spawnCrew } from "./faction"
 import { Holding, reserveAt, reserveKind, takeable, unreserveAt } from "./supply"
 import { recordCrewPlan, recordCrewSupply } from "./crew-diagnostics"
 
@@ -740,6 +740,27 @@ export function placePendingGhosts(): void {
         const j = getJob(faction.board, id)
         if (j !== undefined && j.status !== "done" && j.status !== "failed") waiting = true
       }
+      if (p.swap !== undefined) {
+        // B519: the belt is swapped in over the splitter. The line was dropped meanwhile, or the swap ended without its
+        // belt: the splitter is picked up as before.
+        const dropped = p.owner !== undefined && f !== undefined && f.layout.routes[p.owner as never] === undefined
+        if (waiting && !dropped) {
+          left.push(p)
+          continue
+        }
+        const surface = factionSurface(faction)
+        const stands = findEntities(surface, { name: p.name, position: { x: p.x, y: p.y }, force: faction.force, limit: 1 })[0]
+        if (!waiting && stands !== undefined && stands.direction === p.dir) continue
+        if (waiting) for (const id of p.after) failJob(faction.board, id, "its line was dropped", game.tick)
+        const old = p.swap
+        p.swap = undefined
+        if (old.valid) {
+          p.after = [(clearJobFor(faction, old) as typeof p.after[0] | undefined) ?? addClearJob(faction, old, p.priority)]
+          left.push(p)
+          continue
+        }
+        waiting = false
+      }
       if (waiting) {
         left.push(p)
         continue
@@ -1083,7 +1104,7 @@ function dropDeadJobs(faction: FactionState, tick: number): void {
       // Pre-soak review (upgrade batching): an open swap whose piece is gone is done when the better piece stands at its
       // spot (replaced by another job or a robot), else it fails; claimed into a batch it cost a leg per attempt.
       const surface = game.surfaces[faction.surface]
-      if (surface !== undefined && findEntities(surface, { name: payload.name, position: job.pos, force: faction.force, limit: 1 }).length > 0) {
+      if (surface !== undefined && findEntities(surface, { name: payload.name, position: payload.at ?? job.pos, force: faction.force, limit: 1 }).length > 0) {
         // P84: the member was stopped between the two ends of an underground: the other end is still to do.
         const other = payload.pair
         if (other !== undefined && other.valid) {

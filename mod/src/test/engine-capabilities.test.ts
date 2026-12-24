@@ -968,6 +968,35 @@ describe("M7d armour, cliffs and landfill", () => {
     assert(ch.get_main_inventory()!.get_item_count("transport-belt") === 2, "the old belts come back to the pocket")
   })
 
+  test("B519 finding: a player-less character fast-replaces a splitter on a line with one belt, and the line goes on", () => {
+    const lab = createLab(32)
+    const s = lab.surface
+    const f = game.forces["m7d-upgrade"] ?? game.create_force("m7d-upgrade")
+    const x = math.floor(at(lab, 0, 0).x)
+    const y = math.floor(at(lab, 0, 0).y)
+    const ch = s.create_entity({ name: "character", position: at(lab, 6, 6), force: f })!
+    let back = 0
+    const seen: string[] = []
+    // Every facing, and the splitter's other half on either side of the line.
+    const dirs: [defines.direction, number, number][] = [[defines.direction.north, 0, -1], [defines.direction.east, 1, 0], [defines.direction.south, 0, 1], [defines.direction.west, -1, 0]]
+    for (const [dir, dx, dy] of dirs) {
+      for (const side of [1, -1]) {
+        for (const e of s.find_entities_filtered({ force: f, type: ["transport-belt", "splitter"] })) e.destroy()
+        for (const i of [-2, -1, 1, 2]) s.create_entity({ name: "transport-belt", position: { x: x + i * dx + 0.5, y: y + i * dy + 0.5 }, direction: dir, force: f })
+        const c = { x: x + 0.5 + (dx === 0 ? side * 0.5 : 0), y: y + 0.5 + (dy === 0 ? side * 0.5 : 0) }
+        const old = s.create_entity({ name: "splitter", position: c, direction: dir, force: f })!
+        const made = s.create_entity({ name: "transport-belt", position: { x: x + 0.5, y: y + 0.5 }, direction: dir, force: f, fast_replace: true, character: ch, raise_built: true } as never)
+        const belts = made !== undefined && made.valid ? `${made.belt_neighbours.inputs.length}/${made.belt_neighbours.outputs.length}` : "failed"
+        seen.push(`${dir}/${side}: ${belts}, old ${old.valid ? "kept" : "gone"}, at line ${made !== undefined && made.valid && made.position.x === x + 0.5 && made.position.y === y + 0.5 ? "yes" : "no"}`)
+        back++
+      }
+    }
+    const got = ch.get_main_inventory()!.get_item_count("splitter")
+    log(`[b519] ${seen.join("; ")}; splitters back ${got}/${back}`)
+    for (const r of seen) assert(string.find(r, "1/1, old gone, at line yes", 1, true)[0] !== undefined, r)
+    assert(got === back, `the splitters come back to the pocket (${got}/${back})`)
+  })
+
   test("B408: the terrain scan's cliff tiles hold every tile a build finds the cliff on, for every cliff shape", () => {
     const lab = createLab(32)
     const s = lab.surface

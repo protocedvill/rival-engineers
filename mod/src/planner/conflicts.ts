@@ -5,7 +5,7 @@
 // (`abandonParts`), and the crew picks up what became useless, like a player deconstructing.
 
 import { LuaEntity, LuaSurface } from "factorio:runtime"
-import { addClearJob, addPlaceJob, claimClearJob, clearJobFor } from "../jobs/faction"
+import { addClearJob, addPlaceJob, addUpgradeJob, claimClearJob, clearJobFor } from "../jobs/faction"
 import { activeChanges, activeOfKind, failJob, getJob } from "../jobs/board"
 import { FactionState } from "../jobs/types"
 import { prototypeFacts } from "../modules/prototype-facts"
@@ -956,24 +956,44 @@ export function applyDiff(surface: LuaSurface, faction: FactionState, remove: En
   return { ghosts, placeJobs, clearJobs, failed, failedSpecs }
 }
 
+/** Whether the piece `e` lies under the splitter `t`. */
+function under(t: LuaEntity, e: EntitySpec): boolean {
+  const b = t.bounding_box
+  return e.x > b.left_top.x && e.x < b.right_bottom.x && e.y > b.left_top.y && e.y < b.right_bottom.y
+}
+
 /**
  * Gives up some parts of a layout (a module location something foreign took): their own ghosts are removed, their
  * built entities get clear jobs (the crew deconstructs them and keeps the items), and they leave the layout, with the
  * routes to and from removed modules and the pole lines of removed poles. Returns the tiles freed and the clear jobs.
  */
-/** B102: kept route pieces a dropped splitter stood on, ghosted once that splitter's clear job is over (`jobs/crew.ts`). */
+/**
+ * B102: kept route pieces a dropped splitter stood on, ghosted once that splitter's clear job is over (`jobs/crew.ts`).
+ * B519 (`ej14fix` seed 3333, 9.7-10.4 h): picked up first, the splitter left a hole in a running line until the belt's own
+ * job came up; a smelter's coal stood still for over half an hour and set off a repair of 3,225 pieces. The belt is
+ * swapped in over the splitter instead (one step for the crew, engine-capabilities "B519 finding"), so the line is never
+ * cut. A splitter with two kept pieces under it, or one that turns there, still goes the old way.
+ */
 function restoreUnderSplitters(faction: FactionState, specs: EntitySpec[], clearJobs: JobId[], priority?: number): void {
   for (const e of specs) {
     const after: JobId[] = []
-    for (const id of clearJobs) {
+    let swap: LuaEntity | undefined
+    for (let i = 0; i < clearJobs.length; i++) {
+      const id = clearJobs[i]
       const j = getJob(faction.board, id)
       const t = j !== undefined && j.payload.kind === "clear" ? j.payload.target : undefined
-      if (t === undefined || !t.valid || t.type !== "splitter") continue
-      const b = t.bounding_box
-      if (e.x > b.left_top.x && e.x < b.right_bottom.x && e.y > b.left_top.y && e.y < b.right_bottom.y) after.push(id)
+      if (t === undefined || !t.valid || t.type !== "splitter" || !under(t, e)) continue
+      const alone = j!.status === "open" && t.direction === e.dir && prototypes.entity[e.name]?.type === "transport-belt" && !specs.some((o) => o !== e && under(t, o))
+      const by = alone ? addUpgradeJob(faction, t, e.name, priority, { x: e.x, y: e.y }) : undefined
+      if (by !== undefined) {
+        failJob(faction.board, id, "its line's belt is swapped in over it (B519)", game.tick)
+        clearJobs[i] = by
+        swap = t
+      }
+      after.push(clearJobs[i])
     }
     faction.pendingGhosts ??= []
-    faction.pendingGhosts.push({ name: e.name, x: e.x, y: e.y, dir: e.dir, ioType: e.ioType, after, priority, owner: e.owner })
+    faction.pendingGhosts.push({ name: e.name, x: e.x, y: e.y, dir: e.dir, ioType: e.ioType, after, priority, owner: e.owner, swap })
   }
 }
 

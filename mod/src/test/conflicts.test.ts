@@ -1249,6 +1249,10 @@ describe("faction conflicts", () => {
     tapRoute("b102-tap", false, true)
   })
 
+  test("B519: when the belt cannot be swapped in over a dropped tap's splitter, the splitter is picked up and the belt placed", () => {
+    tapRoute("b519-tap", false, true, false, true)
+  })
+
   // B158: the other direction. A tap is a dependent of the trunk it hangs off, so abandoning the trunk's consumer must
   // take the tap's world pieces too, not only its plan entry.
   test("B158: abandoning a trunk's consumer takes its tap's built pieces with it", () => {
@@ -1553,12 +1557,23 @@ function tapRoute(id: string, unbuilt: boolean, abandon = false, abandonTrunk = 
   let building = false
   let trunk: { x: number; y: number } | undefined
   let swapFailed = false
+  let droppedSwap = false
   let abandoned: { clearJobs: JobId[] } | undefined
   const tierSwaps: JobId[] = []
   async(60 * 60 * 30)
   on_tick(() => {
     const e = getPlannerEntry(id)!
     if (abandoned !== undefined) {
+      // B519: the belt is swapped in over the splitter: the kept line is never cut.
+      if (!failSwap) assert(lab.surface.count_entities_filtered({ type: ["transport-belt", "splitter"], force: f.force, position: trunk! }) === 1, "a belt or the splitter carries the kept line")
+      if (failSwap) {
+        for (const j of abandoned.clearJobs) if (f.board.jobs[j]?.payload.kind === "upgrade" && f.board.jobs[j].status !== "failed") {
+          failJob(f.board, j, "test", game.tick)
+          droppedSwap = true
+        }
+        assert(droppedSwap, "the belt was to be swapped in")
+        if ((f.pendingGhosts ?? []).length > 0) return
+      }
       for (const j of abandoned.clearJobs) if (getJob(f.board, j)?.status !== "done" && getJob(f.board, j)?.status !== "failed") return
       if (lab.surface.count_entities_filtered({ type: "entity-ghost", force: f.force }) > 0) return
       const layout = e.job!.layout

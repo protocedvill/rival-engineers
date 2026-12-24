@@ -340,12 +340,18 @@ const LEAVING_TYPES = ["transport-belt", "underground-belt", "splitter"]
 /**
  * fx1 seed 11 (g85): the faction's belt pieces queued for pickup (an open or claimed clear job) on `surface`, by every
  * tile they cover (a splitter covers two). Pre-soak review: clear jobs only (cached by kind), not the whole board.
+ * B519: and the splitters a kept line's belt is being swapped in over.
  */
 export function leavingPieces(faction: FactionState, surface: string): Record<number, LuaEntity> {
   const out: Record<number, LuaEntity> = {}
-  for (const id of activeOfKind(faction.board, "clear")) {
+  const ids = [...activeOfKind(faction.board, "clear")]
+  for (const id of activeOfKind(faction.board, "upgrade")) {
+    const p = faction.board.jobs[id].payload
+    if (p.kind === "upgrade" && p.at !== undefined && p.target.valid && p.target.type === "splitter") ids.push(id)
+  }
+  for (const id of ids) {
     const job = faction.board.jobs[id]
-    if (job.payload.kind !== "clear" || job.status === "done" || job.status === "failed") continue
+    if ((job.payload.kind !== "clear" && job.payload.kind !== "upgrade") || job.status === "done" || job.status === "failed") continue
     const t = job.payload.target
     if (!t.valid || LEAVING_TYPES.indexOf(t.type) < 0 || t.surface.name !== surface) continue
     const box = t.bounding_box
