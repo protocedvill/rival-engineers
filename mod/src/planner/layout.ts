@@ -350,6 +350,10 @@ export function interactionTiles(def: ModuleDef, facts: ProtoFacts): Vec[] {
     // more than 0.1 (a neighbour's own box keeps that margin inside its tile).
     if (f?.box !== undefined) for (const t of spillTiles(f.box, e.x, e.y, e.dir ?? 0)) add(t.x + 0.5, t.y + 0.5)
   }
+  // B508 (`ad05fixb` seed 44444, g102 and g108): the water a shore module draws from. Once the crew has landfill, routes
+  // and poles may stand on water; a coal belt planned across a pump's water had it filled, the pump could never be
+  // placed, and the finished rest of two power plants (1,036 and 885 pieces) was taken down again.
+  for (const r of def.anchor?.water ?? []) for (let x = r.x; x < r.x + r.w; x++) for (let y = r.y; y < r.y + r.h; y++) add(x, y)
   return out
 }
 

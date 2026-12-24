@@ -35,6 +35,20 @@ test("B258: an offshore pump keeps the tile its collision box reaches into, in e
   eq(interactionTiles(def, F).map((v) => key(v)).join(" "), "1,0", "the faced tile is an interaction tile")
 })
 
+test("B508: a shore module keeps all the water its pump draws from, however it is turned", () => {
+  const at = (def: unknown): Record<string, boolean> => {
+    const out: Record<string, boolean> = {}
+    for (const v of interactionTiles(def as never, F)) out[`${v.x},${v.y}`] = true
+    return out
+  }
+  const pump = { id: "pump", footprint: { w: 4, h: 15 }, entities: [{ name: "offshore-pump", x: 0.5, y: 11.5, dir: 12 }], ports: [], anchor: { water: [{ x: -2, y: 10, w: 2, h: 3 }] } }
+  const west = at(pump)
+  for (const x of [-2, -1]) for (const y of [10, 11, 12]) ok(west[`${x},${y}`], `water tile ${x},${y} is kept`)
+  ok(!west["-1,9"] && !west["-3,11"], "no more than that")
+  const east = at({ ...pump, entities: [{ name: "offshore-pump", x: 3.5, y: 3.5, dir: 4 }], anchor: { water: [{ x: 4, y: 2, w: 2, h: 3 }] } })
+  for (const x of [4, 5]) for (const y of [2, 3, 4]) ok(east[`${x},${y}`], `turned: ${x},${y}`)
+})
+
 test("B255 (bench16 seed 3333): a grown split circuit block's copper belt reaches every unit's cable machines", () => {
   for (const buffer of ["", "iron-chest"]) {
     const block = circuitBlock(F, { recipe: "advanced-circuit", units: 1, buffer })
