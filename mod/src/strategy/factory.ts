@@ -2939,7 +2939,10 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
     g.rounds++
     g.reason = `${left.length} ghosts left (round ${g.rounds}): ${failureReasons(ctx, b.placeJobs)}`
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} ${g.reason}`)
-    if (stuckRound(ctx, g, left.length) && (g.repairs ?? 0) < ctx.config.conflictMaxRepairs && planning(ctx.f) === undefined) {
+    const t = storage.terrains?.[ctx.f.terrain]
+    const cutOff = t !== undefined && RT.cutOff(terrainView(t), left, g.reason)
+    if ((stuckRound(ctx, g, left.length) || cutOff) && (g.repairs ?? 0) < ctx.config.conflictMaxRepairs && planning(ctx.f) === undefined) {
+      if (cutOff) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} has pieces on land nobody can walk to: planned again (B514)`)
       g.repairs = (g.repairs ?? 0) + 1
       // M7 (seed 11 g113, user request in-session 2026-11-04): ghosts that are all route pieces only reroute those routes
       // around their tiles; the goal gave up 5653 built entities for one underground belt that could not be placed.

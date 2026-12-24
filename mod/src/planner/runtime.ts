@@ -657,6 +657,17 @@ export const ISLAND_MAX_TILES = 256
 assert(ISLAND_MAX_TILES < 1024, "ISLAND_MAX_TILES must stay under a chunk's 1024 tiles")
 
 /**
+ * B514 (`ch10rand` seed 1459426, 6.8-9.0 h): whether leftover ghosts the crew found no path to stand on an island. A route
+ * planned before the island was known (B448) was tried 20 rounds; a new plan keeps off it.
+ */
+export function cutOff(base: TerrainView, left: LuaEntity[], reason: string | undefined): boolean {
+  if (reason === undefined || reason.indexOf("no-path") < 0) return false
+  const isle = islands(base)
+  for (const gh of left) if (gh.valid && isle(math.floor(gh.position.x), math.floor(gh.position.y))) return true
+  return false
+}
+
+/**
  * Whether a land tile is on an island: a 4-connected flood fill over everything but water closes within
  * `ISLAND_MAX_TILES` without reaching unscanned ground (assumed mainland) or a tile already known to be mainland.
  * Memoized per view; every tile a fill visits shares its answer.

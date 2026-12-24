@@ -12,7 +12,7 @@ import { fillReachTiles } from "../character/cliffs"
 import { commitModule, findModule, LayoutState, newLayout, PlacedModule } from "../planner/layout"
 import { newRoutingJob, PlanRequest, runJob } from "../planner/plan"
 import { selectPolicy } from "../planner/policy"
-import { canBlast, claimView, getPlannerEntry, islands as islandsOf, obstaclesUnder, PlannerEntry, removePlan, stampLayout, startBuild, startPlan } from "../planner/runtime"
+import { canBlast, claimView, cutOff, getPlannerEntry, islands as islandsOf, obstaclesUnder, PlannerEntry, removePlan, stampLayout, startBuild, startPlan } from "../planner/runtime"
 import { deleteTerrain, ISLAND_LOOK_TICKS, ISLAND_RETRY_TICKS, ISLAND_SCAN_TICKS, learnIsland, newTerrain, requestArea, scanChunk, stepTerrain, terrainView } from "../planner/terrain"
 import { setAiProfiler } from "../profiling"
 import { at, createLab } from "./lab"
@@ -679,6 +679,16 @@ describe("M4b routing", () => {
     const view = claimView(faction.name, s.name, terrainView(t))
     assert(view.block(mid.x, mid.y) === WATER && view.block(shore.x, shore.y) === WATER, "the island reads as water, its shore too")
     assert(view.block(hub.x, hub.y) === FREE && view.block(o.x + 52, o.y) === FREE, "the mainland on both sides is land")
+    // B514: a route planned before the island was known: its leftover ghosts there are given up, others are not.
+    const ghostAt = (x: number, y: number): LuaEntity => s.create_entity({ name: "entity-ghost", inner_name: "transport-belt", position: { x: x + 0.5, y: y + 0.5 }, force: faction.force })!
+    const near = ghostAt(hub.x + 3, hub.y)
+    const over = ghostAt(mid.x, mid.y)
+    const noPath = "2 ghosts left (round 1): transport-belt: no-path: pathfinder found no path x1"
+    assert(cutOff(terrainView(t), [near, over], noPath), "a ghost on the island is cut off")
+    assert(!cutOff(terrainView(t), [near], noPath), "one on the mainland is not")
+    assert(!cutOff(terrainView(t), [near, over], "2 ghosts left (round 1): missing-item: transport-belt"), "no failed walk: it waits")
+    near.destroy()
+    over.destroy()
     // The crew fills the moat at one place: the island is forgotten once that chunk is scanned.
     const fill = []
     for (let x = -49; x < -45; x++) fill.push({ name: "landfill", position: { x: o.x + x, y: o.y } })
