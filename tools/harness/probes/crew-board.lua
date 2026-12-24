@@ -119,3 +119,31 @@ script.on_nth_tick(36001, function(e)
   local ok, err = pcall(lanes_held, e)
   if not ok then log("[probe-lanes] error " .. tostring(err)) end
 end)
+
+-- Every game-hour, and once at 20 min: what was made of each build item so far (machines and hands, the force's
+-- production statistics) and what recipes used up, to set against the crew's own crafts (telemetry `craftedBy`): how much
+-- of the factory is hand-made (user, 2026-12-24). `tools/harness/hand_share.py` reads it.
+local MADE = { "transport-belt", "underground-belt", "splitter", "fast-transport-belt", "fast-underground-belt", "fast-splitter", "inserter", "long-handed-inserter",
+  "fast-inserter", "small-electric-pole", "medium-electric-pole", "electric-mining-drill", "assembling-machine-1", "assembling-machine-2", "stone-furnace", "steel-furnace",
+  "boiler", "steam-engine", "pipe", "pipe-to-ground", "lab", "solar-panel", "accumulator", "roboport", "construction-robot", "passive-provider-chest", "chemical-plant", "pumpjack",
+  "oil-refinery", "iron-gear-wheel", "electronic-circuit", "copper-cable" }
+local function log_made(tick)
+  for _, force in pairs(game.forces) do
+    if string.sub(force.name, 1, 5) == "rival" then
+      local out = {}
+      for _, item in ipairs(MADE) do
+        local made, used = 0, 0
+        for _, s in pairs(game.surfaces) do
+          local st = force.get_item_production_statistics(s)
+          made = made + st.get_input_count(item)
+          used = used + st.get_output_count(item)
+        end
+        if made > 0 then out[#out + 1] = string.format("%s=%d/%d", item, made, used) end
+      end
+      log(string.format("[probe-made] tick=%d faction=%s %s", tick, force.name, table.concat(out, " ")))
+    end
+  end
+end
+script.on_nth_tick(71999, function(e)
+  if e.tick % 215997 == 0 or e.tick == 71999 then log_made(e.tick) end
+end)
