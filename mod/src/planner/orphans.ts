@@ -42,6 +42,40 @@ export function dropOrphans(g: LG.LogicalGraph, layout: LayoutState, drop: strin
 }
 
 /**
+ * B507 (`ad05randb` seed 1376111, 4.68 h): the connections of a removed producer whose belts another producer now feeds
+ * (`rerootOutputs`: the belts stay, renamed). `lost`: the edges the producer had. The belts ran on, but the graph no
+ * longer had a feed for those ports, so the design planned new ones into ports already in use: eight plans in a row
+ * failed ("no merge target"). Each such belt gets its edge from the producer it now comes from; when that one already
+ * has an edge to the port, the belt is added to it. Returns the edges made. Call it once the old edges are gone.
+ */
+export function adoptFeeds(g: LG.LogicalGraph, layout: LayoutState, lost: LG.LogicalEdge[], tick: number): LG.LogicalEdge[] {
+  const made: LG.LogicalEdge[] = []
+  for (const old of lost) {
+    if (old.kind !== "belt" || old.toPort === undefined || g.nodes[old.to] === undefined) continue
+    for (const rid of layout.routeOrder) {
+      const r = layout.routes[rid]
+      if (r === undefined || r.fluid !== undefined || r.item !== old.item || r.to.module !== old.to || r.to.port !== old.toPort) continue
+      const from = r.from?.module
+      if (from === undefined || from === old.from || g.nodes[from] === undefined) continue
+      let has: LG.LogicalEdge | undefined
+      for (const eid of g.edgeOrder) {
+        const e = g.edges[eid]
+        if (e.role === r.conn || (e.kind === "belt" && e.from === from && e.to === old.to && e.toPort === old.toPort)) has = e
+      }
+      if (has !== undefined) {
+        if (has.to === old.to && has.physical.indexOf(rid) < 0) has.physical.push(rid)
+        continue
+      }
+      made.push(LG.addEdge(g, {
+        id: `e:${r.conn}`, role: r.conn, kind: "belt", item: old.item, from: from as LG.LogicalEdge["from"], fromPort: r.from!.port, to: old.to, toPort: old.toPort,
+        plannedRate: old.plannedRate, headroomRate: old.headroomRate, physical: [rid], belt: r.belt, capacityRate: old.capacityRate, builtTick: tick,
+      }))
+    }
+  }
+  return made
+}
+
+/**
  * B231 (`b230-fresh` seed 222, min 776): before module `mid` is relocated, each belt into it that other routes tap keeps
  * those taps. The tap that splits off furthest along takes over the trunk's first part (`rerootTap`: every built belt of
  * it stays, the splitter's trunk-side output is left dead); only the tail past that splitter goes, and every other tap

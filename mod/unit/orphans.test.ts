@@ -3,7 +3,7 @@ import { routeEntities } from "../src/planner/build-list"
 import { tkey } from "../src/planner/grid"
 import { cloneLayout } from "../src/planner/plan"
 import { addEdge, addNode, LogicalGraph, LogicalNode, newGraph } from "../src/planner/logical"
-import { dropOrphans, goalEdgeRoutes, rerootOutputs } from "../src/planner/orphans"
+import { adoptFeeds, dropOrphans, goalEdgeRoutes, rerootOutputs } from "../src/planner/orphans"
 import { ConnectionId, moduleId, RouteId } from "../src/shared/ids"
 import { eq, run, test } from "./harness"
 
@@ -179,6 +179,19 @@ test("B430: taps of taps on a handed-over tail become the replacement's too, und
   eq(layout.routeOcc[tkey(8, -7)] ?? "-", "route:new+2=>d.in", "its tiles carry the new name")
   eq(layout.routeOrder.some((id) => layout.routes[id].from?.module === "old"), false, "nothing is left for the old mine's removal to take")
   eq(checkLayoutIndexes(layout).problems.join("; "), "", "the layout's indexes agree")
+})
+
+test("B507: a removed producer's connections go to the producer that took its belts over", () => {
+  const { layout } = joinedForTap(5)
+  const g = newGraph()
+  for (const id of ["new", "c", "e"]) addNode(g, { id: id as never, role: id, kind: "module", item: "x", lifecycle: "built" } as never)
+  const lost = (to: string): never => ({ id: `e:old=>${to}.in`, role: `old=>${to}.in`, kind: "belt", item: layout.routes[layout.routeOrder[0]].item, from: "old", to, toPort: "in", plannedRate: 3, physical: [] }) as never
+  const known = addEdge(g, { id: "e:new=>e.in", role: "new=>e.in", kind: "belt", item: "x", from: "new" as never, to: "e" as never, toPort: "in", plannedRate: 1, physical: [] })
+  const made = adoptFeeds(g, layout, [lost("c"), lost("e"), lost("gone")], 70)
+  eq(made.map((e) => `${e.role} ${e.from} ${e.plannedRate} ${e.builtTick}`).join(", "), "new=>c.in new 3 70", "the trunk's consumer keeps a feed, from the new producer")
+  eq(made[0].physical.every((p) => layout.routes[p as RouteId]?.to.module === "c"), true, "over the belt that stayed")
+  eq(known.physical.length, 1, "a connection it had already gets the belt")
+  eq(adoptFeeds(g, layout, [lost("c")], 80).length, 0, "once")
 })
 
 /** A trunk of the old mine to c (y = 0, x = 0-9) with a tap to e at x = 7, joined at x = `at` by the new mine's merge for e. */

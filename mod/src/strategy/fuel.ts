@@ -6,7 +6,7 @@ import { FactionState } from "../jobs/types"
 import { abandonParts, applyDiff } from "../planner/conflicts"
 import { entityDiff, partEntities, routeEntities } from "../planner/build-list"
 import { dependentRoutes, findModule, growthDef, ripRoute, routesLand } from "../planner/layout"
-import { dropOrphans, rerootInputs, rerootOutputs } from "../planner/orphans"
+import { adoptFeeds, dropOrphans, rerootInputs, rerootOutputs } from "../planner/orphans"
 import type { LayoutState } from "../planner/layout"
 import type { Rect } from "../planner/grid"
 import * as LG from "../planner/logical"
@@ -666,6 +666,8 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
   const drop: LogicalNode[] = [n]
   const consumers: string[] = []
   const droppedRoles: string[] = []
+  const fedBy: LG.LogicalEdge[] = []
+  for (const eid of f.graph.edgeOrder) if (f.graph.edges[eid].from === n.id) fedBy.push(f.graph.edges[eid])
   for (const eid of [...f.graph.edgeOrder]) {
     const e = f.graph.edges[eid]
     if (e.kind !== "belt") continue
@@ -699,6 +701,9 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
     if (f.rebuildFailedNeed !== undefined) delete f.rebuildFailedNeed[d.id]
     CS.dropRole(f.constraints, d.role)
   }
+  // B507: the belts handed to another producer (`rerootOutputs`) keep their connections, from it.
+  const adopted = adoptFeeds(f.graph, f.layout, fedBy, ctx.tick)
+  if (adopted.length > 0) log(`[rival-engineers] faction ${ctx.faction.name}: ${n.role} (${n.id}) goes, its belts stay as ${adopted.map((e) => e.role).join(", ")} (B507)`)
   f.fuelRelocations = (f.fuelRelocations ?? 0) + 1
   resyncReserved(ctx.faction, f.layout)
   // Its ore tiles are worked out: the terrain is scanned again before the next plan.
