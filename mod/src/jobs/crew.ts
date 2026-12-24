@@ -44,7 +44,8 @@ import { badSpotRects, recordBadSpot } from "./bad-spots"
 import { crewInsertable, orderRemoval, sweepOrders } from "./robot-orders"
 import { countEntities, countWork, findEntities } from "../work"
 import { tkey } from "../planner/grid"
-import { learnIsland } from "../planner/terrain"
+import { learnIsland, noteNoShore } from "../planner/terrain"
+import { fillReachTiles } from "../character/cliffs"
 import { carryAllowance, parseLoadout, vehicleCarry } from "../strategy/loadout"
 import { wornBy } from "../character/equipment"
 import * as TR from "./take-rank"
@@ -418,7 +419,7 @@ function pollActions(faction: FactionState, member: CrewMember, config: Config, 
     } else if (status === "succeeded" && ca.job === undefined) {
       member.noPaths = 0
     }
-    if (reason === "no-path" && action!.detail === "pathfinder found no path") noteIsland(faction, action!, tick)
+    if (reason === "no-path" && action!.detail === "pathfinder found no path") noteIsland(faction, member, action!, tick)
     // M7c.8 (seed 11, `fresh-11`: 2077 haul/deposit jobs open for 400 game-min): the unbox used to run here, before the
     // action's job was handled, and an unbox with nothing to clear keeps the actions. A haul whose last take was the
     // failed walk lost it with its claim still held; the "no-actions" release then put a self-job back on the board,
@@ -471,10 +472,19 @@ function actionTarget(spec: ActionRecord["spec"]): MapPosition | undefined {
 }
 
 /** B448: a walk found no path: if its target's land is cut off from the hub and the crew, later plans keep off it. */
-function noteIsland(faction: FactionState, action: ActionRecord, tick: number): void {
+function noteIsland(faction: FactionState, member: CrewMember, action: ActionRecord, tick: number): void {
   const goal = actionTarget(action.spec)
   const f = storage.factories?.[faction.name]
   const t = f !== undefined ? storage.terrains?.[f.terrain] : undefined
+  if (action.spec.kind === "fill") {
+    // B505: a member boxed in itself finds no path anywhere, which says nothing about the shore.
+    const c = member.character
+    if (t === undefined || !c.valid || spotInPocket(c.surface, c.position)) return
+    const w = action.spec.position as { x: number; y: number }
+    const n = noteNoShore(t, w, fillReachTiles(), tick)
+    if (n > 0) log(string.format("[rival-engineers] faction %s: no way to the ground round the water at %.0f,%.0f: %d tiles are no shore for plans (B505)", faction.name, w.x, w.y, n))
+    return
+  }
   if (goal === undefined || t === undefined) return
   const at = goal as { x: number; y: number }
   const reach: { x: number; y: number }[] = [f!.center]

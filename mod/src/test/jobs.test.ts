@@ -14,6 +14,9 @@ import { setAiProfiler } from "../profiling"
 import { latePoleFlowing, LATE_POLE_START_POLES } from "../strategy/late-pole"
 import { BuildState, deferLines, deferUntilSwapped, PlannerEntry, queueFills, stepBuild } from "../planner/runtime"
 import { at, createLab, itemCount, Lab } from "./lab"
+import { fillReachTiles } from "../character/cliffs"
+import { claimView } from "../planner/runtime"
+import { WATER } from "../planner/grid"
 import { deleteTerrain, newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 
 // M2 acceptance (SPEC §8): crews build ghost layouts through the Job Board. Debug parity toggles stay off.
@@ -1584,6 +1587,47 @@ describe("job board", () => {
         return true
       },
       () => log(`[b448] judged at tick ${game.tick}`),
+    )
+  })
+
+  // B505 (seed 1677299): a pipe was planned over water whose only land in reach was a strip sealed by steam engines; the
+  // reroute moved it one tile over, into the same water, and the game stopped after 20 rounds.
+  test("B505: water that can only be filled from ground nobody can walk to stops being fillable for plans", () => {
+    const lab = createLab(48)
+    const o = { x: math.floor(lab.origin.x), y: math.floor(lab.origin.y) }
+    // A lake east of x = -4, but for a strip of land at its west shore; walls close the strip off.
+    const strip = (x: number, y: number): boolean => x < 0 && y >= -6 && y < 6
+    const tiles = []
+    for (let x = -4; x < 20; x++) for (let y = -20; y < 20; y++) if (!strip(x, y)) tiles.push({ name: "water", position: { x: o.x + x, y: o.y + y } })
+    lab.surface.set_tiles(tiles)
+    for (let y = -6; y < 6; y++) assert(lab.surface.create_entity({ name: "stone-wall", position: { x: o.x - 3.5, y: o.y + y + 0.5 }, force: "neutral" }) !== undefined, "wall")
+    assert(lab.surface.create_entity({ name: "tree-01", position: { x: o.x - 1.5, y: o.y + 4.5 } }) !== undefined, "tree")
+    const faction = createFaction("b505-strip", { position: at(lab, -30, 0), crew: 1, starterItems: { landfill: 1 } })
+    game.forces[faction.force].recipes["landfill"].enabled = true
+    const t = newTerrain("b505-strip", lab.surface.name, faction.force)
+    requestArea(t, { x: o.x - 48, y: o.y - 48, w: 96, h: 96 })
+    while (stepTerrain(t, 100) > 0) {
+      // synchronous scan for the test
+    }
+    ;(storage.factories ??= {})[faction.name] = { terrain: t.id, center: { x: o.x - 30, y: o.y } } as never
+    assert(fillReachTiles() === 7, `the fill reach: ${fillReachTiles()}`)
+    const cost = (x: number, y: number): number => claimView(faction.name, lab.surface.name, terrainView(t)).clearCost?.(o.x + x, o.y + y) ?? 0
+    assert(cost(4, 0) > 0 && cost(3, 1) > 0, "fillable before the crew tried")
+    addFillJob(faction, lab.surface, { x: o.x + 4, y: o.y }, "landfill")
+    awaitEscape(
+      faction,
+      7200,
+      () => {
+        if (t.noShore === undefined) return false
+        assert(cost(4, 0) === 0 && cost(3, 1) === 0, "no plan fills it now, nor the tile beside it")
+        assert(cost(-3, -12) > 0, "water by the open shore stays fillable")
+        assert(claimView(faction.name, lab.surface.name, terrainView(t)).block(o.x + 4, o.y) === WATER, "it is water still")
+        game.forces[faction.force].recipes["landfill"].enabled = false
+        delete storage.factories![faction.name]
+        deleteTerrain(t.id)
+        return true
+      },
+      () => log(`[b505] judged at tick ${game.tick}`),
     )
   })
 

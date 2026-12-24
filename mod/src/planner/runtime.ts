@@ -384,6 +384,7 @@ export function claimView(name: string | undefined, surface: string, base: Terra
   // member can walk to; its ghost was never built. Land cut off by water reads as water here and is never filled
   // (Codex review: fills are queued for real water only, so nothing would connect a dry island tile).
   const isle = islands(base)
+  const noShore = base.noShore
   const nearLand: Record<number, boolean> = {}
   const shore = (x: number, y: number): boolean => {
     const k = tkey(x, y)
@@ -394,7 +395,7 @@ export function claimView(name: string | undefined, surface: string, base: Terra
     let found = false
     for (const [dx, dy] of fillDisc(fillReach)) {
       const b = base.block(x + dx, y + dy)
-      if ((b === FREE || b === TREE || b === ROCK) && !isle(x + dx, y + dy)) {
+      if ((b === FREE || b === TREE || b === ROCK) && !isle(x + dx, y + dy) && !(noShore !== undefined && noShore(x + dx, y + dy))) {
         found = true
         break
       }

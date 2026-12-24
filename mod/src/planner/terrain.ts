@@ -4,7 +4,7 @@
 // the planner uses.
 
 import { LuaEntity, LuaSurface, MapPosition } from "factorio:runtime"
-import { boxTiles, CLIFF, FOREIGN, keyX, keyY, OWN, Rect, ROCK, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
+import { boxTiles, CLIFF, FOREIGN, FREE, keyX, keyY, OWN, Rect, ROCK, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
 import { findEntities } from "../work"
 import { cache as registerCache } from "../cache-registry"
 
@@ -39,6 +39,8 @@ export interface TerrainState {
   isleTries?: Record<number, number>
   /** B448: the tick of the last look, wherever it was: one look a second at most. */
   isleLooked?: number
+  /** B505: ground the crew found no way to when it was to fill water from there: tile key → the tick that ends. */
+  noShore?: Record<number, number>
 }
 
 declare global {
@@ -240,6 +242,58 @@ function islandMemo(t: TerrainState): Record<number, boolean> {
   const fresh = { t, rev, known: {} }
   islandMemos[t.id] = fresh
   return fresh.known
+}
+
+/** B505: how long ground the crew could not stand on is no shore for fills (agent guess: buildings in the way can go). */
+export const NO_SHORE_TICKS = 60 * 3600
+/** B505: a patch of open ground larger than this is noted only within reach of the water (agent guess, a work bound). */
+export const NO_SHORE_PATCH = 1024
+
+/**
+ * B505 (seed 1677299): the fill of the water tile at `tile` failed with no path to any spot in `reach` of it, one on each
+ * connected patch of ground among them (B497): none of the free ground there can be walked to, nor the open ground it
+ * joins. Later plans do not count it as shore (`claimView`), so they go round that water instead of a tile over. Returns
+ * the tiles newly noted.
+ */
+export function noteNoShore(t: TerrainState, tile: Vec, reach: number, tick: number): number {
+  const view = terrainView(t)
+  const x0 = math.floor(tile.x)
+  const y0 = math.floor(tile.y)
+  const r = math.floor(reach)
+  const until = (t.noShore ??= {})
+  for (const [k, end] of pairs(until)) if (end <= tick) delete until[k as number]
+  const seen: Record<number, boolean> = {}
+  const near: number[] = []
+  for (let dy = -r; dy <= r; dy++) {
+    for (let dx = -r; dx <= r; dx++) {
+      if (dx * dx + dy * dy > reach * reach || view.block(x0 + dx, y0 + dy) !== FREE) continue
+      const k = tkey(x0 + dx, y0 + dy)
+      seen[k] = true
+      near.push(k)
+    }
+  }
+  const patch = [...near]
+  const edge: number[] = []
+  for (let i = 0; i < patch.length && patch.length <= NO_SHORE_PATCH; i++) {
+    const x = keyX(patch[i])
+    const y = keyY(patch[i])
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const k = tkey(x + dx, y + dy)
+      if (seen[k]) continue
+      const b = view.block(x + dx, y + dy)
+      // Review: a tree or rock on the patch is shore to plans as well; past it may be open ground, so it leads no farther.
+      if (b === TREE || b === ROCK) edge.push(k)
+      else if (b === FREE) patch.push(k)
+      else continue
+      seen[k] = true
+    }
+  }
+  let n = 0
+  for (const k of patch.length <= NO_SHORE_PATCH ? [...patch, ...edge] : near) {
+    if (until[k] === undefined) n++
+    until[k] = tick + NO_SHORE_TICKS
+  }
+  return n
 }
 
 /** B448: more land than this is taken as mainland (agent guess; seed 1459426's island was 15,344 tiles). */
@@ -450,6 +504,7 @@ export function terrainView(t: TerrainState): TerrainView {
     islandMemo: () => islandMemo(t),
     landChunk: (x, y) => landChunk(t, x, y),
     isle: t.isle !== undefined ? (x, y) => onIsle(t, x, y) : undefined,
+    noShore: t.noShore !== undefined ? (x, y) => (t.noShore![tkey(x, y)] ?? 0) > game.tick : undefined,
     stamp: (rect) => {
       let n = 0
       let last = 0

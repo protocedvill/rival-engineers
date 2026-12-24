@@ -52,6 +52,8 @@ export interface TerrainView {
   landChunk?(x: number, y: number): boolean
   /** B448: whether the tile is on land a failed walk showed to be cut off from the base (`terrain.ts` `learnIsland`). */
   isle?(x: number, y: number): boolean
+  /** B505: whether the crew lately found no way to stand on the tile when it was to fill water from there. */
+  noShore?(x: number, y: number): boolean
   /**
    * B371: whether the tile is real water. A view may read land as water (B243: an island no member can reach), but an
    * offshore pump needs real water in front of it: the game refuses it over an island tile. Absent: `block` is WATER.
