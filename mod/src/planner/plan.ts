@@ -2259,7 +2259,11 @@ function widenSearch(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy, c
   // the others: 12 of 24 spots had run into the window's edge, the nearest was boxed in, and the mine was given up.
   const open = cur.mergeGoals !== undefined ? (cur.openGoals ?? []) : undefined
   const sealedInside = open !== undefined ? open.length === 0 : cur.search.sealed !== undefined && !cur.search.sealed.edge
-  if (cur.search.reason !== "no path" || job.compareProbe || (cur.winScale ?? 1) >= 9 || sealedInside) return false
+  // B498 (`xx95rand` seed 4819313 g79): a plan already widened as a whole (`windowScale`, B63) starts at ×3: its last
+  // rung is ×9 of the normal margin too. At ×27 the searches covered all explored ground and used up the work cap (50M
+  // units, 35 game-min), and a plan stopped there says nothing of the sealed port, so the port's module never moved.
+  const scale = (cur.winScale ?? 1) * (job.request.windowScale ?? 1)
+  if (cur.search.reason !== "no path" || job.compareProbe || scale >= 9 || sealedInside) return false
   cur.winScale = (cur.winScale ?? 1) * 3
   cur.rip = false
   const req = routeRequest(job, c, policy, {}, cur.winScale, undefined, cur.holdTap)

@@ -69,7 +69,12 @@ function load(name: string, captured = false): PlanInput {
   // comes from the current defaults; only the choices the game made for that plan (topology, smelting, utilization)
   // stay as captured. A test that pins a past decision pins its weights itself, saying why (compareReplay: B26, D59).
   // REPLAY_CAPTURED=1 replays with the captured policy instead.
-  if (!captured && (os.getenv("REPLAY_CAPTURED") ?? "") === "") fx.policy = currentPolicy(fx.policy)
+  if (!captured && (os.getenv("REPLAY_CAPTURED") ?? "") === "") {
+    fx.policy = currentPolicy(fx.policy)
+    // B498: as `entryPolicy` does in the game (a captured policy has it in already).
+    const wide = fx.request.windowScale ?? 1
+    if (wide !== 1) fx.policy.router.margin = math.floor(fx.policy.router.margin * wide)
+  }
   // REPLAY_BESIDE="steel-chest" (P83): plan as if `factory-beside-items` named this item (a connection id starts with it).
   const beside = os.getenv("REPLAY_BESIDE") ?? ""
   if (beside !== "") for (const c of fx.request.connections) if (string.find(c.id, `^${string.gsub(beside, "%-", "%%-")[0]}[*>]`)[0] !== undefined) c.beside = true
@@ -120,6 +125,8 @@ function cutPorts(before: Record<string, boolean>, l: LayoutState): string[] {
 }
 
 interface ReplayOptions {
+  /** Belts may use the built modules' empty margin rings, as in the game (REPLAY_RINGS). */
+  rings?: boolean
   /** Plan with the vanilla belt tiers' undergrounds (the capture had them restricted). */
   undergrounds?: boolean
   /** Tiles (x1, y1, x2, y2 inclusive) the capture saw as own ground that hold nothing: free them (stale reservations). */
@@ -257,7 +264,7 @@ function replay(name: string, opts: ReplayOptions = {}): void {
     // REPLAY_RINGS=1 (B439): a capture shows the built modules' empty margin rings as own ground; open them to belts, as
     // the game's view does now (the ground under a ring is not in the capture: free).
     const base = fx.base
-    if (os.getenv("REPLAY_RINGS") !== undefined && base !== undefined) {
+    if ((opts.rings === true || os.getenv("REPLAY_RINGS") !== undefined) && base !== undefined) {
       const rings = layoutMargins(base)
       const pole: Record<number, boolean> = {}
       for (const p of base.poles ?? []) pole[tkey(p.x, p.y)] = true
@@ -1142,6 +1149,9 @@ replay("eff3-seed11-g147-installed", { expect: "done" })
 // as a merge onto the row's other feed, which had reached the port through that very tap. The tap has no other way to its
 // port, so the move is refused and the plan fails on the blue route again.
 replay("fx8-s44444-g68-walled", { expect: "failed", failureIncludes: "labs.in-chemical-science-pack" })
+// B498 (g79, 35 game-min in game, stopped at the 50M work cap): a plan with the wide window (`windowScale` 3) rips the
+// steam-engine row's iron belt, which finds no way back. Its searches end at x9 of the normal margin (7.5M; x27: 12M).
+replay("xx95-s4819313-g79-wide", { expect: "failed", failureIncludes: "labs.in-chemical-science-pack", rings: true, maxRouteWork: 9000000 })
 // B419 (rx12 seed 1376111 g72, ~30 game-min in game): the green row's iron port opens on a 2x2 pocket whose only way on
 // turns back over the route's own underground exit. No route exists; the search ran out of windows up to 463x518 to find
 // out (11.2M work), three times over. The pocket proof ends it at window 1 (0.72M).

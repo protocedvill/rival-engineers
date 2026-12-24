@@ -110,6 +110,9 @@ ms/tick only between runs with the same `-j` (recorded as `config.run.jobs` in `
    replays a capture in place without copying it (with `REPLAY_DUMP=1` / `REPLAY_MAP=x1,y1,x2,y2`). `REPLAY_ROUTER="maxRipups=6"` and `REPLAY_UNDERGROUND=4` try router variants. `REPLAY_BUDGET=400` steps the plan at the game's per-tick budget instead of unbudgeted (per-step overhead). Soaks
    also keep every *adopted* plan's input (`plans/<faction>/`); `compareReplay(...)` replays one with the D36 / B2
    comparison (`REPLAY_UG=1`, `REPLAY_NO_BUNDLE=1`, `REPLAY_NO_SOFT=1`, `REPLAY_SOFT_PLACE=0.25` try weight variants).
+   - **When a replay does far less work than the game did** (B279, B498): set `REPLAY_RINGS=1` (belts may use the empty
+     rings around built modules, as in the game). The capture holds only the ground of the plan's region, so wide searches
+     still cost less than in the game.
    - **Replays use today's weights.** A capture freezes the policy of the day it was taken; `load` replaces every
      weight (router, placement, obstacles, corridor, search radii) with the current defaults and keeps only the plan's
      own choices (topology, smelting, utilization). A default change therefore shows up in the replays at once, and a
