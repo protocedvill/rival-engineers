@@ -97,6 +97,7 @@ export const Settings = {
   plannerPlacementNewField: "rival-engineers-planner-placement-new-field",
   mineMinHours: "rival-engineers-mine-min-hours",
   finishCutGrowths: "rival-engineers-finish-cut-growths",
+  foundSourceNext: "rival-engineers-found-source-next",
   plannerPlacementCrowding: "rival-engineers-planner-placement-crowding",
   layoutOrganicMinModules: "rival-engineers-layout-organic-min-modules",
   layoutSpacingPerModules: "rival-engineers-layout-spacing-per-modules",

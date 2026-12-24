@@ -1,4 +1,4 @@
-import { finishCut, powerPriority, powerShort, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { foundSource, finishCut, powerPriority, powerShort, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -453,6 +453,24 @@ test("P102: a growth's jobs go first once it has taken up its first standing bel
   eq(jobs[4].priority, 150, "a higher job keeps its place")
   eq(`${b.priority} ${b.clearPriority}`, "95 95", "so do the pieces it places next")
   eq(finishCut(b, jobs, 95) ?? -1, -1, "once")
+})
+
+test("P107: the goal with the new source goes next once the search has found ground for it, once per outpost", () => {
+  const graph = newGraph()
+  const nodes = [{ role: "field-b", item: "crude-oil", generator: "pumpjack-field" }, { role: "oil", item: "petroleum-gas", generator: "oil-complex" }]
+  const g = { kind: "production", nodes } as unknown as GoalSpec
+  const at = (over: object): FactoryState => ({ graph, explore: { resource: "crude-oil", kind: "production", since: 0, phase: "retry", outposts: 1, ...over } }) as unknown as FactoryState
+  eq(foundSource(at({}), g), true, "found")
+  eq(foundSource(at({ phase: "scan" }), g), false, "still looking")
+  eq(foundSource(at({ outposts: 0 }), g), false, "no outpost yet")
+  eq(foundSource(at({ ahead: true }), g), false, "a search started ahead")
+  eq(foundSource(at({ kind: "power" }), g), false, "another kind's search")
+  eq(foundSource(at({ resource: "coal" }), g), false, "another resource")
+  eq(foundSource(at({ foundTried: 1 }), g), false, "it had its turn")
+  eq(foundSource(at({ foundTried: 1, outposts: 2 }), g), true, "a new turn with the next outpost")
+  eq(foundSource({ graph } as unknown as FactoryState, g), false, "no search")
+  addNode(graph, { id: "n1", role: "field-b", kind: "outpost", generator: "pumpjack-field", params: {}, item: "crude-oil", capacity: { inputs: [], outputs: [] }, lifecycle: "building" } as never)
+  eq(foundSource(at({}), g), false, "the field is there already")
 })
 
 run("goal-holds")

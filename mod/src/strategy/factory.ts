@@ -308,7 +308,7 @@ export interface FactoryState extends LatePoleState {
    * D62: a search for ore past the home zone. `kind` goals wait while an outpost is built (`outpost`) and its radar's
    * nearby square is charted (`scan`), then plan again (`retry`); a plan of that kind ends the search.
    */
-  explore?: { resource: string; kind: GoalKind; since: number; phase: "outpost" | "scan" | "retry"; goal?: string; radar?: Vec; scanUntil?: number; outposts: number; /** B465: the last modules logged as waiting for the resource. */ unsourced?: string; /** B521: whether the design still asks for a new source of it. */ wanted?: boolean; need?: "required" | "extra capacity"; generating?: boolean; generatingRadius?: number; ahead?: boolean; prep?: EX.OutpostPrep }
+  explore?: { resource: string; kind: GoalKind; since: number; phase: "outpost" | "scan" | "retry"; goal?: string; /** P107: `outposts` when its goal had its turn ahead of the others. */ foundTried?: number; radar?: Vec; scanUntil?: number; outposts: number; /** B465: the last modules logged as waiting for the resource. */ unsourced?: string; /** B521: whether the design still asks for a new source of it. */ wanted?: boolean; need?: "required" | "extra capacity"; generating?: boolean; generatingRadius?: number; ahead?: boolean; prep?: EX.OutpostPrep }
   /** P71 (a): the tick of the next explore-ahead check. */
   aheadNext?: number
   /**
@@ -948,6 +948,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       restoresSupply: restoring[i] ? true : undefined,
       buildsRobots: robots[i] ? true : undefined,
       limits: limits?.[i],
+      foundSource: getConfig().foundSourceNext && GH.foundSource(f, spec) ? true : undefined,
       heldBy: GH.heldBy(spec, sealHeld),
       waitsFor: spec.kind === "power" ? GH.stockWaits(f, specs, spec, (e) => prototypeFacts.itemToPlace(e) ?? e, (item) => (prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item) ?? "") !== "" && researched[prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item)!] !== true) : undefined,
       growth: spec.growth === undefined ? undefined : {
@@ -1190,6 +1191,10 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
       continue
     }
     if (startGoal(ctx, spec)) {
+      if (snapshot.specs[decision.index].foundSource === true && f.explore !== undefined) {
+        f.explore.foundTried = f.explore.outposts
+        log(`[rival-engineers] faction ${ctx.faction.name}: goal ${f.goals[f.goals.length - 1].id} is planned next: the search found ${f.explore.resource} for it (P107)`)
+      }
       // B300: remember a goal that brings construction robots (its build jobs go first).
       if (snapshot.specs[decision.index].buildsRobots === true) f.goals[f.goals.length - 1].robots = true
       if (ctx.config.partsFollowRank) f.goals[f.goals.length - 1].limits = snapshot.specs[decision.index].limits

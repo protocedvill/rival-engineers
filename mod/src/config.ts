@@ -198,6 +198,7 @@ export interface Config {
   mineMinHours: number
   /** P102: a growth that has begun to take up a standing belt gets the priority of a restored supply. */
   finishCutGrowths: boolean
+  foundSourceNext: boolean
   /** D90 / P67: organic growth (crowding weight, organic threshold, spacing step and cap). */
   plannerPlacementCrowding: number
   layoutOrganicMinModules: number

@@ -657,6 +657,17 @@ export function hurryGoal(jobs: Record<number, { status: string; priority: numbe
   return n
 }
 
+/**
+ * P107 (user, in-session 2026-12-24; B521, `gn24fix` seed 3333, 7.28-10.58 h): whether goal `spec` holds the new source the
+ * search (D62) looks for, once an outpost has opened ground with it (`retry`). Such a goal is planned next, once per
+ * outpost (`foundTried`): if its plan fails for another reason, it waits for its turn like the rest.
+ */
+export function foundSource(f: Pick<FactoryState, "graph" | "explore">, spec: Pick<GoalSpec, "kind" | "nodes">): boolean {
+  const ex = f.explore
+  if (ex === undefined || ex.ahead === true || ex.phase !== "retry" || ex.outposts < 1 || ex.foundTried === ex.outposts || spec.kind !== ex.kind) return false
+  return spec.nodes.some((n) => n.item === ex.resource && (n.generator === "mining-outpost" || n.generator === "pumpjack-field") && LG.nodeByRole(f.graph, n.role) === undefined)
+}
+
 /** P102: whether an entity type is a piece of a belt line. */
 export function isBelt(type: string): boolean {
   return type === "transport-belt" || type === "underground-belt" || type === "splitter"

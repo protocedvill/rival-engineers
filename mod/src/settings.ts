@@ -838,6 +838,14 @@ data.extend([
     order: "l-kr",
   },
   {
+    // P107 (user, in-session 2026-12-24): off while it is compared with the present behaviour.
+    type: "bool-setting",
+    name: Settings.foundSourceNext,
+    setting_type: "runtime-global",
+    default_value: false,
+    order: "l-ks",
+  },
+  {
     type: "double-setting",
     name: Settings.plannerPlacementCrowding,
     setting_type: "runtime-global",
