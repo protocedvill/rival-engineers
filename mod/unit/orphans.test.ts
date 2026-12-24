@@ -1,4 +1,4 @@
-import { LayoutState, checkLayout, checkLayoutIndexes, commitRoute, lineKey, newLayout, renameRoute, Route, RouteStep } from "../src/planner/layout"
+import { LayoutState, checkLayout, checkLayoutIndexes, commitRoute, lineKey, newLayout, PortRef, renameRoute, Route, RouteStep } from "../src/planner/layout"
 import { routeEntities } from "../src/planner/build-list"
 import { tkey } from "../src/planner/grid"
 import { cloneLayout } from "../src/planner/plan"
@@ -305,6 +305,35 @@ test("eff3 seed 11 g100 (review D2): a kept tap whose trunk's edge fails goes wi
   eq(out.keep["n83>n67.in-ore"], undefined, "the tap's edge is not kept on a trunk that goes")
   eq(out.leftover.join(","), "route:trunk,route:tap", "the trunk and its tap are picked up")
   eq(out.dropped.join(","), "n83>n78.in-ore,n83>n67.in-ore", "both edges dropped")
+})
+
+test("B511: a belt whose joining mines are together too small passes to none of them; else to the first, as before", () => {
+  // The old mine's trunk to c with a tap to e; two mines join it, at x = 3 and x = 6; a third joins the first one's belt.
+  const build = () => {
+    const layout = newLayout()
+    const trunk: RouteStep[] = []
+    for (let x = 0; x < 10; x++) trunk.push({ kind: "belt", x, y: 0, dir: 1 })
+    commitRoute(layout, laid("route:old", "old", "c", trunk))
+    commitRoute(layout, laid("route:t8", "old", "e", [{ kind: "splitter", x: 8, y: 0, x2: 8, y2: -1, dir: 1 }, { kind: "belt", x: 9, y: -1, dir: 1 }], { tapOf: "route:old" as RouteId }))
+    const a = { x: 3, y: 0, dir: 1, x2: 3, y2: 1 }
+    commitRoute(layout, laid("route:a", "a", "c", [{ kind: "belt", x: 1, y: 1, dir: 1 }, { kind: "belt", x: 2, y: 1, dir: 1 }, { kind: "splitter", ...a }], { mergeSplitter: a }))
+    const b = { x: 6, y: 0, dir: 1, x2: 6, y2: 1 }
+    commitRoute(layout, laid("route:b", "b", "c", [{ kind: "splitter", ...b }], { mergeSplitter: b }))
+    const d = { x: 2, y: 1, dir: 1, x2: 2, y2: 2 }
+    commitRoute(layout, laid("route:d", "d", "c", [{ kind: "splitter", ...d }], { mergeSplitter: d }))
+    return layout
+  }
+  const asked: string[] = []
+  const refuse = (joining: string[], ports: PortRef[]): boolean => {
+    asked.push(`${[...joining].sort().join(",")} for ${ports.map((p) => p.module).sort().join(",")}`)
+    return true
+  }
+  const refused = rerootOutputs(build(), "old", undefined, refuse)
+  eq(asked.join("; "), "a,b,d for c,e", "asked once, for the whole belt")
+  eq(refused["route:old"] ?? "-", "-", "the trunk passes to nobody")
+  eq(refused["route:t8"] ?? "-", "-", "nor does its tap")
+  eq(rerootOutputs(build(), "old", undefined, () => false)["route:old"] ?? "-", "route:a", "enough: the first to join")
+  eq(rerootOutputs(build(), "old")["route:old"] ?? "-", "route:a", "no check: the same")
 })
 
 run("orphans")

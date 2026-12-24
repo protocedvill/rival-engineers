@@ -7,6 +7,7 @@ import type { GoalId } from "../shared/ids"
 import { limitPriority } from "./bottleneck"
 import type { GoalSpec } from "./design"
 import type { FactoryGoal, FactoryState } from "./factory"
+import { servesPower } from "./node-facts"
 import { flatOut, MIN_ACTIVE } from "./reconcile"
 
 export { tapSplitters, uses } from "./stock-yield"
@@ -669,4 +670,48 @@ export function upgradeRoom(f: FactoryState, tick: number, stallTicks: number, m
     if (g.kind !== "robots" && !goalStalled(tick, stallTicks, g)) running++
   }
   return { upgradeGoalsAtOnce: most, running, growMovesNothing: (upgrades && !moves) || undefined }
+}
+
+/**
+ * P105 (user, in-session 2026-12-24; B517, `ch10fixb` seed 11): whether power is short: the built plants deliver at least
+ * `share` of what they can, or a built module lacks power (a plant without fuel delivers little and is short all the
+ * same). Always true with `share` 0 (off), without a measured plant, or before anything is built.
+ */
+export function powerShort(f: { graph: FactoryState["graph"] }, share: number): boolean {
+  if (share <= 0) return true
+  let can = 0
+  let gives = 0
+  for (const id of f.graph.nodeOrder) {
+    const n = f.graph.nodes[id]
+    if (n === undefined || n.lifecycle !== "built") continue
+    if (n.kind !== "power") {
+      if ((n.measured?.states?.unpowered ?? 0) >= MIN_ACTIVE) return true
+      continue
+    }
+    if (n.measured === undefined) continue
+    can += LG.rateIn(n.capacity.outputs, "electricity")
+    gives += LG.rateIn(n.measured.outputs, "electricity")
+  }
+  return can <= 0 || gives >= share * can
+}
+
+/** P105: the priority of a power build's jobs: before all others while power is short, else a plain build's. */
+export function powerPriority(f: { graph: FactoryState["graph"] }, share: number, build: number, power: number): number {
+  return powerShort(f, share) ? power : build
+}
+
+/** P105: once power is short, the power builds under way go first too. Returns how many jobs were raised. */
+export function raisePower(f: FactoryState, share: number, jobs: Record<number, { status: string; priority: number } | undefined>, power: number, buildOf: (this: void, plan: NonNullable<FactoryGoal["plan"]>) => HurriedBuild | undefined): number {
+  if (share <= 0) return 0
+  const goals = f.goals.filter((g) => g.status === "building" && (g.kind === "power" || (g.growth !== undefined && isPower(f, g.growth.node))))
+  if (goals.length === 0 || !powerShort(f, share)) return 0
+  let n = 0
+  // Not `hurried`: that mark puts a goal at a restored supply's priority, below power's.
+  for (const g of goals) n += hurryGoal(jobs, {}, power, g.plan !== undefined ? buildOf(g.plan) : undefined, g.growBuild)
+  return n
+}
+
+function isPower(f: FactoryState, node: string): boolean {
+  const n = f.graph.nodes[node]
+  return n !== undefined && servesPower(n, n.role)
 }

@@ -820,6 +820,16 @@ data.extend([
     order: "l-kb",
   },
   {
+    // P100 (user, in-session 2026-12-24): 0 while it is compared with the present behaviour.
+    type: "double-setting",
+    name: Settings.mineMinHours,
+    setting_type: "runtime-global",
+    default_value: 0,
+    minimum_value: 0,
+    maximum_value: 100,
+    order: "l-kq",
+  },
+  {
     type: "double-setting",
     name: Settings.plannerPlacementCrowding,
     setting_type: "runtime-global",
@@ -999,6 +1009,16 @@ data.extend([
     setting_type: "runtime-global",
     default_value: false,
     order: "l-ko",
+  },
+  {
+    // P105 (user, in-session 2026-12-24): 0 while it is compared with the present behaviour.
+    type: "double-setting",
+    name: Settings.powerFirstShare,
+    setting_type: "runtime-global",
+    default_value: 0,
+    minimum_value: 0,
+    maximum_value: 1,
+    order: "l-kp",
   },
   {
     type: "int-setting",

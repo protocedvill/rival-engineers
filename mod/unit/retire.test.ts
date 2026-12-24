@@ -1,5 +1,5 @@
 import { eq, ok, run, test } from "./harness"
-import { hasOpenPort, beginRetire, mineDrainRate, mineShortIn, pruneRetiring, replacement, RetireFeed, RetireRecord, shouldRebuild, shouldRetire, takeOver } from "../src/strategy/retire"
+import { hasOpenPort, beginRetire, mineDrainRate, mineShortIn, pruneRetiring, replacement, RetireFeed, RetireRecord, shouldRebuild, shouldRetire, smallHeirs, takeOver } from "../src/strategy/retire"
 
 // T1: D76 retirement (replaces goalpost 1's verified handover). A retiring provider keeps producing until its drills run
 // dry or every consumer port it feeds is also fed by a built provider that did not feed that port when it began.
@@ -156,6 +156,24 @@ test("B489 (pp76rand seed 6752307): a mine freed for its sealed ports first need
   eq(takeOver(r, now, 6.5, { "ore~3": 2 }, {}), undefined, "6.5/s against 2/s: it stays")
   eq(takeOver(r, now, 1.5, { "ore~3": 2 }, {})?.["ore~3"], 1.5, "nearly dry: it goes")
   ok(!hasOpenPort(r, feeds, { "a.in": true, ...sealed }), "only sealed ports: B259 decides")
+})
+
+test("B511: mines that together spare less than half of what the one-feed ports need are too small (ch10fix seed 98765)", () => {
+  const node = (need: number, makes: number): unknown => ({ capacity: { inputs: [{ item: "copper-ore", perSecond: need }], outputs: [{ item: "copper-ore", perSecond: makes }] } })
+  const edge = (from: string, to: string, rate: number): unknown => ({ from, to, toPort: "in-ore", item: "copper-ore", plannedRate: rate })
+  const g = (makes: number, owes: number): never => ({
+    nodes: { old: node(0, 1), heir: node(0, makes), second: node(0, 3), smelt: node(7.5, 0), other: node(2, 0) },
+    nodeOrder: ["old", "heir", "second", "smelt", "other"],
+    edges: { a: edge("old", "smelt", 1), b: edge("heir", "smelt", 1), c: edge("heir", "other", owes) },
+    edgeOrder: ["a", "b", "c"],
+  }) as never
+  const port = [{ module: "smelt", port: "in-ore" }]
+  eq(smallHeirs(g(1, 1), "old", ["heir"], port), true, "nothing to spare for 7.5/s")
+  eq(smallHeirs(g(8, 0.5), "old", ["heir"], port), false, "7.5/s to spare")
+  eq(smallHeirs(g(1, 1), "old", ["heir", "second"], port), true, "3/s together")
+  eq(smallHeirs(g(1, 0), "old", ["heir", "second"], port), false, "4/s together: over half")
+  eq(smallHeirs(g(1, 1), "old", ["nobody"], port), false, "unknown: as before")
+  eq(smallHeirs(g(1, 0), "old", ["heir", "second"], [...port, { module: "smelt", port: "in-ore-2" }]), false, "two ports of one consumer: its need counts once")
 })
 
 run("retire")

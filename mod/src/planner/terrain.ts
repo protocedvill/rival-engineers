@@ -13,6 +13,8 @@ export interface ChunkScan {
   block: Record<number, number>
   /** Tile index → resource index (TerrainState.resources), absent = none. */
   ore: Record<number, number>
+  /** P100: tile index → ore left at the scan (absent in saves from before). */
+  left?: Record<number, number>
   tick: number
   /** Whether any tile is water (absent on scans saved before 2026-12-17: computed on first use). */
   water?: boolean
@@ -164,7 +166,8 @@ export function scanChunk(t: TerrainState, surface: LuaSurface, cx: number, cy: 
   const x0 = cx * 32
   const y0 = cy * 32
   const area = { left_top: { x: x0, y: y0 }, right_bottom: { x: x0 + 32, y: y0 + 32 } }
-  const scan: ChunkScan = { block: {}, ore: {}, tick: game.tick }
+  const left: Record<number, number> = {}
+  const scan: ChunkScan = { block: {}, ore: {}, left, tick: game.tick }
   const set = (x: number, y: number, b: number): void => {
     const lx = x - x0
     const ly = y - y0
@@ -180,7 +183,11 @@ export function scanChunk(t: TerrainState, surface: LuaSurface, cx: number, cy: 
     if (e.type === "resource") {
       const x = math.floor(e.position.x)
       const y = math.floor(e.position.y)
-      if (x >= x0 && y >= y0 && x < x0 + 32 && y < y0 + 32) scan.ore[(y - y0) * 32 + (x - x0)] = resourceId(t, e.name)
+      if (x >= x0 && y >= y0 && x < x0 + 32 && y < y0 + 32) {
+        const i = (y - y0) * 32 + (x - x0)
+        scan.ore[i] = resourceId(t, e.name)
+        left[i] = e.amount
+      }
       continue
     }
     const b = classify(t, e)
@@ -480,6 +487,11 @@ export function terrainView(t: TerrainState): TerrainView {
       if (c === undefined) return undefined
       const i = c.ore[(y - cy * 32) * 32 + (x - cx * 32)]
       return i !== undefined ? resources[i - 1] : undefined
+    },
+    oreLeft: (x, y) => {
+      const cx = math.floor(x / 32)
+      const cy = math.floor(y / 32)
+      return chunks[tkey(cx, cy)]?.left?.[(y - cy * 32) * 32 + (x - cx * 32)]
     },
     oreTiles: (resource, rect) => {
       const out: number[] = []

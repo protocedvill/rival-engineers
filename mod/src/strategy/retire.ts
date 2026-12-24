@@ -12,6 +12,8 @@
 // This is the pure decision boundary, like `relocation.ts` and `providers.ts`: `strategy/fuel.ts` owns the state and
 // performs the deconstruction, this module only decides. Pure: no Factorio globals (T1: mod/unit/retire.test.ts).
 
+import * as LG from "../planner/logical"
+
 export interface RebuildDemand {
   item: string
   rate: number
@@ -208,4 +210,46 @@ export function mineShortIn(drills: DrillOre[], need: number, productivity: numb
     alive -= d.rate
   }
   return t
+}
+
+/** B511: mines that together can bring less than this share of what the ports need do not inherit a belt to them. */
+export const HEIR_MIN_SHARE = 0.5
+
+/**
+ * B511 (`ch10fix` seed 98765, 5.8 and 6.98 h; user, in-session 2026-12-24: "seems like a bug with how it's being
+ * assigned"): the belt of a retired copper mine to a smelter of 7.5/s, whose port takes no merge, passed to a mine of 1/s,
+ * and later to another. The port counted as fed, so the new mine of 8/s got no way in for 2.3 h. Whether producers
+ * `heirs` together have too little to spare for `ports` once module `gone` is away: what they make, less what their edges
+ * to elsewhere are planned to draw, against what the ports need. An unknown item or need is not too small.
+ */
+export function smallHeirs(g: LG.LogicalGraph, gone: string, heirs: string[], ports: { module: string; port: string }[]): boolean {
+  const isPort: Record<string, boolean> = {}
+  for (const p of ports) isPort[`${p.module}.${p.port}`] = true
+  let item: string | undefined
+  for (const id of g.edgeOrder) {
+    const e = g.edges[id]
+    if (e !== undefined && e.from === gone && isPort[`${e.to}.${e.toPort}`] === true) item = item ?? e.item
+  }
+  if (item === undefined) return false
+  let need = 0
+  // A consumer's need is the whole module's, however many of its ports the belt ends at.
+  const counted: Record<string, boolean> = {}
+  for (const p of ports) {
+    const n = g.nodes[p.module]
+    if (n === undefined) return false
+    if (counted[p.module] !== true) need += LG.rateIn(n.capacity.inputs, item)
+    counted[p.module] = true
+  }
+  let room = 0
+  for (const h of heirs) {
+    const n = g.nodes[h]
+    if (n === undefined) return false
+    let left = LG.rateIn(n.capacity.outputs, item)
+    for (const id of g.edgeOrder) {
+      const e = g.edges[id]
+      if (e !== undefined && e.from === h && e.item === item && isPort[`${e.to}.${e.toPort}`] !== true) left -= e.plannedRate
+    }
+    room += math.max(0, left)
+  }
+  return need > 0 && room < HEIR_MIN_SHARE * need
 }

@@ -124,9 +124,11 @@ export function rerootInputs(layout: LayoutState, mid: string): { renamed: Recor
  * furthest upstream (`rerootMerge`): the replacement keeps feeding the consumer through the built tail, and only the
  * part before the join goes. Before this the merge went with the mine's belt (`abandonParts` takes the joins), the
  * consumers (red science's iron and the mall's) starved, and the mall had no plates to build their new feed for an hour.
+ * `tooSmall` (B511): whether the producers joining one of its belts are together no feed for the ports it ends at: such a
+ * belt is handed to nobody, and goes with the module.
  * Returns the re-rooted belts (old route → the merge now carrying it).
  */
-export function rerootOutputs(layout: LayoutState, mid: string, heir?: string): Record<string, RouteId> {
+export function rerootOutputs(layout: LayoutState, mid: string, heir?: string, tooSmall?: (this: void, joining: string[], ports: PortRef[]) => boolean): Record<string, RouteId> {
   const renamed: Record<string, RouteId> = {}
   // Taps first (deepest first): a merge may join a tap that splits off before the trunk's own join, and ripping the
   // trunk rips its taps.
@@ -145,6 +147,14 @@ export function rerootOutputs(layout: LayoutState, mid: string, heir?: string): 
   // Handed over first, the tap was gone when its trunk's turn came; the merge joining the trunk was named for that tap's
   // port, so nothing took the trunk, and a copper smelter's feed was removed (8 plans in a row found no way back in).
   const stays: Record<string, boolean> = {}
+  if (heir === undefined && tooSmall !== undefined) {
+    for (const rid of outs) {
+      const r = layout.routes[rid]
+      if (r.tapOf !== undefined && layout.routes[r.tapOf]?.from?.module === mid) continue
+      const net = beltNet(layout, mid, r, outs)
+      if (net.joining.length > 0 && tooSmall(net.joining, net.ports)) for (const id of net.routes) stays[id] = true
+    }
+  }
   if (heir === undefined) {
     for (let i = outs.length - 1; i >= 0; i--) {
       const t = layout.routes[outs[i]]
@@ -167,6 +177,34 @@ export function rerootOutputs(layout: LayoutState, mid: string, heir?: string): 
   }
   handOverTaps(layout, mid, renamed)
   return renamed
+}
+
+/** B511: `mid`'s belt `trunk` with its taps (of `outs`), the ports they end at, and the producers whose belts join any of them, directly or through another's. */
+function beltNet(layout: LayoutState, mid: string, trunk: Route, outs: RouteId[]): { routes: RouteId[]; ports: PortRef[]; joining: string[] } {
+  const routes: RouteId[] = []
+  const ports: PortRef[] = []
+  for (const id of outs) {
+    let top: Route | undefined = layout.routes[id]
+    for (let d = 0; d < 16 && top !== undefined && top.id !== trunk.id; d++) top = top.tapOf !== undefined ? layout.routes[top.tapOf] : undefined
+    if (top === undefined || top.id !== trunk.id) continue
+    routes.push(id)
+    ports.push(layout.routes[id].to)
+  }
+  const joining: string[] = []
+  const carries = [...routes]
+  const seen: Record<string, boolean> = {}
+  for (const id of carries) seen[id] = true
+  for (let i = 0; i < carries.length; i++) {
+    const r = layout.routes[carries[i]]
+    for (const id of layout.routeOrder) {
+      const m = layout.routes[id]
+      if (m === undefined || seen[id] || m.fluid !== undefined || m.from === undefined || m.from.module === mid || mergeJoinIndex(r, m) < 0) continue
+      seen[id] = true
+      carries.push(id)
+      if (joining.indexOf(m.from.module) < 0) joining.push(m.from.module)
+    }
+  }
+  return { routes, ports, joining }
 }
 
 /**

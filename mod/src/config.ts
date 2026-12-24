@@ -194,6 +194,8 @@ export interface Config {
   plannerPlacementGrowthBlocked: number
   /** D57: extra distance (tiles) a new mine pays to open a field the faction does not mine yet (policy placement.newField). */
   plannerPlacementNewField: number
+  /** P100: hours the ore under a new mine must last at its full rate, where such ground is in reach (0: off). */
+  mineMinHours: number
   /** D90 / P67: organic growth (crowding weight, organic threshold, spacing step and cap). */
   plannerPlacementCrowding: number
   layoutOrganicMinModules: number
@@ -249,6 +251,8 @@ export interface Config {
   scienceBeforeStock: boolean
   /** P98: a route that cannot be found rules out that feed, not its whole provider. */
   banFailedFeedOnly: boolean
+  /** P105: power builds go before all others only while at least this share of the built power is in use (0: always). */
+  powerFirstShare: number
   /** D38: temporary chest-fed assembler cells per product (item=count, empty = none). */
   bootstrapFactories: string
   /** D38: seconds of a temporary factory's output the economy waits for before hand-crafting the rest. */

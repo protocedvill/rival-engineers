@@ -500,6 +500,10 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
   }
   updateGoals(ctx)
   FU.serviceRetiring({ faction, f, config, surface: JF.factionSurface(faction), tick: game.tick })
+  if (game.tick % 3600 < config.brainIntervalTicks) {
+    const raised = GH.raisePower(f, config.powerFirstShare, faction.board.jobs, POWER_JOB_PRIORITY, (id) => RT.getPlannerEntry(id)?.build)
+    if (raised > 0) log(`[rival-engineers] faction ${faction.name}: power is short: ${raised} jobs of its power builds go first (P105)`)
+  }
   if (planning(f) === undefined) FU.relocateNoFeed(ctx)
   if (FU.checkMineOre(ctx, planning(f) !== undefined) === undefined) FU.replaceBurnerOutposts({ ...ctx, electricDrill: ctx.entities["electric-drill"] ?? "electric-mining-drill" }, planning(f) !== undefined)
   measureAndReconcile(ctx)
@@ -1299,7 +1303,7 @@ function startUpgrade(ctx: Ctx, gr: NonNullable<GoalSpec["growth"]>): boolean {
   setNodeDef(node, m.canonical)
   node.lifecycle = "building"
   node.goal = g.id
-  const priority = NF.servesPower(node, gr.role) ? POWER_JOB_PRIORITY : GH.limitPriority(ctx.config.factoryBuildPriority, ctx.config.partsFollowRank ? GH.limitOf(f, gr.role) : 0)
+  const priority = NF.servesPower(node, gr.role) ? GH.powerPriority(f, ctx.config.powerFirstShare, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY) : GH.limitPriority(ctx.config.factoryBuildPriority, ctx.config.partsFollowRank ? GH.limitOf(f, gr.role) : 0)
   const jobs: IDS.JobId[] = []
   for (let k = 0; k < plan.swaps.length; k++) {
     const id = JF.addUpgradeJob(ctx.faction, olds[k], plan.swaps[k].to, priority)
@@ -1627,7 +1631,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   for (const rid of f.layout.routeOrder) if (plan.rerouted.indexOf(f.layout.routes[rid].conn) >= 0) for (const k of f.layout.routes[rid].tiles) reserved[k] = true
   // M6a.2: the tiles the growth gave up (old route tiles, the old footprint's margin) are free again.
   resyncReserved(ctx.faction, f.layout)
-  const priority = NF.servesPower(node, gr.role) ? POWER_JOB_PRIORITY : buildPriority
+  const priority = NF.servesPower(node, gr.role) ? GH.powerPriority(f, ctx.config.powerFirstShare, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY) : buildPriority
   const buildOpts = { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority }
   const poleWait: RT.PoleWait = { specs: [], blockers: [] }
   const poleJobs = breakAfter.length === 0 ? [] : replacesRoutes
@@ -2635,7 +2639,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   AR.advance(intent, "build")
   const fuel = ctx.faction.brain!.catalog.fuel
   // A resumed adoption reuses the build job this plan already started instead of duplicating its clear targets.
-  const b = entry.build ?? RT.startBuild(entry, { fuel: { item: fuel, count: 5 }, priority: g.kind === "power" ? POWER_JOB_PRIORITY : GH.goalPriority(g, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY), parts, clear: evicted, breakAfter })
+  const b = entry.build ?? RT.startBuild(entry, { fuel: { item: fuel, count: 5 }, priority: g.kind === "power" ? GH.powerPriority(f, ctx.config.powerFirstShare, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY) : GH.goalPriority(g, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY), parts, clear: evicted, breakAfter })
   // P80: what the build clears and swaps goes with it; its pieces wait for them.
   const jobPriority = b.priority ?? ctx.config.factoryBuildPriority
   // B23: a request that completed a built whole-patch mine (wholePatchCandidate): the mine is a base module, so its

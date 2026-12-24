@@ -28,6 +28,8 @@ export interface TerrainView {
   belt?(x: number, y: number): number
   /** The resource under a tile, if any. */
   ore(x: number, y: number): string | undefined
+  /** P100: the ore left on a tile when it was last scanned (absent, or undefined: not known). */
+  oreLeft?(x: number, y: number): number | undefined
   /** Live neighbor with a fluid connection in this direction. Used when growth touches plumbing absent from its layout. */
   untrackedFluidAt?(x: number, y: number, dir: number): boolean
   /**

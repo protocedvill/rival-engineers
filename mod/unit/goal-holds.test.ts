@@ -1,4 +1,4 @@
-import { trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { powerPriority, powerShort, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -417,6 +417,26 @@ test("P93: robot cells and stalled goals take no place; only an upgrade counts a
   eq(room.growMovesNothing, true)
   eq(upgradeRoom(f([grow]), 1000, 500, 2).growMovesNothing, undefined)
   eq(upgradeRoom(f([]), 1000, 500, 2).growMovesNothing, undefined)
+})
+
+test("P105: power builds go first only while power is short (ch10fixb seed 11: 15.7 of 27 MW used)", () => {
+  const plant = (mw: number): Record<string, unknown> => ({ id: "n1", role: "power", kind: "power", lifecycle: "built", capacity: { inputs: [], outputs: [{ item: "electricity", perSecond: 27e6 }] }, measured: { outputs: [{ item: "electricity", perSecond: mw * 1e6 }], states: {} } })
+  const row = (unpowered: number): Record<string, unknown> => ({ id: "n2", role: "smelt", kind: "production", lifecycle: "built", capacity: { inputs: [], outputs: [] }, measured: { outputs: [], states: { unpowered } } })
+  const f = (mw: number, unpowered: number, goals: unknown[] = []): FactoryState => ({ goals, graph: { nodes: { n1: plant(mw), n2: row(unpowered) }, nodeOrder: ["n1", "n2"], edges: {}, edgeOrder: [] } }) as unknown as FactoryState
+  eq(powerPriority(f(15.7, 0), 0.8, 90, 100), 90, "0.58 in use: a plain build")
+  eq(powerPriority(f(22, 0), 0.8, 90, 100), 100, "0.81 in use: first")
+  eq(powerPriority(f(5, 0.5), 0.8, 90, 100), 100, "a plant without fuel gives little, and machines lack power: first")
+  eq(powerPriority(f(5, 0), 0, 90, 100), 100, "off: always first")
+  eq(powerShort({ graph: { nodes: {}, nodeOrder: [], edges: {}, edgeOrder: [] } } as never, 0.8), true, "no plant yet: first")
+  const jobs = { 1: { status: "open", priority: 90 }, 2: { status: "done", priority: 90 }, 3: { status: "open", priority: 150 } } as Record<number, { status: string; priority: number }>
+  const build = { priority: 90, placeJobs: [1, 2, 3] }
+  const g = goal("building", { kind: "power", plan: "p1" as never })
+  eq(raisePower(f(15.7, 0, [g]), 0.8, jobs, 100, () => build), 0, "not short: nothing raised")
+  eq(raisePower(f(25, 0, [g]), 0.8, jobs, 100, () => build), 1, "short: the open job goes first")
+  eq(jobs[1].priority, 100, "raised")
+  eq(jobs[3].priority, 150, "a pole keeps its place")
+  eq(build.priority, 100, "and the jobs still to be made")
+  eq(g.hurried, undefined, "the goal is not marked as hurried")
 })
 
 run("goal-holds")

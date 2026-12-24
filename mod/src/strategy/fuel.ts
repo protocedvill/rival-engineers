@@ -624,7 +624,14 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
   const beforeRoutes = heir !== undefined ? [...f.layout.routeOrder] : []
   const rr = rerootInputs(f.layout, n.id)
   // B289: a replacement merging into its belts keeps their tail past its join.
-  for (const [from, to] of pairs(rerootOutputs(f.layout, n.id, heir))) rr.renamed[from as string] = to
+  const sealedPorts = heir === undefined ? noMergePorts(f) : undefined
+  const tooSmall = (joining: string[], ports: { module: string; port: string }[]): boolean => {
+    const sealed = ports.filter((p) => sealedPorts?.[`${p.module}.${p.port}`] === true)
+    if (sealed.length === 0 || !RE.smallHeirs(f.graph, n.id, joining, sealed)) return false
+    log(`[rival-engineers] faction ${ctx.faction.name}: ${n.role} (${n.id}) goes, and with it its belt to ${sealed.map((p) => `${f.graph.nodes[p.module]?.role}.${p.port}`).join(", ")}, which takes one feed only: what joins it (${joining.join(", ")}) has too little to spare (B511)`)
+    return true
+  }
+  for (const [from, to] of pairs(rerootOutputs(f.layout, n.id, heir, tooSmall))) rr.renamed[from as string] = to
   const tail = entityDiff(beforeReroot, routeEntities(f.layout)).remove
   const tailJobs = tail.length > 0 ? applyDiff(ctx.surface, ctx.faction, tail, [], { priority: ctx.config.factoryBuildPriority }, f.layout).clearJobs : []
   for (const eid of f.graph.edgeOrder) {
