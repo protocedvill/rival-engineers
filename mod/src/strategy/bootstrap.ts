@@ -1883,7 +1883,11 @@ function gather(ctx: Ctx, item: string, short: number, into: LuaEntity | undefin
   const near = into?.position ?? ctx.brain.hub ?? ctx.brain.base
   // Wood: enough tree jobs for every member's trip (B3); ore gathers feed furnaces one job per member.
   const woodCap = cap * ctx.config.tripMaxJobs
-  while (short > 0 && (isWood ? ctx.woodGathers < woodCap : ctx.gathers < cap)) {
+  // B525 (`p110rand` seed 6752307): shortfalls are served in the order they came up, and 5600 missing iron took every
+  // member's gather, pass after pass, while no furnace had coal to smelt it. While fuel is short, one gather is its own.
+  const fuel = ctx.brain.catalog.fuel
+  const oreCap = HF.oreGathers(cap, item === fuel, canGather(ctx, fuel) ? (ctx.demand[fuel] ?? 0) - (ctx.stock[fuel] ?? 0) - (ctx.pending[fuel] ?? 0) : 0)
+  while (short > 0 && (isWood ? ctx.woodGathers < woodCap : ctx.gathers < oreCap)) {
     let target: LuaEntity | undefined
     let count: number
     let key: string

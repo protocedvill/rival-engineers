@@ -87,3 +87,8 @@ export function handFedSpot(
   }
   return undefined
 }
+
+/** B525: how many ore gathers may be open at once with `crew` members: one fewer for other ores while `fuelShort` fuel is missing. */
+export function oreGathers(crew: number, isFuel: boolean, fuelShort: number): number {
+  return isFuel || fuelShort <= 0 ? crew : math.max(1, crew - 1)
+}
