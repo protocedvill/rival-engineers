@@ -501,12 +501,13 @@ export function trimHeld(specs: GoalSpec[], held: Record<string, string>): GoalS
  * only be fed by it wait with it, and those fed only by them. `exploreHolds` holds just the goal with the field itself;
  * the oil complex behind it, a goal of its own, was built without its crude pipe and later rows were planned on its gas
  * (`xx95p97` seed 1212121, 5.2 h; 23 of 140 games had such a complex). A module with one other feed for that port goes
- * on, as does the rest of the goal. Fuel does not count (the crew can bring it). Returns the roles left out in `held`.
+ * on, as does the rest of the goal. Fuel does not count (the crew can bring it). Returns the roles left out in `held`, and
+ * whether the goals ask for a new source at all (`wanted`, B521).
  */
-export function trimUnsourced(f: Pick<FactoryState, "graph" | "explore">, specs: GoalSpec[]): { specs: GoalSpec[]; held: string[] } {
+export function trimUnsourced(f: Pick<FactoryState, "graph" | "explore">, specs: GoalSpec[]): { specs: GoalSpec[]; held: string[]; wanted: boolean } {
   const ex = f.explore
   const held: string[] = []
-  if (ex === undefined || ex.ahead === true) return { specs, held }
+  if (ex === undefined || ex.ahead === true) return { specs, held, wanted: false }
   const out: Record<string, boolean> = {}
   const wanted: Record<string, boolean> = {}
   const edges: GoalSpec["edges"] = []
@@ -521,7 +522,7 @@ export function trimUnsourced(f: Pick<FactoryState, "graph" | "explore">, specs:
     }
   }
   let changed = next(out)[0] !== undefined
-  if (!changed) return { specs, held }
+  if (!changed) return { specs, held, wanted: false }
   while (changed) {
     changed = false
     // Per input port of a module not built yet: whether any of its feeds can come.
@@ -535,7 +536,7 @@ export function trimUnsourced(f: Pick<FactoryState, "graph" | "explore">, specs:
       changed = true
     }
   }
-  if (held.length === 0) return { specs, held }
+  if (held.length === 0) return { specs, held, wanted: true }
   held.sort()
   const waits: Record<string, boolean> = {}
   for (const r of held) waits[r] = true
@@ -551,7 +552,7 @@ export function trimUnsourced(f: Pick<FactoryState, "graph" | "explore">, specs:
     if (nodes.length === spec.nodes.length && kept.length === spec.edges.length) left.push(spec)
     else if (nodes.length > 0 || kept.length > 0) left.push({ ...spec, nodes, edges: kept })
   }
-  return { specs: left, held }
+  return { specs: left, held, wanted: true }
 }
 
 /**

@@ -308,7 +308,7 @@ export interface FactoryState extends LatePoleState {
    * D62: a search for ore past the home zone. `kind` goals wait while an outpost is built (`outpost`) and its radar's
    * nearby square is charted (`scan`), then plan again (`retry`); a plan of that kind ends the search.
    */
-  explore?: { resource: string; kind: GoalKind; since: number; phase: "outpost" | "scan" | "retry"; goal?: string; radar?: Vec; scanUntil?: number; outposts: number; /** B465: the last modules logged as waiting for the resource. */ unsourced?: string; need?: "required" | "extra capacity"; generating?: boolean; generatingRadius?: number; ahead?: boolean; prep?: EX.OutpostPrep }
+  explore?: { resource: string; kind: GoalKind; since: number; phase: "outpost" | "scan" | "retry"; goal?: string; radar?: Vec; scanUntil?: number; outposts: number; /** B465: the last modules logged as waiting for the resource. */ unsourced?: string; /** B521: whether the design still asks for a new source of it. */ wanted?: boolean; need?: "required" | "extra capacity"; generating?: boolean; generatingRadius?: number; ahead?: boolean; prep?: EX.OutpostPrep }
   /** P71 (a): the tick of the next explore-ahead check. */
   aheadNext?: number
   /**
@@ -1121,6 +1121,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   }
   // B465: nothing is built behind a mine or field the search has found no ground for.
   const sourced = GH.trimUnsourced(f, (d as Design & { goals?: GoalSpec[] }).goals ?? [])
+  if (f.explore !== undefined) f.explore.wanted = sourced.wanted
   if (sourced.held.length > 0) {
     const held = `${sourced.held.join(", ")}: waits for a new source of ${f.explore!.resource} (B465)`
     ctx.waiting.push(held)

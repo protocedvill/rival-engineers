@@ -1,4 +1,4 @@
-import { ARM_COUNT, ARM_FIRST, ARM_SPACING, ARM_STRIP_HALF, armReach, armStrip, armStrips, armTarget, chunkKnown, chunksAround, homeRect, nextArm, rectUnion } from "../src/strategy/arms"
+import { ARM_COUNT, ARM_FIRST, ARM_SPACING, ARM_STRIP_HALF, armReach, armStrip, armStrips, armTarget, chunkKnown, chunksAround, freshChunks, homeRect, nextArm, rectUnion } from "../src/strategy/arms"
 import { tkey } from "../src/planner/grid"
 import { eq, ok, run, test } from "./harness"
 
@@ -94,6 +94,19 @@ test("P73: a diagonal target inside the home zone still gets a strip (abarm cras
 test("P73: armReach measures a diagonal by its larger offset and an axis by both", () => {
   eq(armReach(HUB, 7, { x: -17 - 300, y: 452 - 290 }), 300)
   eq(armReach(HUB, 0, { x: -17 + 10, y: 452 - 400 }), 410)
+})
+
+test("B521: only ground an outpost opened up counts as a find", () => {
+  // Home: chunks -2..1 (64 tiles round 0,0). A square of 5x5 chunks round chunk (3,0); chunk (3,0) was scanned before.
+  const home = homeRect({ x: 0, y: 0 }, 64)
+  const square = chunksAround({ x: 3 * 32 + 5, y: 5 }, 2)
+  const xs = (scanned?: Record<number, boolean>) => freshChunks(square, home, scanned).filter((c) => c.y === 0).map((c) => c.x).join(",")
+  eq(xs(), "2,3,4,5", "home's own chunk does not count")
+  const all: Record<number, boolean> = {}
+  for (const c of square) all[tkey(c.x, c.y)] = true
+  eq(xs(all), "", "all scanned before: nothing new")
+  for (const c of square) if (c.x === 5) delete all[tkey(c.x, c.y)]
+  eq(xs(all), "5", "only the last column is new")
 })
 
 run("arms")

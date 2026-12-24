@@ -254,10 +254,11 @@ describe("oil fields", () => {
     const area: [[number, number], [number, number]] = [[(cx - reach) * 32, (cy - reach) * 32], [(cx + reach + 1) * 32, (cy + reach + 1) * 32]]
     for (const e of lab.surface.find_entities_filtered({ area, name: "crude-oil" })) e.destroy()
     const pos = { x: math.floor(radar.position.x), y: math.floor(radar.position.y) }
-    const f = { explore: { resource: "crude-oil", kind: "production", since: 0, phase: "scan", radar: pos, scanUntil: game.tick + 600, outposts: 1 } } as unknown as FactoryState
+    const f = { center: { x: -100000, y: -100000 }, explore: { resource: "crude-oil", kind: "production", since: 0, phase: "scan", radar: pos, scanUntil: game.tick + 600, outposts: 1 } } as unknown as FactoryState
     const ctx = (): ExploreCtx => ({ faction: { name: "b297" }, f, config: getConfig(), force, surface: lab.surface, tick: game.tick, entities: { radar: "radar" }, waiting: [] })
     const hooks: ExploreHooks = { busy: () => "test", startRadar: () => "g0" }
     let crude = false
+    let known = false
     async(1200)
     on_tick(() => {
       if (f.explore!.phase === "scan") {
@@ -271,7 +272,14 @@ describe("oil fields", () => {
         f.explore = { resource: "crude-oil", kind: "production", since: 0, phase: "scan", radar: pos, scanUntil: game.tick + 600, outposts: 2 }
         return
       }
-      assert(f.explore!.phase === "retry", `crude in the square: retry, not ${f.explore!.phase}`)
+      if (!known) {
+        assert(f.explore!.phase === "retry", `crude in the square: retry, not ${f.explore!.phase}`)
+        // B521: the same crude on ground scanned before this outpost, while the design still asks for a new source.
+        known = true
+        f.explore = { resource: "crude-oil", kind: "production", since: 0, phase: "scan", radar: pos, scanUntil: game.tick + 600, outposts: 3, wanted: true }
+        return
+      }
+      assert(f.explore!.phase === "outpost", `B521: crude on known ground only: next outpost, not ${f.explore!.phase}`)
       done()
       return false
     })

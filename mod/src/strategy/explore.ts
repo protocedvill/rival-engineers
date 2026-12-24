@@ -677,15 +677,22 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
       }
       ex.generating = undefined
       ex.generatingRadius = undefined
+      // B521 (`gn24fix` seed 3333, 5.5-9.4 h): the square reaches back over the home zone, so the wells the base pumped
+      // from counted as a find; the crude goal then waited 1.1 h and over 2 h for its turn to fail again. Of 120 games 98
+      // had such waits. Only ground this outpost opened counts, while the design still asks for a new source (`wanted`):
+      // the goals failed on the rest before the outpost was built.
+      const fresh: Record<number, boolean> = {}
+      const newOnly = ex.ahead !== true && ex.wanted === true
+      if (newOnly) for (const c of Arms.freshChunks(square, Arms.homeRect(f.center, mineRadius(ctx)), f.radarChunks)) fresh[tkey(c.x, c.y)] = true
       // Only generated ground is known (a chunk still generating when the wait ran out stays unknown).
       let found = 0
       for (const c of square) {
         if (!ctx.surface.is_chunk_generated(c)) continue
         f.radarChunks[tkey(c.x, c.y)] = true
-        if (found === 0) found = ctx.surface.count_entities_filtered({ area: [[c.x * 32, c.y * 32], [(c.x + 1) * 32, (c.y + 1) * 32]], name: ex.resource, limit: 1 })
+        if (found === 0 && (!newOnly || fresh[tkey(c.x, c.y)] === true)) found = ctx.surface.count_entities_filtered({ area: [[c.x * 32, c.y * 32], [(c.x + 1) * 32, (c.y + 1) * 32]], name: ex.resource, limit: 1 })
       }
       if (found === 0) {
-        log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62): outpost radar at ${pos.x},${pos.y} powered: no ${ex.resource} in its range (${square.length - ungenerated}/${square.length} chunks generated) after ${ex.outposts} outposts (${math.floor((ctx.tick - ex.since) / 3600)} game-min); next outpost (B297)`)
+        log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62): outpost radar at ${pos.x},${pos.y} powered: no ${ex.resource} ${newOnly ? "on the new ground " : ""}in its range (${square.length - ungenerated}/${square.length} chunks generated) after ${ex.outposts} outposts (${math.floor((ctx.tick - ex.since) / 3600)} game-min); next outpost (B297)`)
         ex.phase = "outpost"
         ex.goal = undefined
         return

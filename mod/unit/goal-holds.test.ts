@@ -345,6 +345,8 @@ test("B465: the modules only a field with no ground can feed wait with it; the r
   eq(trimUnsourced(search({ resource: "iron-ore", kind: "mall" }), mall).held.join(","), "smelt", "a production module behind another kind's held source")
   eq(trimUnsourced(search({ resource: "iron-ore" }), mall).held.length, 0, "a source the search does not hold still plans")
   eq(trimUnsourced(search({ resource: "coal" }), specs).held.length, 0, "no new source of it is wanted")
+  eq(trimUnsourced(search({ resource: "coal" }), specs).wanted, false, "B521: and says so")
+  eq(r.wanted, true, "B521: the crude is wanted")
   eq(trimUnsourced({ graph } as unknown as FactoryState, specs).held.length, 0, "no search")
   const fuel = [spec("raw", [node("coal", "coal", "mining-outpost")], []), spec("metals", [node("smelt", "iron-plate")], [edge("coal", "smelt", "in-fuel")])]
   eq(trimUnsourced(search({ resource: "coal" }), fuel).held.length, 0, "fuel can be brought by hand")

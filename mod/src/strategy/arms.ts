@@ -134,6 +134,10 @@ export function chunksAround(pos: Vec, r: number): Vec[] {
   return out
 }
 
+/** B521: the chunks of `square` that are new to the goals' plans: neither in the home zone nor scanned before. */
+export function freshChunks(square: Vec[], home: Rect, scanned: Record<number, boolean> | undefined): Vec[] {
+  return square.filter((c) => !chunkTouches(c.x, c.y, home) && scanned?.[tkey(c.x, c.y)] !== true)
+}
 
 /**
  * M7c.8: the next arm from `next` in round-robin order that no pole line has been proven unable to reach (`cut`: a lake
