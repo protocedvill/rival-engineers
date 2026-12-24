@@ -59,6 +59,9 @@ export interface PoleJob {
   nets?: Record<number, number>
   /** B210: per node, its copper wires counted exactly (a built pole, plus the wires this job gives it), or -1. */
   wires?: number[]
+  /** B520 (`standingJob`): tile keys of layout poles that count as not there, and the only owners to join. */
+  absent?: Record<number, boolean>
+  only?: Record<string, boolean>
   /** Component root → powered. */
   powered: Record<number, boolean>
   /** Owners (module ids) that still need joining, nearest first when picked. */
@@ -358,7 +361,7 @@ export function newPoleJob(prefix: string, pole: string, facts: ProtoFacts): Pol
 
 function init(job: PoleJob, layout: LayoutState, facts: ProtoFacts, dropped?: Record<number, boolean>): number {
   const roles = powerRoles(layout, facts)
-  const poles = layoutPoles(layout, facts, dropped)
+  const poles = layoutPoles(layout, facts, dropped ?? job.absent)
   // B39: one network. Only the first generator module (the first power plant) is powered; later ones join it like
   // consumers do, or a second plant stays an island that powers nothing.
   const main = roles.sources[0]
@@ -372,6 +375,7 @@ function init(job: PoleJob, layout: LayoutState, facts: ProtoFacts, dropped?: Re
     return poles.length
   }
   job.pending = [...roles.sources.slice(1), ...roles.consumers]
+  if (job.only !== undefined) job.pending = job.pending.filter((o) => job.only![o] === true)
   job.phase = "connect"
   return poles.length
 }
@@ -766,6 +770,83 @@ export function unpoweredWith(layout: LayoutState, facts: ProtoFacts, dropped: R
   const roles = powerRoles(layout, facts)
   // B39: a generator module off the first plant's network counts too (an island powers nothing).
   for (const owner of [...roles.sources.slice(1), ...roles.consumers]) if (!ownerPowered(job, owner)) out.push(owner)
+  return out
+}
+
+/**
+ * B520 (`fk18rand` seed 7625436, 8.82 h): a growth took a pole line of seven whose other end was also reached, on paper,
+ * through two modules far to the east that nobody had built yet. The old line was picked up and 22 modules, blue science
+ * among them, stood dark for over an hour while every check found "nothing missing". After a plan has taken pole lines:
+ * the pole job that joins, with standing poles only, each owner that has power now (`before`: the layout before the
+ * plan) and would lose it; undefined when nobody does. `own`: tile keys of the poles this plan itself adds, which are
+ * built before the old ones go.
+ */
+export function standingJob(before: LayoutState, layout: LayoutState, facts: ProtoFacts, built: Record<number, BuiltPole>, own: Record<number, boolean>, prefix: string, pole: string): PoleJob | undefined {
+  const key = (p: PoleNode): number => tkey(math.floor(p.x), math.floor(p.y))
+  const unbuilt: Record<number, boolean> = {}
+  for (const p of layoutPoles(before, facts)) if (built[key(p)] === undefined) unbuilt[key(p)] = true
+  const dark: Record<string, boolean> = {}
+  for (const o of unpoweredWith(before, facts, unbuilt, built)) dark[o] = true
+  const roles = powerRoles(before, facts)
+  const lit: Record<string, boolean> = {}
+  for (const o of [...roles.sources.slice(1), ...roles.consumers]) if (dark[o] !== true) lit[o] = true
+  const absent: Record<number, boolean> = {}
+  for (const p of layoutPoles(layout, facts)) if (built[key(p)] === undefined && own[key(p)] !== true) absent[key(p)] = true
+  const only: Record<string, boolean> = {}
+  let cut = false
+  for (const o of unpoweredWith(layout, facts, absent, built)) {
+    if (lit[o] !== true) continue
+    only[o] = true
+    cut = true
+  }
+  if (!cut) return undefined
+  const job = newPoleJob(prefix, pole, facts)
+  job.built = built
+  job.absent = absent
+  job.only = only
+  return job
+}
+
+/**
+ * A plan's pole step (`stepPoles`). B520: when the plan took pole lines, a second job then keeps whoever has power now on
+ * it through poles that stand, or that this plan builds (`modules`: the plan's own). An owner it cannot join is left to
+ * the plan's own lines, as before, and logged (`partial`).
+ */
+export function stepPlanPoles(plan: { poleJob?: PoleJob; layout: LayoutState }, modules: { id: string }[], terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, budget: number): boolean {
+  const job = plan.poleJob!
+  if (!stepPoles(job, plan.layout, terrain, facts, policy, budget)) return false
+  if (job.only !== undefined) {
+    for (const [owner, why] of pairs(job.failures)) (job.partial ??= {})[owner as string] = `through standing poles only: ${why as string}`
+    job.failures = {}
+    return true
+  }
+  const evicted = plan.layout.evictedPoles ?? []
+  if (job.built === undefined || evicted.length === 0) return true
+  for (const [,] of pairs(job.failures)) return true
+  const mine: Record<string, boolean> = {}
+  for (const m of modules) mine[m.id] = true
+  const own: Record<number, boolean> = {}
+  for (const m of plan.layout.modules) if (mine[m.id]) for (const e of m.def.entities) own[tkey(math.floor(m.origin.x + e.x), math.floor(m.origin.y + e.y))] = true
+  for (const p of plan.layout.poles ?? []) if (job.added.indexOf(p.id) >= 0) own[tkey(p.x, p.y)] = true
+  const was: LayoutState = { ...plan.layout, poles: [...(plan.layout.poles ?? []), ...evicted] }
+  const again = standingJob(was, plan.layout, facts, job.built, own, job.prefix, job.pole)
+  if (again === undefined) return true
+  again.added = job.added
+  again.partial = job.partial
+  again.work = job.work
+  plan.poleJob = again
+  return false
+}
+
+/** The tile keys of the poles in `layout` that `before` does not have (`standingJob`'s `own`). */
+export function addedPoleKeys(before: LayoutState, layout: LayoutState, facts: ProtoFacts): Record<number, boolean> {
+  const had: Record<number, boolean> = {}
+  for (const p of layoutPoles(before, facts)) had[tkey(math.floor(p.x), math.floor(p.y))] = true
+  const out: Record<number, boolean> = {}
+  for (const p of layoutPoles(layout, facts)) {
+    const k = tkey(math.floor(p.x), math.floor(p.y))
+    if (had[k] !== true) out[k] = true
+  }
   return out
 }
 

@@ -18,7 +18,7 @@ import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, fi
 import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch"
 import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
 import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicFront, organicPolicy } from "./policy"
-import { BuiltPole, newPoleJob, PoleJob, stepPoles } from "./power"
+import { BuiltPole, newPoleJob, PoleJob, stepPlanPoles } from "./power"
 import { exposeTap, minTileCost, newSearch, proveBeltClosed, retargetSearch, RouteRequest, Search, searchResult, stepSearch, tileCost, underPassable } from "./router"
 import { newPipeSearch, pipeFailureNotes, provePipeSeal, proveStartEnclosed, stepPipeSearch, unknownFrontier } from "./pipe-router"
 import type { PipeCallbacks, PipeSearch, PipeStep } from "./pipe-router"
@@ -2720,7 +2720,7 @@ function poleStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy:
     job.poleJob.built = job.request.builtPoles
   }
   const before = job.poleJob.work
-  if (stepPoles(job.poleJob, job.layout, terrain, facts, policy, budget)) {
+  if (stepPlanPoles(job, job.request.modules, terrain, facts, policy, budget)) {
     let failed = false
     for (const [owner, why] of pairs(job.poleJob.failures)) {
       fail(job, `power:${owner}`, why as string)

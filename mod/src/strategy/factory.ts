@@ -1480,6 +1480,10 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     if (ore >= 1 && ore < gr.units) gr.units = ore
   }
   const plan = GROW.planGrowth(f.layout, RT.growthClaimView(ctx.faction.name, ctx.surface, terrainView(t)), prototypeFacts, policy, tier, gr.node, gr.units, ctx.entities.pole ?? "small-electric-pole", `poles:g${f.nextGoal}:`, gr.reclaim === true, true, ctx.config.factoryGrowMaxPickup, RI.ridersOf(f.graph, f.layout))
+  if (plan.ok) {
+    plan.reason = BP.keepPower(ctx.surface, ctx.faction.force, f.layout, plan, RT.growthClaimView(ctx.faction.name, ctx.surface, terrainView(t)), policy, `poles:g${f.nextGoal}:`, ctx.entities.pole ?? "small-electric-pole")
+    if (plan.reason !== undefined) plan.ok = false
+  }
   if (!plan.ok) {
     f.growthDiagnostics ??= {}
     // B293: the same failure as its last try (the same blocking tile) means nothing around it changed: the growth is

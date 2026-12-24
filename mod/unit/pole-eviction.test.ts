@@ -1,7 +1,7 @@
 import { labArray, miningOutpost, smelterColumn, steamBlock } from "../src/modules/generators"
 import { ModuleDef } from "../src/modules/types"
 import { connectionId } from "../src/shared/ids"
-import { moduleId } from "../src/shared/ids"
+import { moduleId, poleId, poleLineId } from "../src/shared/ids"
 import { beltTiers } from "../src/planner/capacity"
 import { CLIFF, FREE, rectContains, TerrainView, tkey, UNKNOWN } from "../src/planner/grid"
 import { planGrowth } from "../src/planner/grow"
@@ -9,7 +9,7 @@ import { commitModule, growthArea, LayoutState, newLayout, PlacedModule } from "
 import { cloneLayout, ConnectionRequest, newRoutingJob, runJob } from "../src/planner/plan"
 import { placeNow } from "../src/planner/placement"
 import { prepareWholePatchPlacement } from "../src/planner/whole-patch"
-import { polesNow, unpoweredModules } from "../src/planner/power"
+import { addedPoleKeys, BuiltPole, polesNow, newPoleJob, standingJob, stepPlanPoles, stepPoles, unpoweredModules, unpoweredWith } from "../src/planner/power"
 import { selectPolicy } from "../src/planner/policy"
 import { RouteRequest, tileCost } from "../src/planner/router"
 import { eq, ok, run, test } from "./harness"
@@ -177,6 +177,45 @@ test("B67: a D55 reclaim moves a whole-patch mine off its pole line's reach; the
   ok(moved.rect.x !== r.x || moved.rect.y !== r.y, `the mine moved: ${r.x},${r.y} -> ${moved.rect.x},${moved.rect.y}`)
   eq(unpoweredModules(g.layout, F).join(","), "", "still powered after the move")
   ok(g.add.some((e) => e.name === "small-electric-pole" && string.sub(e.owner, 1, 11) === "poles:grow:"), "a new line pole is built")
+})
+
+// B520 (fk18rand seed 7625436, 8.82 h): the taken line's far end was also joined on paper, through a module nobody had built.
+test("B520: a taken pole line is replaced when the only other way round runs over poles that do not stand", () => {
+  const l = powered()
+  const line = l.poleLines![0].id
+  const built: Record<number, BuiltPole> = {}
+  const stand = (id: string): void => {
+    const m = l.modules.find((x) => x.id === id)!
+    for (const e of m.def.entities) if (F.entity(e.name)?.type === "electric-pole") built[tkey(math.floor(m.origin.x + e.x), math.floor(m.origin.y + e.y))] = { net: 1, wires: 0 }
+  }
+  stand("steam")
+  stand("labs")
+  for (const p of l.poles!) built[tkey(p.x, p.y)] = { net: 1, wires: 2 }
+  // A second line of poles, planned beside the first and not built.
+  const spare = l.poles!.map((p, i) => ({ id: poleId(`poles:spare:0.${i}`), name: p.name, x: p.x, y: p.y + 2, line: poleLineId("poles:spare:0") }))
+  const before = { ...l, poles: [...l.poles!, ...spare], poleLines: [...l.poleLines!, { id: poleLineId("poles:spare:0"), to: moduleId("labs"), from: "steam", poles: spare.map((p) => p.id) }] }
+  const after = { ...before, poles: before.poles.filter((p) => p.line !== line), poleLines: before.poleLines.filter((x) => x.id !== line) }
+  eq(unpoweredModules(after, F).length, 0, "on paper the labs still have power")
+  const job = standingJob(before, after, F, built, addedPoleKeys(before, after, F), "poles:c:", "small-electric-pole")
+  ok(job !== undefined, "the labs would go dark")
+  while (!stepPoles(job!, after, free(100, 80), F, POLICY, 1000)) {
+    // budgeted steps
+  }
+  ok(job!.added.length > 0, `a new line of ${job!.added.length} poles`)
+  const missing: Record<number, boolean> = {}
+  for (const p of spare) missing[tkey(p.x, p.y)] = true
+  eq(unpoweredWith(after, F, missing).length, 0, "the labs keep power without the planned poles")
+  // The same in a plan's own pole step, which finds everything joined on paper first.
+  const layout: LayoutState = { ...before, poles: before.poles.filter((p) => p.line !== line), poleLines: before.poleLines.filter((x) => x.id !== line), evictedPoles: before.poles.filter((p) => p.line === line) }
+  const plan = { layout, poleJob: { ...newPoleJob("poles:e:", "small-electric-pole", F), built } }
+  while (!stepPlanPoles(plan, [], free(100, 80), F, POLICY, 1000)) {
+    // budgeted steps
+  }
+  ok(plan.poleJob.added.length > 0, `the plan adds ${plan.poleJob.added.length} poles`)
+  eq(unpoweredWith(layout, F, missing).length, 0, "the labs keep power through them")
+  // The second line stands too: nothing to do.
+  for (const p of spare) built[tkey(p.x, p.y)] = { net: 1, wires: 2 }
+  ok(standingJob(before, { ...before, poles: before.poles.filter((p) => p.line !== line) }, F, built, {}, "poles:d:", "small-electric-pole") === undefined, "a standing second line is enough")
 })
 
 run("pole-eviction")

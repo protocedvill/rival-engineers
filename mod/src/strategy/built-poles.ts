@@ -4,7 +4,14 @@
  */
 import { LuaEntity, LuaSurface } from "factorio:runtime"
 import { tkey } from "../planner/grid"
+import { partEntities } from "../planner/build-list"
+import type { EntitySpec } from "../planner/build-list"
+import type { LayoutState } from "../planner/layout"
+import type { LayoutPolicy } from "../planner/policy"
+import { addedPoleKeys, standingJob, stepPoles } from "../planner/power"
 import type { BuiltPole } from "../planner/power"
+import type { TerrainView } from "../planner/grid"
+import { prototypeFacts } from "../modules/prototype-facts"
 
 /** Every built pole of `force` on `surface`, by tile key: its network, copper wires, and the own pole ghosts it is wired to. */
 export function builtPoles(surface: LuaSurface, force: string): Record<number, BuiltPole> {
@@ -29,4 +36,22 @@ function builtPole(p: LuaEntity): BuiltPole {
     out.ghosts.push(key(o))
   }
   return out
+}
+
+/**
+ * B520: a growth that takes pole lines away leaves nobody dark who has power now: the lines it needs over standing poles
+ * are added to its plan. Returns why it cannot, or undefined.
+ */
+export function keepPower(surface: LuaSurface, force: string, before: LayoutState, plan: { layout: LayoutState; remove: EntitySpec[]; add: EntitySpec[] }, terrain: TerrainView, policy: LayoutPolicy, prefix: string, pole: string): string | undefined {
+  if (!plan.remove.some((e) => prototypes.entity[e.name]?.type === "electric-pole")) return undefined
+  const built = builtPoles(surface, force)
+  const job = standingJob(before, plan.layout, prototypeFacts, built, addedPoleKeys(before, plan.layout, prototypeFacts), prefix, pole)
+  if (job === undefined) return undefined
+  while (!stepPoles(job, plan.layout, terrain, prototypeFacts, policy, 1000)) {
+    // budgeted steps
+  }
+  for (const [owner, why] of pairs(job.failures)) return `it takes the only standing pole line to ${owner as string}: ${why as string}`
+  for (const e of partEntities(plan.layout, { modules: [], routes: [], poles: job.added })) plan.add.push(e)
+  log(`[rival-engineers] a growth takes a standing pole line: ${job.added.length} poles keep ${job.connected.join(", ")} powered (B520)`)
+  return undefined
 }
