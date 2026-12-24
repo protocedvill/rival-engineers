@@ -98,6 +98,7 @@ export const Settings = {
   mineMinHours: "rival-engineers-mine-min-hours",
   finishCutGrowths: "rival-engineers-finish-cut-growths",
   foundSourceNext: "rival-engineers-found-source-next",
+  sharedStockItems: "rival-engineers-shared-stock-items",
   plannerPlacementCrowding: "rival-engineers-planner-placement-crowding",
   layoutOrganicMinModules: "rival-engineers-layout-organic-min-modules",
   layoutSpacingPerModules: "rival-engineers-layout-spacing-per-modules",

@@ -602,6 +602,8 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
   for (const [p] of string.gmatch(ctx.config.researchSciencePacks, "[^,%s]+")) packs.push(p)
   const bufferRows: string[] = []
   for (const [p] of string.gmatch(ctx.config.moduleBufferRows, "[^,%s]+")) bufferRows.push(p)
+  const sharedStock: string[] = []
+  for (const [p] of string.gmatch(ctx.config.sharedStockItems, "[^,%s]+")) sharedStock.push(p)
   const e = ctx.entities
   const factory = getFactory(ctx.faction.name)
   const oilLube: Record<string, boolean> = {}
@@ -636,6 +638,7 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     buffer: EX.bufferChest(ctx),
     robotHub: EX.robotHub(ctx, getFactory(ctx.faction.name)?.graph),
     bufferRows,
+    sharedStock,
     // B396: a stock row is sized to fill its buffer chests (D87: they keep these slots).
     stockSlots: ctx.config.moduleBufferSlots,
     fuel: brain.catalog.fuel,

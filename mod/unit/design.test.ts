@@ -2667,4 +2667,60 @@ test("round 3: reservation includes the planned portion of a retained feed", () 
   near(providerOverdraw(state).old["iron-plate@offline@in"], 2, 1e-6)
 })
 
+test("P108: steel and engines are stocked by a chest on a shared producer's line, which is larger by what the stock row made", () => {
+  const blue = ctx({
+    buffer: "iron-chest",
+    bufferRows: ["iron-gear-wheel", "engine-unit"],
+    enabled: { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true },
+    resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"],
+    assemblers: ["assembling-machine-1", "assembling-machine-2"],
+    rowInputs: 3,
+    packs: [RED, "logistic-science-pack", "chemical-science-pack"],
+    sharing: { keep: {}, spare: {} },
+  })
+  const items = ["steel-plate", "engine-unit"]
+  const stock = items.map((item) => ({ item, perSecond: 0.01 }))
+  const early = { item: RED, perSecond: 0.5, stock }
+  const sources = (d: { edges: { item: string; from: string }[] }, item: string): string => {
+    const seen: string[] = []
+    for (const e of d.edges) if (e.item === item && seen.indexOf(e.from) < 0) seen.push(e.from)
+    return seen.join(" + ")
+  }
+  // The crew's stock comes first: the producer serves the chest alone.
+  const old = design(blue, early)
+  const now = design({ ...blue, sharedStock: items }, early)
+  eq(now.errors.join("; "), "", "no design error")
+  const x: Record<string, number> = {}
+  for (const item of items) {
+    const row = old.nodes.find((n) => n.role === `stock:${item}`)!
+    let made = 0
+    for (const o of row.def.rates.outputs) if (o.item === item) made += o.perSecond
+    ok(made > 0 && row.generator !== "buffer-sink", `${item}: a row of its own without the setting (${row.generator})`)
+    x[item] = made
+    eq(now.nodes.find((n) => n.role === `stock:${item}`)?.generator, "buffer-sink", `${item}: a chest`)
+    const feed = now.edges.find((e) => e.to === `stock:${item}`)!
+    ok(math.abs(feed.rate - made) < 1e-6, `${item}: the producer is larger by what the row makes (${feed.rate} of ${made}/s)`)
+    ok(now.nodes.find((n) => n.role === feed.from)?.def.expand !== undefined, `${feed.from} can grow`)
+  }
+  eq(sources(now, "steel-plate").indexOf(" + "), -1, `one steel producer: ${sources(now, "steel-plate")}`)
+  // Then blue science: with room to grow, the producers that stand take its demand too.
+  const keep: Record<string, string> = {}
+  for (const e of now.edges) keep[`${e.item}@${e.to}@${e.toPort}`] = e.from
+  const generators: Record<string, string> = {}
+  for (const n of now.nodes) generators[n.role] = n.generator
+  const spare: Record<string, Record<string, number>> = {}
+  for (const item of items) spare[item] = { [sources(now, item)]: 5 }
+  const both = { ...early, also: [{ item: "chemical-science-pack", perSecond: 0.5 }] }
+  const later = design({ ...blue, sharedStock: items, builtGenerators: generators, sharing: { keep, spare } }, both)
+  eq(later.errors.join("; "), "", "no design error with blue")
+  for (const item of items) {
+    eq(sources(later, item), sources(now, item), `${item}: still one producer`)
+    const n = later.nodes.find((m) => m.role === sources(now, item))!
+    ok(n.capacity > now.nodes.find((m) => m.role === n.role)!.capacity, `${n.role} is planned larger: ${n.capacity}/s`)
+  }
+  const kept = design({ ...blue, sharedStock: items, builtGenerators: { "stock:steel-plate": "smelter-column" } }, early)
+  eq(kept.nodes.find((n) => n.role === "stock:steel-plate")?.generator, "smelter-column", "a row that stands stays")
+  eq(design({ ...blue, sharedStock: [] }, early).nodes.map((n) => n.role).join(","), old.nodes.map((n) => n.role).join(","), "an empty setting changes nothing")
+})
+
 run("design")

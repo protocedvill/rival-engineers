@@ -846,6 +846,15 @@ data.extend([
     order: "l-ks",
   },
   {
+    // P108 (user, in-session 2026-12-24): off while it is compared with the present behaviour.
+    type: "string-setting",
+    name: Settings.sharedStockItems,
+    setting_type: "runtime-global",
+    default_value: "",
+    allow_blank: true,
+    order: "l-kt",
+  },
+  {
     type: "double-setting",
     name: Settings.plannerPlacementCrowding,
     setting_type: "runtime-global",

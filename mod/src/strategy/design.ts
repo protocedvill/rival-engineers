@@ -108,6 +108,11 @@ export interface DesignContext {
    * the stock target's own rate only.
    */
   stockSlots?: number
+  /**
+   * P108 (`shared-stock-items`; user, in-session 2026-12-24): items stocked by a chest on their producer's line, not by a
+   * row of their own: one producer serves the crew and the factory, sized for what the row would have made on top.
+   */
+  sharedStock?: string[]
   /** Burner fuel (coal) and entity choices (config defaults, from prototypes). */
   fuel: string
   assembler: string
@@ -903,6 +908,16 @@ export function maximumModuleRate(ctx: DesignContext, gen: ModuleKind, item: str
   return sizeModule(ctx, gen, item, math.huge)?.capacity ?? 0
 }
 
+/** P108: what the smallest stock row of `item` (the one `addStock` would place) makes at full speed; 0: none can. */
+function stockRowRate(ctx: DesignContext, item: string, category: string, buffer: string): number {
+  const recipe = ctx.facts.recipeForItem(item)
+  const smelt = producerFor(ctx, item) === "smelter-column"
+  const machine = machineFor(ctx, category)
+  if (!smelt && machine === undefined) return 0
+  const [ok, def] = pcall(ctx.make, smelt ? "smelter-column" : "assembler-row", smelt ? { recipe, furnaces: 4, furnace: ctx.furnace, fuel: ctx.fuel, buffer } : { recipe, count: 2, machine, buffer })
+  return ok ? outputRate(def as ModuleDef, item) : 0
+}
+
 /** Input ports of a module with their planned rates at `utilization` of full speed. */
 /**
  * M7d.5: a stock sink: the smallest assembler row (two machines) with a buffer head; the crew collects from its buffer
@@ -933,7 +948,9 @@ function addStock(ctx: DesignContext, w: Walk, st: StockItem, cluster: number): 
   // fluid chain before advanced oil processing) is stocked by a buffer sink fed from its producer like any consumer.
   // Codex review: a built buffer sink stays one once a stock row could make the item (after advanced oil processing the
   // design would ask its built module for a chemistry row's ports).
-  if (builtStock === "buffer-sink" || (!cell && !chem && !smelt && machine === undefined)) {
+  // P108: a row built before the setting was on stays.
+  const joined = !cell && !chem && (ctx.sharedStock ?? []).indexOf(st.item) >= 0 && producerFor(ctx, st.item) !== undefined
+  if (builtStock === "buffer-sink" || (joined && builtStock === undefined) || (!cell && !chem && !smelt && machine === undefined)) {
     if (builtStock !== "buffer-sink" && producerFor(ctx, st.item) === undefined) {
       w.errors.push(`stock ${st.item}: no machine for ${r.category}`)
       return
@@ -947,7 +964,7 @@ function addStock(ctx: DesignContext, w: Walk, st: StockItem, cluster: number): 
     const sd = sdef as ModuleDef
     const srole = stockRole(st.item)
     // B396: its chest fills from its producer's belt like a stock row's.
-    const srate = math.max(st.perSecond, stockFillRate(sd, st.item, ctx.stockSlots, ctx.facts.stackSize?.(st.item)))
+    const srate = math.max(st.perSecond, stockFillRate(sd, st.item, ctx.stockSlots, ctx.facts.stackSize?.(st.item)), joined ? stockRowRate(ctx, st.item, r.category, buffer) : 0)
     const sinputs: DesignPort[] = [{ port: `in-${st.item}`, item: st.item, rate: srate }]
     const snode: DesignNode = { role: srole, kind: "sink", generator: "buffer-sink", params: sinkParams, def: sd, item: st.item, need: 1, capacity: 1, inputs: sinputs, powerW: powerOf(sd.rates.inputs), cluster }
     if (st.generated === true) snode.generatedStock = true
