@@ -1,4 +1,4 @@
-import { powerPriority, powerShort, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { finishCut, powerPriority, powerShort, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -437,6 +437,20 @@ test("P105: power builds go first only while power is short (ch10fixb seed 11: 1
   eq(jobs[3].priority, 150, "a pole keeps its place")
   eq(build.priority, 100, "and the jobs still to be made")
   eq(g.hurried, undefined, "the goal is not marked as hurried")
+})
+
+test("P102: a growth's jobs go first once it has taken up its first standing belt, not before", () => {
+  // 1: a tree, 2 and 3: old belts, 4: a power pole already above them.
+  const jobs: Record<number, { status: string; priority: number }> = { 1: { status: "done", priority: 90 }, 2: { status: "open", priority: 90 }, 3: { status: "open", priority: 90 }, 4: { status: "open", priority: 150 } }
+  const b: Parameters<typeof finishCut>[0] = { clearJobs: [1, 2, 3, 4], placeJobs: [], cutJobs: [2, 3], priority: 90, clearPriority: 90 }
+  eq(finishCut(b, jobs, 95) ?? -1, -1, "only a tree is gone")
+  eq(jobs[2].priority, 90, "nothing changes yet")
+  jobs[2].status = "done"
+  eq(finishCut(b, jobs, 95) ?? -1, 1, "the other belt goes up")
+  eq(jobs[3].priority, 95, "ahead of plain builds")
+  eq(jobs[4].priority, 150, "a higher job keeps its place")
+  eq(`${b.priority} ${b.clearPriority}`, "95 95", "so do the pieces it places next")
+  eq(finishCut(b, jobs, 95) ?? -1, -1, "once")
 })
 
 run("goal-holds")

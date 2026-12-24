@@ -656,6 +656,24 @@ export function hurryGoal(jobs: Record<number, { status: string; priority: numbe
   return n
 }
 
+/** P102: whether an entity type is a piece of a belt line. */
+export function isBelt(type: string): boolean {
+  return type === "transport-belt" || type === "underground-belt" || type === "splitter"
+}
+
+/**
+ * P102 (user, in-session 2026-12-24; B502, `ch10fix` seed 46464, 6-7.4 h): a growth that has begun to take up a standing belt
+ * finishes first: its remaining jobs, and those it still makes, get `priority` (that of a goal that restores a supply).
+ * Before the first belt is up nothing changes, so it does not decide which build starts first. Returns how many jobs were
+ * raised, once; undefined while it has cut nothing, or after.
+ */
+export function finishCut(b: HurriedBuild & { cutJobs?: number[]; clearPriority?: number }, jobs: Record<number, { status: string; priority: number } | undefined>, priority: number): number | undefined {
+  if (b.cutJobs === undefined || !b.cutJobs.some((id) => jobs[id]?.status === "done")) return undefined
+  b.cutJobs = undefined
+  b.clearPriority = math.max(b.clearPriority ?? 0, priority)
+  return hurryGoal(jobs, {}, priority, undefined, b)
+}
+
 /** P93: what `selectGoals` needs to start an upgrade beside other builds. */
 export function upgradeRoom(f: FactoryState, tick: number, stallTicks: number, most: number): { upgradeGoalsAtOnce: number; running: number; growMovesNothing?: boolean } {
   let running = 0

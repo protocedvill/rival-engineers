@@ -830,6 +830,14 @@ data.extend([
     order: "l-kq",
   },
   {
+    // P102 (user, in-session 2026-12-24): off while it is compared with the present behaviour.
+    type: "bool-setting",
+    name: Settings.finishCutGrowths,
+    setting_type: "runtime-global",
+    default_value: false,
+    order: "l-kr",
+  },
+  {
     type: "double-setting",
     name: Settings.plannerPlacementCrowding,
     setting_type: "runtime-global",

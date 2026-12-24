@@ -196,6 +196,8 @@ export interface Config {
   plannerPlacementNewField: number
   /** P100: hours the ore under a new mine must last at its full rate, where such ground is in reach (0: off). */
   mineMinHours: number
+  /** P102: a growth that has begun to take up a standing belt gets the priority of a restored supply. */
+  finishCutGrowths: boolean
   /** D90 / P67: organic growth (crowding weight, organic threshold, spacing step and cap). */
   plannerPlacementCrowding: number
   layoutOrganicMinModules: number
