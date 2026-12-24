@@ -425,6 +425,9 @@ describe("M5b reconciler", () => {
     const goal = c.f.goals.filter((x) => x.kind === "repair")[0]
     assert(goal !== undefined, `a repair goal: ${serpent.line(said)}`)
     const add = goal.growBuild?.add ?? []
+    // B501 (xx95fix seed 555555): a repair of a cut line goes ahead of plain builds (90), as a goal that restores a supply.
+    assert((goal.growBuild?.priority ?? 0) > getConfig().factoryBuildPriority, `the repair goes ahead of other builds (${goal.growBuild?.priority})`)
+    assert(goal.growBuild?.clearPriority === goal.growBuild?.priority, `so do its pick-ups, trees and landfill (${goal.growBuild?.clearPriority})`)
     assert(add.some((e) => e.name === "transport-belt" && math.floor(e.x) === step.x && math.floor(e.y) === step.y), `the lost belt at ${step.x},${step.y} is rebuilt: ${serpent.line(add.map((e) => `${e.name}@${e.x},${e.y}`))} (${serpent.line(said)})`)
   })
 

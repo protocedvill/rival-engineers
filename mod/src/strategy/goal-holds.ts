@@ -530,6 +530,15 @@ export function goalPriority(g: Pick<FactoryGoal, "restores" | "hurried" | "robo
   return math.min(build + math.max(RELIEF_JOB_BONUS, g.robots === true ? ROBOT_JOB_BONUS : 0), power - 1)
 }
 
+/**
+ * B501: the priority of a repair's jobs: that of a goal that restores a supply (P80), as the reconciler repairs only lines
+ * that deliver nothing or too little. At the plain build priority, 194 of 2,803 repairs in 230 games stalled behind
+ * urgent builds with their line cut.
+ */
+export function repairPriority(build: number, power: number): number {
+  return goalPriority({ restores: true }, build, power)
+}
+
 /** The parts of a goal's build that carry job ids, and the priority of the jobs still to be made. */
 export interface HurriedBuild {
   priority?: number

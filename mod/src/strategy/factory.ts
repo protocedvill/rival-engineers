@@ -3796,15 +3796,18 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       // poles on tiles the old pieces leave free go first (make before break, as D71 does for poles); the old pieces are
       // picked up once those stand, then the rest is placed (a ghost can't go where a belt stands).
       const old = oldPieces(ctx.surface, ctx.faction, plan.remove)
+      // B501: a reroute that waits behind other builds leaves the line cut once its old pieces are gone (g113: 487 pieces
+      // of the main ore trunk).
+      const priority = GH.repairPriority(ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY)
       const clearJobs: IDS.JobId[] = []
       // B296: bootstrap sites (a depot's chests) standing where the new pieces go make way, as for a growth.
       const under: Record<number, boolean> = {}
       for (const sp of plan.add) under[tkey(math.floor(sp.x), math.floor(sp.y))] = true
-      for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${tree[0]} (B296)`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
+      for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${tree[0]} (B296)`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, priority))
       const poleWait: RT.PoleWait = { specs: [], blockers: [] }
-      const early = RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add, clearJobs, old, RT.BEFORE_BREAK_TYPES, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: ctx.config.factoryBuildPriority }, poleWait)
+      const early = RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add, clearJobs, old, RT.BEFORE_BREAK_TYPES, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority }, poleWait)
       const staged = early.length > 0 || poleWait.specs.length > 0
-      if (!staged) for (const e of old) clearJobs.push(JF.addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority))
+      if (!staged) for (const e of old) clearJobs.push(JF.addClearJob(ctx.faction, e, priority))
       const g: FactoryGoal = {
         id: IDS.goalId(`g${f.nextGoal++}`),
         kind: "repair",
@@ -3820,8 +3823,8 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         rounds: 0,
         reason: why,
         growBuild: staged
-          ? { phase: "poles", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs: early, poleWait, breakAfter: old, priority: ctx.config.factoryBuildPriority }
-          : { phase: clearJobs.length > 0 ? "clear" : "place", clearJobs, add: plan.add, ghosts: [], placeJobs: [] },
+          ? { phase: "poles", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs: early, poleWait, breakAfter: old, priority, clearPriority: priority }
+          : { phase: clearJobs.length > 0 ? "clear" : "place", clearJobs, add: plan.add, ghosts: [], placeJobs: [], priority, clearPriority: priority },
       }
       f.goals.push(g)
       EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, plan.layout, RT.getPlannerEntry)
@@ -3847,7 +3850,8 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       // B454 (`wr29` seed 5387208, 11.3-14.3 h): emptying a belt takes it out of a line that starves. At the plain build
       // priority its 74 belts waited hours behind urgent builds with belts in stock: it goes ahead like any goal that
       // restores a supply (P80).
-      const priority = clogged.length > 0 ? GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY) : ctx.config.factoryBuildPriority
+      // B501 (`xx95fix` seed 555555, 7.7-9.7 h): so does every repair, missing pieces too.
+      const priority = GH.repairPriority(ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY)
       // B370 (`b368` seed 3333, 9.6-10.1 h): a clear job another goal already scheduled is waited for too. A repair that only
       // added jobs for entities without one went straight to placing over a stale splitter the previous repair's job had
       // not picked up yet; two repairs in a row placed nothing for 10 rounds each and steel had no iron for 30 game-min.
@@ -3878,7 +3882,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         rounds: 0,
         reason: r.why,
         // B101: the missing pieces too go through the clear phase (trees in their way are cleared before their ghosts).
-        growBuild: { phase: "clear", clearJobs, add: [...check.misdirected.map((w) => w.spec), ...check.stale.map((s) => s.spec), ...check.missing, ...clogged.map((c) => c.spec)], ghosts: [], placeJobs: [], priority },
+        growBuild: { phase: "clear", clearJobs, add: [...check.misdirected.map((w) => w.spec), ...check.stale.map((s) => s.spec), ...check.missing, ...clogged.map((c) => c.spec)], ghosts: [], placeJobs: [], priority, clearPriority: priority },
       }
       f.goals.push(g)
       let turned = check.misdirected.length > 0 ? `, turns ${check.misdirected.length} facing the wrong way (first ${check.misdirected[0].spec.name} at ${check.misdirected[0].spec.x},${check.misdirected[0].spec.y})` : ""
@@ -3930,7 +3934,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
           handOver(clog.map((c) => c.spec.owner))
           const clearJobs: IDS.JobId[] = []
           // B454: ahead of other builds, as above.
-          const priority = GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY)
+          const priority = GH.repairPriority(ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY)
           for (const c of clog) clearJobs.push(JF.claimClearJob(ctx.faction, c.entity, priority))
           const g: FactoryGoal = {
             id: IDS.goalId(`g${f.nextGoal++}`),
@@ -3946,7 +3950,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
             placed: 0,
             rounds: 0,
             reason: r.why,
-            growBuild: { phase: "clear", clearJobs, add: clog.map((c) => c.spec), ghosts: [], placeJobs: [], priority },
+            growBuild: { phase: "clear", clearJobs, add: clog.map((c) => c.spec), ghosts: [], placeJobs: [], priority, clearPriority: priority },
           }
           f.goals.push(g)
           say(`goal ${g.id} empties ${clog.length} belt(s) holding a foreign item or another input on both lanes (first ${clog[0].spec.owner} at ${clog[0].spec.x},${clog[0].spec.y}) (B340, B107, B124)`)
