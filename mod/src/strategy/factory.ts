@@ -1734,8 +1734,9 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
           node.builtTick = ctx.tick
         }
         // A repair goal reuses `growBuild` without `growth` (rerouteInPlace): only a real growth has a node to cap.
-        const gn = g.growth?.node
-        if (gn !== undefined) CS.setValue((ctx.f.constraints ??= {}), "growFails", gn, ST.GROW_MAX_FAILS)
+        // B512: keyed by role, as every reader looks it up. Under the node's id nothing saw it, and the next growth was
+        // built past the unit this one never placed: its machines got no inputs for the rest of the run.
+        if (node !== undefined) CS.setValue((ctx.f.constraints ??= {}), "growFails", node.role, ST.GROW_MAX_FAILS)
         log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} growth blocked: ${hard.reason}`)
         return
       }

@@ -1429,6 +1429,26 @@ describe("faction conflicts", () => {
     car.destroy()
   })
 
+  // B512 (ch10fix seed 6666666, 11.1 h): "growth blocked: structure construction-robot": the only advanced-circuit row's
+  // growth was given up because a robot flew over one of its tiles.
+  test("B512: a robot over a planned tile does not block the piece's ghost", () => {
+    const lab = createLab(24)
+    const a = faction(lab, "robot-over", -10, 10)
+    const s = lab.surface
+    const layout = newLayout()
+    const x = math.floor(at(lab, 0, 0).x) + 0.5
+    const y = math.floor(at(lab, 0, 0).y) + 0.5
+    const robots = ["construction-robot", "logistic-robot"].map((name, i) => s.create_entity({ name, position: { x: x + i * 3, y }, force: a.force })!)
+    const specs = robots.map((_, i) => ({ name: "transport-belt", x: x + i * 3, y, dir: 0, owner: "route:robot" }))
+    for (const e of specs) {
+      const k = ghostBlockerKind(s, a, layout, e)
+      assert(k.kind === "none", `the robot is no blocker (${k.kind}, ${k.blocker ?? "-"})`)
+    }
+    const d = applyDiff(s, a, [], specs, {}, layout)
+    assert(d.failed.length === 0 && d.ghosts.length === 2, `both ghosts stand under the robots (${d.failed.join("; ")})`)
+    for (const r of robots) assert(r.valid, "the robot is untouched")
+  })
+
   // B381 (fx4 seed 555555, 6.6-8.3 h): a tier rework queued 665 in-place swaps on a mine's ore routes; the layout said
   // fast while the yellow belts waited for fast belts. A repair read them as stale and picked them up, cutting the iron
   // trunk. A piece with an open swap into the planned one is that piece on its way.

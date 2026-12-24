@@ -31,6 +31,8 @@ import { dumpEntities } from "../telemetry"
 import { stockRowWaits } from "../strategy/factory-report"
 import { addEdge, addNode, rateIn } from "../planner/logical"
 import { rebuildLarger, serviceRetiring } from "../strategy/fuel"
+import * as CS from "../strategy/constraints"
+import * as ST from "../strategy/stage"
 import { sizeRebuild } from "../strategy/design"
 import { fluidConnection } from "../strategy/oil"
 import { at, createLab, Lab } from "./lab"
@@ -1068,10 +1070,15 @@ describe("M5a power and growth", () => {
       rounds: 0,
       growBuild: { phase: "clear", clearJobs: [], add: [belt!, clash], ghosts: [], placeJobs: [] },
     }
-    f.goals = [g]
+    // B512 (ch10fix seed 6666666): a growth given up here is marked by its node's role, as every reader looks it up.
+    addNode(f.graph, { id: moduleId("b144-dst"), role: "b512-row", kind: "module", item: "iron-plate", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "building", status: "ok", createdTick: game.tick })
+    const grow: FactoryGoal = { ...g, id: goalId("g145"), kind: "production", growth: { node: "b144-dst", units: 1 }, growBuild: { phase: "clear", clearJobs: [], add: [belt!, clash], ghosts: [], placeJobs: [] } }
+    f.goals = [g, grow]
     async(300)
     on_tick(() => {
-      if (g.status !== "failed") return
+      if (g.status !== "failed" || grow.status !== "failed") return
+      assert(CS.value(f.constraints, "growFails", "b512-row") === ST.GROW_MAX_FAILS, "the row is not grown again")
+      assert(CS.value(f.constraints, "growFails", "b144-dst") === undefined, "nothing is stored under the node's id")
       done()
       return false
     })
