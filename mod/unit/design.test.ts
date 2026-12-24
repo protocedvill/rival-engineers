@@ -7,7 +7,7 @@ import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, elasticF
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
 import { shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor } from "../src/strategy/design"
-import { fallbackProducers, parseStages, providerOverdraw, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
+import { openSplits, fallbackProducers, parseStages, providerOverdraw, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
 import { add as markConstraint } from "../src/strategy/constraints"
 import type { FactoryState } from "../src/strategy/factory"
 import { nodeServes, rolePower as isPowerRole } from "../src/strategy/node-facts"
@@ -534,6 +534,23 @@ test("B61 provider groups: a shared provider that cannot reach all consumers get
   for (const e of d.edges) if (e.from === "coal*>test~2" || e.from === "coal*>test~3") coalEdges++
   eq(coalEdges, 2, "one consumer feed per parallel provider")
   ok(byRole(d.nodes, "coal*>test") === undefined, "the infeasible shared group itself is not planned")
+})
+
+test("B510: a provider's split mark ends once the provider stands", () => {
+  // af07fix seed 44444: coal>stock:stone-brick~2 was marked at 6.20 h, built at 6.27 h with 12 coal/s of room, and every
+  // later coal consumer still got a mine of its own.
+  const graph = newGraph()
+  addNode(graph, { id: "n90" as never, role: "coal>brick~2", kind: "module", item: "coal", lifecycle: "built" } as never)
+  addNode(graph, { id: "n91" as never, role: "coal>brick~3", kind: "module", item: "coal", lifecycle: "building" } as never)
+  addNode(graph, { id: "n92" as never, role: "coal>brick~4", kind: "module", item: "coal", lifecycle: "building", builtTick: 5 } as never)
+  const f = { graph, constraints: { providerSplit: { "coal>brick~4": true, "coal>brick~2": true, "coal>brick~3": true, "coal*>new": true } } } as never
+  const split = openSplits(f)!
+  eq(split["coal>brick~2"], undefined, "built: tapped like any other")
+  eq(split["coal>brick~3"], true, "still going up: its site may still fail")
+  eq(split["coal>brick~4"], undefined, "built once and growing: still standing")
+  eq(split["coal*>new"], true, "not built: one provider per consumer (B61)")
+  eq(openSplits({ graph } as never), undefined, "no marks")
+  eq(openSplits(undefined), undefined, "no factory")
 })
 
 test("B61 provider groups: a fresh shared group marked split also gets one provider per consumer", () => {

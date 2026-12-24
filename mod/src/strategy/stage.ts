@@ -121,6 +121,27 @@ export function spareForNode(p: LogicalNode, used: number, potential?: number): 
   return room - used
 }
 
+/**
+ * The provider groups split into one provider per consumer (`providerSplit`, B61: the site of a new shared provider could
+ * not reach them all). B510 (`af07fix` seed 44444, 6.2 h on): the mark outlived its reason. The mine was built minutes
+ * later for one consumer, with room for 12 coal/s more, and until the end of the stage every other coal consumer was
+ * still given a mine of its own (13 of them, no free patch left). Once the provider stands its site is settled: it is
+ * tapped like any other, and a feed that finds no route is banned by itself (`providerNoTap`).
+ */
+export function openSplits(f: Pick<FactoryState, "graph" | "constraints"> | undefined): Record<string, boolean> | undefined {
+  const all = CS.flags(f?.constraints, "providerSplit")
+  if (f === undefined || all === undefined) return all
+  const built: Record<string, boolean> = {}
+  for (const id of f.graph.nodeOrder) {
+    const n = f.graph.nodes[id]
+    // Review: a growing provider reads "building" again but keeps its first `builtTick`; its mark must not come back.
+    if (n.lifecycle === "built" || n.builtTick !== undefined) built[n.role] = true
+  }
+  const out: Record<string, boolean> = {}
+  for (const [role] of pairs(all)) if (built[role] !== true) out[role] = true
+  return out
+}
+
 export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryState | undefined, stage: number, force = false): { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; draw?: Record<string, number> } | undefined {
   const from = ctx.config.factorySharedProviders
   if (from <= 0 || stage + 1 < from || (!force && !splittersEnabled(ctx.force))) return undefined
@@ -196,7 +217,7 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
     }
   }
   const fallback = fallbackProducers(f)
-  return { keep, spare, fallback, fallbackRoom: fallbackRoom(f, fallback), split: CS.flags(f?.constraints, "providerSplit"), blocked: CS.flags(f?.constraints, "providerNoTap"), draw }
+  return { keep, spare, fallback, fallbackRoom: fallbackRoom(f, fallback), split: openSplits(f), blocked: CS.flags(f?.constraints, "providerNoTap"), draw }
 }
 
 /** B265: whether node `id` has a belt edge out (any consumer, built or planned). */
