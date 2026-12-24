@@ -13,7 +13,7 @@ import { commitModule, findModule, LayoutState, newLayout, PlacedModule } from "
 import { newRoutingJob, PlanRequest, runJob } from "../planner/plan"
 import { selectPolicy } from "../planner/policy"
 import { canBlast, claimView, getPlannerEntry, islands as islandsOf, obstaclesUnder, PlannerEntry, removePlan, stampLayout, startBuild, startPlan } from "../planner/runtime"
-import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
+import { deleteTerrain, ISLAND_LOOK_TICKS, ISLAND_RETRY_TICKS, ISLAND_SCAN_TICKS, learnIsland, newTerrain, requestArea, scanChunk, stepTerrain, terrainView } from "../planner/terrain"
 import { setAiProfiler } from "../profiling"
 import { at, createLab } from "./lab"
 import { labForce } from "./module-lab"
@@ -644,6 +644,48 @@ describe("M4b routing", () => {
     assert((view.clearCost?.(3, 9) ?? 0) > 0, "real water next to it is fillable")
     assert(islandsOf(base)(-5, 0) === false && islandsOf(base)(22, 0) === true, "islands() directly")
     game.forces[faction.force].recipes["landfill"].enabled = false
+  })
+
+  // B448 (seed 1459426): an island of 15,344 tiles read as mainland, and belts planned over it were never built.
+  test("B448: a failed walk finds a large island, and later plans read it as water; the mainland stays land", () => {
+    const lab = createLab(96)
+    const s = lab.surface
+    const o = { x: math.floor(lab.origin.x), y: math.floor(lab.origin.y) }
+    // A 90×90 island (it holds whole chunks without water) in a moat 4 wide; the hub is west of it.
+    const tiles = []
+    for (let x = -49; x < 49; x++) for (let y = -49; y < 49; y++) if (x < -45 || x >= 45 || y < -45 || y >= 45) tiles.push({ name: "water", position: { x: o.x + x, y: o.y + y } })
+    s.set_tiles(tiles)
+    const faction = createFaction(`b448-${game.tick}`, { position: at(lab, -80, 0), crew: 1 })
+    const t = newTerrain(`b448-${game.tick}`, s.name, faction.force)
+    const hub = { x: o.x - 80, y: o.y }
+    const mid = { x: o.x, y: o.y }
+    const shore = { x: o.x + 44, y: o.y + 44 }
+    assert(learnIsland(t, mid, [hub], 0) === undefined && t.isle === undefined, "unscanned ground is no island")
+    assert(t.queue.length > 0, "the unscanned ground is asked for")
+    requestArea(t, { x: o.x - 96, y: o.y - 96, w: 192, h: 192 })
+    while (stepTerrain(t, 100) > 0) {
+      // synchronous scan for the test
+    }
+    assert(claimView(faction.name, s.name, terrainView(t)).block(mid.x, mid.y) !== WATER, "read as mainland before a walk fails")
+    const S = ISLAND_SCAN_TICKS
+    const T = S + ISLAND_RETRY_TICKS
+    assert(learnIsland(t, mid, [hub], S - 1) === undefined && t.isle === undefined, "not looked at again before the scan had time")
+    assert(learnIsland(t, mid, [hub, { x: shore.x, y: shore.y }], S) === undefined && t.isle === undefined, "a member stands on it: something else is in the way")
+    assert(learnIsland(t, mid, [hub], T - 1) === undefined && t.isle === undefined, "the same land waits its full time")
+    assert(learnIsland(t, hub, [{ x: hub.x + 5, y: hub.y }], T - 1) === undefined && t.isleLooked === T - 1, "ground the hub is on is no island")
+    assert(learnIsland(t, mid, [hub], T - 1 + ISLAND_LOOK_TICKS - 1) === undefined && t.isle === undefined, "one look a second")
+    const n = learnIsland(t, mid, [hub], T - 1 + ISLAND_LOOK_TICKS)
+    assert(n === 90 * 90, `the island's tiles: ${n}`)
+    const view = claimView(faction.name, s.name, terrainView(t))
+    assert(view.block(mid.x, mid.y) === WATER && view.block(shore.x, shore.y) === WATER, "the island reads as water, its shore too")
+    assert(view.block(hub.x, hub.y) === FREE && view.block(o.x + 52, o.y) === FREE, "the mainland on both sides is land")
+    // The crew fills the moat at one place: the island is forgotten once that chunk is scanned.
+    const fill = []
+    for (let x = -49; x < -45; x++) fill.push({ name: "landfill", position: { x: o.x + x, y: o.y } })
+    s.set_tiles(fill)
+    scanChunk(t, s, math.floor((o.x - 47) / 32), math.floor(o.y / 32))
+    assert(claimView(faction.name, s.name, terrainView(t)).block(mid.x, mid.y) !== WATER, "joined to the mainland: land again")
+    deleteTerrain(t.id)
   })
 
   // Water is fillable only within a member's fill reach (7 tiles) of land: a 14-tile river is filled from both shores in.

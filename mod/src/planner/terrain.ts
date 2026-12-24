@@ -33,6 +33,12 @@ export interface TerrainState {
   scans: number
   /** B249: bumped when a scan adds a chunk or changes which of its tiles are water or out of the map. */
   waterRev?: number
+  /** B448: large islands a failed walk found: chunk key → the whole chunk (true) or its island tiles by index. */
+  isle?: Record<number, true | Record<number, boolean>>
+  /** B448: chunk key of a failed walk's target → the tick its land was last looked at. */
+  isleTries?: Record<number, number>
+  /** B448: the tick of the last look, wherever it was: one look a second at most. */
+  isleLooked?: number
 }
 
 declare global {
@@ -183,7 +189,14 @@ export function scanChunk(t: TerrainState, surface: LuaSurface, cx: number, cy: 
   }
   scan.water = hasWater(scan)
   const prev = t.chunks[tkey(cx, cy)]
-  if (prev === undefined || landChanged(prev, scan)) t.waterRev = (t.waterRev ?? 0) + 1
+  if (prev === undefined || landChanged(prev, scan)) {
+    t.waterRev = (t.waterRev ?? 0) + 1
+    // B448: filled water may have joined an island to the mainland: forget the islands here; a failed walk finds them again.
+    if (prev !== undefined && t.isle !== undefined && nearIsle(t, cx, cy)) {
+      delete t.isle
+      delete t.isleTries
+    }
+  }
   t.chunks[tkey(cx, cy)] = scan
   t.scans++
 }
@@ -227,6 +240,108 @@ function islandMemo(t: TerrainState): Record<number, boolean> {
   const fresh = { t, rev, known: {} }
   islandMemos[t.id] = fresh
   return fresh.known
+}
+
+/** B448: more land than this is taken as mainland (agent guess; seed 1459426's island was 15,344 tiles). */
+export const ISLAND_GROUND_MAX = 65536
+/** B448: land a failed walk already looked at is not looked at again for this long (agent guess, as `BAD_SPOT_TICKS`). */
+export const ISLAND_RETRY_TICKS = 10 * 3600
+/** B448: with unscanned ground at its edge, the land is looked at again after this long (time to scan it; agent guess). */
+export const ISLAND_SCAN_TICKS = 1800
+/** B448: at least this long between two looks (each can cost `ISLAND_GROUND_MAX` tiles; agent guess). */
+export const ISLAND_LOOK_TICKS = 60
+
+function nearIsle(t: TerrainState, cx: number, cy: number): boolean {
+  for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) if (t.isle![tkey(x, y)] !== undefined) return true
+  return false
+}
+
+function onIsle(t: TerrainState, x: number, y: number): boolean {
+  const cx = math.floor(x / 32)
+  const cy = math.floor(y / 32)
+  const c = t.isle?.[tkey(cx, cy)]
+  return c === true || (c !== undefined && c[(y - cy * 32) * 32 + (x - cx * 32)] === true)
+}
+
+/**
+ * B448 (seed 1459426): a walk to `at` found no path at `tick`. Floods the land around it, a chunk without water at a time; if only
+ * water bounds it and it holds none of `reach` (the hub, the crew), it is an island: every later plan reads it as
+ * water (`runtime.ts` `islands`), as it does the small ones. Unscanned ground at its edge is asked for and the land is
+ * looked at again on a later failed walk. Returns the island's tiles when it found a new one.
+ */
+export function learnIsland(t: TerrainState, at: Vec, reach: Vec[], tick: number): number | undefined {
+  const sx = math.floor(at.x)
+  const sy = math.floor(at.y)
+  const start = tkey(math.floor(sx / 32), math.floor(sy / 32))
+  if (onIsle(t, sx, sy)) return undefined
+  const last = t.isleTries?.[start]
+  if (last !== undefined && tick - last < ISLAND_RETRY_TICKS) return undefined
+  if (t.isleLooked !== undefined && tick - t.isleLooked < ISLAND_LOOK_TICKS) return undefined
+  t.isleLooked = tick
+  const tries = (t.isleTries ??= {})
+  tries[start] = tick
+  const found: Record<number, true | Record<number, boolean>> = {}
+  const qx = [sx]
+  const qy = [sy]
+  const unknown: Vec[] = []
+  let tiles = 0
+  for (let i = 0; i < qx.length; i++) {
+    const x = qx[i]
+    const y = qy[i]
+    const cx = math.floor(x / 32)
+    const cy = math.floor(y / 32)
+    const ck = tkey(cx, cy)
+    const seen = found[ck]
+    if (seen === true) continue
+    const c = t.chunks[ck]
+    if (c === undefined) {
+      // Marked whole so it is asked for once; such a flood never becomes an island.
+      found[ck] = true
+      unknown.push({ x, y })
+      continue
+    }
+    if (landChunk(t, x, y)) {
+      found[ck] = true
+      tiles += 1024
+      for (let d = 0; d < 32; d++) {
+        qx.push(cx * 32 + d, cx * 32 + d, cx * 32 - 1, cx * 32 + 32)
+        qy.push(cy * 32 - 1, cy * 32 + 32, cy * 32 + d, cy * 32 + d)
+      }
+    } else {
+      const j = (y - cy * 32) * 32 + (x - cx * 32)
+      if (seen !== undefined && seen[j]) continue
+      const b = c.block[j]
+      if (b === WATER) continue
+      if (b === UNKNOWN) continue // Out of the map: nobody walks there.
+      if (seen === undefined) found[ck] = { [j]: true }
+      else seen[j] = true
+      tiles++
+      qx.push(x + 1, x - 1, x, x)
+      qy.push(y, y, y + 1, y - 1)
+    }
+    if (tiles > ISLAND_GROUND_MAX) return undefined
+  }
+  if (unknown.length > 0) {
+    tries[start] = tick - ISLAND_RETRY_TICKS + ISLAND_SCAN_TICKS
+    for (const p of unknown) requestArea(t, { x: p.x, y: p.y, w: 1, h: 1 })
+    return undefined
+  }
+  if (tiles === 0) return undefined
+  for (const p of reach) {
+    const px = math.floor(p.x)
+    const py = math.floor(p.y)
+    const cx = math.floor(px / 32)
+    const cy = math.floor(py / 32)
+    const c = found[tkey(cx, cy)]
+    if (c === true || (c !== undefined && c[(py - cy * 32) * 32 + (px - cx * 32)])) return undefined
+  }
+  const isle = (t.isle ??= {})
+  for (const [k, c] of pairs(found)) {
+    const old = isle[k as number]
+    if (old === undefined || c === true) isle[k as number] = c
+    else if (old !== true) for (const [j] of pairs(c as Record<number, boolean>)) old[j as number] = true
+  }
+  return tiles
 }
 
 /**
@@ -334,6 +449,7 @@ export function terrainView(t: TerrainState): TerrainView {
     },
     islandMemo: () => islandMemo(t),
     landChunk: (x, y) => landChunk(t, x, y),
+    isle: t.isle !== undefined ? (x, y) => onIsle(t, x, y) : undefined,
     stamp: (rect) => {
       let n = 0
       let last = 0

@@ -14,6 +14,7 @@ import { setAiProfiler } from "../profiling"
 import { latePoleFlowing, LATE_POLE_START_POLES } from "../strategy/late-pole"
 import { BuildState, deferLines, deferUntilSwapped, PlannerEntry, queueFills, stepBuild } from "../planner/runtime"
 import { at, createLab, itemCount, Lab } from "./lab"
+import { deleteTerrain, newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 
 // M2 acceptance (SPEC §8): crews build ghost layouts through the Job Board. Debug parity toggles stay off.
 
@@ -1551,6 +1552,38 @@ describe("job board", () => {
         return m.unboxRetryAt !== undefined
       },
       () => log(`[b459] judged at tick ${game.tick}: nothing taken up`),
+    )
+  })
+
+  // B448 (seed 1459426): belts planned over a large island waited 20 rounds each time; nothing remembered the failed walks.
+  test("B448: a member that finds no way to a ghost on a large island makes the factory's terrain remember it", () => {
+    const lab = createLab(64)
+    const o = { x: math.floor(lab.origin.x), y: math.floor(lab.origin.y) }
+    const tiles = []
+    for (let x = -24; x < 24; x++) for (let y = -24; y < 24; y++) if (x < -14 || x >= 14 || y < -14 || y >= 14) tiles.push({ name: "water", position: { x: o.x + x, y: o.y + y } })
+    lab.surface.set_tiles(tiles)
+    const faction = createFaction("b448-walk", { position: at(lab, -40, 0), crew: 1, starterItems: {} })
+    const t = newTerrain("b448-walk", lab.surface.name, faction.force)
+    requestArea(t, { x: o.x - 64, y: o.y - 64, w: 128, h: 128 })
+    while (stepTerrain(t, 100) > 0) {
+      // synchronous scan for the test
+    }
+    ;(storage.factories ??= {})[faction.name] = { terrain: t.id, center: { x: o.x - 40, y: o.y } } as never
+    stockpile(lab, faction, -40.5, -4.5, { "wooden-chest": 1 })
+    lab.surface.create_entity({ name: "entity-ghost", inner_name: "wooden-chest", position: at(lab, 0.5, 0.5), force: faction.force })
+    planGhosts(faction)
+    awaitEscape(
+      faction,
+      7200,
+      () => {
+        if (t.isle === undefined) return false
+        const view = terrainView(t)
+        assert(view.isle!(o.x, o.y) && view.isle!(o.x + 13, o.y + 13) && !view.isle!(o.x - 40, o.y) && !view.isle!(o.x + 30, o.y), "the island and only it")
+        delete storage.factories![faction.name]
+        deleteTerrain(t.id)
+        return true
+      },
+      () => log(`[b448] judged at tick ${game.tick}`),
     )
   })
 

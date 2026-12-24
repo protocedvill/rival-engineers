@@ -665,7 +665,9 @@ export function islands(base: TerrainView): (this: void, x: number, y: number) =
   // Soak memory (2026-12-17): the memo held an entry for nearly every land tile the planner read (~55 MB 30 game-minutes
   // into seed 11). A tile in a scanned chunk without water is mainland (ISLAND_MAX_TILES < 1024): no flood, no entry.
   const land = base.landChunk !== undefined ? (x: number, y: number): boolean => base.landChunk!(x, y) : undefined
+  const large = base.isle
   return (x, y) => {
+    if (large !== undefined && large(x, y)) return true
     if (land !== undefined && land(x, y)) return false
     const k0 = tkey(x, y)
     const hit = known[k0]

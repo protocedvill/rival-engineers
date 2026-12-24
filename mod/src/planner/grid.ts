@@ -50,6 +50,8 @@ export interface TerrainView {
    * flood or a memo entry. Only a view whose water is exactly the terrain's may offer it (like `islandMemo`).
    */
   landChunk?(x: number, y: number): boolean
+  /** B448: whether the tile is on land a failed walk showed to be cut off from the base (`terrain.ts` `learnIsland`). */
+  isle?(x: number, y: number): boolean
   /**
    * B371: whether the tile is real water. A view may read land as water (B243: an island no member can reach), but an
    * offshore pump needs real water in front of it: the game refuses it over an island tile. Absent: `block` is WATER.
