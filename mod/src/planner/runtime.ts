@@ -1324,6 +1324,24 @@ export function deferUntilSwapped(faction: FactionState, b: BuildState, pieces: 
   }
 }
 
+const LINE_TYPES: Record<string, boolean> = { "transport-belt": true, "underground-belt": true, splitter: true, pipe: true, "pipe-to-ground": true }
+
+/**
+ * B499 (`xx95p93` seed 1212121 g103, from 5.5 h): with a pick-up deferred, the whole build waits for its swaps. A belt of
+ * a line it does not rework (the first power plant's coal, where a second feed joins) was still picked up at once: the
+ * plant stood without coal for over 2 h behind 3,755 swaps. Such a build picks up every standing belt and pipe after its
+ * swaps. With nothing deferred it goes on at once, and so do its pick-ups.
+ */
+export function deferLines(faction: FactionState, b: BuildState, tick: number, layout?: LayoutState): void {
+  if ((b.clearAfterUpgrade ?? []).length === 0) return
+  const lines: LuaEntity[] = []
+  for (const id of b.clearJobs) {
+    const p = getJob(faction.board, id)?.payload
+    if (p?.kind === "clear" && p.target.valid && LINE_TYPES[p.target.type] === true) lines.push(p.target)
+  }
+  deferUntilSwapped(faction, b, lines, tick, layout)
+}
+
 /**
  * B483: `polesPending`, and the replacement poles whose ground was still being cleared (`poleWait`): each gets its ghost
  * once the jobs on its tiles have ended. Until then the poles they replace stay up (jj71 seed 44444: a 33-pole line had

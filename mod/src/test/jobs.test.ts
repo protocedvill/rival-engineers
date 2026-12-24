@@ -8,11 +8,11 @@ import { addJob, failJob, getJob } from "../jobs/board"
 import { crewFreeStacks, crewInsertable, ROBOT_STORAGE_RESERVE, sweepOrders } from "../jobs/robot-orders"
 import { orderDepotUpgrades } from "../strategy/provider-chests"
 import { bufferChests, registerBuffer } from "../modules/buffers"
-import { addBackgroundSwaps, addClearJob, addFillJob, addPlaceJob, addStockpile, addUpgradeJob, createFaction, destroyFaction, planGhosts, swapsLast } from "../jobs/faction"
+import { addBackgroundSwaps, addClearJob, addFillJob, addPlaceJob, addStockpile, addUpgradeJob, createFaction, destroyFaction, pairSwap, planGhosts, swapsLast } from "../jobs/faction"
 import { FactionState, JobPayload } from "../jobs/types"
 import { setAiProfiler } from "../profiling"
 import { latePoleFlowing, LATE_POLE_START_POLES } from "../strategy/late-pole"
-import { BuildState, deferUntilSwapped, PlannerEntry, queueFills, stepBuild } from "../planner/runtime"
+import { BuildState, deferLines, deferUntilSwapped, PlannerEntry, queueFills, stepBuild } from "../planner/runtime"
 import { at, createLab, itemCount, Lab } from "./lab"
 
 // M2 acceptance (SPEC §8): crews build ghost layouts through the Job Board. Debug parity toggles stay off.
@@ -805,6 +805,60 @@ describe("job board", () => {
       for (const id of ids) assert(getJob(faction.board, id)?.status === "done", `swap: ${getJob(faction.board, id)?.status ?? "gone"}`)
       assert(b.clearJobs.length === 1, `the removed piece's clear job is queued after the swaps (${b.clearJobs.length})`)
       done()
+    })
+  })
+
+  // B499 (xx95p93 seed 1212121, 5.5-7.7 h): a build waiting for 3,755 swaps had picked up one belt of the power plant's coal
+  // line at the start, a line it does not rework: the plant had no coal all that time.
+  test("B499: a build that waits for its swaps leaves every standing belt until then; one that goes on at once does not", () => {
+    const lab = createLab(24)
+    const faction = createFaction(newFactionName("swap-lines"), { position: at(lab, -8, 6), crew: 1 })
+    const s = lab.surface
+    const force = faction.force
+    const y = math.floor(at(lab, 0, -4).y) + 0.5
+    const x0 = math.floor(at(lab, 0, 0).x) + 0.5
+    const east = defines.direction.east
+    const belt = (dx: number): LuaEntity => s.create_entity({ name: "transport-belt", position: { x: x0 + dx, y }, direction: east, force })!
+    const swapped = belt(0)
+    const trunk = belt(1)
+    const coal = belt(4)
+    const chest = s.create_entity({ name: "wooden-chest", position: { x: x0 + 6, y }, force })!
+    const swap = addUpgradeJob(faction, swapped, "fast-transport-belt")!
+    const line = addClearJob(faction, coal)!
+    const other = addClearJob(faction, chest)!
+    const b: BuildState = { phase: "clear", faction: faction.name, clearJobs: [line, other], placeJobs: [], failed: [], upgradeJobs: [swap] }
+    deferLines(faction, b, game.tick)
+    assert(b.clearJobs.length === 2 && getJob(faction.board, line)?.status === "open", "nothing deferred: the build goes on, the pick-up too")
+    deferUntilSwapped(faction, b, [trunk], game.tick)
+    deferLines(faction, b, game.tick)
+    assert(getJob(faction.board, line)?.status === "failed" && (b.clearAfterUpgrade ?? []).indexOf(coal) >= 0, "the coal belt waits for the swaps")
+    assert(b.clearJobs.length === 1 && b.clearJobs[0] === other && getJob(faction.board, other)?.status === "open", "the chest is picked up now")
+  })
+
+  // B500 (xx95p93 seed 1212121): the two ends of an underground were two swap jobs; for 1.3 h and more one end was fast and
+  // the other yellow, and nothing passed.
+  test("B500: a rework swaps both ends of an underground belt in one job", () => {
+    const lab = createLab(24)
+    const faction = createFaction(newFactionName("swap-both"), { position: at(lab, -8, 6), crew: 1 })
+    const s = lab.surface
+    const force = faction.force
+    const y = math.floor(at(lab, 0, -4).y) + 0.5
+    const x0 = math.floor(at(lab, -4, 0).x) + 0.5
+    const east = defines.direction.east
+    const ends = [0, 4, 6, 10].map((dx, i) => s.create_entity({ name: "underground-belt", position: { x: x0 + dx, y }, direction: east, type: i % 2 === 0 ? "input" : "output", force })!)
+    const spec = (name: string, dx: number, ioType: "input" | "output"): { name: string; x: number; y: number; dir: number; owner: string; ioType: "input" | "output" } => ({ name, x: x0 + dx, y, dir: east, owner: "r", ioType })
+    const swap = (dx: number, io: "input" | "output"): { from: ReturnType<typeof spec>; to: ReturnType<typeof spec> } => ({ from: spec("underground-belt", dx, io), to: spec("fast-underground-belt", dx, io) })
+    const a = addUpgradeJob(faction, ends[0], "fast-underground-belt")!
+    // The second pair's far end is not in the swaps: it stays on its own.
+    const c = addUpgradeJob(faction, ends[2], "fast-underground-belt")!
+    const swaps = [swap(0, "input"), swap(4, "output"), swap(6, "input")]
+    assert(pairSwap(faction, a, ends[0], swaps) === ends[1], "the near pair goes in one job")
+    assert(getJob(faction.board, a)?.materials[0].count === 2, "it needs two")
+    assert(pairSwap(faction, c, ends[2], swaps) === undefined && getJob(faction.board, c)?.materials[0].count === 1, "an end whose other end is not swapped goes alone")
+    stockpile(lab, faction, -8, 8, { "fast-underground-belt": 3 })
+    awaitBoard(faction, 3600, () => {
+      const b = s.find_entities_filtered({ name: "fast-underground-belt", force, position: { x: x0, y }, limit: 1 })[0]?.neighbours as LuaEntity | undefined
+      assert(b !== undefined && b.position.x === x0 + 4, "the new ends connect")
     })
   })
 

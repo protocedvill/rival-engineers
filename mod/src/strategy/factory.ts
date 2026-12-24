@@ -2699,6 +2699,12 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
         if (id !== undefined) {
           ;(b.upgradeJobs ??= []).push(id)
           swapped++
+          // B500: an underground's other end goes in the same job (not one queued already).
+          const other = e.type === "underground-belt" ? (e.neighbours as LuaEntity | undefined) : undefined
+          if (other?.unit_number !== undefined && !queued[other.unit_number] && JF.pairSwap(ctx.faction, id, e, t.swaps) !== undefined) {
+            queued[other.unit_number] = true
+            swapped++
+          }
         } else removed.push(e)
       }
     }
@@ -2731,6 +2737,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
       if (reworkTile[`${math.floor(e.position.x)},${math.floor(e.position.y)}`] && removed.indexOf(e) < 0) removed.push(e)
     }
     RT.deferUntilSwapped(ctx.faction, b, removed, ctx.tick, layout)
+    RT.deferLines(ctx.faction, b, ctx.tick, layout)
     // P90 (user, in-session 2026-12-23; B480, B451): the swaps rank just below the goal's new pieces. Not when pick-ups
     // wait for the swaps: then the new pieces wait for them too.
     if (ctx.config.newPiecesFirst && (b.clearAfterUpgrade ?? []).length === 0 && parts.modules.length + parts.routes.length > 0) JF.swapsLast(ctx.faction, b, jobPriority)

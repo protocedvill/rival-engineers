@@ -266,6 +266,23 @@ export function addUpgradeJob(faction: FactionState, target: LuaEntity, name: st
   return job.id
 }
 
+/**
+ * B500: the other end of the underground belt `e`, whose swap is job `id`, joins that job when `swaps` give it the same
+ * tier: ends of two tiers do not connect, so swapped by two jobs the line stood cut until the second one's belt was made
+ * (`xx95p93` seed 1212121: for 1.3 h and more). Returns that end, or undefined.
+ */
+export function pairSwap(faction: FactionState, id: JobId, e: LuaEntity, swaps: { from: EntitySpec; to: EntitySpec }[]): LuaEntity | undefined {
+  if (e.type !== "underground-belt") return undefined
+  const other = e.neighbours as LuaEntity | undefined
+  const job = faction.board.jobs[id]
+  if (other === undefined || !other.valid || job === undefined || job.payload.kind !== "upgrade") return undefined
+  const p = job.payload
+  if (!swaps.some((s) => s.to.name === p.name && s.from.name === other.name && s.from.x === other.position.x && s.from.y === other.position.y && swapMatches(other, s.from))) return undefined
+  p.pair = other
+  job.materials = [{ item: p.item, count: 2 }]
+  return other
+}
+
 /** P90: puts a build's unfinished swaps just below its other jobs (`priority`), and marks them so their parts are crafted last. */
 export function swapsLast(faction: FactionState, b: { upgradeJobs?: JobId[]; swapsLast?: boolean }, priority: number): void {
   b.swapsLast = true
