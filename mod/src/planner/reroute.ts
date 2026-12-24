@@ -13,6 +13,7 @@ import { FOREIGN, FREE, OWN, Rect, isWet, TerrainView, tkey } from "./grid"
 import { dependentRoutes, LayoutState, pumpPoleLine, ripRoute, Route } from "./layout"
 import { cloneLayout, ConnectionRequest, newRoutingJob, runJob } from "./plan"
 import { LayoutPolicy } from "./policy"
+import type { Rider } from "./riders"
 
 export interface ReroutePlan {
   ok: boolean
@@ -23,6 +24,10 @@ export interface ReroutePlan {
   add: EntitySpec[]
   /** Route ids of the new layout that replace the ripped ones (build parts). */
   routes: RouteId[]
+  /** B503: connections that ride on another's route now (`PlanJob.covered`), by the connection they ride on. */
+  covered?: Record<string, string>
+  /** B503: riders the plan had to leave out: no way was found with them. `followRoutes` drops their edges, so the design plans them again. */
+  left?: string[]
 }
 
 /** The pole ids of a fluid route's pump poles (`pumpPoleLine`). */
@@ -61,7 +66,19 @@ export function rerouteConnection(r: Route, facts: ProtoFacts): ConnectionReques
  * `avoid`: tiles the new routes must not use (M7: a build's ghosts there could never be placed, though the terrain scan
  * reads them as free).
  */
-export function planReroute(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, routeIds: RouteId[], region: Rect, avoid?: Record<number, boolean>): ReroutePlan {
+/**
+ * `riders` (B503): the connections that ride on a route of the tree are routed again with it. When that fails, the tree
+ * is planned without them (a cut trunk comes first) and they are listed as `left`.
+ */
+export function planReroute(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, routeIds: RouteId[], region: Rect, avoid?: Record<number, boolean>, riders?: Rider[]): ReroutePlan {
+  const plan = rerouteWith(base, terrain, facts, policy, tier, routeIds, region, avoid, riders)
+  if (plan.ok || riders === undefined || plan.riding === undefined) return plan
+  const alone = rerouteWith(base, terrain, facts, policy, tier, routeIds, region, avoid)
+  if (alone.ok) alone.left = plan.riding
+  return alone.ok ? alone : plan
+}
+
+function rerouteWith(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, routeIds: RouteId[], region: Rect, avoid?: Record<number, boolean>, riders?: Rider[]): ReroutePlan & { riding?: string[] } {
   const layout = cloneLayout(base)
   const before: EntitySpec[] = []
   const conns: ConnectionRequest[] = []
@@ -88,6 +105,14 @@ export function planReroute(base: LayoutState, terrain: TerrainView, facts: Prot
       conns.push(rerouteConnection(r, facts))
     }
     for (const rid of group) ripRoute(layout, rid)
+  }
+  const riding: string[] = []
+  const rippedConns: Record<string, boolean> = {}
+  for (const c of conns) rippedConns[c.id] = true
+  for (const x of riders ?? []) {
+    if (!rippedConns[x.on]) continue
+    conns.push(x.conn)
+    riding.push(x.conn.id)
   }
   if (conns.length === 0) return { ok: false, reason: "no route to reroute", layout: base, remove: [], add: [], routes: [] }
   // M7d.5: a reroute of a route whose source port already feeds another remaining route must join it with a splitter
@@ -131,7 +156,7 @@ export function planReroute(base: LayoutState, terrain: TerrainView, facts: Prot
   if (job.phase !== "done") {
     const why: string[] = []
     for (const [k, v] of pairs(job.failures)) why.push(`${k}: ${v}`)
-    return { ok: false, reason: `reroute failed: ${why.join("; ")}`, layout: base, remove: [], add: [], routes: [] }
+    return { ok: false, reason: `reroute failed: ${why.join("; ")}`, layout: base, remove: [], add: [], routes: [], riding: riding.length > 0 ? riding : undefined }
   }
   const routes: RouteId[] = []
   const wanted: Record<string, boolean> = {}
@@ -150,5 +175,5 @@ export function planReroute(base: LayoutState, terrain: TerrainView, facts: Prot
   for (const [rid] of pairs(seen)) changed[rid as string] = true
   for (const rid of routes) changed[rid] = true
   const by = bystanderDiff(base, job.layout, changed)
-  return { ok: true, layout: job.layout, remove: [...d.remove, ...by.remove], add: [...d.add, ...by.add], routes }
+  return { ok: true, layout: job.layout, remove: [...d.remove, ...by.remove], add: [...d.add, ...by.add], routes, covered: job.covered }
 }

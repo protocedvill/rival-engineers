@@ -14,6 +14,8 @@ import { preparePlanDelta } from "../src/planner/plan-delta"
 import { cutsOwnTrunk, ripWithJoins } from "../src/planner/move"
 import { planReroute } from "../src/planner/reroute"
 import { mergeGoals } from "../src/planner/merge"
+import { addEdge, newGraph } from "../src/planner/logical"
+import { followRoutes, ridersOf } from "../src/planner/riders"
 import { cloneLayout, ConnectionRequest, newPlanJob, newRoutingJob, planNow, PlanRequest, portFedByOther, replacementAvoid, ripForReplace, runJob } from "../src/planner/plan"
 import { EARLY_COMPACT, LayoutPolicy, packingScorer, placementTerms, policyIds, registerPolicy, selectPolicy } from "../src/planner/policy"
 import { newTraceSink, planTrace } from "../src/planner/trace"
@@ -1185,6 +1187,37 @@ test("M7 B (seed 11 g111): a heir's merges into one tap tree: the join above the
   eq(job.covered?.[other], routed, `${other} rides on ${routed}`)
   ok(landsDownstream(state, `route:${routed}`, { module: "b", port: "in" }) && landsDownstream(state, `route:${routed}`, { module: "c", port: "in" }), "one join feeds both ports")
   noProblems(state, terrain, "one heir join")
+
+  // B503 (xx95rand seed 3088988): a reroute of the carrying route takes its rider with it, and the graph follows.
+  for (const rid of state.routeOrder) state.routes[rid].fixed = true
+  const edge = (role: string, to: string, physical: string[]) => ({ id: `e:${role}`, role, kind: "belt" as const, item: "iron-plate", from: moduleId("m"), fromPort: "out", to: moduleId(to), toPort: "in", plannedRate: 1, physical })
+  const g = newGraph()
+  addEdge(g, edge(routed, routed === "mb" ? "b" : "c", [`route:${routed}`]))
+  addEdge(g, edge(other, other === "mb" ? "b" : "c", [`route:${routed}`]))
+  const region = { x: 0, y: 0, w: 40, h: 30 }
+  let layout = state
+  for (const round of ["first", "second"]) {
+    const riders = ridersOf(g, layout)
+    eq(riders.map((r) => `${r.conn.id}@${r.on}`).join(" "), `${other}@${routed}`, `${round}: the rider and what it rides on`)
+    const plan = planReroute(layout, terrain, F, tp, YELLOW, [routeId(`route:${routed}`)], region, undefined, riders)
+    ok(plan.ok, `${round}: rerouted (${plan.reason})`)
+    followRoutes(g, plan.layout, plan.covered)
+    for (const id of g.edgeOrder) {
+      const e = g.edges[id]
+      for (const rid of e.physical) ok(plan.layout.routes[rid as never] !== undefined, `${round}: ${e.role}'s route ${rid} exists`)
+      ok(e.physical.some((rid) => landsDownstream(plan.layout, rid, { module: e.to, port: "in" })), `${round}: ${e.role} still arrives`)
+    }
+    layout = plan.layout
+  }
+  // A rider that finds no way is left out rather than keep the trunk cut, and its edge goes: the design plans it again.
+  const lost = { on: connectionId(routed), conn: { ...conn(other, "m", "nowhere"), merge: true } }
+  const without = planReroute(layout, terrain, F, tp, YELLOW, [routeId(`route:${routed}`)], region, undefined, [lost])
+  ok(without.ok, `rerouted without it (${without.reason})`)
+  eq((without.left ?? []).join(" "), other, "the rider left out")
+  followRoutes(g, without.layout, without.covered, undefined, without.left)
+  eq(g.edgeOrder.join(" "), `e:${routed}`, "its edge is gone, the carrier's stays")
+  // Left out of the request, the rider would have been dropped without a word: the reroute alone does not name it.
+  eq(planReroute(state, terrain, F, tp, YELLOW, [routeId(`route:${routed}`)], region).covered?.[other], undefined, "without its riders it is unknown")
 })
 
 test("plan: a module whose port is walled in is re-placed elsewhere, then routed", () => {

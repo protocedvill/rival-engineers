@@ -23,6 +23,7 @@ import * as IDS from "../shared/ids"
 import { abandonParts, applyDiff, checkBuild, cloggedBelts, obstaclesFor, oldPieces, portSnapshot, routeCheck } from "../planner/conflicts"
 import type { BuildCheck } from "../planner/conflicts"
 import { planReroute } from "../planner/reroute"
+import * as RI from "../planner/riders"
 import { CompareOptions, CompareResult, ConnectionRequest, logisticsFirst, ModuleRequest, overlongSegment, PlanEvidence, PlanRequest, portFedByOther } from "../planner/plan"
 import { sealedInputs } from "../planner/placement"
 import * as PW from "../planner/power"
@@ -1470,7 +1471,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     const ore = GROW.maxExpandable(f.layout, RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t), false), prototypeFacts, policy, gr.node)
     if (ore >= 1 && ore < gr.units) gr.units = ore
   }
-  const plan = GROW.planGrowth(f.layout, RT.growthClaimView(ctx.faction.name, ctx.surface, terrainView(t)), prototypeFacts, policy, tier, gr.node, gr.units, ctx.entities.pole ?? "small-electric-pole", `poles:g${f.nextGoal}:`, gr.reclaim === true, true, ctx.config.factoryGrowMaxPickup)
+  const plan = GROW.planGrowth(f.layout, RT.growthClaimView(ctx.faction.name, ctx.surface, terrainView(t)), prototypeFacts, policy, tier, gr.node, gr.units, ctx.entities.pole ?? "small-electric-pole", `poles:g${f.nextGoal}:`, gr.reclaim === true, true, ctx.config.factoryGrowMaxPickup, RI.ridersOf(f.graph, f.layout))
   if (!plan.ok) {
     f.growthDiagnostics ??= {}
     // B293: the same failure as its last try (the same blocking tile) means nothing around it changed: the growth is
@@ -1589,19 +1590,8 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   node.module = m.canonical.id
   node.lifecycle = "building"
   node.goal = g.id
-  for (const id of f.graph.edgeOrder) {
-    const e = f.graph.edges[id]
-    if (e.kind !== "belt" || plan.rerouted.indexOf(e.role) < 0) continue
-    // Its new route (a splitter tap: its root's too).
-    const physical: string[] = []
-    for (const rid of f.layout.routeOrder) {
-      const r = f.layout.routes[rid]
-      if (r.conn !== e.role) continue
-      if (r.tapOf !== undefined) physical.push(r.tapOf)
-      physical.push(rid)
-    }
-    e.physical = physical.length > 0 ? physical : [`route:${e.role}`]
-  }
+  // Their new routes (a splitter tap: its root's too; B503: a covered merge, those of the connection it rides on).
+  RI.followRoutes(f.graph, f.layout, plan.job?.covered, plan.rerouted)
   const clearJobs: IDS.JobId[] = []
   const taken: Record<number, boolean> = {}
   for (const e of plan.add) {
@@ -3041,7 +3031,7 @@ export function reroute(ctx: Ctx, g: FactoryGoal, entry: Entry, routes: IDS.Rout
   const maxUg = maxUndergroundNow(ctx)
   if (maxUg !== undefined) all = all.map((x) => ({ ...x, maxUnderground: math.min(x.maxUnderground, maxUg) }))
   const region: Rect = { x: f.center.x - g.radius, y: f.center.y - g.radius, w: 2 * g.radius, h: 2 * g.radius }
-  const plan = planReroute(f.layout, RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t)), prototypeFacts, RT.entryPolicy(entry), all[0], routes, region, avoid)
+  const plan = planReroute(f.layout, RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t)), prototypeFacts, RT.entryPolicy(entry), all[0], routes, region, avoid, RI.ridersOf(f.graph, f.layout))
   if (!plan.ok) {
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id}: ${plan.reason}`)
     return false
@@ -3058,18 +3048,8 @@ export function reroute(ctx: Ctx, g: FactoryGoal, entry: Entry, routes: IDS.Rout
   for (const k of BL.partTiles(plan.layout, { modules: [], routes: plan.routes, poles: [] })) reserved[k] = true
   resyncReserved(ctx.faction, plan.layout)
   // Graph edges: their physical routes.
-  for (const id of f.graph.edgeOrder) {
-    const e = f.graph.edges[id]
-    if (e.kind !== "belt") continue
-    const physical: string[] = []
-    for (const rid of plan.layout.routeOrder) {
-      const r = plan.layout.routes[rid]
-      if (r.conn !== e.role) continue
-      if (r.tapOf !== undefined) physical.push(r.tapOf)
-      physical.push(rid)
-    }
-    if (physical.length > 0) e.physical = physical
-  }
+  RI.followRoutes(f.graph, plan.layout, plan.covered, undefined, plan.left)
+  if (plan.left !== undefined) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id}: ${plan.left.join(", ")} rode on the rerouted belts and found no way with them: the design plans it again (B503)`)
   // Old pieces first (picked up by the crew, items kept), then the new ghosts: a ghost can't go where a belt stands.
   const d = applyDiff(ctx.surface, ctx.faction, plan.remove, [], { priority: b.priority }, f.layout)
   // B328 (b327r seed 44444, g106): a plan whose stamp failed has no ghosts yet (`b.ghosts` unset). Its rework used to
@@ -3746,7 +3726,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       }
       const pad = policy.router.margin
       const region: Rect = { x: x1 - pad, y: y1 - pad, w: x2 - x1 + 2 * pad, h: y2 - y1 + 2 * pad }
-      const plan = planReroute(f.layout, RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t)), prototypeFacts, policy, all[0], tree, region)
+      const plan = planReroute(f.layout, RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t)), prototypeFacts, policy, all[0], tree, region, undefined, RI.ridersOf(f.graph, f.layout))
       if (!plan.ok) {
         log(`[rival-engineers] faction ${ctx.faction.name}: B88 reroute of ${tree.join(", ")} failed: ${plan.reason}`)
         return false
@@ -3779,18 +3759,8 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       const reserved = ctx.faction.brain!.reserved
       for (const k of BL.partTiles(plan.layout, { modules: [], routes: plan.routes, poles: [] })) reserved[k] = true
       resyncReserved(ctx.faction, plan.layout)
-      for (const id of f.graph.edgeOrder) {
-        const e = f.graph.edges[id]
-        if (e.kind !== "belt") continue
-        const physical: string[] = []
-        for (const rid of plan.layout.routeOrder) {
-          const r = plan.layout.routes[rid]
-          if (r.conn !== e.role) continue
-          if (r.tapOf !== undefined) physical.push(r.tapOf)
-          physical.push(rid)
-        }
-        if (physical.length > 0) e.physical = physical
-      }
+      RI.followRoutes(f.graph, plan.layout, plan.covered, undefined, plan.left)
+      if (plan.left !== undefined) say(`${plan.left.join(", ")} rode on the rerouted belts and found no way with them: the design plans it again (B503)`)
       // B360 (`d98f11` seed 11, 20.3 h): picking up the whole tree before placing anything cut a mall iron trunk and
       // every tap on it for the length of a 959-piece rebuild, and blue science fell to 0. New plain belts, pipes and
       // poles on tiles the old pieces leave free go first (make before break, as D71 does for poles); the old pieces are

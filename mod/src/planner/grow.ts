@@ -21,6 +21,7 @@ import { growthRouteBlockers, HEAD_GROWTH_OPENS_BELT, isMining, moduleFluidBlock
 import { LayoutPolicy } from "./policy"
 import { polesNow, unpoweredModules } from "./power"
 import { pumpPoles, rerouteConnection } from "./reroute"
+import type { Rider } from "./riders"
 
 /** Cap a growth tier's underground reach before `logistics` (1 = no undergrounds). */
 export function limitUnderground(tier: BeltTier, max: number | undefined): BeltTier {
@@ -57,7 +58,7 @@ function growthEnds(m: PlacedModule, reclaim: boolean): GrowEnd[] {
 }
 
 /** Plans growth against the faction's built terrain, using the required ground of each candidate end. */
-export function planGrowth(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole = "small-electric-pole", polePrefix = "poles:grow:", reclaim = false, keepRoutes = true, maxPickup = 0): GrowthPlan {
+export function planGrowth(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole = "small-electric-pole", polePrefix = "poles:grow:", reclaim = false, keepRoutes = true, maxPickup = 0, riders: Rider[] = []): GrowthPlan {
   const m = findModule(base, id)
   if (m === undefined) return failedGrowth(base, `no module ${id}`)
   let keptWhy: string | undefined
@@ -84,11 +85,11 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
         // A wider rip or tap-group fallback can select the same routes. Search that layout only once.
         if (lastRoots !== undefined && lastRoots.length === roots.length && roots.every((rid, i) => rid === lastRoots![i])) continue
         lastRoots = roots
-        let plan = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, end, roots)
+        let plan = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, end, roots, riders)
         while (plan.movedRoute !== undefined && !moved[plan.movedRoute]) {
           moved[plan.movedRoute] = true
           lastRoots = growthRouteRoots(base, id, blockers, moved, full, legOnly)
-          plan = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, end, lastRoots)
+          plan = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, end, lastRoots, riders)
         }
         if (plan.ok) {
           plan.keptWhy = keep && !full ? `${keptWhy ?? "routes not kept"}; ripped only the routes in the way` : keptWhy
@@ -212,7 +213,7 @@ function keptPortTiles(layout: LayoutState, m: PlacedModule): Record<number, boo
 }
 
 /** Rips the selected route groups on a private layout, expands at this end, and reconnects every ripped connection. */
-function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole: string, polePrefix: string, reclaim: boolean, end: GrowEnd, roots: RouteId[]): GrowthPlan {
+function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole: string, polePrefix: string, reclaim: boolean, end: GrowEnd, roots: RouteId[], riders: Rider[]): GrowthPlan {
   const layout = cloneLayout(base)
   const m = findModule(layout, id)!
   const before = partEntities(layout, { modules: [id], routes: [], poles: [] })
@@ -241,6 +242,10 @@ function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts,
     // B91: ripRoute takes the taps; the joins onto the group's belts go too.
     for (const gid of group) for (const removed of ripRoute(layout, gid)) ripped.push(removed)
   }
+  // B503: what rode on a ripped route is routed again too.
+  const rippedConns: Record<string, boolean> = {}
+  for (const c of conns) rippedConns[c.id] = true
+  for (const x of riders) if (rippedConns[x.on]) conns.push(x.conn)
   // Every other route stays put.
   for (const rid of layout.routeOrder) layout.routes[rid].fixed = true
   const rect = { ...m.rect }
