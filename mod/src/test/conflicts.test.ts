@@ -1201,6 +1201,15 @@ describe("faction conflicts", () => {
     tapRoute("b415-tap-fallback", false, false, false, true)
   })
 
+  // B504 (xx95fix seeds 3333, 44444): the same for a merge: a second provider joining the line that feeds a consumer.
+  test("B504: a provider that merges onto a built route sets its splitter over the belt; the route is never cut", () => {
+    mergeRoute("b504-merge", false)
+  })
+
+  test("B504: a merge whose in-place swap fails is still built", () => {
+    mergeRoute("b504-merge-fallback", true)
+  })
+
   // B441 (mf23 seed 222 g165): the belt under the tap's splitter was deferred until every tier swap of the build was done, and
   // with it all the build's new pieces (3.9 h). With no fast belt in stock the swaps stay open: the tap is built regardless.
   test("B441: a tap on a line whose belts wait for their tier swaps is built before those swaps", () => {
@@ -1614,6 +1623,67 @@ function tapRoute(id: string, unbuilt: boolean, abandon = false, abandonTrunk = 
     delete storage.factories!["b19-base"]
     removePlan(id)
     log(`[m6] ${id} tap on a built route built at tick ${game.tick}`)
+    done()
+    return false
+  })
+}
+
+/** B504: a second ore source merges onto the built ore route; its splitter takes the place of one of the route's belts. */
+function mergeRoute(id: string, failSwap: boolean): void {
+  const lab = createLab(64)
+  const f = faction(lab, "merge", 10, 0, false)
+  f.brain!.goals = []
+  const { layout, ghosts } = smeltingLab(lab, f.force)
+  revive(ghosts)
+  const ox = math.floor(lab.origin.x)
+  const oy = math.floor(lab.origin.y)
+  // A stand-in second provider: a belt outlet with no machines.
+  const def: ModuleDef = { id: "src", params: {}, footprint: { w: 1, h: 1 }, entities: [], ports: [{ id: "out", kind: "belt-out", pos: { x: 0.5, y: 0.5 }, dir: EAST, item: "iron-ore" }], rates: { inputs: [], outputs: [] } } as never
+  const src: PlacedModule = { id: moduleId("src"), canonical: def, def, transform: { rot: 0, mirror: false }, origin: { x: ox + 16, y: oy + 4 }, rect: { x: ox + 16, y: oy + 4, w: 1, h: 1 } }
+  commitModule(layout, src, prototypeFacts, 0)
+  for (const m of layout.modules) m.fixed = true
+  for (const rid of layout.routeOrder) layout.routes[rid].fixed = true
+  storage.factories ??= {}
+  storage.factories["b19-base"] = { layout } as never
+  const chest = lab.surface.create_entity({ name: "iron-chest", position: at(lab, 20.5, 20.5), force: f.force })!
+  chest.insert({ name: "splitter", count: 2 })
+  chest.insert({ name: "transport-belt", count: 120 })
+  addStockpile(f, chest)
+  if (getPlannerEntry(id) !== undefined) removePlan(id)
+  startPlan({ id, surface: lab.surface.name, force: f.force, faction: f.name, baseFaction: "b19-base", topology: "splitter-tap", request: { modules: [], splitters: true, connections: [{ id: connectionId("ore2"), from: { module: moduleId("src"), port: "out" }, to: { module: moduleId("smelt"), port: "in-ore" }, merge: true }], center: { x: ox, y: oy }, region: { x: ox - 60, y: oy - 60, w: 120, h: 120 } } })
+  let trunk: { x: number; y: number } | undefined
+  let swapFailed = false
+  async(60 * 60 * 30)
+  on_tick(() => {
+    const e = getPlannerEntry(id)!
+    if (e.phase === "scan" || e.phase === "plan") return
+    const job = e.job!
+    if (trunk === undefined) {
+      assert(e.phase === "done", `plan failed: ${serpent.line(job.failures)}`)
+      const ms = job.layout.routes["route:ore2"]?.mergeSplitter
+      assert(ms !== undefined, "the new route merges with a splitter")
+      trunk = { x: ms!.x + 0.5, y: ms!.y + 0.5 }
+      startBuild(e, { parts: { modules: [], routes: [routeId("route:ore2")], poles: [] }, priority: 90 })
+      return
+    }
+    if (failSwap && !swapFailed) {
+      for (const [, j] of pairs(e.build!.tapSwaps ?? {})) {
+        failJob(f.board, j as JobId, "test", game.tick)
+        swapFailed = true
+      }
+    }
+    if (!failSwap) assert(lab.surface.count_entities_filtered({ type: ["transport-belt", "splitter"], force: f.force, position: trunk }) === 1, "a belt or the splitter carries the route")
+    if (e.build!.phase !== "done") return
+    if (lab.surface.count_entities_filtered({ type: "entity-ghost", force: f.force }) > 0) return
+    assert(!failSwap || swapFailed, "the swap was failed")
+    for (const rid of ["route:ore", "route:ore2"]) {
+      const p = followRoute(lab.surface, job.layout, job.layout.routes[rid])
+      assert(p === undefined, `${rid}: ${p}`)
+    }
+    assert(lab.surface.count_entities_filtered({ name: "splitter", force: f.force }) === 1, "one splitter")
+    assert(e.build!.failed.length === 0, `ghosts failed: ${e.build!.failed.join("; ")}`)
+    delete storage.factories!["b19-base"]
+    removePlan(id)
     done()
     return false
   })

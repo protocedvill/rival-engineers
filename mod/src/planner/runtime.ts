@@ -946,7 +946,11 @@ function newerSplitterTiles(entry: PlannerEntry, layout: LayoutState, built: Bui
   return out
 }
 
-/** The new splitter taps of `parts` that replace a belt of a route outside `parts` (the base layout's), and that tile's centre. */
+/**
+ * The new splitters of `parts` that replace a belt of a route outside `parts` (the base layout's), and that tile's centre:
+ * a tap's first piece and (B504) a merge's last. Merges were left out: `xx95fix` seeds 3333 and 44444 and `xx95rand` seed
+ * 5581724 each lost blue science to one belt picked up at a merge whose splitter then waited its turn.
+ */
 function tapSpots(layout: LayoutState, parts: BuildParts | undefined): { x: number; y: number; route: RouteId }[] {
   const out: { x: number; y: number; route: RouteId }[] = []
   if (parts === undefined) return out
@@ -954,10 +958,12 @@ function tapSpots(layout: LayoutState, parts: BuildParts | undefined): { x: numb
   for (const id of parts.routes) mine[id] = true
   for (const id of parts.routes) {
     const r = layout.routes[id]
-    if (r === undefined || r.tapOf === undefined || mine[r.tapOf]) continue
+    if (r === undefined) continue
     const st = r.steps[0]
-    if (st === undefined || st.kind !== "splitter") continue
-    out.push({ x: st.x + 0.5, y: st.y + 0.5, route: id })
+    if (r.tapOf !== undefined && !mine[r.tapOf] && st !== undefined && st.kind === "splitter") out.push({ x: st.x + 0.5, y: st.y + 0.5, route: id })
+    const ms = r.mergeSplitter
+    const trunk: RouteId | undefined = ms !== undefined ? layout.routeOcc[tkey(ms.x, ms.y)] : undefined
+    if (ms !== undefined && trunk !== undefined && trunk !== id && !mine[trunk]) out.push({ x: ms.x + 0.5, y: ms.y + 0.5, route: id })
   }
   return out
 }
@@ -970,7 +976,7 @@ export function onlySwaps(layout: LayoutState, parts: BuildParts | undefined, t:
   if (t.swaps.length === 0 || t.add.length > 0) return false
   const taps: Record<number, number> = {}
   for (const spot of tapSpots(layout, parts)) {
-    const s = tapSplitter(layout, spot.route)
+    const s = tapSplitter(layout, spot)
     if (s !== undefined) taps[tkey(math.floor(spot.x), math.floor(spot.y))] = s.dir
   }
   return t.remove.every((e) => prototypes.entity[e.name]?.type === "transport-belt" && taps[tkey(math.floor(e.x), math.floor(e.y))] === e.dir)
@@ -982,14 +988,15 @@ export function tappedBelts(surface: LuaSurface, layout: LayoutState, parts: Bui
   return out
 }
 
-/** The splitter a tap route starts with, as the entity to build. */
-function tapSplitter(layout: LayoutState, route: RouteId): EntitySpec | undefined {
-  for (const s of partEntities(layout, { modules: [], routes: [route], poles: [] })) if (prototypes.entity[s.name]?.type === "splitter") return s
+/** The splitter of `spot`'s route on that tile, as the entity to build. */
+function tapSplitter(layout: LayoutState, spot: { x: number; y: number; route: RouteId }): EntitySpec | undefined {
+  const at = tkey(math.floor(spot.x), math.floor(spot.y))
+  for (const s of partEntities(layout, { modules: [], routes: [spot.route], poles: [] })) if (prototypes.entity[s.name]?.type === "splitter" && specTiles(s).indexOf(at) >= 0) return s
   return undefined
 }
 
 /**
- * B19: a new tap's splitter takes the place of a belt of a built route. B415 (`rx12` seed 5581724, 9.8-11.1 h): the belt was
+ * B19: a new tap's (B504: or merge's) splitter takes the place of a belt of a built route. B415 (`rx12` seed 5581724, 9.8-11.1 h): the belt was
  * picked up before the build and the splitter then waited its turn among the goal's 2,535 pieces, so the circuits of the
  * blue-science row stopped for 1.3 game-hours. The crew now sets the splitter over the belt as a player does (an
  * in-place swap job), so the trunk runs until then; the stamp leaves its tiles to the swap (B380).
@@ -1019,7 +1026,7 @@ function tapsPending(b: BuildState, surface: LuaSurface, force: string, layout: 
         const j = getJob(faction.board, tried)
         if (j !== undefined && j.status !== "done" && j.status !== "failed") continue
       }
-      const s = tapSplitter(layout, spot.route)
+      const s = tapSplitter(layout, spot)
       dropBackgroundSwap(faction, e)
       const swap = tried === undefined && s !== undefined && e.direction === s.dir ? addUpgradeJob(faction, e, s.name, b.priority, { x: s.x, y: s.y }) : undefined
       if (swap !== undefined) {
@@ -1050,7 +1057,7 @@ function retryTaps(entry: PlannerEntry, faction: FactionState, b: BuildState): b
   if (b.upgradeJobs !== undefined && anyUnfinished(faction, b.upgradeJobs)) return true
   let queued = false
   for (const spot of tapSpots(layout, b.parts)) {
-    const s = tapSplitter(layout, spot.route)
+    const s = tapSplitter(layout, spot)
     if (s === undefined) continue
     if (findEntities(surface, { name: s.name, force: entry.force, position: { x: spot.x, y: spot.y }, limit: 1 }).some((e) => e.direction === s.dir)) continue
     // `createSpec` returns the splitter's own ghost when it stands already.
@@ -1306,7 +1313,7 @@ export function deferUntilSwapped(faction: FactionState, b: BuildState, pieces: 
   const taps: Record<number, number> = {}
   if (layout !== undefined) {
     for (const spot of tapSpots(layout, b.parts)) {
-      const s = tapSplitter(layout, spot.route)
+      const s = tapSplitter(layout, spot)
       if (s !== undefined) taps[tkey(math.floor(spot.x), math.floor(spot.y))] = s.dir
     }
   }
