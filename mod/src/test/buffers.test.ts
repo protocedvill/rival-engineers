@@ -3,6 +3,7 @@ import { clearConfigOverrides, setConfigOverride } from "../config"
 import { bufferSources, registerBuffer } from "../modules/buffers"
 import { generatedModule } from "../modules/library"
 import { stampModule } from "../modules/stamp"
+import { limitMallChest, noteDemand } from "../strategy/factory-report"
 import { at, createLab } from "./lab"
 
 // D42 / B5: module buffer depots. A buffer chest's ghost is registered; when the crew builds it (revive, as the
@@ -30,6 +31,34 @@ describe("D42 buffer depots", () => {
     // A chest that is not a registered buffer keeps its slots.
     const other = lab.surface.create_entity({ name: "iron-chest", position: at(lab, 3.5, 0.5), force: "player", raise_built: true })!
     assert(other.get_inventory(defines.inventory.chest)!.get_bar() === other.get_inventory(defines.inventory.chest)!.length + 1, "unrelated chest untouched")
+  })
+
+  test("P112: a mall chest for a rarely used item is limited by its need and cost; a common item's is not", () => {
+    const lab = createLab(8)
+    const factories = (storage.factories ??= {})
+    factories["p112"] = {} as never
+    const bar = (item: string, x: number): number => {
+      const chest = lab.surface.create_entity({ name: "iron-chest", position: at(lab, x, 0.5), force: "player" })!
+      limitMallChest("p112", chest, item)
+      return chest.get_inventory(defines.inventory.chest)!.get_bar()
+    }
+    noteDemand("p112", { "assembling-machine-1": 46, "electric-mining-drill": 64, splitter: 14, "transport-belt": 2000 })
+    noteDemand("p112", { "assembling-machine-1": 3 })
+    setConfigOverride("mallSpareOre", 0)
+    const off = bar("assembling-machine-1", 0.5)
+    const first = lab.surface.find_entity("iron-chest", at(lab, 0.5, 0.5))!
+    const again = (spare: number): number => {
+      setConfigOverride("mallSpareOre", spare)
+      limitMallChest("p112", first, "assembling-machine-1")
+      return first.get_inventory(defines.inventory.chest)!.get_bar()
+    }
+    const toggled = [again(1000), again(0)]
+    setConfigOverride("mallSpareOre", 1000)
+    const bars = [bar("assembling-machine-1", 1.5), bar("electric-mining-drill", 2.5), bar("splitter", 3.5), bar("transport-belt", 4.5)]
+    delete factories["p112"]
+    assert(toggled.join(",") === "3,33", `switched on, then off again (${toggled.join(",")})`)
+    assert(off === 33, `off: every slot (${off})`)
+    assert(bars.join(",") === "3,3,2,33", `two stacks of assemblers and drills, one of splitters, a whole chest of belts (${bars.join(",")})`)
   })
 
   test("validation stamps (D33) bar every slot of a module's buffer chest", () => {

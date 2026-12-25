@@ -280,6 +280,7 @@ function think(faction: FactionState, brain: BrainState, config: Config, tick: n
   countStock(ctx)
   advanceGoals(ctx)
   scanJobs(ctx)
+  if (ctx.config.mallSpareOre > 0) FRP.noteDemand(ctx.faction.name, ctx.demand)
   maintain(ctx)
   equipCrew(ctx)
   reconcile(ctx)
@@ -1401,7 +1402,10 @@ function registerSupplies(ctx: Ctx): void {
     seen[entity.unit_number] = true
     points.push({ entity, inventory, item, keep, kind })
   }
-  for (const c of FRP.supplyChests(ctx.faction.name)) add(c.entity, defines.inventory.chest, c.temp ? "temp-out" : c.stock ? "stock-out" : "chest-out")
+  for (const c of FRP.supplyChests(ctx.faction.name)) {
+    if (c.mall !== undefined) FRP.limitMallChest(ctx.faction.name, c.entity, c.mall)
+    add(c.entity, defines.inventory.chest, c.temp ? "temp-out" : c.stock ? "stock-out" : "chest-out")
+  }
   // B36: buffers of modules the planner stamped were never registered; register any built one that is missing.
   FRP.repairBuffers(ctx.faction.name)
   // D98 (user, in-session 2026-12-07): a production module's buffer is the crew's last resort for its item.

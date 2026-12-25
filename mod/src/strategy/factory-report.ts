@@ -10,6 +10,7 @@ import { isTempRole } from "./stage"
 import { findEntities } from "../work"
 import { bufferAt, bufferSlotsFor, registerBuffer, setBufferProduction, setBufferSlots } from "../modules/buffers"
 import { servesMall } from "../jobs/take-rank"
+import { mallSlots, notePeaks } from "./mall-stock"
 import type { FactoryState } from "./factory"
 import * as CS from "./constraints"
 import * as SW from "./stock-wait"
@@ -84,9 +85,9 @@ export function tempCells(factionName: string, item?: string): TempCell[] {
 // Material supply (B32): the factory's output chests (the mall's and the temporary cells') are supply points the crew
 // takes from directly when a job needs their items.
 
-/** Built chest-out port chests of the factory's sink modules (mall, temporary cells), in node order. */
-export function supplyChests(factionName: string): { entity: LuaEntity; temp: boolean; stock: boolean }[] {
-  const out: { entity: LuaEntity; temp: boolean; stock: boolean }[] = []
+/** Built chest-out port chests of the factory's sink modules (mall, temporary cells), in node order; `mall`: a mall chest's item. */
+export function supplyChests(factionName: string): { entity: LuaEntity; temp: boolean; stock: boolean; mall?: string }[] {
+  const out: { entity: LuaEntity; temp: boolean; stock: boolean; mall?: string }[] = []
   const f = getFactory(factionName)
   if (f === undefined) return out
   const faction = storage.factions[factionName]
@@ -101,16 +102,30 @@ export function supplyChests(factionName: string): { entity: LuaEntity; temp: bo
     if (n.lifecycle !== "built" && !stock) continue
     const m = findModule(f.layout, n.id)
     if (m === undefined) continue
-    const at: { x: number; y: number }[] = []
-    for (const p of m.def.ports) if (p.kind === "chest-out") at.push(p.pos)
-    if (stock) for (const e of m.def.entities) if (e.buffer === true) at.push(e)
-    for (const pos of at) {
+    const at: { pos: { x: number; y: number }; mall?: string }[] = []
+    for (const p of m.def.ports) if (p.kind === "chest-out") at.push({ pos: p.pos, mall: n.role === "mall" ? p.item : undefined })
+    if (stock) for (const e of m.def.entities) if (e.buffer === true) at.push({ pos: e })
+    for (const { pos, mall } of at) {
       // M7d.5: output chests may be passive providers.
       const chest = findEntities(surface, { type: ["container", "logistic-container"], force: faction.force, position: { x: m.origin.x + pos.x, y: m.origin.y + pos.y }, limit: 1 })[0]
-      if (chest !== undefined) out.push({ entity: chest, temp: isTempRole(n.role), stock })
+      if (chest !== undefined) out.push({ entity: chest, temp: isTempRole(n.role), stock, mall })
     }
   }
   return out
+}
+
+/** P112: follows what the open jobs ask for (`demand`), which sizes the mall's chests. */
+export function noteDemand(factionName: string, demand: Record<string, number>): void {
+  const f = getFactory(factionName)
+  if (f !== undefined) notePeaks((f.itemPeaks ??= {}), demand)
+}
+
+/** P112: limits a built mall chest for `item` (`mall-spare-ore`; 0: no limit). */
+export function limitMallChest(factionName: string, chest: LuaEntity, item: string): void {
+  const spareOre = getConfig().mallSpareOre
+  const slots = spareOre <= 0 ? undefined : mallSlots(item, getFactory(factionName)?.itemPeaks?.[item] ?? 0, spareOre, prototypes.item[item]?.stack_size ?? 1, prototypeFacts)
+  // Review: switched off in a running game, the whole chest opens again (nothing else limits a mall chest).
+  setBufferSlots(chest, slots ?? math.huge)
 }
 
 /**

@@ -202,6 +202,7 @@ export interface Config {
   sharedStockItems: string
   planForFinal: boolean
   plainRestoreBelts: boolean
+  mallSpareOre: number
   /** D90 / P67: organic growth (crowding weight, organic threshold, spacing step and cap). */
   plannerPlacementCrowding: number
   layoutOrganicMinModules: number

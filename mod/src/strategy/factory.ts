@@ -245,6 +245,8 @@ export interface FactoryState extends LatePoleState {
    * a second over the game so far) when they crossed it. Never shrinks, so the generated stock it opens stays put.
    */
   handMade?: Record<string, number>
+  /** P112: the most of each item the open jobs have asked for at once (`mall-stock.ts`). */
+  itemPeaks?: Record<string, number>
   /** D36 / B2 comparisons so far (telemetry): goal, attempt, decision and one line per alternative. */
   compares?: { goal: string; tick: number; research: boolean; why: string[] }[]
   /** D38: temporary factory cells built so far per product (never rebuilt once retired), and retired cells. */

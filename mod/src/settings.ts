@@ -871,6 +871,15 @@ data.extend([
     order: "l-kv",
   },
   {
+    // P112 (user, in-session 2026-12-24): off (0) while it is compared with the present behaviour.
+    type: "int-setting",
+    name: Settings.mallSpareOre,
+    setting_type: "runtime-global",
+    default_value: 0,
+    minimum_value: 0,
+    order: "l-kw",
+  },
+  {
     type: "double-setting",
     name: Settings.plannerPlacementCrowding,
     setting_type: "runtime-global",
