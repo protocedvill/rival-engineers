@@ -39,17 +39,18 @@ script.on_nth_tick(215999, function(e)
         if f.status == defines.entity_status.no_fuel then dry = dry + 1 end
       end
     end
-    if dry >= 4 then
+    -- And every fourth hour in any case, to replay why a row was or wasn't asked for (P91, P89).
+    if dry >= 4 or math.floor(e.tick / 215999) % 4 == 0 then
       local ok, err = pcall(remote.call, "rival-engineers", "design_debug", (string.gsub(force.name, "^rival%-", "")), string.format("dump:rival-engineers/designs/%s-t%d.lua", force.name, e.tick))
       log(string.format("[probe-design] tick=%d faction=%s dry furnaces=%d dump=%s", e.tick, force.name, dry, ok and (err and "written" or "no design") or tostring(err)))
     end
   end
 end)
 
--- Every 10 game-minutes from 5 h: the pending goal specs and what the goal selection holds them against, for modules
+-- Every 10 game-minutes from 2 h: the pending goal specs and what the goal selection holds them against, for modules
 -- that never grow to their planned size (blue-science rows, B465).
 script.on_nth_tick(36000, function(e)
-  if e.tick < 1080000 then return end
+  if e.tick < 432000 then return end
   local ok, s = pcall(remote.call, "rival-engineers", "goal_selection_snapshot", "1")
   if not ok or s == nil then log("[probe-goals] " .. tostring(s)) return end
   local st = { active = s.state.active, stalled = s.state.stalled, restoring = s.state.restoring, growsStarved = s.state.growsStarved, planning = s.state.planning }

@@ -23,6 +23,8 @@ export interface GoalSelectionSpec {
    * held by another production goal building, nor by power, labs, the steam block's growth or growth turns.
    */
   restoresSupply?: boolean
+  /** Its first four rows, for the goal probe only: the selection never reads it (B528, P89, P91: which row waited). */
+  roles?: string[]
   /** B291: a provider it needs has a sealed output that moves only after another goal finishes. */
   heldBy?: string
   /** B185: stock rows (roles) that must be built before this goal starts (a solar field's machine-made buildings). */
