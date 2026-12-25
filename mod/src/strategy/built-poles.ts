@@ -12,12 +12,45 @@ import { addedPoleKeys, standingJob, stepPoles } from "../planner/power"
 import type { BuiltPole } from "../planner/power"
 import type { TerrainView } from "../planner/grid"
 import { prototypeFacts } from "../modules/prototype-facts"
+import { getJob } from "../jobs/board"
+import type { FactionState } from "../jobs/types"
 
 /** Every built pole of `force` on `surface`, by tile key: its network, copper wires, and the own pole ghosts it is wired to. */
 export function builtPoles(surface: LuaSurface, force: string): Record<number, BuiltPole> {
   const out: Record<number, BuiltPole> = {}
   for (const p of surface.find_entities_filtered({ force, type: "electric-pole" })) out[key(p)] = builtPole(p)
   return out
+}
+
+/**
+ * B532 (`p91all` seed 6666666, 8.3-9.4 h): an oil field stood without power for an hour while each repair said "nothing
+ * missing": a planned pole counts as there while it is still a ghost. Names the layout's poles that are ghosts, by pole
+ * line (the longest three), with their place jobs' status and priority; "" when every one stands. A report only.
+ */
+export function unbuiltPoles(surface: LuaSurface, faction: FactionState, layout: LayoutState): string {
+  const line: Record<number, string> = {}
+  for (const p of layout.poles ?? []) line[tkey(p.x, p.y)] = p.line
+  const by: Record<string, { n: number; at: string; jobs: string[] }> = {}
+  const names: string[] = []
+  let total = 0
+  for (const g of surface.find_entities_filtered({ force: faction.force, ghost_type: "electric-pole" })) {
+    const l = line[key(g)]
+    if (l === undefined) continue
+    total++
+    const id = g.unit_number !== undefined ? faction.ghostJobs[g.unit_number] : undefined
+    const job = id !== undefined ? getJob(faction.board, id) : undefined
+    const what = job !== undefined ? `${job.status} at priority ${job.priority}` : "no job"
+    if (by[l] === undefined) {
+      by[l] = { n: 0, at: `${math.floor(g.position.x)},${math.floor(g.position.y)}`, jobs: [] }
+      names.push(l)
+    }
+    const b = by[l]
+    b.n++
+    if (b.jobs.indexOf(what) < 0) b.jobs.push(what)
+  }
+  if (total === 0) return ""
+  names.sort((a, b) => (by[a].n !== by[b].n ? by[b].n - by[a].n : a < b ? -1 : 1))
+  return `; ${total} planned poles are not built yet: ${names.slice(0, 3).map((l) => `${by[l].n} of ${l} from ${by[l].at} (${by[l].jobs.join(", ")})`).join("; ")}`
 }
 
 function key(e: LuaEntity): number {

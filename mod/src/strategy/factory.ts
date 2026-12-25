@@ -4180,7 +4180,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
           at = `; at the port: ${portSnapshot(ctx.surface, ctx.faction.force, f.layout, LG.connectModule(f.graph, e.to, inLayout) ?? e.to, e.toPort)}`
         }
         if (over !== undefined) at = `${at}; the game says ${over} is past the pipeline extent, though the layout's segments fit (B398)`
-        say(check.conflicts.length > 0 ? `blocked: ${check.conflicts[0].blocker}` : e.kind === "power" ? `nothing missing (${off ? "the layout's poles do not reach it" : island ? "its poles reach the grid's, but the game wired none: the next plan joins it (B210)" : "the layout's poles reach it"})` : `nothing missing${at}`)
+        say(check.conflicts.length > 0 ? `blocked: ${check.conflicts[0].blocker}` : e.kind === "power" ? `nothing missing (${off ? "the layout's poles do not reach it" : island ? "its poles reach the grid's, but the game wired none: the next plan joins it (B210)" : `the layout's poles reach it${BP.unbuiltPoles(ctx.surface, ctx.faction, f.layout)}`})` : `nothing missing${at}`)
         return
       }
     }

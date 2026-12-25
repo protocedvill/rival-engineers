@@ -2,7 +2,7 @@ import { LuaEntity, LuaForce, LuaSurface } from "factorio:runtime"
 import { clearConfigOverrides, getConfig, setConfigOverride } from "../config"
 import { moduleId, connectionId, routeId } from "../shared/ids"
 import type { ModuleId } from "../shared/ids"
-import { addStockpile, createFaction, destroyFaction } from "../jobs/faction"
+import { addPlaceJob, addStockpile, createFaction, destroyFaction } from "../jobs/faction"
 import { FactionState } from "../jobs/types"
 import { encodeWells, miningOutpost } from "../modules/generators"
 import { generatedModule } from "../modules/library"
@@ -22,6 +22,7 @@ import { selectPolicy } from "../planner/policy"
 import { BEFORE_BREAK_TYPES, placeBeforeBreak, stampParts } from "../planner/runtime"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { startBootstrap } from "../strategy/bootstrap"
+import { unbuiltPoles } from "../strategy/built-poles"
 import { add as setConstraint } from "../strategy/constraints"
 import { beginRetire, checkMineOre, powerFuelled, serviceRetiring } from "../strategy/fuel"
 import { FactoryGoal, FactoryState, getFactory, growNow, reconcileNow, refuelBoilers, remedyNow, replanGhostsNow, startFactory } from "../strategy/factory"
@@ -959,6 +960,27 @@ describe("M5b reconciler", () => {
     const add = goal?.growBuild?.add ?? []
     const ghosts = s.find_entities_filtered({ ghost_name: "small-electric-pole", position: { x: px + 0.5, y: py + 0.5 }, radius: 0.6 })
     assert(ghosts.length === 1 || add.some((e) => e.name === "small-electric-pole" && math.floor(e.x) === px && math.floor(e.y) === py), `the other line's lost pole is re-placed (${serpent.line(add.map((e) => `${e.name}@${e.x},${e.y}`))}; ${serpent.line(said)})`)
+  })
+
+  test("B532: a power repair with nothing missing names the planned poles that are still ghosts", () => {
+    // p91all seed 6666666: an oil field was dark for an hour and each repair said only "nothing missing".
+    const c = chainLab()
+    const s = c.lab.surface
+    const px = c.gears.rect.x - 3
+    const py = c.gears.rect.y
+    assert(unbuiltPoles(s, c.faction, c.f.layout) === "", `no ghosts, nothing to say (${unbuiltPoles(s, c.faction, c.f.layout)})`)
+    ;(c.f.layout.poles ??= []).push({ id: "pole:b532" as never, name: "small-electric-pole", x: px, y: py, line: "line:b532" as never })
+    const at = { x: px + 0.5, y: py + 0.5 }
+    const ghost = s.create_entity({ name: "entity-ghost", inner_name: "small-electric-pole", position: at, force: c.faction.force })!
+    const without = unbuiltPoles(s, c.faction, c.f.layout)
+    assert(without === `; 1 planned poles are not built yet: 1 of line:b532 from ${px},${py} (no job)`, without)
+    // A pole's job is raised above the build's own priority.
+    addPlaceJob(c.faction, ghost, { priority: 90 })
+    const withJob = unbuiltPoles(s, c.faction, c.f.layout)
+    assert(string.find(withJob, "(open at priority 150)", 1, true)[0] !== undefined, withJob)
+    // A pole ghost the layout does not hold is not its business.
+    s.create_entity({ name: "entity-ghost", inner_name: "small-electric-pole", position: { x: at.x, y: at.y - 2 }, force: c.faction.force })
+    assert(unbuiltPoles(s, c.faction, c.f.layout) === withJob, "a ghost outside the layout is left out")
   })
 
   test("B201: a belt gone from inside the consumer module is re-placed through the edge's repair (not its machines)", () => {
