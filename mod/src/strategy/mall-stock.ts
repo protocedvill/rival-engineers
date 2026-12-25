@@ -34,3 +34,11 @@ export function mallSlots(item: string, peak: number, spareOre: number, stack: n
   const spare = math.floor(math.min(peak, spareOre / math.max(1, rawCost(facts, item))))
   return math.max(1, math.ceil((peak + spare) / math.max(1, stack)))
 }
+
+/** P118 (user, in-session 2026-12-25: "just set the limit to one stack of 10"): stacks each chest of the roboport row keeps. */
+export const ROBOPORT_CHEST_STACKS = 1
+
+/** P118 (B536): the slots each chest of the stock row for `item` keeps: `slots` (D87), the roboport row's one stack. */
+export function stockChestSlots(item: string, slots: number): number {
+  return item === "roboport" ? math.min(slots, ROBOPORT_CHEST_STACKS) : slots
+}

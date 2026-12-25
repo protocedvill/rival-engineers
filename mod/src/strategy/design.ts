@@ -30,6 +30,7 @@ import type { Serves } from "./node-facts"
 import { solveNow, SolveResult } from "./solver"
 import type { Rebuild, RebuildDemand } from "./retire"
 import { addEntities, buildSeconds, BuildEstimate } from "./power-choice"
+import { stockChestSlots } from "./mall-stock"
 
 /** A module kind: a generator, or "curated" (params.id names the curated module). */
 export type ModuleKind = GeneratorName | "curated"
@@ -1005,7 +1006,7 @@ function addStock(ctx: DesignContext, w: Walk, st: StockItem, cluster: number): 
     const sd = sdef as ModuleDef
     const srole = stockRole(st.item)
     // B396: its chest fills from its producer's belt like a stock row's.
-    const srate = math.max(st.perSecond, stockFillRate(sd, st.item, ctx.stockSlots, ctx.facts.stackSize?.(st.item)), joined ? stockRowRate(ctx, st.item, r.category, buffer) : 0)
+    const srate = math.max(st.perSecond, stockFillRate(sd, st.item, ctx.stockSlots === undefined ? undefined : stockChestSlots(st.item, ctx.stockSlots), ctx.facts.stackSize?.(st.item)), joined ? stockRowRate(ctx, st.item, r.category, buffer) : 0)
     const sinputs: DesignPort[] = [{ port: `in-${st.item}`, item: st.item, rate: srate }]
     const snode: DesignNode = { role: srole, kind: "sink", generator: "buffer-sink", params: sinkParams, def: sd, item: st.item, need: 1, capacity: 1, inputs: sinputs, powerW: powerOf(sd.rates.inputs), cluster }
     if (st.generated === true) snode.generatedStock = true
@@ -1037,7 +1038,7 @@ function addStock(ctx: DesignContext, w: Walk, st: StockItem, cluster: number): 
   const full = outputRate(def, st.item)
   if (full <= EPS) return
   // B396: sized to fill its buffer chests, not only to make its stock target (a row never draws more than full speed).
-  const rate = math.max(st.perSecond, stockFillRate(def, st.item, ctx.stockSlots, ctx.facts.stackSize?.(st.item)))
+  const rate = math.max(st.perSecond, stockFillRate(def, st.item, ctx.stockSlots === undefined ? undefined : stockChestSlots(st.item, ctx.stockSlots), ctx.facts.stackSize?.(st.item)))
   const utilization = math.min(1, rate / full)
   const role = stockRole(st.item)
   const inputs = inputPorts(def, utilization)

@@ -10,7 +10,7 @@ import { isTempRole } from "./stage"
 import { findEntities } from "../work"
 import { bufferAt, bufferSlotsFor, registerBuffer, setBufferProduction, setBufferSlots } from "../modules/buffers"
 import { servesMall } from "../jobs/take-rank"
-import { mallSlots, notePeaks } from "./mall-stock"
+import { mallSlots, notePeaks, stockChestSlots } from "./mall-stock"
 import type { FactoryState } from "./factory"
 import * as CS from "./constraints"
 import * as SW from "./stock-wait"
@@ -144,10 +144,11 @@ export function repairBuffers(factionName: string): void {
     const m = findModule(f.layout, n.id)
     if (m === undefined) continue
     // D51 (user, 2026-11-26): a production module's buffer holds a few minutes of its output. Stock rows (robots,
-    // roboports) are stockpiles: they keep the full slots.
+    // roboports) are stockpiles: they keep the full slots, the roboport row one stack in each chest (P118).
     let slots = cfg.moduleBufferSlots
     const item = n.item
-    if (string.sub(n.role, 1, 6) !== "stock:" && item !== undefined) {
+    if (string.sub(n.role, 1, 6) === "stock:") slots = stockChestSlots(string.sub(n.role, 7), slots)
+    else if (item !== undefined) {
       const stack = prototypes.item[item]?.stack_size ?? 0
       const planned = rateIn(n.planned.outputs, item)
       slots = bufferSlotsFor(planned > 0 ? planned : rateIn(n.capacity.outputs, item), stack, cfg.moduleBufferMinutes, cfg.moduleBufferSlots)

@@ -1,4 +1,4 @@
-import { mallSlots, notePeaks } from "../src/strategy/mall-stock"
+import { mallSlots, notePeaks, stockChestSlots } from "../src/strategy/mall-stock"
 import { eq, run, test } from "./harness"
 import { vanillaFacts as F } from "./vanilla-facts"
 
@@ -27,6 +27,13 @@ test("P112: a peak only rises", () => {
   notePeaks(peaks, { splitter: 2, pipe: 9 })
   eq(peaks.splitter, 5, "kept")
   eq(peaks.pipe, 9, "new")
+})
+
+test("P118 (B536): each chest of the roboport row keeps one stack; other stock rows keep their slots", () => {
+  eq(stockChestSlots("roboport", 2), 1, "roboports: one stack of 10")
+  eq(stockChestSlots("roboport", 0), 0, "never more than the setting")
+  eq(stockChestSlots("construction-robot", 2), 2, "robots")
+  eq(stockChestSlots("storage-chest", 2), 2, "storage chests")
 })
 
 run("mall-stock")
