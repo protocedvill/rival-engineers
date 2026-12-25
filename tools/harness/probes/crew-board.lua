@@ -120,8 +120,8 @@ script.on_nth_tick(36001, function(e)
   if not ok then log("[probe-lanes] error " .. tostring(err)) end
 end)
 
--- Every game-hour, and once at 20 min: what was made of each build item so far (machines and hands, the force's
--- production statistics) and what recipes used up, to set against the crew's own crafts (telemetry `craftedBy`): how much
+-- Every game-hour, and once at 20 min: what machines made of each build item so far (the force's
+-- production statistics; they leave out the crew's own crafts) and what recipes used up, to set against the crew's own crafts (telemetry `craftedBy`): how much
 -- of the factory is hand-made (user, 2026-12-24). `tools/harness/hand_share.py` reads it.
 local MADE = { "transport-belt", "underground-belt", "splitter", "fast-transport-belt", "fast-underground-belt", "fast-splitter", "inserter", "long-handed-inserter",
   "fast-inserter", "small-electric-pole", "medium-electric-pole", "electric-mining-drill", "assembling-machine-1", "assembling-machine-2", "stone-furnace", "steel-furnace",
