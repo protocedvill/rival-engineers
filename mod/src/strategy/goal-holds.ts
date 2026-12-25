@@ -248,15 +248,26 @@ export function restoresSupplyAll(f: FactoryState, specs: GoalSpec[]): boolean[]
 }
 
 /**
+ * B535 (`b532rand` seed 8646103, 13.1 h): repair g276 rerouted 15 iron routes and placed the new belts beside the old ones
+ * first (B360). It stalled for want of fast belts, the next repair took it over (B379), and that queued its 3,153 old belts,
+ * still carrying ore, for pick-up with the new ones unbuilt: all seven iron mines stood still for 1.7 game-hours. A repair
+ * that has cut nothing yet keeps its routes, stalled or not: the old line runs, and other repairs wait for it (B180).
+ */
+export function keepsOldLine(g: Pick<FactoryGoal, "kind" | "growth" | "growBuild">): boolean {
+  if (g.kind !== "repair" || g.growth !== undefined || g.growBuild?.phase !== "poles") return false
+  return (g.growBuild.breakAfter ?? []).some((e) => e.valid && isBelt(e.type))
+}
+
+/**
  * B180 (m7-fresh6 seed 11, g111/g112): the parts building goals are still placing (route, module or pole-line ids), each
  * with its goal. A remedy that changed one of them under such a goal left that goal placing pieces no layout owned any
  * more (reported as orphans) and then blocked it on the new pieces; the remedy waits for the goal instead. A stalled
- * goal places nothing, so nothing waits for it (as in B52).
+ * goal places nothing, so nothing waits for it (as in B52), but for a repair whose old line still runs (B535).
  */
 export function placingOwners(f: FactoryState, tick: number, stallTicks: number, planParts: (this: void, plan: string) => BuildParts | undefined): Record<string, GoalId> {
   const out: Record<string, GoalId> = {}
   for (const g of f.goals) {
-    if (g.status !== "building" || goalStalled(tick, stallTicks, g)) continue
+    if (g.status !== "building" || (goalStalled(tick, stallTicks, g) && !keepsOldLine(g))) continue
     for (const e of g.growBuild?.add ?? []) out[e.owner] ??= g.id
     const parts = g.plan !== undefined ? planParts(g.plan) : undefined
     for (const id of [...(parts?.routes ?? []), ...(parts?.modules ?? [])]) out[id] ??= g.id
@@ -299,7 +310,7 @@ export function stalledRepairsHolding(f: FactoryState, tick: number, stallTicks:
   const out: FactoryGoal[] = []
   for (const g of f.goals) {
     if (g.kind !== "repair" || g.growth !== undefined || g.growBuild === undefined || g.growBuild.phase === "done") continue
-    if (!goalStalled(tick, stallTicks, g)) continue
+    if (!goalStalled(tick, stallTicks, g) || keepsOldLine(g)) continue
     if (g.growBuild.add.some((e) => owners[e.owner] === true)) out.push(g)
   }
   return out

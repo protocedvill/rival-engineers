@@ -51,6 +51,27 @@ test("B379 (fx3 seed 11, g113/g134): a stalled repair still holding pieces is fo
   eq(ids(["route:x"]), "", "a stalled repair holding none of the pieces stays")
 })
 
+test("B535 (b532rand seed 8646103, g276): a stalled repair whose old line still runs keeps its routes", () => {
+  const spec = (owner: string) => ({ name: "fast-transport-belt", x: 0.5, y: 0.5, dir: 0, owner })
+  const old = (type: string, valid = true) => ({ type, valid })
+  const staged = (id: string, route: string, breakAfter: unknown[], more: object = {}) =>
+    goal("building", { id, kind: "repair", plannedTick: 0, progressTick: 0, growBuild: { phase: "poles", clearJobs: [], add: [spec(route)], ghosts: [], placeJobs: [], breakAfter }, ...more } as never)
+  const line = staged("g276", "route:ore", [old("electric-pole"), old("transport-belt")])
+  const poles = staged("g277", "route:poles", [old("electric-pole")])
+  const lost = staged("g278", "route:lost", [old("transport-belt", false)])
+  const growth = staged("g279", "route:grow", [old("transport-belt")], { growth: { node: "n5" } })
+  const cut = goal("building", { id: "g280", kind: "repair", plannedTick: 0, progressTick: 0, growBuild: { phase: "clear", clearJobs: [], add: [spec("route:cut")], ghosts: [], placeJobs: [] } } as never)
+  const f = { goals: [line, poles, lost, growth, cut] } as unknown as FactoryState
+  const all: Record<string, boolean> = { "route:ore": true, "route:poles": true, "route:lost": true, "route:grow": true, "route:cut": true }
+  eq(stalledRepairsHolding(f, 3000, 2500, all).map((g) => g.id).join(","), "g277,g278,g280", "only the repairs with no running line left to keep are ended")
+  const owners = placingOwners(f, 3000, 2500, () => undefined)
+  eq(owners["route:ore"], "g276", "other repairs wait for the one whose old line runs")
+  eq(owners["route:poles"], undefined, "poles only: a stalled goal holds nothing")
+  eq(owners["route:lost"], undefined, "its old belts are gone: a stalled goal holds nothing")
+  eq(owners["route:grow"], undefined, "a stalled growth holds nothing, as before")
+  eq(owners["route:cut"], undefined, "a repair that has cut its line holds nothing, as before")
+})
+
 test("B185 (user, 2026-11-11): a solar power goal waits for the stock rows making its buildings", () => {
   const field = { role: "power#2", generator: "solar-field", def: { entities: [{ name: "solar-panel" }, { name: "accumulator" }, { name: "medium-electric-pole" }] } }
   const power = { kind: "power", nodes: [field], edges: [], techs: [] } as unknown as GoalSpec
