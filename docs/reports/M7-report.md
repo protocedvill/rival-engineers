@@ -2562,3 +2562,23 @@ productivity) is on `m7-dev` (691fea5) but not in these sweeps.
 - **Planning arena:** all 578 scored values identical across d41fcd8, ebfe03d, ab1c7c9, da6604b and B391; the fresh-map
   arena on 13 seeds (3333 and 12 random) gave 647/195/56 goals succeeded/failed/blocked and 442.9M work on d41fcd8,
   da6604b and B391 alike (only the order of parts in a failure message varies, per Lua process).
+
+### The fixed-seed bar is met (dfbb48c, 2026-12-25)
+
+`m7-fixed10-ranked.toml`, crew of 4, on dfbb48c (the B531 fix; P94-P96 on, the other options off): **10 of 10**
+(`b531fix`, `b531fixb`), where D75 asks 9 of 10. Plain 816d2bf, the same without the fix, made 8.
+
+| Seed | 11 | 222 | 3333 | 44444 | 46464 | 98765 | 555555 | 1212121 | 6666666 | 8080808 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Science goal, min | 489.7 | 491.9 | 467.0 | 404.2 | 745.8 | 585.3 | 388.1 | 925.7 | 690.0 | 618.9 |
+| All techs, min | 475.7 | 690.6 | 664.1 | 597.3 | 600.3 | 514.0 | 454.3 | 741.2 | 648.3 | 644.6 |
+| 816d2bf, science goal | 489.7 | 491.9 | 467.0 | 404.2 | miss | 585.3 | 388.1 | miss | 690.0 | 551.9 |
+
+Seven of the ten games are the same to the minute, so the gain is 46464 and 1212121; neither pass was traced to the fix, and
+1212121 had 34 minutes left. One sweep only. The random twenty run on the same build (`b531rand`, `b531randb`); the build with
+the power fix B532 (29dcc1d) is played beside it (`b532fix`, `b532rand`).
+
+**Still open for D75:** the random twenty, and two factions on one map (`tools/harness/m7-two-factions.toml`, new; no M7 run of it
+yet). **The sweeps are not the mod's defaults:** they set `factoryTargets` to the three-science list (default: red and green only),
+`factoryRowInputs` 4 (default 2) and `factoryMaterialRows` on (default off), and the harness's `debugInfiniteResearch`. Whether
+the first three become defaults at the end of M7 is the user's decision.
