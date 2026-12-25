@@ -67,6 +67,18 @@ test("power growth goes before other growth and consumers", () => {
   eq(result.decisions[2].action, "start")
 })
 
+test("P117: with power to spare a pending power growth waits its turn and holds nothing", () => {
+  const iron = spec("grow", { growth: { role: "iron", have: 1, need: 2, units: 1, power: false, failed: 0 } })
+  const power = spec("grow", { growth: { role: "power", have: 1, need: 2, units: 1, power: true, failed: 0 } })
+  const spare = selectGoals([iron, spec("mall"), power], state({ powerToSpare: true }))
+  eq(spare.decisions.map((d) => d.action).join(","), "start,start,start", "each may start, in the order of the list")
+  eq(selectGoals([iron, power], state()).decisions[0].action, "skip", "short (or the setting off): power first, as before")
+  const active = selectGoals([spec("mall")], state({ powerToSpare: true, growingPower: true, active: { grow: true } }))
+  eq(active.decisions[0].waiting, "mall waits for the steam block's growth", "one under way still holds the rest: it re-lays belts")
+  const busy = selectGoals([iron, power], state({ powerToSpare: true, active: { production: true } }))
+  eq(busy.decisions.map((d) => d.action).join(","), "skip,start", "power growth still need not wait for production (B29)")
+})
+
 test("blocked growth is reported but does not hold another goal", () => {
   const specs = [
     spec("grow", { growth: { role: "copper", have: 2, need: 4, units: 0, power: false, failed: 1 } }),

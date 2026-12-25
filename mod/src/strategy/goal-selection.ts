@@ -70,6 +70,8 @@ export interface GoalSelectionState {
   restoring?: boolean
   /** P94 (`Config.rankByLimit`): production, mall and growth goals go by `limits`; urgent, robot, power and labs goals keep their place. */
   rankByLimit?: boolean
+  /** P117 (`Config.powerGrowsFirstShare`): power is not short: a pending growth of a power plant or its fuel holds no other goal. */
+  powerToSpare?: boolean
   /** P93 (`Config.upgradeGoalsAtOnce`): the most goals that may run once an upgrade starts beside them; 0 or absent: it waits. */
   upgradeGoalsAtOnce?: number
   /** P93: goals planning or building now, but stalled ones and robot cells. */
@@ -133,7 +135,8 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
   for (const { spec } of pending) {
     if (spec.kind === "grow") {
       anyGrow = true
-      if (spec.growth?.power) powerGrow = true
+      // P117: with power to spare it waits its turn like the rest, and nothing waits for it before it starts.
+      if (spec.growth?.power && state.powerToSpare !== true) powerGrow = true
     }
     if (spec.kind === "production" && (earlierProduction === undefined || (spec.cluster ?? 1) < earlierProduction)) earlierProduction = spec.cluster ?? 1
   }

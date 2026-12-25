@@ -125,6 +125,7 @@ export const Settings = {
   scienceBeforeStock: "rival-engineers-science-before-stock",
   banFailedFeedOnly: "rival-engineers-ban-failed-feed-only",
   powerFirstShare: "rival-engineers-power-first-share",
+  powerGrowsFirstShare: "rival-engineers-power-grows-first-share",
   bootstrapFactories: "rival-engineers-bootstrap-factories",
   bootstrapFactoryWaitSeconds: "rival-engineers-bootstrap-factory-wait-seconds",
   bootstrapTempCellFeedPriority: "rival-engineers-bootstrap-temp-cell-feed-priority",

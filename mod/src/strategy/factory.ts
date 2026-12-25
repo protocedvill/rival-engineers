@@ -999,6 +999,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       growsStarved: GH.growsStarved(f.growWaitSince, game.tick, getConfig().stallTicks),
       restoring: f.goals.some((g) => g.restores === true && (g.status === "planning" || g.status === "building")) || undefined,
       rankByLimit: getConfig().rankByLimit || undefined,
+      powerToSpare: !GH.powerShort(f, getConfig().powerGrowsFirstShare) || undefined,
       ...(getConfig().upgradeGoalsAtOnce > 0 ? GH.upgradeRoom(f, game.tick, getConfig().stallTicks, getConfig().upgradeGoalsAtOnce) : {}),
     },
   }

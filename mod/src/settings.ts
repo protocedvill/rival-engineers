@@ -1071,6 +1071,16 @@ data.extend([
     order: "l-kp",
   },
   {
+    // P117 (user, in-session 2026-12-25): 0 while it is compared with the present behaviour.
+    type: "double-setting",
+    name: Settings.powerGrowsFirstShare,
+    setting_type: "runtime-global",
+    default_value: 0,
+    minimum_value: 0,
+    maximum_value: 1,
+    order: "l-kx",
+  },
+  {
     type: "int-setting",
     name: Settings.moduleBufferSlots,
     setting_type: "runtime-global",
