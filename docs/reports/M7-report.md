@@ -2578,6 +2578,8 @@ Seven of the ten games are the same to the minute, so the gain is 46464 and 1212
 1212121 had 34 minutes left. One sweep only. The random twenty run on the same build (`b531rand`, `b531randb`); the build with
 the power fix B532 (29dcc1d) is played beside it (`b532fix`, `b532rand`).
 
+**Two factions, first M7 game (`b532two`, 29dcc1d, 2026-12-25): seed 11 passes for both.** Science goal / all techs, minutes: faction 1 888.5 / 891.2, faction 2 557.3 / 545.3; no stalls. AI cost 3.94 ms/tick for both factions together with crews of 4 (D13's soft target: 2 ms for 2 factions x 2 characters). Faction 1's slump: B517. Seeds 222 and 3333 follow.
+
 **Still open for D75:** the random twenty, and two factions on one map (`tools/harness/m7-two-factions.toml`, new; no M7 run of it
 yet). **The sweeps are not the mod's defaults:** they set `factoryTargets` to the three-science list (default: red and green only),
 `factoryRowInputs` 4 (default 2) and `factoryMaterialRows` on (default off), and the harness's `debugInfiniteResearch`. Whether
