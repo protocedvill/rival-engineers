@@ -59,7 +59,7 @@ function key(e: LuaEntity): number {
 
 function builtPole(p: LuaEntity): BuiltPole {
   const c = p.get_wire_connector(defines.wire_connector_id.pole_copper, false)
-  const out: BuiltPole = { net: p.electric_network_id ?? 0, wires: c?.connection_count ?? 0 }
+  const out: BuiltPole = { name: p.name, net: p.electric_network_id ?? 0, wires: c?.connection_count ?? 0 }
   if (c === undefined) return out
   // B372: a ghost's wires take the pole's slots too; a planned pole on that ghost is already wired to it.
   for (const w of c.connections) {

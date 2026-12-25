@@ -218,4 +218,35 @@ test("B520: a taken pole line is replaced when the only other way round runs ove
   ok(standingJob(before, { ...before, poles: before.poles.filter((p) => p.line !== line) }, F, built, {}, "poles:d:", "small-electric-pole") === undefined, "a standing second line is enough")
 })
 
+// B532 (base24fix seed 46464, 10.75 h): three goals took parts of one standing line in turn. The first one's part had left the
+// layout but still stood, so for the second the labs were dark on paper already and nobody kept their power.
+test("B532: a line an earlier goal took still carries power until it goes: the next goal's check counts it", () => {
+  const l = powered()
+  const all = l.poles!
+  const half = math.floor(all.length / 2)
+  ok(half >= 1, `a line of ${all.length} poles to split`)
+  const built: Record<number, BuiltPole> = {}
+  for (const id of ["steam", "labs"]) {
+    const m = l.modules.find((x) => x.id === id)!
+    for (const e of m.def.entities) if (F.entity(e.name)?.type === "electric-pole") built[tkey(math.floor(m.origin.x + e.x), math.floor(m.origin.y + e.y))] = { name: e.name, net: 1, wires: 0 }
+  }
+  for (const p of all) built[tkey(p.x, p.y)] = { name: p.name, net: 1, wires: 2 }
+  // Another goal's line beside it, planned and not built: the only way round on paper.
+  const spare = all.map((p, i) => ({ id: poleId(`poles:spare:0.${i}`), name: p.name, x: p.x, y: p.y + 2, line: poleLineId("poles:spare:0") }))
+  const spareLine = { id: poleLineId("poles:spare:0"), to: moduleId("labs"), from: "steam", poles: spare.map((p) => p.id) }
+  // The first goal took the first half (it still stands); this plan takes the second.
+  const second = all.filter((_, i) => i >= half).map((p) => ({ ...p, line: poleLineId("poles:second:0") }))
+  const before = { ...l, poles: [...second, ...spare], poleLines: [{ id: poleLineId("poles:second:0"), to: moduleId("labs"), from: "steam", poles: second.map((p) => p.id) }, spareLine] }
+  const layout: LayoutState = { ...before, poles: [...spare], poleLines: [spareLine], evictedPoles: second }
+  eq(unpoweredModules(layout, F).length, 0, "on paper the labs still have power")
+  const plan = { layout, poleJob: { ...newPoleJob("poles:e:", "small-electric-pole", F), built } }
+  while (!stepPlanPoles(plan, [], free(100, 80), F, POLICY, 1000)) {
+    // budgeted steps
+  }
+  ok(plan.poleJob.added.length > 0, `the plan adds ${plan.poleJob.added.length} poles`)
+  const missing: Record<number, boolean> = {}
+  for (const p of spare) missing[tkey(p.x, p.y)] = true
+  eq(unpoweredWith(layout, F, missing).length, 0, "the labs keep power without the planned line and without the first half")
+})
+
 run("pole-eviction")

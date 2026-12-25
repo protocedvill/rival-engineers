@@ -12,7 +12,7 @@ import { moduleId, poleId, poleLineId } from "../shared/ids"
 import type { ModuleId, PoleId, PoleLineId } from "../shared/ids"
 import { ProtoFacts } from "../modules/facts"
 import { claimPoleTile, poleClaimConflict, releasePoleTile } from "./claims"
-import { FREE, ROCK, TerrainView, tkey, TREE, WATER } from "./grid"
+import { FREE, keyX, keyY, ROCK, TerrainView, tkey, TREE, WATER } from "./grid"
 import { bumpLayout, LayoutState, PlannedPole } from "./layout"
 import { LayoutPolicy } from "./policy"
 import { cache as registerCache } from "../cache-registry"
@@ -26,6 +26,8 @@ interface PoleNode {
 
 /** B210: a built pole as the game has it. */
 export interface BuiltPole {
+  /** B532: the pole's prototype, for a standing pole the layout does not hold (any more). Absent in older plans. */
+  name?: string
   net: number
   wires: number
   /**
@@ -786,7 +788,7 @@ export function standingJob(before: LayoutState, layout: LayoutState, facts: Pro
   const unbuilt: Record<number, boolean> = {}
   for (const p of layoutPoles(before, facts)) if (built[key(p)] === undefined) unbuilt[key(p)] = true
   const dark: Record<string, boolean> = {}
-  for (const o of unpoweredWith(before, facts, unbuilt, built)) dark[o] = true
+  for (const o of unpoweredWith(withStanding(before, facts, built), facts, unbuilt, built)) dark[o] = true
   const roles = powerRoles(before, facts)
   const lit: Record<string, boolean> = {}
   for (const o of [...roles.sources.slice(1), ...roles.consumers]) if (dark[o] !== true) lit[o] = true
@@ -805,6 +807,26 @@ export function standingJob(before: LayoutState, layout: LayoutState, facts: Pro
   job.absent = absent
   job.only = only
   return job
+}
+
+/**
+ * B532 (`base24fix` seed 46464, 10.75-12.3 h): `layout` with the standing poles it does not hold: a line an earlier goal
+ * evicted stands until that goal's new poles do (D71 b). Three goals took parts of one line within two minutes. For the
+ * second, everyone behind the first one's part was dark on paper already, so nobody was kept lit; once all new poles
+ * stood and the old ones went, the only way round ran through a module nobody had built, and half the factory hung on
+ * 7 MW beside 52 idle for an hour and a half.
+ */
+function withStanding(layout: LayoutState, facts: ProtoFacts, built: Record<number, BuiltPole>): LayoutState {
+  const held: Record<number, boolean> = {}
+  for (const p of layoutPoles(layout, facts)) held[tkey(math.floor(p.x), math.floor(p.y))] = true
+  const line = poleLineId("standing:")
+  const poles = [...(layout.poles ?? [])]
+  for (const [k, b] of pairs(built)) {
+    if (held[k] === true || b.name === undefined) continue
+    const at = { x: keyX(k), y: keyY(k) }
+    poles.push({ id: poleId(`standing:${k}`), name: b.name, x: at.x, y: at.y, line })
+  }
+  return { ...layout, poles }
 }
 
 /**
