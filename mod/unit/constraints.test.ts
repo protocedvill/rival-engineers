@@ -63,4 +63,19 @@ test("P98: the feeds of one provider, by consumer port", () => {
   eq(CS.feedsFrom(undefined, "providerNoTap", "coal>power").length, 0)
 })
 
+test("B531: a new stage tries a port that took no merge again, and forgets no lasting finding", () => {
+  const s: CS.ConstraintStore = {}
+  CS.add(s, "noMerge", "labs/2.in-automation-science-pack")
+  CS.setValue(s, "growFails", "coal>power", 3)
+  CS.add(s, "providerShort", "coal>power")
+  CS.add(s, "noTap", "coal>power")
+  CS.add(s, "noFeed", "labs.in-x")
+  CS.newStage(s)
+  eq(CS.has(s, "noMerge", "labs/2.in-automation-science-pack"), false, "tried again")
+  eq(CS.value(s, "growFails", "coal>power"), undefined)
+  eq(CS.has(s, "providerShort", "coal>power"), false)
+  eq(CS.has(s, "noTap", "coal>power") && CS.has(s, "noFeed", "labs.in-x"), true, "these stay")
+  CS.newStage(undefined)
+})
+
 run("constraints")

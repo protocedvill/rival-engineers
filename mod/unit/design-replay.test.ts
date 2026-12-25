@@ -50,6 +50,20 @@ test("B235: a member whose feed from the fresh group's built namesake was blocke
   eq(into("mall").join(","), "iron-plate*>mall", "the mall keeps the smelter built for it")
 })
 
+test("B531: the labs get a second red science row once their port may merge again (seed 8080808, 10 h)", () => {
+  // One failed route at 0.8 h marked the port; the design then dropped what the only red row (0.3/s) could not make.
+  const c = load("b531-seed8080808-sealed-labs")
+  const port = "labs/2.in-automation-science-pack"
+  ok(c.ctx.noMerge?.[port] === true, "the capture has the mark")
+  const red = (marks: Record<string, boolean> | undefined): number => {
+    let sum = 0
+    for (const n of design({ ...contextOf(c), noMerge: marks ?? {} }, c.target).nodes) if (n.item === "automation-science-pack") sum += n.need
+    return sum
+  }
+  ok(red(c.ctx.noMerge) < 0.3, "marked: the rest of the need is dropped")
+  ok(red(undefined) > 0.6, "forgotten: the whole need is planned")
+})
+
 test("B450: a solar field brings the rows its buildings come from, whichever pass plans it (uf27 seed 3333, 5.25 h)", () => {
   // The steam design's extra stock rows raised its power need, and only then was solar the faster choice: the field came
   // without an accumulator row and its goal stood for 10 game-hours.

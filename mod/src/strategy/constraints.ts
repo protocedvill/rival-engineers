@@ -48,6 +48,17 @@ export type ConstraintScope = (typeof CONSTRAINT_SCOPE)[ConstraintKind]
 /** Kinds in a fixed order (cache keys, iteration). */
 export const CONSTRAINT_KINDS: ConstraintKind[] = ["noTap", "providerShort", "providerSplit", "ownSite", "growFails", "cluster1Caps", "providerNoTap", "noMerge", "noFeed", "wideJoin", "fallback", "inlandPower", "solarPower", "noUpgrade", "sealedShort"]
 
+/**
+ * What a new stage forgets: failures that held for the layout as it was then. B531 (`pa24fix` seed 8080808): `noMerge`
+ * was left out, so one route that failed at 0.8 h beside unfinished belts kept red science at 0.3/s of 0.6/s to the end.
+ */
+export const STAGE_KINDS: ConstraintKind[] = ["growFails", "providerShort", "providerSplit", "providerNoTap", "cluster1Caps", "noUpgrade", "sealedShort", "noMerge"]
+
+/** Forgets every constraint a new stage tries again. */
+export function newStage(s: ConstraintStore | undefined): void {
+  for (const kind of STAGE_KINDS) clear(s, kind)
+}
+
 /** Flag kinds hold `true`; counting kinds (`growFails`, `cluster1Caps`) hold a number. */
 export type ConstraintStore = { [K in ConstraintKind]?: Record<string, number | true> }
 

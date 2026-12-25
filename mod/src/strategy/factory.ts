@@ -1168,7 +1168,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     f.stage++
     f.stageReadyTick = undefined
     f.stageStartTick = ctx.tick
-    for (const k of ["growFails", "providerShort", "providerSplit", "providerNoTap", "cluster1Caps", "noUpgrade", "sealedShort"]) CS.clear(f.constraints, k as CS.ConstraintKind)
+    CS.newStage(f.constraints)
     mark(ctx.faction, `stage-${f.stage + 1}`)
     log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${ST.parseStages(ctx.config.factoryTargets).length} (${due.robots === true ? "D93: the robot technologies are researched" : `B272: the last stage's packs were automated ${ctx.config.factoryStageMaxMinutes} game-min ago`}; ${selection.pending} goals still pending)`)
     return
@@ -1185,7 +1185,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
       f.stage++
       f.stageReadyTick = undefined
       f.stageStartTick = ctx.tick
-      for (const k of ["growFails", "providerShort", "providerSplit", "providerNoTap", "cluster1Caps", "noUpgrade", "sealedShort"]) CS.clear(f.constraints, k as CS.ConstraintKind)
+      CS.newStage(f.constraints)
       mark(ctx.faction, `stage-${f.stage + 1}`)
       log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${stages.length}`)
     }
