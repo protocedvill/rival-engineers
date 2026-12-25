@@ -1985,8 +1985,12 @@ function startConnection(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, 
     return pipeStep(job, terrain, facts, policy, budget)
   }
   if (c.upgrade === true) {
-    const installed = job.layout.routeOrder.some((rid) => job.layout.routes[rid].conn === c.id)
-    if (installed) {
+    // B537 (`p117rand` seed 8646103, 6.1 h): a feed that rides on another feed's belt has no route of its own name. Its
+    // upgrade was routed as a new line from an outlet already in use: "no start" in every replan. The belt that carries
+    // it is upgraded, and it goes on riding there.
+    const own = job.layout.routeOrder.some((rid) => job.layout.routes[rid].conn === c.id)
+    const carrier = own ? c.id : coveredBy(job, c)
+    if (carrier !== undefined) {
       const promotion = promoteConnectedBelts(job, c)
       if (isPlanFailure(promotion)) fail(job, id, promotion)
       else {
@@ -1996,13 +2000,14 @@ function startConnection(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, 
         if (want !== undefined) {
           for (const rid of job.layout.routeOrder) {
             const r = job.layout.routes[rid]
-            const have = r.conn === c.id && r.fluid === undefined ? tierByBelt(job.tiers!, r.belt) : undefined
-            if (r.conn === c.id && r.fluid === undefined && (have === undefined || have.laneCapacity + 1e-9 < want.laneCapacity)) {
+            const have = r.conn === carrier && r.fluid === undefined ? tierByBelt(job.tiers!, r.belt) : undefined
+            if (r.conn === carrier && r.fluid === undefined && (have === undefined || have.laneCapacity + 1e-9 < want.laneCapacity)) {
               fail(job, id, planFailure("belt-tier", `connection ${c.id} stays ${r.belt} after its upgrade to ${c.belt}`))
               break
             }
           }
         }
+        if (!own && job.failures[id] === undefined) (job.covered ??= {})[id] = carrier
       }
       return 1
     }
@@ -2070,7 +2075,7 @@ function startConnection(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, 
  * searched a 200×585 window for its own way into a sealed fuel line.
  */
 function coveredBy(job: PlanJob, c: ConnectionRequest): string | undefined {
-  if (c.merge !== true || c.from === undefined || c.fluid !== undefined) return undefined
+  if ((c.merge !== true && c.upgrade !== true) || c.from === undefined || c.fluid !== undefined) return undefined
   const to = resolve(job, c.to)
   for (const rid of sameSource(job, resolve(job, c.from), c.id)) {
     const r = job.layout.routes[rid as RouteId]

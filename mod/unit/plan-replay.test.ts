@@ -1142,6 +1142,9 @@ replay("acc10b-seed44444-g109-rim", { expect: "done" })
 // eff3 seed 11 g147 (9.3 h): the design asked again for two connections whose routes the base layout still held port to
 // port; each search met its own installed copy at the port, and the false seal tore down three working modules.
 replay("eff3-seed11-g147-installed", { expect: "done" })
+// B537 (`p117rand` seed 8646103, 6.1 h): copper mines ~3 and ~4 reach the mall's smelter on their belts to the science
+// smelter. Asked to carry more, those two feeds were routed as new lines from the outlets in use: 8 plans "no start".
+replay("p117-s8646103-g114-riding-upgrade", { expect: "done" })
 // B394 (fx8 seed 44444 g68, ~6 h): the labs' blue input (-655,620) sat in a pocket whose only way in crossed the built
 // tap `iron-plate>...>stock:steam-engine.in-iron-plate` where no tunnel fits; every rip pass failed "no path" over windows
 // up to 577x433 (hours and 240 MB in game), and the plan re-placed the blue-pack row instead. The move pass moved that tap
