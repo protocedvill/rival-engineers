@@ -1585,6 +1585,19 @@ test("M7c.9: an edge more clusters do not shrink stops the split", () => {
   ok(checkEdges(c, w, {}, false, {}, rates) > 1, "a rate that did shrink may split again")
 })
 
+test("B555: a mine's whole rate may fill a belt; a made item keeps its margin", () => {
+  // c9rand seed 3891760: a 15/s iron mine on a yellow belt (15/s) was over the 0.99 cap, and 2600 belts went fast.
+  const c = ctx()
+  const belt = (item: string, rate: number): string => {
+    const edge = { role: `${item}>x`, item, from: "a", fromPort: "out", to: "x", toPort: "in", rate, headroomRate: rate, belt: "transport-belt", decision: { action: "none" } } as unknown as DesignEdge
+    checkEdges({ ...c, policy: { ...c.policy, utilization: 0.99 }, researched: { "logistics-2": true } }, { ctx: c, cluster: 1, suffix: "", nodes: [], edges: [edge], demands: [], errors: [], short: false } as unknown as Parameters<typeof checkEdges>[1], {})
+    return edge.belt
+  }
+  eq(belt("iron-ore", 15), "transport-belt", "ore at the belt's own limit")
+  eq(belt("iron-ore", 15.2), "fast-transport-belt", "ore past it")
+  eq(belt("iron-plate", 15), "fast-transport-belt", "plates keep the margin")
+})
+
 test("M7d.5: construction robots and roboports stocked: the robot frame chain is planned (engines on lubricant, batteries)", () => {
   const enabled = { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true, "advanced-oil-processing": true, lubricant: true, "sulfuric-acid": true, battery: true, "electric-engine-unit": true, "flying-robot-frame": true, "construction-robot": true, roboport: true }
   const c = ctx({ enabled, resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"], assemblers: ["assembling-machine-1", "assembling-machine-2"], rowInputs: 4, packs: [RED, "logistic-science-pack", "chemical-science-pack"] })

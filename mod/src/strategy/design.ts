@@ -2755,6 +2755,19 @@ function askedRate(ctx: DesignContext, e: DesignEdge, asked: Record<string, numb
   return resourceFor(ctx, e.item) !== undefined ? e.rate * (asked?.[e.to] ?? 1) : e.rate
 }
 
+/**
+ * B555: what a belt planned at `full` (of which `needed` is really asked for) calls for. The utilization cap leaves room
+ * for a rate that was guessed too low. A raw feed is planned at the most its mine and its consumers can do (B552), which
+ * nothing exceeds, so it may fill the belt. c9rand seed 3891760: a mine's 15/s on a yellow belt (15/s) went over the cap
+ * of 14.85, and 2600 laid belts were swapped for fast ones. Only what is needed splits the target into clusters.
+ */
+function beltDecision(ctx: DesignContext, item: string, tier: BeltTier, lanes: number, full: number, needed: number, available: BeltTier[]): OverflowDecision {
+  const utilization = resourceFor(ctx, item) !== undefined ? 1 : ctx.policy.utilization
+  const decide = (demand: number): OverflowDecision => decideOverflow({ demand, edge: { tier, lanes, utilization }, available, order: ctx.policy.overflow.order, maxParallel: ctx.policy.overflow.maxParallel })
+  const d = decide(full)
+  return splits(d) ? decide(needed) : d
+}
+
 export function checkEdges(ctx: DesignContext, w: Walk, overflow: Record<string, string>, sharedPower = false, splitRates: Record<string, number> = {}, prevRates: Record<string, number> = {}, asked?: Record<string, number>): number {
   const available = availableTiers(ctx.tiers, ctx.researched)
   let split = 1
@@ -2768,7 +2781,8 @@ export function checkEdges(ctx: DesignContext, w: Walk, overflow: Record<string,
     outputsAsked[key] = (outputsAsked[key] ?? 0) + askedRate(ctx, e, asked)
   }
   for (const e of w.edges) {
-    let demand = outputs[`${e.from}.${e.fromPort}`] ?? e.rate
+    const full = outputs[`${e.from}.${e.fromPort}`] ?? e.rate
+    const demand = outputsAsked[`${e.from}.${e.fromPort}`] ?? askedRate(ctx, e, asked)
     // M7c.9: a fluid edge is a pipe, not a belt (a pipe carries ~1000/s within the pipeline extent, M7b finding): belt
     // capacity never limits it. Seed 11 split a 54/s crude edge into ×4 clusters per attempt (2 → 1250 clusters).
     if (ctx.facts.isFluid?.(e.item) === true) continue
@@ -2776,7 +2790,7 @@ export function checkEdges(ctx: DesignContext, w: Walk, overflow: Record<string,
       // Still a faster tier when researched; never a cluster split.
       const tier = ctx.tiers[0]
       if (tier === undefined) continue
-      const d = decideOverflow({ demand, edge: { tier, lanes: 2, utilization: ctx.policy.utilization }, available, order: ctx.policy.overflow.order, maxParallel: ctx.policy.overflow.maxParallel })
+      const d = beltDecision(ctx, e.item, tier, 2, full, demand, available)
       e.decision = d.action === "upgrade-tier" ? d : { action: "none" }
       if (d.action === "upgrade-tier") {
         e.belt = d.belt
@@ -2786,12 +2800,7 @@ export function checkEdges(ctx: DesignContext, w: Walk, overflow: Record<string,
     }
     const tier = ctx.tiers[0]
     if (tier === undefined) break
-    const limits = { tier, lanes: 2, utilization: ctx.policy.utilization }
-    let d = decideOverflow({ demand, edge: limits, available, order: ctx.policy.overflow.order, maxParallel: ctx.policy.overflow.maxParallel })
-    if (splits(d)) {
-      demand = outputsAsked[`${e.from}.${e.fromPort}`] ?? askedRate(ctx, e, asked)
-      d = decideOverflow({ demand, edge: limits, available, order: ctx.policy.overflow.order, maxParallel: ctx.policy.overflow.maxParallel })
-    }
+    const d = beltDecision(ctx, e.item, tier, 2, full, demand, available)
     e.decision = d
     if (d.action === "upgrade-tier") {
       e.belt = d.belt
@@ -2846,12 +2855,9 @@ export function checkMergeLoads(ctx: DesignContext, edges: DesignEdge[], overflo
     }
     if (providers.size < 2) continue
     // The trunk uses two lanes. Side-loaded branches may all land on the same lane.
-    let demand = total - trunk / 2
-    let d = decideOverflow({ demand, edge: { tier, lanes: 1, utilization: ctx.policy.utilization }, available, order: ctx.policy.overflow.order, maxParallel: ctx.policy.overflow.maxParallel })
-    if (splits(d)) {
-      demand *= group[0].rate > EPS ? askedRate(ctx, group[0], asked) / group[0].rate : 1
-      d = decideOverflow({ demand, edge: { tier, lanes: 1, utilization: ctx.policy.utilization }, available, order: ctx.policy.overflow.order, maxParallel: ctx.policy.overflow.maxParallel })
-    }
+    const full = total - trunk / 2
+    const demand = full * (group[0].rate > EPS ? askedRate(ctx, group[0], asked) / group[0].rate : 1)
+    const d = beltDecision(ctx, group[0].item, tier, 1, full, demand, available)
     if (d.action === "upgrade-tier") {
       for (const e of group) {
         promoteEdge(ctx, e, d.belt)
@@ -2891,12 +2897,9 @@ function checkSharedLoads(ctx: DesignContext, edges: DesignEdge[], overflow: Rec
   for (const key of Object.keys(outputs).sort()) {
     const group = outputs[key]
     if (group.length < 2) continue
-    let demand = group.reduce((sum, e) => sum + e.rate, 0)
-    let d = decideOverflow({ demand, edge: { tier, lanes: 2, utilization: ctx.policy.utilization }, available, order: ctx.policy.overflow.order, maxParallel: ctx.policy.overflow.maxParallel })
-    if (splits(d)) {
-      demand = group.reduce((sum, e) => sum + askedRate(ctx, e, asked), 0)
-      d = decideOverflow({ demand, edge: { tier, lanes: 2, utilization: ctx.policy.utilization }, available, order: ctx.policy.overflow.order, maxParallel: ctx.policy.overflow.maxParallel })
-    }
+    const full = group.reduce((sum, e) => sum + e.rate, 0)
+    const demand = group.reduce((sum, e) => sum + askedRate(ctx, e, asked), 0)
+    const d = beltDecision(ctx, group[0].item, tier, 2, full, demand, available)
     if (d.action === "upgrade-tier") {
       for (const e of group) promoteEdge(ctx, e, d.belt)
     } else if (d.action !== "none") {

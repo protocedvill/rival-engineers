@@ -130,7 +130,7 @@ if (adhoc !== undefined) {
     const filter = os.getenv("DESIGN_FILTER") ?? ""
     const has = (r: string): boolean => filter === "" || string.find(r, filter, 1, true)[0] !== undefined
     for (const n of d.nodes) if (has(n.role)) print(string.format("node %s %s need=%.4g cap=%.4g", n.role, n.generator, n.need, n.capacity))
-    for (const e of d.edges) if (has(e.role)) print(string.format("edge %s %s -> %s.%s %.4g", e.role, e.from, e.to, e.toPort, e.rate))
+    for (const e of d.edges) if (has(e.role)) print(string.format("edge %s %s -> %s.%s %.4g %s", e.role, e.from, e.to, e.toPort, e.rate, e.belt))
     print(`errors: ${d.errors.join("; ")}`)
     ok(d.nodes.length > 0, "a design")
   })
