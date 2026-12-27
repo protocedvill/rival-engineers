@@ -3,8 +3,8 @@ import { Config } from "../config"
 import { FactionState } from "../jobs/types"
 import { curatedIds, curatedModule } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
-import { edgeDraw, edgesFrom, elasticConsumer, nodeByRole, rateIn, spareCapacity } from "../planner/logical"
-import type { LogicalNode } from "../planner/logical"
+import { edgeDraw, edgesFrom, edgesInto, elasticConsumer, inputCapacity, nodeByRole, rateIn, spareCapacity } from "../planner/logical"
+import type { LogicalGraph, LogicalNode } from "../planner/logical"
 import { findModule, growthDef } from "../planner/layout"
 import { tiers } from "../planner/runtime"
 import { factionSurface, getFaction } from "../jobs/faction"
@@ -12,6 +12,7 @@ import * as OIL from "./oil"
 import { maxUnitTime, meanUnitTime, researchGoal } from "./research-queue"
 import type { FactoryState } from "./factory"
 import * as CS from "./constraints"
+import { requiredRates, SupplyEdge, SupplyNode } from "./growth-plan"
 import * as SS from "./sealed-supply"
 import type { Patch } from "../world/resources"
 import * as PC from "./power-choice"
@@ -105,20 +106,16 @@ export function hasCapacity(f: FactoryState, id: string, item: string): boolean 
 }
 
 /**
- * What a built provider can still deliver of its item at the current plan. For every other provider this is the plan's
- * `planned` output (B65: an under-fed mine's nameplate is not spare), but a **pumpjack field's feed is its own wells**:
- * its capacity is the real well yield, while `planned` is only what it was sized for. Using `planned` there made a field
- * producing ~210 crude/s look full at its 42/s plan, so the design added another field for demand that did not exist.
+ * What a built provider can still deliver of its item: its machines' full rate, less a mine's dry drills, minus `used`.
+ * B552 (user, in-session 2026-12-27: "same rule everywhere"; "there is sharing and excess capacity is used first"): for
+ * every kind. A consumer that joins raises its provider's planned rate and, up the chain, its feeds' (`supplyPass`). Before
+ * (B65) only the rate it was sized for counted, but for pumpjack fields and water pumps, so a module at full size, with no
+ * unit left to grow by, offered nothing. `potential`: what a pumpjack field's wells give now.
  */
 export function spareForNode(p: LogicalNode, used: number, potential?: number): number {
   if (p.item === undefined) return 0
-  const planned = rateIn(p.planned.outputs, p.item)
-  // A pumpjack field's feed is its wells (potential, not production); a water pump's feed is the lake (its full pump
-  // capacity). Neither has an upstream supply that `planned` would protect. Everything else keeps the planned rule.
-  let room = planned
-  if (p.generator === "pumpjack-field") room = potential ?? rateIn(p.capacity.outputs, p.item)
-  else if (p.generator === "water-pump") room = rateIn(p.capacity.outputs, p.item)
-  return room - used
+  const made = rateIn(p.capacity.outputs, p.item) * (1 - math.min(1, p.measured?.missing?.depleted ?? 0))
+  return (potential ?? made) - used
 }
 
 /**
@@ -142,7 +139,7 @@ export function openSplits(f: Pick<FactoryState, "graph" | "constraints"> | unde
   return out
 }
 
-export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryState | undefined, stage: number, force = false): { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; draw?: Record<string, number> } | undefined {
+export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryState | undefined, stage: number, force = false): { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; draw?: Record<string, number>; at?: Record<string, MapPosition>; center?: MapPosition } | undefined {
   const from = ctx.config.factorySharedProviders
   if (from <= 0 || stage + 1 < from || (!force && !splittersEnabled(ctx.force))) return undefined
   const keep: Record<string, string> = {}
@@ -180,12 +177,11 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
       if (p.kind !== "module" && p.kind !== "outpost") continue
       out[id] = 0
     }
-    for (const [id, used] of pairs(out)) {
+    const drawn = chainDraws(f.graph)
+    for (const [id, direct] of pairs(out)) {
+      const used = math.max(direct as number, drawn[f.graph.nodes[id].role] ?? 0)
       const p = f.graph.nodes[id as string]
       if (p.item === undefined || !tappable(f, p.role)) continue
-      // B65: spare is what the plan sized this provider to deliver (`planned`), not its nameplate capacity. A 4-wide
-      // smelter running on a 0.183/s ore feed looks like it has 1.07/s spare by capacity; tapping that spare starves
-      // the new consumer, because the plan never grew the feed (see `supplyGaps`).
       let potential: number | undefined
       if (p.generator === "pumpjack-field" && p.item !== undefined) {
         const faction = getFaction(f.faction)
@@ -217,7 +213,56 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
     }
   }
   const fallback = fallbackProducers(f)
-  return { keep, spare, fallback, fallbackRoom: fallbackRoom(f, fallback), split: openSplits(f), blocked: CS.flags(f?.constraints, "providerNoTap"), draw }
+  return { keep, spare, fallback, fallbackRoom: fallbackRoom(f, fallback), split: openSplits(f), blocked: CS.flags(f?.constraints, "providerNoTap"), draw, at: f !== undefined ? placedAt(f) : undefined, center: f?.center }
+}
+
+/**
+ * B552: what is asked of every producer, by role, once each one's own consumers are counted up the chain: a belt laid
+ * earlier keeps its old planned rate when the module it feeds gets more consumers. What a mine or field brings counts at
+ * the module's full rate, as it is planned (design.ts `feedPorts`).
+ */
+function chainDraws(g: LogicalGraph): Record<string, number> {
+  const raw: Record<string, boolean> = {}
+  for (const id of g.nodeOrder) {
+    const n = g.nodes[id]
+    if (n.item !== undefined && (n.kind === "outpost" || n.generator === "pumpjack-field")) raw[n.item] = true
+  }
+  const nodes: SupplyNode[] = []
+  const edges: SupplyEdge[] = []
+  for (const id of g.nodeOrder) {
+    const n = g.nodes[id]
+    if (n.item === undefined || (n.kind !== "module" && n.kind !== "outpost")) continue
+    const out = rateIn(n.capacity.outputs, n.item)
+    if (out <= 0) continue
+    const inputs: { item: string; perOutput: number }[] = []
+    for (const r of n.capacity.inputs) if (r.item !== "electricity" && r.perSecond > 0) inputs.push({ item: r.item, perOutput: r.perSecond / out })
+    let alongside: Record<string, number> | undefined
+    for (const r of n.capacity.outputs) if (r.item !== n.item && r.perSecond > 0) (alongside ??= {})[r.item] = out / r.perSecond
+    nodes.push({ role: n.role, item: n.item, planned: 0, capacity: out, unitRate: 0, maxUnits: 0, inputs, alongside })
+  }
+  for (const id of g.edgeOrder) {
+    const e = g.edges[id]
+    if (e.kind !== "belt" || e.from === undefined || g.nodes[e.from] === undefined || g.nodes[e.to] === undefined) continue
+    const c = g.nodes[e.to]
+    let rate = edgeDraw(e, g)
+    if (c.kind === "module" && raw[e.item] === true) {
+      let total = 0
+      for (const o of edgesInto(g, e.to)) if (o.kind === "belt" && o.item === e.item) total += o.plannedRate
+      if (total > 0) rate = math.max(rate, ((inputCapacity(c, e.item) ?? 0) * e.plannedRate) / total)
+    }
+    edges.push({ from: g.nodes[e.from].role, to: c.role, item: e.item, rate })
+  }
+  return requiredRates(nodes, edges)
+}
+
+/** B552: the middle of every placed module, by role. */
+function placedAt(f: FactoryState): Record<string, MapPosition> {
+  const out: Record<string, MapPosition> = {}
+  for (const id of f.graph.nodeOrder) {
+    const m = findModule(f.layout, id)
+    if (m !== undefined) out[f.graph.nodes[id].role] = { x: m.rect.x + m.rect.w / 2, y: m.rect.y + m.rect.h / 2 }
+  }
+  return out
 }
 
 /** B265: whether node `id` has a belt edge out (any consumer, built or planned). */

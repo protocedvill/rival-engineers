@@ -148,7 +148,7 @@ test("a researched faster belt lets one smelter column feed more than a yellow o
   eq(plates.length, 1, "one column on the faster lane")
   eq(plates[0].params.belt, "fast-transport-belt", "the internal ore lane uses the researched belt")
   ok(plates[0].capacity >= target.perSecond, "its throughput covers the demand")
-  near(fast.edges.filter((e) => e.item === "iron-ore")[0].rate, 10, 1e-9, "ore follows the full demand")
+  near(fast.edges.filter((e) => e.item === "iron-ore")[0].rate, plates[0].capacity, 1e-9, "B552: ore for all its furnaces")
 })
 
 test("B175 (user, 2026-11-09): the maximum stack size is for ore smelters only; steel is sized to its need", () => {
@@ -515,8 +515,11 @@ test("D65: a module's power demand scales with its utilization, like its inputs"
     let nameplate = 0
     for (const r of n.def.rates.inputs) if (r.kind === "power" || r.item === "electricity") nameplate += r.perSecond
     if (nameplate <= 0) continue
-    near(n.powerW, nameplate * math.min(1, n.need / n.capacity), 1e-6, `${n.role}: ${n.powerW} W of ${nameplate} at ${n.need}/${n.capacity}`)
-    if (n.need < n.capacity - 1e-9) checked++
+    // B552: a smelter's need is its full rate; its power still follows what its consumers take.
+    let taken = n.need
+    if (n.generator === "smelter-column") taken = d.edges.filter((e) => e.from === n.role).reduce((sum, e) => sum + e.rate, 0)
+    near(n.powerW, nameplate * math.min(1, taken / n.capacity), 1e-6, `${n.role}: ${n.powerW} W of ${nameplate} at ${taken}/${n.capacity}`)
+    if (taken < n.capacity - 1e-9) checked++
   }
   ok(checked > 0, "at least one module runs below its capacity")
 })
@@ -746,7 +749,7 @@ test("D24: an edge over its usable capacity upgrades its belt tier when research
   const split = design(ctx({}, tight), { item: RED, perSecond: 10 / 60 })
   eq(split.clusters, 2, "parallel-route × 2 → two production clusters")
   ok(byRole(split.nodes, "labs") !== undefined && byRole(split.nodes, "labs#2") !== undefined, "two lab arrays (cluster 1 keeps the plain roles)")
-  for (const e of split.edges) if (!isPowerRole(e.to)) ok(e.rate <= 0.3 + 1e-9, `edge ${e.role} ${e.rate}/s fits after the split`)
+  for (const e of split.edges) if (!isPowerRole(e.to) && split.nodes.find((n) => n.role === e.to)?.generator !== "smelter-column") ok(e.rate <= 0.3 + 1e-9, `edge ${e.role} ${e.rate}/s fits after the split`)
   let remedies = 0
   for (const [, v] of pairs(split.overflow)) if (string.find(v as string, "parallel", 1, true)[0] !== undefined) remedies++
   ok(remedies > 0, "remedy recorded")
@@ -985,10 +988,49 @@ test("M7d.5: a pumpjack field's spare is its well capacity, not its planned draw
   }
   near(spareForNode(node as never, 42), 168, 1e-9, "rated capacity minus draw")
   near(spareForNode(node as never, 42, 180), 138, 1e-9, "a live potential overrides the plan-time rating")
+  const row = { ...node, generator: "assembler-row" }
+  near(spareForNode(row as never, 42), 168, 1e-9, "B552: every producer offers its machines' full rate")
   const smelter = { ...node, generator: "smelter-column" }
-  near(spareForNode(smelter as never, 42), 0, 1e-9, "other providers keep the planned-output rule")
+  near(spareForNode(smelter as never, 42), 168, 1e-9, "B552: a smelter offers all its furnaces")
+  near(spareForNode({ ...node, generator: "mining-outpost", measured: { missing: { depleted: 0.5 } } } as never, 42), 63, 1e-9, "B552: a mine offers its drills that still have ore")
   const water = { ...node, item: "water", generator: "water-pump", capacity: { inputs: [], outputs: [{ item: "water", perSecond: 1200 }] }, planned: { inputs: [], outputs: [{ item: "water", perSecond: 60 }] } }
   near(spareForNode(water as never, 60), 1140, 1e-9, "a water pump's spare is its pump capacity")
+})
+
+test("B552: a smelter and its ore are planned for all its furnaces; spare is taken from the nearest provider", () => {
+  const d = design(ctx({ enabled: ELECTRIC, sharing: { keep: {}, spare: {} } }), { item: RED, perSecond: 10 / 60 })
+  eq(d.errors.length, 0, d.errors.join("; "))
+  const smelters = d.nodes.filter((n) => n.generator === "smelter-column")
+  ok(smelters.length > 0, "there are smelters")
+  for (const n of smelters) {
+    const ore = n.def.rates.inputs.find((r) => r.item.endsWith("-ore"))!
+    let fed = 0
+    for (const e of d.edges) if (e.to === n.role && e.item === ore.item) fed += e.rate
+    near(fed, ore.perSecond, 1e-6, `${n.role}'s ore belts bring all it can smelt`)
+  }
+  const spare = { coal: { "coal>a": 100, "coal>b": 100 } }
+  const from = (a: number, b: number): string[] =>
+    design(ctx({ enabled: ELECTRIC, sharing: { keep: {}, spare, at: { "coal>a": { x: a, y: 0 }, "coal>b": { x: b, y: 0 } }, center: { x: 0, y: 0 } } }), { item: RED, perSecond: 10 / 60 }).edges.filter((e) => e.item === "coal").map((e) => e.from)
+  ok(from(500, 10).every((p) => p === "coal>b"), "the near one, not the first by name")
+  ok(from(10, 500).every((p) => p === "coal>a"), "and the other way round")
+})
+
+test("B552: idle machines are used before a new producer is planned, and only real need goes up the chain", () => {
+  const g = newGraph()
+  const row = (id: string, kind: string, item: string, out: number, inp?: [string, number]) =>
+    addNode(g, { id: moduleId(id), role: id, kind, item, capacity: { inputs: inp !== undefined ? [{ item: inp[0], perSecond: inp[1] }] : [], outputs: [{ item, perSecond: out }] }, planned: { inputs: [], outputs: [{ item, perSecond: 0.4 }] }, powerW: 0, lifecycle: "built" } as never)
+  row("mine", "outpost", "iron-ore", 20)
+  row("smelter", "module", "iron-plate", 15, ["iron-ore", 15])
+  row("gears", "module", "iron-gear-wheel", 4, ["iron-plate", 8])
+  row("rows", "module", "transport-belt", 1, ["iron-gear-wheel", 1])
+  const belt = (from: string, to: string, item: string, plannedRate: number) => addEdge(g, { id: `${from}-${to}`, role: `${from}=>${to}.in`, kind: "belt", item, from: moduleId(from), to: moduleId(to), toPort: "in", plannedRate } as never)
+  belt("mine", "smelter", "iron-ore", 0.4)
+  belt("smelter", "gears", "iron-plate", 0.4)
+  belt("gears", "rows", "iron-gear-wheel", 1)
+  const s = sharing({ config: { factorySharedProviders: 1 } as never, force: {} as never }, { faction: "x", graph: g, layout: newLayout() } as never, 0, true)!
+  near(s.spare["iron-gear-wheel"].gears, 3, 1e-9, "the gear row: its 4/s less the 1/s taken")
+  near(s.spare["iron-plate"].smelter, 13, 1e-9, "the smelter: the gears made need 2/s, not the 0.4/s the belt was laid for nor the 8/s the row could use")
+  near(s.spare["iron-ore"].mine, 5, 1e-9, "the mine is planned for the whole smelter")
 })
 
 test("M7d.5: a spare provider whose old consumer is not in this walk still takes a new consumer", () => {
@@ -2025,9 +2067,9 @@ test("P96 (rr68 seed 4819313): a row planned to give more than it makes gets no 
     const s = sharing({ config: { factorySharedProviders: 1, noOverbooking: on } as never, force: {} as never }, { faction: "x", graph: g, layout: newLayout() } as never, 0, true)!
     return s.spare["iron-plate"]?.smelter
   }
-  ok((spare(1.25, false) ?? 0) > 2, "off: offered on the growth it has not had")
+  eq(spare(1.25, false), undefined, "B552: nor when off: only what its machines make counts, not a plan")
   eq(spare(1.25, true), undefined, "on: 1.7/s promised of 1.25/s")
-  ok((spare(2.5, true) ?? 0) > 2, "once it has grown it is offered again")
+  near(spare(2.5, true) ?? 0, 0.8, 1e-9, "once it has grown it is offered again")
 })
 
 test("B318: a pumpjack field marked short still offers its spare crude; a short belt provider does not", () => {
@@ -2607,7 +2649,7 @@ test("round 3: cross-walk mine flows fit their common trunk", () => {
   }), { item: "iron-plate", perSecond: 16 })
   const flows = d.edges.filter((e) => e.from === role)
   eq(flows.length, 2)
-  near(flows.reduce((sum, e) => sum + e.rate, 0), 16, 1e-6)
+  near(flows.reduce((sum, e) => sum + e.rate, 0), d.nodes.filter((n) => n.item === "iron-plate").reduce((sum, n) => sum + n.capacity, 0), 1e-6, "ore for every furnace (B552)")
   ok(flows.every((e) => e.belt === "fast-transport-belt"), "both walks share a fast trunk")
   eq(d.errors.length, 0, d.errors.join(", "))
 })
@@ -2616,15 +2658,16 @@ test("round 3: cross-walk mine flows fit their common trunk", () => {
 // (planned draw 14.66/s); it starved and iron collapsed. The fallback producer takes only what fits its room.
 test("B393: a D68 fallback producer takes only the demand its capacity holds; the rest gets a new producer", () => {
   const role = "iron-ore>old"
+  // 8 plates/s take 28 furnaces, planned for all their 8.75 ore/s (B552).
   const base = { enabled: ELECTRIC, researched: { "logistics-2": true } }
   const all = design(ctx({ ...base, sharing: { keep: {}, spare: {}, fallback: { "iron-ore": [role] } } }), { item: "iron-plate", perSecond: 8 })
-  near(all.edges.filter((e) => e.from === role).reduce((sum, e) => sum + e.rate, 0), 8, 1e-6, "no room given: it takes every new consumer (as before)")
+  near(all.edges.filter((e) => e.from === role).reduce((sum, e) => sum + e.rate, 0), 8.75, 1e-6, "no room given: it takes every new consumer (as before)")
   const d = design(ctx({ ...base, sharing: { keep: {}, spare: {}, fallback: { "iron-ore": [role] }, fallbackRoom: { [role]: 1.3 } } }), { item: "iron-plate", perSecond: 8 })
   eq(d.errors.length, 0, d.errors.join(", "))
   const tapped = d.edges.filter((e) => e.from === role).reduce((sum, e) => sum + e.rate, 0)
   ok(tapped <= 1.3 + 1e-6, `the fallback takes at most its room (${tapped})`)
   const fresh = d.edges.filter((e) => e.item === "iron-ore" && e.from !== role).reduce((sum, e) => sum + e.rate, 0)
-  near(fresh + tapped, 8, 1e-6, `a new iron-ore producer carries the rest (${fresh})`)
+  near(fresh + tapped, 8.75, 1e-6, `a new iron-ore producer carries the rest (${fresh})`)
   ok(d.nodes.some((n) => n.item === "iron-ore" && n.role !== role && n.kind === "outpost"), "a new iron mine is planned")
 })
 
@@ -2641,12 +2684,12 @@ test("P77 (b): a D68 fallback tap takes part of a demand; the rest merges from a
   ok(taps.every((e) => e.merge !== true), "the tap is the port's trunk")
   eq(d.edges.filter((e) => e.from === other).length, 0, "a room below factory-min-top-up is not tapped")
   const fresh = d.edges.filter((e) => e.item === "iron-ore" && e.from !== role)
-  near(fresh.reduce((sum, e) => sum + e.rate, 0) + 1.3, 8, 1e-6, "a new producer carries the rest")
+  near(fresh.reduce((sum, e) => sum + e.rate, 0) + 1.3, 8.75, 1e-6, "a new producer carries the rest")
   for (const t of taps) ok(fresh.some((e) => e.to === t.to && e.toPort === t.toPort && e.merge === true), `the rest side-loads into ${t.to}.${t.toPort}`)
   // Review: a later fallback whose room holds the whole rest takes it (rooms 3 and 6 for 8/s: no new producer).
   const two = design(ctx({ ...base, minTopUp: 0.1, sharing: { keep: {}, spare: {}, fallback: { "iron-ore": [role, other] }, fallbackRoom: { [role]: 3, [other]: 6 } } }), { item: "iron-plate", perSecond: 8 })
   const ore = two.edges.filter((e) => e.item === "iron-ore")
-  near(ore.filter((e) => e.from === other).reduce((sum, e) => sum + e.rate, 0), 5, 1e-6, "the second fallback takes the whole rest")
+  near(ore.filter((e) => e.from === other).reduce((sum, e) => sum + e.rate, 0), 5.75, 1e-6, "the second fallback takes the whole rest")
   eq(ore.filter((e) => e.from !== role && e.from !== other).length, 0, "no new producer")
   ok(ore.filter((e) => e.from === other).every((e) => e.merge === true), "and side-loads into the first tap")
   // A port that takes no merge is never split: the whole demand goes to the new producer.
