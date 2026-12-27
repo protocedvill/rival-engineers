@@ -4,13 +4,17 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bottleneck  # noqa: E402
 import results_db  # noqa: E402
 import soak  # noqa: E402
+import viewer  # noqa: E402
 
 
 def record(tick, **changes):
@@ -131,6 +135,45 @@ def module(nid, item, cap, made, inputs=(), missing=None, kind="module", **state
 
 def belt(a, b, item, planned, measured, port=None):
     return {"id": f"{a}>{b}:{item}", "kind": "belt", "item": item, "from": a, "to": b, "toPort": port or item, "plannedRate": planned, "measuredRate": measured}
+
+
+class Viewer(unittest.TestCase):
+    def test_answers_and_refuses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old, os.environ["RIVAL_RESULTS_DB"] = os.environ.get("RIVAL_RESULTS_DB"), f"{tmp}/r.db"
+            server = viewer.ThreadingHTTPServer(("127.0.0.1", 0), viewer.Handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+
+            def get(path, host=None):
+                try:
+                    with urllib.request.urlopen(urllib.request.Request(base + path, headers={"Host": host} if host else {})) as r:
+                        return r.status, r.read()
+                except urllib.error.HTTPError as e:
+                    with e:
+                        return e.code, e.read()
+            try:
+                db = results_db.connect()
+                with db:
+                    db.execute("insert into game (id, run, seed, faction, tree, status, started) values (1, 'a', 7, '1', 't', 'passed', '2026')")
+                    db.executemany("insert into sample values (1, ?, 'flow', 'coal', 'x', ?)", [(10, 1), (20, 3)])
+                    db.executemany("insert into source values (1, ?, 'coal', ?, 1, 'd')", [("size", 30), ("taken", 10)])
+                db.close()
+                games = json.loads(get("/api/games")[1])["games"]
+                self.assertEqual([(g["run"], g["top"]) for g in games], [("a", {"kind": "size", "role": "coal", "share": 0.75})])
+                self.assertEqual(json.loads(get("/api/series?games=1&metric=flow.coal")[1]), {"series": {"1": [[10, 1], [20, 3]]}})
+                self.assertEqual([s["packs"] for s in json.loads(get("/api/sources?games=1")[1])["sources"]["1"]], [30, 10])
+                self.assertEqual(json.loads(get("/api/metrics?games=1")[1]), {"metrics": ["flow.coal.x"]})
+                self.assertIn(b"<title>", get("/")[1])
+                self.assertEqual(get("/api/series?games=x&metric=a")[0], 400)
+                self.assertEqual(get("/../viewer.py")[0], 404)
+                self.assertEqual(get("/api/games", "elsewhere.example")[0], 403)
+            finally:
+                server.shutdown()
+                server.server_close()
+                os.environ.pop("RIVAL_RESULTS_DB")
+                if old:
+                    os.environ["RIVAL_RESULTS_DB"] = old
 
 
 class Bottleneck(unittest.TestCase):

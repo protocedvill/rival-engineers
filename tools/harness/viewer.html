@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rival Engineers: test runs</title>
+<style>
+:root { color-scheme: light; --page:#f6f6f5; --surface:#fff; --ink:#191919; --ink2:#666; --line:#e3e3e1; --hover:#f0f0ee; --accent:#2370cd;
+  --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#f2a600; --s5:#ee7fac; --s6:#008a17; --s7:#6a4ce2; --s8:#ec4647; --good:#0aac23; --bad:#dc3c3d; }
+@media (prefers-color-scheme: dark) { :root { color-scheme: dark; --page:#111; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c; --line:#303030; --hover:#242424; --accent:#6aabf1;
+  --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; --s7:#9887ef; --s8:#eb6263; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, sans-serif; }
+header, main { max-width: 1500px; margin: 0 auto; padding: 0 20px; }
+header { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: baseline; padding-top: 18px; }
+h1 { font-size: 19px; margin: 0; } h2 { font-size: 15px; margin: 0 0 4px; }
+#fresh, .note { color: var(--ink2); } .note { margin: 0 0 10px; max-width: 95ch; }
+nav { display: flex; gap: 4px; margin: 14px 0 12px; border-bottom: 1px solid var(--line); }
+nav button { border: 0; background: none; padding: 8px 12px; color: var(--ink2); border-bottom: 2px solid transparent; border-radius: 0; }
+nav button[aria-selected=true] { color: var(--ink); border-color: var(--accent); font-weight: 600; }
+button, input, select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; }
+button { cursor: pointer; } :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 12px; } .filters label { color: var(--ink2); }
+.filters input[type=text] { width: 210px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+.scroll { overflow: auto; max-height: 72vh; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; } td.n, th.n { text-align: right; }
+th { position: sticky; top: 0; background: var(--surface); color: var(--ink2); font-weight: 500; z-index: 1; } th button { border: 0; padding: 0; background: none; }
+tbody tr:hover { background: var(--hover); } #view[data-tab=seeds] .card { padding-left: 0; } #view[data-tab=seeds] td:first-child, #view[data-tab=seeds] th:first-child { padding-left: 16px; } #view[data-tab=seeds] td:first-child, #view[data-tab=seeds] th:first-child { position: sticky; left: 0; background: var(--surface); } #view[data-tab=seeds] th:first-child { z-index: 2; } td.wrap { white-space: normal; min-width: 260px; }
+.good::before { content: "✓ "; color: var(--good); } .bad::before { content: "✕ "; color: var(--bad); } .run::before { content: "… "; color: var(--ink2); }
+.keys { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 12px; } .key { display: inline-flex; align-items: center; gap: 6px; }
+.key i { width: 16px; height: 3px; border-radius: 2px; } .key button { padding: 0 6px; color: var(--ink2); }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px; } .charts { align-items: start; } .charts .card { margin: 0; min-width: 0; }
+svg { display: block; width: 100%; max-width: 620px; height: auto; touch-action: none; } svg text { fill: var(--ink2); font-size: 11px; }
+.bar { display: grid; grid-template-columns: minmax(200px, 40%) 1fr 90px; gap: 10px; align-items: center; padding: 3px 0; }
+.bar .name { overflow-wrap: anywhere; } .bar b { font-weight: 600; } .track i { display: block; height: 12px; background: var(--s1); border-radius: 0 4px 4px 0; min-width: 2px; }
+.bar:hover, .bar:focus { background: var(--hover); } .bar .v { text-align: right; font-variant-numeric: tabular-nums; }
+#tip { position: fixed; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 3px 12px #0003; padding: 7px 10px; max-width: 420px; z-index: 9; }
+#tip div { display: flex; gap: 7px; align-items: center; } #tip i { width: 12px; height: 3px; } #tip span { color: var(--ink2); }
+details summary { cursor: pointer; color: var(--ink2); margin-top: 6px; } .error { color: var(--bad); }
+@media (max-width: 560px) { .charts { grid-template-columns: 1fr; } .bar { grid-template-columns: 1fr 70px; } .bar .track { grid-column: 1 / -1; order: 3; } }
+</style>
+</head>
+<body>
+<header><h1>Test runs</h1><span id="fresh"></span></header>
+<main>
+<nav role="tablist" id="tabs"></nav>
+<div class="filters" id="filters">
+  <label>Run <input type="text" id="f-run" placeholder="c3 c6 (any of these)"></label>
+  <label>Seed <input type="text" id="f-seed" placeholder="all" style="width:110px"></label>
+  <label>Result <select id="f-result"><option value="">all</option><option>passed</option><option>missed</option><option>running</option><option>stopped</option></select></label>
+  <label><input type="checkbox" id="f-tests"> show short tests</label>
+  <button id="clear">Clear filters</button>
+</div>
+<div id="view"></div>
+</main>
+<div id="tip" hidden></div>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+/** An element with text (never HTML: names come from the data). */
+function el(tag, props = {}, ...kids) {
+  const e = document.createElementNS(["svg", "path", "line", "text", "g", "rect", "circle"].includes(tag) ? "http://www.w3.org/2000/svg" : "http://www.w3.org/1999/xhtml", tag);
+  for (const [k, v] of Object.entries(props)) k.startsWith("on") ? e.addEventListener(k.slice(2), v) : v !== undefined && v !== false && e.setAttribute(k, v === true ? "" : v);
+  e.append(...kids.flat().filter((k) => k !== null && k !== undefined));
+  return e;
+}
+const get = async (path, q = {}) => {
+  const r = await fetch(path + "?" + new URLSearchParams(q)), j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+};
+const PACKS = [["automation-science-pack", "Red"], ["logistic-science-pack", "Green"], ["chemical-science-pack", "Blue"]];
+const KINDS = { size: "too small", growing: "being expanded", "not built": "not built yet", taken: "taken by others", link: "doesn't arrive", "no belt": "no belt", "ore used up": "ore used up", power: "power", fuel: "fuel", "not known": "not known" };
+const PRESETS = [["items.advanced-circuit.made", "Red circuits made", 1], ["robots.robots", "Robots in the network", 0], ["robots.robotBuilt", "Built by robots (total)", 0], ["built", "Built by the crew (total)", 0],
+  ["flow.advanced-circuit.stock:roboport", "Red circuits to roboports, per second", 0], ["goals.held", "Goals held back", 0], ["machines.*.working", "Machines working", 0]];
+/** "engine-unit>chemical-science-pack>labs" is the engine module that feeds blue science. */
+const word = (w) => ({ "automation-science-pack": "red science", "logistic-science-pack": "green science", "chemical-science-pack": "blue science", "advanced-circuit": "red circuits", "electronic-circuit": "green circuits" })[w] || w.replace(/^stock:/, "stock of ").replaceAll("-", " ");
+const plain = (role) => { const p = role.split(">"); return p.length === 1 ? word(p[0]) + (/science-pack$/.test(role) ? " (all rows)" : "") : p.filter((w, i) => !(w === "labs" && i)).map(word).join(" → "); };
+const num = (v, d = 0) => v === null || v === undefined ? "—" : v.toLocaleString("en", { maximumFractionDigits: d });
+const hours = (m) => m === null || m === undefined ? "—" : num(m / 60, 1) + " h";
+const S = { games: [], tab: "games", picked: new Map(), metric: "", rate: false, sort: ["started", -1], refreshed: undefined };
+
+const result = (g) => g.status === "running" || g.status === "stopped" ? g.status : g.pass ? "passed" : "missed";
+const mark = (g) => el("span", { class: { passed: "good", missed: "bad", running: "run" }[result(g)] }, result(g));
+const name = (g) => `${g.run} ${g.seed}` + (S.games.some((o) => o !== g && o.run === g.run && o.seed === g.seed && o.tree === g.tree) ? ` faction ${g.faction}` : "");
+function shown() {
+  const runs = $("#f-run").value.trim().split(/[\s,]+/).filter(Boolean), seeds = $("#f-seed").value.trim().split(/[\s,]+/).filter(Boolean), res = $("#f-result").value;
+  return S.games.filter((g) => (!runs.length || runs.some((r) => g.run.startsWith(r))) && (!seeds.length || seeds.includes(String(g.seed)))
+    && (!res || result(g) === res) && ($("#f-tests").checked || !/^rtest/.test(g.run)));
+}
+
+const tip = $("#tip");
+function showTip(x, y, rows) {
+  tip.replaceChildren(...rows);
+  tip.hidden = false;
+  tip.style.left = Math.max(4, Math.min(x + 14, innerWidth - tip.offsetWidth - 8)) + "px";
+  tip.style.top = Math.max(4, Math.min(y + 14, innerHeight - tip.offsetHeight - 8)) + "px";
+}
+const hideTip = () => { tip.hidden = true; };
+
+/** One line per game over game time; the crosshair reads every line at the nearest hour. */
+function lineChart(title, unit, series, target) {
+  const W = 460, H = 215, L = 40, R = 12, T = 10, B = 26;
+  const all = series.flatMap((s) => s.points);
+  const card = el("div", { class: "card" }, el("h2", {}, title), el("div", { class: "note" }, unit));
+  if (!all.length) { card.append(el("p", { class: "note" }, "Nothing recorded for these games so far. Zeros are not stored, so this can also mean none yet.")); return card; }
+  const xMax = Math.max(...all.map((p) => p[0]), 60), top = Math.max(...all.map((p) => p[1]), target || 0, 1e-9);
+  const mag = 10 ** Math.floor(Math.log10(top / 4)), step = [1, 2, 5, 10].map((k) => k * mag).find((v) => top / v <= 5), yMax = Math.ceil(top / step - 1e-9) * step;
+  const x = (m) => L + (W - L - R) * m / xMax, y = (v) => H - B - (H - T - B) * v / yMax;
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", tabindex: 0, "aria-label": `${title}, ${unit}. Arrow keys move the reading; the table below has the values.` });
+  for (let v = 0; v <= yMax + step / 2; v += step) svg.append(el("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "var(--line)" }), el("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end" }, num(v, 2)));
+  const hs = xMax > 900 ? 3 : xMax > 420 ? 2 : 1;
+  for (let h = 0; h * 60 <= xMax; h += hs) svg.append(el("text", { x: x(h * 60), y: H - 8, "text-anchor": "middle" }, h + " h"));
+  if (target) svg.append(el("line", { x1: L, x2: W - R, y1: y(target), y2: y(target), stroke: "var(--ink2)", "stroke-dasharray": "4 4" }), el("text", { x: L + 4, y: y(target) - 4 }, `goal ${target}`));
+  for (const s of series) if (s.points.length) svg.append(el("path", { d: "M" + s.points.map((p) => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("L"), fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round" }));
+  const cross = el("line", { y1: T, y2: H - B, stroke: "var(--ink2)", visibility: "hidden" });
+  svg.append(cross);
+  const steps = [...new Set(all.map((p) => Math.round(p[0] / 10) * 10))].sort((a, b) => a - b);
+  let at = steps.length - 1;
+  const near = (s, m) => s.points.reduce((a, p) => Math.abs(p[0] - m) < Math.abs(a[0] - m) ? p : a, [Infinity, 0]);
+  const read = (cx, cy) => {
+    const m = steps[at];
+    cross.setAttribute("x1", x(m)); cross.setAttribute("x2", x(m)); cross.setAttribute("visibility", "visible");
+    showTip(cx, cy, [el("span", {}, hours(m)), ...series.map((s) => { const p = near(s, m); return Math.abs(p[0] - m) > 10 ? null : el("div", {}, el("i", { style: `background:${s.color}` }), el("b", {}, num(p[1], 2)), el("span", {}, s.name)); }).filter(Boolean)]);
+  };
+  const off = () => { cross.setAttribute("visibility", "hidden"); hideTip(); };
+  svg.addEventListener("pointermove", (e) => {
+    const b = svg.getBoundingClientRect(), m = ((e.clientX - b.left) / b.width * W - L) / (W - L - R) * xMax;
+    at = steps.reduce((a, s, i) => Math.abs(s - m) < Math.abs(steps[a] - m) ? i : a, 0);
+    read(e.clientX, e.clientY);
+  });
+  svg.addEventListener("pointerleave", off); svg.addEventListener("blur", off);
+  svg.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    at = Math.max(0, Math.min(steps.length - 1, at + (e.key === "ArrowLeft" ? -1 : 1)));
+    const b = svg.getBoundingClientRect(); read(b.left + x(steps[at]) / W * b.width, b.top + 20);
+  });
+  const hoursIn = steps.filter((m) => m % 60 === 0);
+  card.append(svg, el("details", {}, el("summary", {}, "Table"), el("div", { class: "scroll" }, table([["Hour"], ...series.map((s) => [s.name, 1])],
+    hoursIn.map((m) => [num(m / 60), ...series.map((s) => { const p = near(s, m); return Math.abs(p[0] - m) > 10 ? "—" : num(p[1], 2); })])))));
+  return card;
+}
+
+function table(heads, rows) {
+  return el("table", {}, el("thead", {}, el("tr", {}, heads.map(([h, n]) => el("th", { class: n ? "n" : undefined }, h)))),
+    el("tbody", {}, rows.map((r) => el("tr", {}, r.map((c, i) => el("td", { class: heads[i][1] ? "n" : undefined }, c))))));
+}
+
+function bars(items) {
+  const top = Math.max(...items.map((i) => i.value), 1e-9);
+  return items.map((i) => {
+    const rows = () => [el("b", {}, `${KINDS[i.kind] || i.kind}: ${i.role}`), ...i.more.map((t) => el("div", {}, el("span", {}, t)))];
+    return el("div", { class: "bar", tabindex: 0, onpointermove: (e) => showTip(e.clientX, e.clientY, rows()), onpointerleave: hideTip, onblur: hideTip,
+      onfocus: (e) => { const b = e.target.getBoundingClientRect(); showTip(b.left + 40, b.bottom - 8, rows()); } },
+    el("div", { class: "name" }, el("b", {}, plain(i.role)), " ", el("span", { class: "note" }, KINDS[i.kind] || i.kind)),
+    el("div", { class: "track" }, el("i", { style: `width:${100 * i.value / top}%` })), el("div", { class: "v" }, i.label));
+  });
+}
+
+function pick(g, on) {
+  if (!on) S.picked.delete(g.id);
+  else if (S.picked.size < 8) S.picked.set(g.id, [1, 2, 3, 4, 5, 6, 7, 8].find((c) => ![...S.picked.values()].includes(c)));
+  tabs();
+}
+
+const VIEWS = {
+  games(list) {
+    const cols = [["", null], ["Run", (g) => g.run], ["Seed", (g) => g.seed, 1], ["Faction", (g) => g.faction], ["Result", result], ["Goal", (g) => g.goal_min ?? 1e9, 1], ["All techs", (g) => g.techs_min ?? 1e9, 1],
+      ["Best packs/min", (g) => g.best_share, 1], ["Played", (g) => g.minutes, 1], ["Main bottleneck", (g) => g.top ? plain(g.top.role) : "~"], ["Started", (g) => g.started]];
+    const key = cols.find((c) => c[0].toLowerCase() === S.sort[0]) || cols[10];
+    const rows = [...list].sort((a, b) => { const p = key[1](a) ?? "", q = key[1](b) ?? ""; return (p < q ? -1 : p > q ? 1 : 0) * S.sort[1]; });
+    const done = list.filter((g) => ["passed", "missed"].includes(result(g)));
+    return [el("p", { class: "note" }, `${list.length} games: ${done.filter((g) => g.pass).length} passed, ${done.filter((g) => !g.pass).length} missed, ${list.filter((g) => result(g) === "running").length} running, ${list.filter((g) => result(g) === "stopped").length} stopped. `
+      + "Tick up to 8 to compare them. Goal: when 30 of each science pack a minute had been used for 30 minutes; times are game minutes."),
+    el("div", { class: "card scroll" }, el("table", {}, el("thead", {}, el("tr", {}, cols.map(([h, f, n]) => el("th", { class: n ? "n" : undefined, "aria-sort": f && key[0] === h ? (S.sort[1] > 0 ? "ascending" : "descending") : undefined },
+      f ? el("button", { onclick: () => { S.sort = [h.toLowerCase(), S.sort[0] === h.toLowerCase() ? -S.sort[1] : 1]; draw(); } }, h + (key[0] === h ? (S.sort[1] > 0 ? " ↑" : " ↓") : "")) : "")))),
+    el("tbody", {}, rows.map((g) => el("tr", {},
+      el("td", {}, (() => { const c = el("input", { type: "checkbox", "aria-label": `Compare ${name(g)}`, onchange: (e) => { pick(g, e.target.checked); e.target.checked = S.picked.has(g.id); toAddress(); } }); c.checked = S.picked.has(g.id); return c; })()),
+      el("td", { title: g.question || g.config || "" }, g.run), el("td", { class: "n" }, g.seed), el("td", {}, g.faction), el("td", {}, mark(g)), el("td", { class: "n" }, num(g.goal_min)), el("td", { class: "n" }, num(g.techs_min)),
+      el("td", { class: "n" }, num(g.best_share === null ? null : g.best_share * 30, 1)), el("td", { class: "n" }, hours(g.minutes)), el("td", { class: "wrap" }, g.top ? `${plain(g.top.role)}: ${KINDS[g.top.kind] || g.top.kind} (${num(g.top.share * 100)}%)` : "—"),
+      el("td", {}, new Date(g.started).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })))))))];
+  },
+  seeds(list) {
+    const first = new Map();
+    for (const g of [...list].sort((a, b) => a.started < b.started ? -1 : 1)) if (!first.has(g.run)) first.set(g.run, g);
+    const runs = [...first.keys()], seeds = [...new Set(list.map((g) => g.seed))].sort((a, b) => a - b);
+    const cell = (s, r) => list.filter((g) => g.seed === s && g.run === r).map((g) => el("div", {}, el("span", { class: { passed: "good", missed: "bad", running: "run" }[result(g)], title: `${name(g)}: ${result(g)}` },
+      g.goal_min ? num(g.goal_min) : `${num(g.best_share * 30, 1)}/min`)));
+    return [el("p", { class: "note" }, "Each seed across the runs, oldest run first: the game minute the science goal was met, or the best packs a minute so far. ✓ passed, ✕ missed, … running; two factions give two lines."),
+      el("div", { class: "card scroll" }, table([["Seed"], ...runs.map((r) => [r])], seeds.map((s) => [String(s), ...runs.map((r) => el("div", {}, cell(s, r)))])))];
+  },
+  async compare() {
+    const games = [...S.picked].map(([id, c]) => ({ g: S.games.find((g) => g.id === id), color: `var(--s${c})` })).filter((p) => p.g);
+    if (!games.length) return [el("div", { class: "card" }, el("p", {}, "Tick games in the Games tab to compare them here."))];
+    const q = { games: games.map((p) => p.g.id).join(",") };
+    const load = async (metric, rate, pct) => {
+      const { series } = await get("/api/series", { ...q, metric });
+      return games.map((p) => {
+        let pts = series[p.g.id] || [];
+        if (rate) pts = pts.map((b, i) => { const a = pts.find((o, j) => j < i && b[0] - o[0] <= 31); return a ? [b[0], (b[1] - a[1]) / (b[0] - a[0])] : null; }).filter(Boolean);
+        return { name: name(p.g), color: p.color, points: pts };
+      });
+    };
+    const [used, made, sources, metrics] = await Promise.all([Promise.all(PACKS.map(([p]) => load(`science.${p}.used`, true))), Promise.all(PACKS.map(([p]) => load(`science.${p}.made`, true))), get("/api/sources", q), get("/api/metrics", q)]);
+    const own = S.metric ? await load(S.metric, S.rate) : null;
+    const input = el("input", { type: "text", list: "metrics", value: S.metric, placeholder: "section.key.sub, * for any", style: "width:340px", "aria-label": "Recorded value" });
+    const rate = el("input", { type: "checkbox" }); rate.checked = S.rate;
+    const go = () => { S.metric = input.value.trim(); S.rate = rate.checked; draw(); };
+    input.addEventListener("change", go); rate.addEventListener("change", go);
+    return [el("div", { class: "keys" }, games.map((p) => el("span", { class: "key" }, el("i", { style: `background:${p.color}` }), name(p.g), mark(p.g), el("button", { "aria-label": `Remove ${name(p.g)}`, onclick: () => { pick(p.g, false); draw(); } }, "✕")))),
+      el("h2", {}, "Science packs"), el("p", { class: "note" }, "Per game minute, averaged over 30 minutes. Used is what counts for the goal; made shows what the factory can keep up. Long games from before the recorder miss their early hours."),
+      el("div", { class: "charts" }, PACKS.map(([, n], i) => lineChart(`${n} packs used`, "per minute", used[i], 30)), PACKS.map(([, n], i) => lineChart(`${n} packs made`, "per minute", made[i], 30))),
+      el("h2", { style: "margin-top:22px" }, "What cost the packs"), el("p", { class: "note" }, "Science packs missed from the first blue row to the goal, traced up to modules that were not short themselves. An estimate: fixing one source shows the next. Hover a bar for the numbers; “engine unit → blue science” is the engine module that feeds blue science."),
+      el("div", { class: "charts" }, games.map((p) => {
+        const src = sources.sources[p.g.id] || [], total = src.reduce((a, s) => a + s.packs, 0);
+        return el("div", { class: "card" }, el("h2", {}, name(p.g)), el("div", { class: "note" }, total ? `${num(total)} packs missed` : "Nothing traced yet."),
+          bars(src.slice(0, 7).map((s) => ({ ...s, value: s.packs, label: `${num(100 * s.packs / total)}%`, more: [s.detail, `${num(s.packs)} packs, in ${s.readings} reading(s)`] }))));
+      })),
+      el("h2", { style: "margin-top:22px" }, "Anything else that was recorded"),
+      el("div", { class: "filters" }, input, el("datalist", { id: "metrics" }, metrics.metrics.map((m) => el("option", { value: m }))), el("label", {}, rate, " per minute (for totals)"),
+        PRESETS.map(([m, n, r]) => el("button", { onclick: () => { S.metric = m; S.rate = !!r; draw(); } }, n))),
+      own ? el("div", {}, lineChart(S.metric, S.rate ? "per minute, averaged over 30 minutes" : "as recorded", own)) : el("p", { class: "note" }, "Pick a value. Crew, robots, machines, power and goals exist only for games with the recorder (from 27 December).")];
+  },
+  async bottlenecks(list) {
+    const { sources } = await get("/api/sources", { games: list.map((g) => g.id).join(",") });
+    const sum = new Map(); let total = 0, traced = 0;
+    for (const g of list) {
+      const src = sources[g.id] || [], own = src.reduce((a, s) => a + s.packs, 0);
+      if (own) traced++;
+      total += own;
+      for (const s of src) {
+        const k = s.kind + "|" + s.role, o = sum.get(k) || { kind: s.kind, role: s.role, value: 0, games: 0, worst: [0, ""] };
+        o.value += s.packs; if (s.packs >= own * .1) o.games++; if (s.packs / own > o.worst[0]) o.worst = [s.packs / own, name(g)];
+        sum.set(k, o);
+      }
+    }
+    const rows = [...sum.values()].sort((a, b) => b.value - a.value).slice(0, 25);
+    return [el("p", { class: "note" }, `Where ${traced} games lost science packs (${num(total)} in all), over the games the filters show. "Games" counts those where the source cost at least a tenth.`),
+      el("div", { class: "card" }, rows.length ? bars(rows.map((r) => ({ ...r, label: `${num(100 * r.value / total, 1)}%`, more: [`${num(r.value)} packs, ${r.games} games`, `worst: ${r.worst[1]} (${num(100 * r.worst[0])}%)`] }))) : "Nothing traced for these games."),
+      el("div", { class: "card scroll" }, table([["Source"], ["Why"], ["Packs", 1], ["Share", 1], ["Games", 1], ["Worst game"]], rows.map((r) => [plain(r.role), KINDS[r.kind] || r.kind, num(r.value), num(100 * r.value / total, 1) + "%", String(r.games), `${r.worst[1]} (${num(100 * r.worst[0])}%)`])))];
+  },
+};
+const TABS = [["games", "Games"], ["seeds", "Seed by seed"], ["compare", "Compare"], ["bottlenecks", "Bottlenecks"]];
+function tabs() {
+  $("#tabs").replaceChildren(...TABS.map(([id, n]) => el("button", { role: "tab", "aria-selected": String(S.tab === id), onclick: () => { S.tab = id; draw(); } }, n + (id === "compare" && S.picked.size ? ` (${S.picked.size})` : ""))));
+}
+/** The address keeps the tab and the picked games: a view can be bookmarked. */
+const gameKey = (g) => [g.tree, g.run, g.seed, g.faction].join(":");
+function toAddress() {
+  const p = [...S.picked].map(([i, c]) => { const g = S.games.find((o) => o.id === i); return g && `${gameKey(g)}:${c}`; }).filter(Boolean);
+  history.replaceState(null, "", "#" + new URLSearchParams({ tab: S.tab, ...(p.length && { games: p.join(",") }), ...(S.metric && { metric: S.metric }), ...(S.rate && { rate: 1 }) }));
+}
+function fromAddress() {
+  const q = new URLSearchParams(location.hash.slice(1));
+  if (Object.hasOwn(VIEWS, q.get("tab") || "")) S.tab = q.get("tab");
+  S.metric = q.get("metric") || ""; S.rate = q.has("rate"); S.picked = new Map();
+  for (const k of (q.get("games") || "").split(",")) {
+    const at = k.lastIndexOf(":"), g = S.games.find((o) => gameKey(o) === k.slice(0, at)), c = Number(k.slice(at + 1));
+    if (g && c >= 1 && c <= 8) S.picked.set(g.id, c);
+  }
+}
+let turn = 0;
+async function draw() {
+  tabs(); hideTip(); toAddress();
+  $("#filters").hidden = false; $("#filters").style.display = S.tab === "compare" ? "none" : "";
+  const mine = ++turn, view = $("#view");
+  view.style.opacity = .55;
+  try {
+    const kids = await VIEWS[S.tab](shown());
+    if (mine !== turn) return;  // a newer click won
+    const old = view.querySelector(".scroll"), y = old ? old.scrollTop : 0;
+    view.replaceChildren(...kids);
+    const now = view.querySelector(".scroll"); if (now && view.dataset.tab === S.tab) now.scrollTop = y;
+    view.dataset.tab = S.tab;
+  } catch (e) { if (mine === turn) view.replaceChildren(el("p", { class: "error" }, "Could not load this: " + e.message)); }
+  if (mine === turn) view.style.opacity = "";
+}
+async function poll() {
+  try {
+    const j = await get("/api/games");
+    // A refreshed game gets a new id: keep what was picked.
+    const first = !S.games.length, before = new Map(S.games.map((g) => [g.id, gameKey(g)])), now = new Map(j.games.map((g) => [gameKey(g), g.id]));
+    S.picked = new Map([...S.picked].map(([i, c]) => [now.get(before.get(i)), c]).filter(([i]) => i !== undefined));
+    const changed = JSON.stringify(j.games) !== JSON.stringify(S.games);
+    S.games = j.games;
+    if (first) fromAddress();
+    $("#fresh").textContent = (j.refreshed ? `Updated ${new Date(j.refreshed * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Not updated yet") + (j.refreshing ? ", reading games now…" : "") + (j.problem ? `. Last update failed: ${j.problem}` : "");
+    if ((changed || first) && !(S.tab === "compare" && document.activeElement?.matches("#view input[type=text]"))) draw();
+  } catch (e) { $("#fresh").textContent = "The viewer is not answering: " + e.message; }
+}
+for (const f of ["#f-run", "#f-seed"]) $(f).addEventListener("input", () => draw());
+for (const f of ["#f-result", "#f-tests"]) $(f).addEventListener("change", () => draw());
+$("#clear").addEventListener("click", () => { for (const f of ["#f-run", "#f-seed", "#f-result"]) $(f).value = ""; $("#f-tests").checked = false; draw(); });
+tabs(); poll(); setInterval(poll, 30000);
+</script>
+</body>
+</html>

@@ -108,6 +108,10 @@ ms/tick only between runs with the same `-j` (recorded as `config.run.jobs` in `
 - **Before naming a cause, run `tools/harness/bottleneck.py <seed dir>`** (P123; running games too): it follows what the
   labs lack up to modules that are not short themselves and ranks them by science packs lost, with the chain and its
   numbers. `--all <GLOB>` ranks the sources over many games: look there whether a fix is worth building.
+- **`npm run runs`** (`tools/harness/viewer.py`) serves a page over the database at http://127.0.0.1:8770/, on this computer
+  only: every game, each seed across the runs, up to 8 games side by side (science, bottlenecks, any recorded value) and
+  the bottlenecks over all games. It reads new and running games every 10 minutes (`results_db.py refresh`; `--refresh`,
+  `--port`). The address keeps the tab and the picked games. It is no part of the mod.
 - `npm run test:harness` tests these.
 
 **Debugging a failing soak seed (don't re-run 20-minute soaks per fix):**

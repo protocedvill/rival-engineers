@@ -184,7 +184,7 @@ def add(run_dir, seeds=None, live=False, db=None):
             traced = {}
         for faction, f in scored["factions"].items():
             rows = []
-            records = bad = 0
+            records = bad = odd = 0
             rec_file = data / "record" / f"{faction}.jsonl"
             if rec_file.exists():
                 for line in rec_file.read_text().splitlines():
@@ -194,9 +194,13 @@ def add(run_dir, seeds=None, live=False, db=None):
                         bad += 1
                         continue
                     records += 1
-                    rows += [(rec["tick"] / 3600, *r) for r in flatten(rec)]
+                    flat = list(flatten(rec))
+                    odd += sum(1 for r in flat if not isinstance(r[3], (int, float)))
+                    rows += [(rec["tick"] / 3600, *r) for r in flat if isinstance(r[3], (int, float))]
             if bad > (1 if status == "running" else 0):  # a running game may be writing its last line
                 print(f"  WARNING: {run_dir.name} seed {seed} faction {faction}: {bad} unreadable record line(s) left out", flush=True)
+            if odd:
+                print(f"  WARNING: {run_dir.name} seed {seed} faction {faction}: {odd} value(s) that are not numbers left out", flush=True)
             samples = as_list((((tele["factions"][faction].get("factory") or {}).get("science") or {}).get("samples")) or [])
             for s in samples[::10]:
                 for key in ("made", "used"):
