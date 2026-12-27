@@ -86,6 +86,8 @@ const word = (w) => ({ "automation-science-pack": "red science", "logistic-scien
 const plain = (role) => { const p = role.split(">"); return p.length === 1 ? word(p[0]) + (/science-pack$/.test(role) ? " (all rows)" : "") : p.filter((w, i) => !(w === "labs" && i)).map(word).join(" → "); };
 const num = (v, d = 0) => v === null || v === undefined ? "—" : v.toLocaleString("en", { maximumFractionDigits: d });
 const hours = (m) => m === null || m === undefined ? "—" : num(m / 60, 1) + " h";
+/** Whether game `g` never recorded `metric`: no recorder, or one from before that part of it. (No value in a game that did means it has not happened.) */
+const lacks = (g, metric) => /^(flow|science)\./.test(metric) ? false : !g.records || (/^(time|removed)(\.|$)/.test(metric) && !g.has.includes("time")) || (/^(travel(\.|$)|ratio\.(path-length|tiles-per-job))/.test(metric) && !g.has.includes("travel")) || (/^power\.capacity/.test(metric) && !g.has.includes("travel"));
 const S = { games: [], group: "last20", groupRuns: "", sameSeed: false, tab: "games", picked: new Map(), plots: new Map(), find: "", open: new Set(), sort: ["started", -1], refreshed: undefined };
 
 const result = (g) => g.status === "running" || g.status === "stopped" ? g.status : g.pass ? "passed" : "missed";
@@ -108,11 +110,12 @@ const hideTip = () => { tip.hidden = true; };
 
 /** One line per game over game time; the crosshair reads every line at the nearest hour. */
 /** `averages`: [{ points: [minute, mean, games, lower, upper], color, name }], one, or one for each seed. */
-function lineChart(title, unit, series, target, averages = []) {
+function lineChart(title, unit, series, target, averages = [], unrecorded = []) {
   const W = 460, H = 215, L = 40, R = 12, T = 10, B = 26;
   const all = series.flatMap((s) => s.points);
   const card = el("div", { class: "card" }, el("h2", {}, title), el("div", { class: "note" }, unit));
-  if (!all.length) { card.append(el("p", { class: "note" }, "Nothing yet: this has not happened in these games so far, or the name is not one that is recorded.")); return card; }
+  if (unrecorded.length) card.append(el("p", { class: "note" }, `Not recorded for ${unrecorded.length === series.length && series.length > 1 ? "any of these games" : unrecorded.join(", ")}: started before the recorder had this, so it will stay empty. Sweeps started later have it.`));
+  if (!all.length) { if (unrecorded.length < Math.max(series.length, 1)) card.append(el("p", { class: "note" }, "None so far: this is recorded, but has not happened yet.")); return card; }
   const xMax = Math.max(...all.map((p) => p[0]), 60);
   averages = averages.map((a) => ({ ...a, points: a.points.filter((p) => p[0] <= xMax) })).filter((a) => a.points.length);  // as far as the compared games got
   const one = averages.length === 1 && !averages[0].dashed;
@@ -189,7 +192,7 @@ const HEADLINES = [["Science", null], ...PACKS.flatMap(([p, n]) => [[`${n} packs
 function againstAverage(games, values, averages) {
   const cell = (p, metric, unit, dec) => {
     const pts = values.get(metric)[p.g.id] || [], own = pts.at(-1);
-    if (!own) return el("span", { class: "note" }, p.g.records && !/^(time|removed|travel|ratio)\./.test(metric) ? "none yet" : p.g.records ? "none yet, or not recorded" : "not recorded");
+    if (!own) return el("span", { class: "note" }, lacks(p.g, metric) ? "not recorded" : "none yet");
     // At the latest hour that another game reached too: usually this game's last reading.
     const ten = (m) => Math.round(m / 10) * 10, a = averages(p.g, metric).filter((r) => r[0] <= ten(own[0])).at(-1), then = a && pts.filter((p) => ten(p[0]) <= a[0]).at(-1);
     if (!a || !then) return el("div", {}, el("b", {}, num(own[1], dec) + unit), el("div", { class: "note" }, `at ${hours(own[0])}; no other game to compare`));
@@ -206,7 +209,7 @@ const SECTIONS = { ratio: "Ratios: machines working by what they make, power, ro
   travel: "Distance travelled and paths found, totals in tiles", time: "Crew time, crew-minutes in total", removed: "Structures taken down or replaced, totals", crew: "Crew jobs, times in ticks with the walk to each", goals: "Goals", power: "Power", fluids: "Fluids", deaths: "Deaths" };
 const MAX_PLOTS = 12;
 async function recorded(games, metrics, load) {
-  const needsRecorder = (m) => !/^(flow|science)(\.|$)/.test(m), without = games.filter((p) => !p.g.records);
+  const without = games.filter((p) => !p.g.records);
   const label = (m) => (PRESETS.find((p) => p[0] === m) || [])[1] || m;
   const charts = el("div", { class: "charts" }), list = el("div", { class: "scroll", id: "entries" }), count = el("span", { class: "note" });
   let turn = 0;
@@ -217,7 +220,7 @@ async function recorded(games, metrics, load) {
       let lines, failed;
       try { lines = await load(m, rate); } catch (e) { lines = { lines: [] }; failed = e.message; }
       const total = !/^(flow|machines|goals|ratio)(\.|$)/.test(m);
-      const card = lineChart(label(m), rate ? "per minute, averaged over 30 minutes" : m.startsWith("flow") ? "per second" : "as recorded", lines.lines, undefined, lines.average);
+      const card = lineChart(label(m), rate ? "per minute, averaged over 30 minutes" : m.startsWith("flow") ? "per second" : "as recorded", lines.lines, undefined, lines.average, games.filter((p) => lacks(p.g, m)).map((p) => name(p.g)));
       if (failed) card.replaceChildren(el("p", { class: "error" }, `Could not load ${label(m)}: ${failed}`));
       card.prepend(el("div", { class: "tools" }, total ? el("button", { "aria-pressed": String(rate), onclick: () => { S.plots.set(m, !rate); plot(); } }, "Per minute") : null,
         el("button", { "aria-label": `Remove ${label(m)}`, onclick: () => { S.plots.delete(m); show(); plot(); } }, "✕")));
@@ -229,7 +232,7 @@ async function recorded(games, metrics, load) {
     if (S.plots.has(m)) S.plots.delete(m); else if (S.plots.size < MAX_PLOTS) S.plots.set(m, rate); else return;
     show(); plot();
   };
-  const entry = (m, text, off) => el("button", { class: "entry", "data-m": m, "aria-pressed": String(S.plots.has(m)), disabled: off, title: off ? "Needs a game with the recorder" : m, onclick: () => toggle(m, !!(PRESETS.find((p) => p[0] === m) || [])[2]) }, text);
+  const entry = (m, text, off) => el("button", { class: "entry", "data-m": m, "aria-pressed": String(S.plots.has(m)), disabled: off && !S.plots.has(m), title: off ? "Not recorded for these games: they were started before the recorder had it" : m, onclick: () => toggle(m, !!(PRESETS.find((p) => p[0] === m) || [])[2]) }, text);
   const show = () => {
     const words = S.find.toLowerCase().split(/\s+/).filter(Boolean), hits = metrics.filter((m) => words.every((w) => m.toLowerCase().includes(w)));
     const tree = new Map();
@@ -249,7 +252,7 @@ async function recorded(games, metrics, load) {
       return d;
     }), ...(hits.length ? [] : [el("p", { class: "note" }, "No entry has all of these words.")]));
     list.scrollTop = y;
-    common.replaceChildren(...PRESETS.map(([m, n]) => entry(m, n, needsRecorder(m) && without.length === games.length)));
+    common.replaceChildren(...PRESETS.map(([m, n]) => entry(m, n, games.length > 0 && games.every((p) => lacks(p.g, m)))));
     if (focus && document.activeElement === document.body) [...box.querySelectorAll("[data-m]")].find((b) => b.dataset.m === focus)?.focus({ preventScroll: true });
   };
   const find = el("input", { type: "search", id: "find", value: S.find, placeholder: "Search, for example: circuit robo", "aria-label": "Search the recorded entries", style: "width:300px" });

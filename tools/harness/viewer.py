@@ -42,7 +42,8 @@ def api_games(db, _):
     for game, kind, role, packs, total in db.execute(
             "select game, kind, role, packs, sum(packs) over (partition by game) from source order by packs"):
         top[game] = {"kind": kind, "role": role, "share": packs / total if total else 0}
-    games = [dict(zip(GAME, row)) | {"top": top.get(row[0])} for row in db.execute(f"select {', '.join(GAME)} from game order by started desc")]
+    has = {s: {g for (g,) in db.execute("select id from game where exists (select 1 from sample where game=game.id and section=?)", (s,))} for s in ("time", "travel")}
+    games = [dict(zip(GAME, row)) | {"top": top.get(row[0]), "has": [s for s in has if row[0] in has[s]]} for row in db.execute(f"select {', '.join(GAME)} from game order by started desc")]
     return {"games": games, **state}
 
 
@@ -62,12 +63,12 @@ def points(db, game, metric):
         return [(m, 100 * v / below[m]) for m, v in points(db, game, a) if below.get(m)]
     out = results_db.series(db, game, metric)
     section, key, sub = (metric.split(".", 2) + ["*", "*"])[:3]
-    if section in SAMPLED:
+    if section in SAMPLED or (not out and (section, key) == ("power", "capacity")):  # an older recorder did not write the capacity
         return out
     # The recorder leaves zeros out: a record without the value says 0, if its recorder had the section (a value no game
     # ever had is a typing error).
     have = dict(out)
-    records = {m for (m,) in db.execute("select distinct minute from sample where game=? and section=?", (game, "time" if section in LATER else "machines"))}  # both are in every record
+    records = {m for (m,) in db.execute("select distinct minute from sample where game=? and section=?", (game, "travel" if section == "travel" else "time" if section in LATER else "machines"))}  # each is in every record of a recorder that has it
     if not out and not (records and known(db, section, key, sub)):
         return out
     return [(m, have.get(m, 0)) for m in sorted(records | set(have))]

@@ -155,6 +155,10 @@ def flatten(rec):
     goals = rec.get("goals") or {}
     if "stage" in goals:
         yield "goals", "stage", "", goals["stage"]
+    for key in ("active", "stalled"):
+        for kind, on in (goals.get(key) or {}).items() if isinstance(goals.get(key), dict) else ():
+            yield "goals", key, kind, int(bool(on))
+    yield "crew", "dead", "", sum(1 for m in as_list(rec.get("crew") or []) if m.get("dead"))
     pending = defaultdict(int)
     for sp in as_list(goals.get("specs") or []):
         pending["pending", sp.get("kind", "?")] += 1
@@ -300,6 +304,8 @@ def refresh(max_age=900):
             known = dict(db.execute("select seed, status from game where tree=? and run=?", (tree.name, run.name)))
             if not known and time.time() - manifest.stat().st_mtime > 86400:
                 continue  # sweeps from before the database: `add` them by hand
+            # A sweep started from older code stores its games without the newer rows when they end: read those again.
+            old = {s for (s,) in db.execute("select seed from game where tree=? and run=? and records > 2 and not exists (select 1 from sample where game=game.id and section='crew' and key='dead')", (tree.name, run.name))}
             due = []
             for seed, info in seeds.items():
                 if info.get("status") == "running":
@@ -309,7 +315,7 @@ def refresh(max_age=900):
                     elif known.get(int(seed)) == "running":
                         with db:
                             db.execute("update game set status='stopped' where tree=? and run=? and seed=?", (tree.name, run.name, int(seed)))
-                elif info.get("status") != "pending" and known.get(int(seed)) != info.get("status"):
+                elif info.get("status") != "pending" and (known.get(int(seed)) != info.get("status") or int(seed) in old):
                     due.append(int(seed))
             if due:
                 try:
