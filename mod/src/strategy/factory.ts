@@ -3651,7 +3651,8 @@ function relocateDepleted(ctx: Ctx, n: LogicalNode, why: string, say: (this: voi
   say("retiring: it keeps producing until its replacement is built (D55, D76)")
 }
 
-type RemedySay = (this: void, result: string, deferred?: boolean) => void
+/** `waits` (B544): it only waits for another goal: no try used up, and no plan held for it (`deferred` holds plans, B253). */
+type RemedySay = (this: void, result: string, deferred?: boolean, waits?: boolean) => void
 
 /** D69: one handler per remedy kind (was one ~270-line function branching on the kind and on the key's prefix). */
 const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: RemedySay) => void> = {
@@ -3889,7 +3890,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
       const busy = [...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec), ...clogged.map((c) => c.spec)].find((x) => placing[x.owner] !== undefined)
       if (busy !== undefined) {
-        say(`waits for ${placing[busy.owner]} to finish placing ${busy.owner} (B180)`)
+        say(`waits for ${placing[busy.owner]} to finish placing ${busy.owner} (B180)`, undefined, true)
         return
       }
       handOver([...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec), ...clogged.map((c) => c.spec)].map((x) => x.owner))
@@ -3975,7 +3976,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
           const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
           const busy = clog.find((c) => placing[c.spec.owner] !== undefined)
           if (busy !== undefined) {
-            say(`waits for ${placing[busy.spec.owner]} to finish placing ${busy.spec.owner} (B180)`)
+            say(`waits for ${placing[busy.spec.owner]} to finish placing ${busy.spec.owner} (B180)`, undefined, true)
             return
           }
           handOver(clog.map((c) => c.spec.owner))
@@ -4278,8 +4279,10 @@ export function growNode(ctx: Ctx, r: Remedy, say: RemedySay, n: LogicalNode, de
 
 function applyRemedy(ctx: Ctx, r: Remedy): void {
   const st = ctx.f.reconciler!
-  REMEDIES[r.kind](ctx, r, (result, deferred) => {
-    recordRemedy(st, r, ctx.tick, result, deferred !== true)
+  REMEDIES[r.kind](ctx, r, (result, deferred, waits) => {
+    // B544 (`c2fix` seed 8080808, 7.5 h): three waits for a slow goal used up the repair of blue science's engine belt; the
+    // goal was done at 7.89 h, nothing tried the repair again, and science stood still.
+    recordRemedy(st, r, ctx.tick, result, deferred !== true && waits !== true)
     // B253: a deferred reroute holds new plans until it runs (each key apart: Codex review).
     if (deferred === true) (ctx.f.rerouteWaits ??= {})[r.key] ??= ctx.tick
     else if (ctx.f.rerouteWaits !== undefined) delete ctx.f.rerouteWaits[r.key]

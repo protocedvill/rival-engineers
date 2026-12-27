@@ -1,5 +1,5 @@
 import { eq, ok, run, test } from "./harness"
-import { hasOpenPort, beginRetire, mineDrainRate, mineShortIn, pruneRetiring, replacement, RetireFeed, RetireRecord, shouldRebuild, shouldRetire, smallHeirs, takeOver } from "../src/strategy/retire"
+import { hasOpenPort, beginRetire, mineDrainRate, mineShortIn, pruneRetiring, replacement, RetireFeed, RetireRecord, shouldRebuild, shouldRetire, smallHeirs, stillMakes, takeOver } from "../src/strategy/retire"
 
 // T1: D76 retirement (replaces goalpost 1's verified handover). A retiring provider keeps producing until its drills run
 // dry or every consumer port it feeds is also fed by a built provider that did not feed that port when it began.
@@ -146,6 +146,12 @@ test("P92: connected replacements take over only what they can make together, le
   eq(takeOver(r, now, 1, { "ore/3~2": 1 }, {}, { "ore/3~2": 1 }), undefined, "what it makes for others is not free")
   eq(takeOver(r, now, 1, { "ore/3~2": 4 }, {}, { "ore/3~2": 3 })?.["ore/3~2"], 1, "the rest is")
   eq(takeOver(r, now, 1, { "ore/3~2": 4 }, { "ore/3~2": 2 }, { "ore/3~2": 3 })?.["ore/3~2"], 1, "what it took over is in what it makes: not counted twice")
+})
+
+test("B543: a retiring mine is judged by its best reading, less its dry drills", () => {
+  eq(stillMakes(3.5, 5, 0.1), 3.5, "a standing belt does not make it worthless")
+  eq(stillMakes(4.5, 5, 0.8) < 1.01, true, "eight of ten drills dry: 1/s is all it can make")
+  eq(stillMakes(0, 5, 0), 0, "it never made anything")
 })
 
 test("B489 (pp76rand seed 6752307): a mine freed for its sealed ports first needs its open ports' new feeds to match it", () => {

@@ -563,6 +563,8 @@ export function serviceRetiring(ctx: FuelCtx): void {
     const rec = f.retiring[role as string]
     const n = f.graph.nodes[rec.node]
     if (n === undefined) continue
+    const reads = n.measured !== undefined ? LG.rateIn(n.measured.outputs, n.item ?? "") : undefined
+    if (reads !== undefined) rec.peak = math.max(rec.peak ?? 0, reads)
     let heir = RE.replacement(rec, feeds, noMerge)
     // B261 (Codex review): a replacement counts once its module stands (B135), before the plan's belt into the port is
     // finished. A goal still planning or building a feed into one of this provider's ports finishes first, or its
@@ -598,7 +600,8 @@ export function serviceRetiring(ctx: FuelCtx): void {
         capacity[p.role] = LG.rateIn(p.capacity.outputs, item)
         if (!forSealed) busy[p.role] = LG.rateIn(p.measured?.outputs ?? [], item)
       }
-      const made = LG.rateIn(n.measured?.outputs ?? n.capacity.outputs, item)
+      const size = LG.rateIn(n.capacity.outputs, item)
+      const made = forSealed ? LG.rateIn(n.measured?.outputs ?? n.capacity.outputs, item) : RE.stillMakes(rec.peak ?? size, size, n.measured?.states?.starved ?? 0)
       const shares = RE.takeOver(rec, feeds, made, capacity, (f.takenOver ??= {}), busy)
       if (shares === undefined) {
         if (rec.kept !== true) log(string.format("[rival-engineers] faction %s: %s (%s) stays: it makes %.1f/s, more than %s can take over (%s)", ctx.faction.name, n.role, n.id, made, forSealed ? "its open ports' new feeds" : heir, forSealed ? "B489" : "P92"))

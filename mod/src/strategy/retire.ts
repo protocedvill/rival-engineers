@@ -58,6 +58,8 @@ export interface RetireRecord {
   early?: boolean
   /** P92: it was logged that its replacements cannot make what it makes. */
   kept?: boolean
+  /** B543: the most it was measured making since it began retiring (items/s). */
+  peak?: number
   rebuild?: Rebuild
 }
 
@@ -146,6 +148,15 @@ export function takeOver(r: RetireRecord, feeds: RetireFeed[], made: number, cap
     left -= share
   }
   return left > 1e-6 ? undefined : out
+}
+
+/**
+ * B543: what a retiring mine can still be counted on for: the most it made since it began retiring (`peak`), but no more
+ * than its drills with ore can make. One reading is not enough: `c2rand` seed 7718665 kept a mine making 3.5/s, whose belt
+ * then stood still while its 1/s replacement was joined to it; six minutes later it read as making next to nothing and went.
+ */
+export function stillMakes(peak: number, capacity: number, dryShare: number): number {
+  return math.min(peak, capacity * math.max(0, 1 - dryShare))
 }
 
 /** Whether the provider goes now: its drills ran dry, or its replacement feeds every consumer port it fed. */
