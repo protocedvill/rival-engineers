@@ -1003,6 +1003,14 @@ data.extend([
     order: "l-kh",
   },
   {
+    // P122 (user, 2026-12-27): off while it is compared with the present behaviour.
+    type: "bool-setting",
+    name: Settings.growthBeforeRows,
+    setting_type: "runtime-global",
+    default_value: false,
+    order: "l-kz",
+  },
+  {
     // P121 (user, 2026-12-27): off while it is compared with the present behaviour.
     type: "bool-setting",
     name: Settings.stockHandMadeBeltParts,

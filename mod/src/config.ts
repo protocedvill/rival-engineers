@@ -254,6 +254,8 @@ export interface Config {
   partsFollowRank: boolean
   /** P96: a module whose consumers are already planned to take more than it can make gets no new ones until it has grown. */
   noOverbooking: boolean
+  /** P122: a new row waits until the supplier it is assigned to has grown enough to feed it. */
+  growthBeforeRows: boolean
   /** P93: an in-place upgrade starts beside other builds while no more than this many goals run, itself included (0: it waits for all). */
   upgradeGoalsAtOnce: number
   /** P97: where a belt splits between science and stock rows, science goes first. */

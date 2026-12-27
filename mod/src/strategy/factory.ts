@@ -961,6 +961,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
   const restoring = GH.restoresSupplyAll(f, specs)
   const limits = getConfig().rankByLimit || getConfig().partsFollowRank ? GH.limitScores(f, specs) : undefined
   const sealHeld = GH.sealHeld(f, game.tick, getConfig().stallTicks)
+  const first = getConfig().growthBeforeRows ? GH.growthFirst(f, specs, specs.map((_s, i) => restoring[i] || feeds[i] || forPower[i]), (r) => CS.value(f.constraints, "growFails", r) ?? 0, ST.GROW_MAX_FAILS, limits) : undefined
   return {
     version: 1,
     faction,
@@ -973,9 +974,9 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       feedsBuilding: spec.kind === "production" ? feeds[i] || forPower[i] : undefined,
       restoresSupply: restoring[i] ? true : undefined,
       buildsRobots: robots[i] ? true : undefined,
-      limits: limits?.[i],
+      limits: (first?.limits ?? limits)?.[i],
       foundSource: getConfig().foundSourceNext && GH.foundSource(f, spec) ? true : undefined,
-      heldBy: GH.heldBy(spec, sealHeld),
+      heldBy: GH.heldBy(spec, sealHeld) ?? first?.why[i],
       waitsFor: spec.kind === "power" ? GH.stockWaits(f, specs, spec, (e) => prototypeFacts.itemToPlace(e) ?? e, (item) => (prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item) ?? "") !== "" && researched[prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item)!] !== true) : undefined,
       growth: spec.growth === undefined ? undefined : {
         role: spec.growth.role,

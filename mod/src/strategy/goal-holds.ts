@@ -532,6 +532,124 @@ export function heldBy(spec: Pick<GoalSpec, "kind" | "edges">, held: Record<stri
   return undefined
 }
 
+/** P122: what built node `n` can give now: its machines' output, less where the modules feeding it cannot supply that. */
+function givesNow(f: FactoryState, n: LG.LogicalNode): number {
+  if (n.item === undefined) return 0
+  const full = LG.rateIn(n.capacity.outputs, n.item)
+  let share = 1
+  for (const need of n.capacity.inputs) {
+    if (need.perSecond <= 1e-6) continue
+    let fed = false
+    let arrives = 0
+    // Each feeder once, however many belts it has here (review): what it makes less what its other consumers are planned.
+    const own: Record<string, number> = {}
+    const feeders: string[] = []
+    for (const id of f.graph.edgeOrder) {
+      const e = f.graph.edges[id]
+      if (e === undefined || e.kind !== "belt" || e.to !== n.id || e.item !== need.item || e.from === undefined || f.graph.nodes[e.from] === undefined) continue
+      if (own[e.from] === undefined) feeders.push(e.from)
+      own[e.from] = (own[e.from] ?? 0) + e.plannedRate
+    }
+    for (const id of feeders) {
+      fed = true
+      arrives += math.max(0, LG.rateIn(f.graph.nodes[id].capacity.outputs, need.item) - (booked(f, id, need.item) - own[id]))
+    }
+    // An input no belt brings is the crew's (or a pipe's): it says nothing about room.
+    if (fed) share = math.min(share, arrives / need.perSecond)
+  }
+  return full * share
+}
+
+/** P122: what the belts out of node `id` are planned to carry of `item`. */
+function booked(f: FactoryState, id: string, item: string): number {
+  let sum = 0
+  for (const eid of f.graph.edgeOrder) {
+    const e = f.graph.edges[eid]
+    if (e !== undefined && e.kind === "belt" && e.from === id && e.item === item) sum += e.plannedRate
+  }
+  return sum
+}
+
+/**
+ * P122 (user, in-session 2026-12-27: "can't we just make it so the growth is required to happen first before assigning to
+ * the plan"): a production or mall goal whose supplier cannot carry it yet waits until the supplier has grown. `c3fix`
+ * seed 46464 connected two circuit rows (7.2/s) to a 5/s copper smelter at 7.5 h while its growth stood last in the queue;
+ * it never grew. `why`: what each spec waits for. `limits`: the goals waited for (growths, new mines) take their waiting goals' rank (P94).
+ * Only while something that adds supply is pending or building: a growth of the supplier or of a module feeding it, or
+ * another goal's belt into either. A growth that keeps failing (`maxFails`) is not waited for; the next design gives the
+ * row another supplier (B227). Two goals never wait for each other.
+ */
+export function growthFirst(f: FactoryState, specs: GoalSpec[], exempt: boolean[], failed: (this: void, role: string) => number, maxFails: number, limits?: number[]): { why: (string | undefined)[]; limits?: number[] } {
+  const growing: Record<string, boolean> = {}
+  for (const g of f.goals) if (g.growth !== undefined && (g.status === "planning" || g.status === "building")) growing[g.growth.node] = true
+  const why: (string | undefined)[] = []
+  const after: number[][] = []
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i]
+    after.push([])
+    if ((spec.kind !== "production" && spec.kind !== "mall") || exempt[i]) continue
+    const adds: Record<string, number> = {}
+    const roles: string[] = []
+    for (const e of spec.edges) {
+      if (LG.nodeByRole(f.graph, e.from)?.item !== e.item) continue
+      if (adds[e.from] === undefined) roles.push(e.from)
+      adds[e.from] = (adds[e.from] ?? 0) + e.rate
+    }
+    for (const role of roles) {
+      const n = LG.nodeByRole(f.graph, role)
+      if (n === undefined || n.item === undefined || (n.lifecycle !== "built" && growing[n.id] !== true)) continue
+      const chain: Record<string, boolean> = { [role]: true }
+      let busy = growing[n.id] === true
+      for (const id of f.graph.edgeOrder) {
+        const e = f.graph.edges[id]
+        const from = e !== undefined && e.kind === "belt" && e.to === n.id && e.from !== undefined ? f.graph.nodes[e.from] : undefined
+        if (from === undefined) continue
+        chain[from.role] = true
+        if (growing[from.id] === true) busy = true
+      }
+      // A growth counts in `capacity` from its start: until it is built the row waits.
+      if (!busy && booked(f, n.id, n.item) + adds[role] <= givesNow(f, n) * 1.02) continue
+      let pending = busy
+      for (let j = 0; j < specs.length; j++) {
+        if (j === i) continue
+        const other = specs[j]
+        const gr = other.growth
+        const helps = gr !== undefined ? chain[gr.role] === true && (gr.upgrade === true || (gr.units >= 1 && failed(gr.role) < maxFails)) : other.edges.some((e) => chain[e.to] === true)
+        if (!helps) continue
+        pending = true
+        after[i].push(j)
+      }
+      if (pending && why[i] === undefined) why[i] = `${role} grows first (P122)`
+    }
+  }
+  const loops = (i: number): boolean => {
+    const seen: Record<number, boolean> = {}
+    const todo = [...after[i]]
+    while (todo.length > 0) {
+      const j = todo.pop()!
+      if (j === i) return true
+      if (seen[j]) continue
+      seen[j] = true
+      if (why[j] !== undefined) for (const k of after[j]) todo.push(k)
+    }
+    return false
+  }
+  const free: number[] = []
+  for (let i = 0; i < specs.length; i++) if (why[i] !== undefined && loops(i)) free.push(i)
+  for (const i of free) why[i] = undefined
+  const rank = limits === undefined ? undefined : [...limits]
+  // Down the chain: a row may wait for a mine whose goal waits for a growth of its own.
+  let raised = rank !== undefined
+  while (raised) {
+    raised = false
+    for (let i = 0; i < specs.length; i++) if (why[i] !== undefined) for (const j of after[i]) if (rank![j] < rank![i]) {
+      rank![j] = rank![i]
+      raised = true
+    }
+  }
+  return { why, limits: rank }
+}
+
 /** B442: a goal not started yet leaves the connections from held providers out, where it can go on without them. */
 export function trimHeld(specs: GoalSpec[], held: Record<string, string>): GoalSpec[] {
   // Copies: the specs belong to the cached design, which still wants the edges left out here.

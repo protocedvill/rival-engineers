@@ -122,6 +122,7 @@ export const Settings = {
   rankByLimit: "rival-engineers-rank-by-bottleneck",
   partsFollowRank: "rival-engineers-parts-follow-rank",
   noOverbooking: "rival-engineers-no-overbooking",
+  growthBeforeRows: "rival-engineers-growth-before-rows",
   upgradeGoalsAtOnce: "rival-engineers-upgrade-goals-at-once",
   scienceBeforeStock: "rival-engineers-science-before-stock",
   banFailedFeedOnly: "rival-engineers-ban-failed-feed-only",

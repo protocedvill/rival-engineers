@@ -1,4 +1,4 @@
-import { placingAtPort, rebuildTurn, rerouteWaiting, plainEdges, foundSource, finishCut, powerPriority, powerShort, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, plainEdges, foundSource, finishCut, powerPriority, powerShort, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -411,6 +411,51 @@ test("B442: a goal goes on without the connections another goal's unbuilt route 
   eq(g.edges.length, 2, "the design keeps both")
   const grow = { kind: "grow", nodes: [], edges: [plate, ore] } as unknown as GoalSpec
   eq(trimHeld([grow], { "smelt~8": "g165" })[0].edges.length, 2, "a growth is left alone")
+})
+
+test("P122: a row waits until its supplier, and what feeds that, can carry it", () => {
+  const r = (item: string, perSecond: number) => ({ item, perSecond })
+  const g = newGraph()
+  const put = (id: string, role: string, item: string, out: number, input?: string) => addNode(g, { id, role, item, kind: "module", lifecycle: "built", capacity: { inputs: input !== undefined ? [r(input, out)] : [], outputs: [r(item, out)] }, planned: { inputs: [], outputs: [] } } as never)
+  const mine = put("n1", "mine", "copper-ore", 3)
+  const smelt = put("n2", "smelt", "copper-plate", 5, "copper-ore")
+  put("n3", "old", "x", 1)
+  addEdge(g, { id: "e1", role: "mine=>smelt.in", kind: "belt", item: "copper-ore", from: "n1", to: "n2", plannedRate: 1.85 } as never)
+  addEdge(g, { id: "e2", role: "smelt=>old.in", kind: "belt", item: "copper-plate", from: "n2", to: "n3", plannedRate: 1.85 } as never)
+  const f = { graph: g, goals: [] as unknown[] } as unknown as FactoryState
+  const row = (to: string, rate: number, from = "smelt", item = from === "smelt" ? "copper-plate" : "copper-ore") => ({ kind: "production", nodes: [{ role: to }], edges: [{ from, to, rate, item }], techs: [] }) as unknown as GoalSpec
+  const grow = (role: string, node: string) => ({ kind: "grow", nodes: [], edges: [], techs: [], growth: { role, node, units: 1, have: 1, need: 9 } }) as unknown as GoalSpec
+  const why = (specs: GoalSpec[], fails = 0, exempt: boolean[] = []) => growthFirst(f, specs, exempt, () => fails, 3).why
+  const specs = [row("a", 1), row("b", 2.6), grow("smelt", "n2")]
+  eq(why(specs)[0] ?? "-", "-", "2.85/s of the 3/s its ore allows: fits")
+  eq(why(specs)[1] ?? "-", "smelt grows first (P122)", "4.45/s: below the smelter's 5/s, but its mine gives 3")
+  addEdge(g, { id: "e3", role: "mine=>smelt.in2", kind: "belt", item: "copper-ore", from: "n1", to: "n2", plannedRate: 0 } as never)
+  eq(why(specs)[1] ?? "-", "smelt grows first (P122)", "two belts from one mine carry no more than it makes")
+  eq(why([row("b", 2.6), grow("mine", "n1")])[0] ?? "-", "smelt grows first (P122)", "the mine's growth is waited for too")
+  eq(why([row("b", 2.6), row("smelt", 5, "mine~2")])[0] ?? "-", "smelt grows first (P122)", "so is a new mine's belt into the smelter")
+  eq(why([row("b", 2.6)])[0] ?? "-", "-", "nothing pending would help: it does not wait")
+  eq(why(specs, 3)[1] ?? "-", "-", "a growth that keeps failing is not waited for")
+  eq(why(specs, 0, [false, true, false])[1] ?? "-", "-", "a goal that restores supply never waits")
+  const ranked = growthFirst(f, specs, [], () => 0, 3, [0.1, 0.8, 0]).limits!
+  eq(ranked.join(","), "0.1,0.8,0.8", "the growth takes the waiting row's rank")
+  addEdge(g, { id: "e4", role: "smelt=>old.in2", kind: "belt", item: "slag", from: "n2", to: "n3", plannedRate: 9 } as never)
+  eq(why(specs)[0] ?? "-", "-", "another product's belt books none of its plates")
+  // The row waits for a new belt into the smelter, whose goal waits for the growth of the mine it comes from.
+  const chain = growthFirst(f, [row("b", 2.6), row("smelt", 9, "mine"), grow("mine", "n1")], [], () => 0, 3, [0.7, 0.2, 0])
+  eq(chain.limits!.join(","), "0.7,0.7,0.7", "the rank passes down the chain")
+  // Two goals that feed each other's supplier: neither waits.
+  const loop = [row("mine", 9), row("smelt", 9, "mine")]
+  eq(why(loop)[0] ?? "-", "-", "no deadlock")
+  eq(why(loop)[1] ?? "-", "-", "no deadlock")
+  // The growth has started: its capacity counts at once, the row still waits for the machines.
+  smelt.capacity.outputs[0].perSecond = 10
+  mine.capacity.outputs[0].perSecond = 20
+  smelt.lifecycle = "building"
+  ;(f.goals as unknown[]).push({ id: "g1", kind: "grow", status: "building", growth: { node: "n2", units: 1 } })
+  eq(why([row("b", 2.6)])[0] ?? "-", "smelt grows first (P122)", "growing: wait")
+  ;(f.goals as unknown[]).pop()
+  smelt.lifecycle = "built"
+  eq(why([row("b", 2.6)])[0] ?? "-", "-", "grown: go")
 })
 
 test("B291: a sealed provider's hold lasts while its goal builds, at most twice stall-ticks", () => {
