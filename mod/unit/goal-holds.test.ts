@@ -445,6 +445,10 @@ test("P122: a row waits until its supplier, and what feeds that, can carry it", 
   eq(chain.limits!.join(","), "0.7,0.7,0.7", "the rank passes down the chain")
   const net = growthFirst(f, [row("b", 2.6), row("smelt", 9, "mine"), grow("mine", "n1"), grow("other", "n3")], [], () => 0, 3, undefined, [true, false, false, false])
   eq(net.robots.join(","), "true,true,true,false", "what a robot row waits for takes the robots' place, down the chain, ranked or not")
+  eq(net.why[0] ?? "-", "-", "B553: and does not wait itself")
+  const port = growthFirst(f, [row("copper-cable>stock:roboport", 2.6), grow("smelt", "n2")], [], () => 0, 3)
+  eq(`${port.why[0] ?? "-"} ${port.robots.join(",")}`, "- true,true", "B553: nor does a row that only feeds the roboports, whatever else it lacks")
+  eq(why([row("b>stock:pipe", 2.6), grow("smelt", "n2")])[0] ?? "-", "smelt grows first (P122)", "other stock rows wait")
   eq(growthFirst(f, specs, [], () => 0, 3, undefined, [true, false, false]).robots.join(","), "true,false,false", "a robot row that does not wait passes nothing on")
   // Two goals that feed each other's supplier: neither waits.
   const loop = [row("mine", 9), row("smelt", 9, "mine")]

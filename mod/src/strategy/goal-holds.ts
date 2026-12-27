@@ -570,6 +570,12 @@ function booked(f: FactoryState, id: string, item: string): number {
   return sum
 }
 
+/** B553: a row of the robot network itself (robots, roboports) or one that only feeds it. */
+function robotRow(role: string): boolean {
+  for (const r of ["stock:construction-robot", "stock:roboport"]) if (role === r || string.sub(role, -(r.length + 1)) === `>${r}`) return true
+  return false
+}
+
 /**
  * P122 (user, in-session 2026-12-27: "can't we just make it so the growth is required to happen first before assigning to
  * the plan"): a production or mall goal whose supplier cannot carry it yet waits until the supplier has grown. `c3fix`
@@ -585,6 +591,7 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], exempt: boolean[
   const growing: Record<string, boolean> = {}
   for (const g of f.goals) if (g.growth !== undefined && (g.status === "planning" || g.status === "building")) growing[g.growth.node] = true
   const why: (string | undefined)[] = []
+  const robotic = specs.map((s, i) => robots?.[i] === true || s.nodes.some((n) => robotRow(n.role)))
   const after: number[][] = []
   for (let i = 0; i < specs.length; i++) {
     const spec = specs[i]
@@ -621,7 +628,8 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], exempt: boolean[
         pending = true
         after[i].push(j)
       }
-      if (pending && why[i] === undefined) why[i] = `${role} grows first (P122)`
+      // B553: a robot row starts all the same; what it needs only takes its place in the queue.
+      if (pending && !robotic[i] && why[i] === undefined) why[i] = `${role} grows first (P122)`
     }
   }
   const loops = (i: number): boolean => {
@@ -641,11 +649,11 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], exempt: boolean[
   for (const i of free) why[i] = undefined
   const rank = limits === undefined ? undefined : [...limits]
   // Down the chain: a row may wait for a mine whose goal waits for a growth of its own.
-  const first = specs.map((_s, i) => robots?.[i] === true)
+  const first = [...robotic]
   let raised = true
   while (raised) {
     raised = false
-    for (let i = 0; i < specs.length; i++) if (why[i] !== undefined) for (const j of after[i]) {
+    for (let i = 0; i < specs.length; i++) if (why[i] !== undefined || robotic[i]) for (const j of after[i]) {
       if (rank !== undefined && rank[j] < rank[i]) {
         rank[j] = rank[i]
         raised = true
