@@ -39,11 +39,13 @@ works as long as the storage layout is compatible, and it only shows the fix's e
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+import gzip
 import hashlib
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -52,6 +54,7 @@ import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import results_db  # noqa: E402
 import workcounts  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -75,6 +78,12 @@ EXPLORE_ANY = re.compile(r"EXPLORING \(D62\)")
 EXPLORE_START = re.compile(r"EXPLORING \(D62\) since tick (\d+)(?: \((required|extra capacity)\))?")
 EXPLORE_OVER = re.compile(r"EXPLORE \(D62\) over")
 FAILURE_LOG_TAIL_LINES = 200
+RECORDER = Path(__file__).with_name("recorder.lua")
+RECORD_TICKS = 36000  # recorder.lua PERIOD
+# Every soak saves hourly (user, 2026-12-27), so a later question replays the hour it is about. Checked on seed 1376111:
+# with and without the recorder and the saves the same game was played, file for file.
+SNAPSHOT_MINUTES = 60
+MEASURE_FROM_SEEDS = 3  # a sweep this large must say what it measures
 
 
 # Free space below which a running soak stops (fail-fast) before writes start failing; `min_free_disk_gb` overrides.
@@ -164,6 +173,7 @@ class RunManifest:
                 "changed": changed,
             },
             "build": {"sha256": build_digest()},
+            "config": cfg,
             "configSha256": hashlib.sha256(json.dumps(cfg, sort_keys=True).encode()).hexdigest(),
             "jobs": jobs,
             "seeds": {str(seed): {"status": "pending"} for seed in cfg["run"]["seeds"]},
@@ -223,7 +233,7 @@ def load_config(path, args):
         run["fail_fast"] = {}
     if args.snapshots is not None:
         run["snapshot_minutes"] = args.snapshots
-    run.setdefault("snapshot_minutes", 0)
+    run.setdefault("snapshot_minutes", SNAPSHOT_MINUTES)
     if args.helper_lua:
         run["helper_lua"] = str(Path(args.helper_lua).resolve())
     # Milestone saves (--save-at): the run saves once every faction has the milestone, and the harness files the save
@@ -233,9 +243,31 @@ def load_config(path, args):
         run["save_at"] = [m for m in args.save_at.split(",") if m]
     run.setdefault("save_at", [])
     run["stop_after_saves"] = bool(args.stop_after_saves)
+    if args.question:
+        cfg.setdefault("measure", {})["question"] = args.question
+    if args.metrics:
+        cfg.setdefault("measure", {})["metrics"] = [x for x in args.metrics.split(",") if x]
     cfg.setdefault("mod", {})
     cfg.setdefault("mapgen", {})
     return cfg
+
+
+def check_measure(cfg, seeds):
+    """What the sweep is to answer and which recorded values answer it (`[measure]`, --question / --metrics), decided
+    before it runs: sweeps used to be run again because nobody had recorded the value the next question needed."""
+    m = cfg.get("measure") or {}
+    if not m.get("question") or not m.get("metrics"):
+        if seeds >= MEASURE_FROM_SEEDS:
+            return (f"a sweep of {seeds} seeds needs --question \"...\" and --metrics a,b (or [measure] in the config): what it "
+                    f"is to show, and which recorded values show it. Recorded: goal, {', '.join(recorder_sections())}")
+        return None
+    known = set(recorder_sections()) | {"goal"}
+    unknown = [x for x in m["metrics"] if x.split(".")[0] not in known]
+    if unknown:
+        return f"not recorded: {', '.join(unknown)} (recorded: {', '.join(sorted(known))}). Add it to recorder.lua first."
+    if not cfg["run"].get("recorder", True) and any(x.split(".")[0] != "goal" for x in m["metrics"]):
+        return "the recorder is off, but the metrics need it"
+    return None
 
 
 def done_milestone(cfg):
@@ -375,11 +407,108 @@ def setup_dir(cfg, seed):
     (helper / "control.lua").write_text("\n".join(lines) + "\n")
     # Space Age smoke runs enable the DLC mods on Nauvis; normal acceptance runs keep them off (SPEC D12/D38).
     dlc = bool(cfg["run"].get("space_age", False))
+    recorder = write_recorder(cfg, mods)
     mod_list = {"mods": [{"name": n, "enabled": e} for n, e in [
         ("base", True), ("elevated-rails", dlc), ("quality", dlc), ("space-age", dlc),
-        ("rival-engineers", True), ("rival-engineers-harness", True)]]}
+        ("rival-engineers", True), ("rival-engineers-harness", True)]
+        + ([("rival-engineers-recorder", True)] if recorder else [])]}
     (mods / "mod-list.json").write_text(json.dumps(mod_list, indent=1))
     return run_dir
+
+
+def write_recorder(cfg, mods):
+    """The standard recorder (recorder.lua) as a mod of its own; returns whether this run has it."""
+    rec = mods / "rival-engineers-recorder"
+    shutil.rmtree(rec, ignore_errors=True)
+    if not cfg["run"].get("recorder", True):
+        return False
+    rec.mkdir()
+    (rec / "info.json").write_text(json.dumps({
+        "name": "rival-engineers-recorder", "version": "0.0.1", "title": "Rival Engineers recorder",
+        "author": "harness", "factorio_version": "2.0", "dependencies": ["rival-engineers"],
+    }))
+    shutil.copy(RECORDER, rec / "control.lua")
+    return True
+
+
+class RecorderCheck:
+    """Stops a game whose recorder writes nothing or leaves a section out: its hours would answer no question later.
+
+    Every record of a faction is checked, so a section that breaks late is caught too, but only the first ones stop the
+    game; a later error is reported with the run's results."""
+
+    STOP_BEFORE = 3 * RECORD_TICKS
+
+    def __init__(self, enabled, record_dir, factions):
+        self.enabled, self.dir, self.factions = enabled, record_dir, factions
+        self.pos, self.lines, self.late = {}, 0, []
+
+    def poll(self, tick, start_tick):
+        if not self.enabled or tick is None or start_tick is None:
+            return None
+        files = sorted(self.dir.glob("*.jsonl")) if self.dir.exists() else []
+        for f in files:
+            with open(f, errors="replace") as h:
+                h.seek(self.pos.get(f, 0))
+                while True:
+                    at = h.tell()
+                    line = h.readline()
+                    if not line.endswith("\n"):
+                        self.pos[f] = at
+                        break
+                    self.lines += 1
+                    problem = self.check(line)
+                    if problem:
+                        self.late.append(f"{f.stem}: {problem}")
+                        if tick - start_tick <= self.STOP_BEFORE:
+                            return f"recorder incomplete ({f.stem}): {problem}"
+        # Two periods and a bit after the start every faction must have written.
+        if len(files) < self.factions and 2.5 * RECORD_TICKS < tick - start_tick <= self.STOP_BEFORE:
+            return f"recorder silent: {len(files)} of {self.factions} faction file(s) after {(tick - start_tick) // 3600} game-min"
+        return None
+
+    def gaps(self, tick, start_tick):
+        """At the end: a recorder that fell silent later on (one line may still be due)."""
+        if not self.enabled or tick is None or start_tick is None:
+            return None
+        due = self.factions * (tick // RECORD_TICKS - start_tick // RECORD_TICKS - 1)
+        return f"{self.lines} records of at least {due} due" if self.lines < due else None
+
+    def check(self, line):
+        try:
+            rec = json.loads(line)
+        except ValueError as e:
+            return f"unreadable line: {e}"
+        missing = [k for k in recorder_sections() if k not in rec]
+        if rec.get("errors"):
+            return f"tick {rec.get('tick')}: {json.dumps(rec['errors'])[:300]}"
+        return f"tick {rec.get('tick')}: no {', '.join(missing)}" if missing else None
+
+
+def recorder_sections():
+    """The section names recorder.lua writes (its SECTIONS line)."""
+    m = re.search(r"^local SECTIONS = \{(.*)\}", RECORDER.read_text(), re.M)
+    return re.findall(r'"(\w+)"', m.group(1))
+
+
+PORTS_GIVEN = set()
+
+
+def free_port():
+    """A UDP port nobody uses: sweeps started side by side each save through a server of their own."""
+    while True:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        if port not in PORTS_GIVEN:  # not twice in one sweep: Factorio binds it only later
+            PORTS_GIVEN.add(port)
+            return port
+
+
+def copy_gzip(src, dst):
+    """The saved plans are over 80% of a run's size and compress well."""
+    with open(src, "rb") as i, gzip.open(str(dst) + ".gz", "wb", compresslevel=3) as o:
+        shutil.copyfileobj(i, o)
 
 
 def map_gen_settings(cfg):
@@ -516,11 +645,12 @@ def run_seed(cfg, seed, out_dir, port=None, from_save=None, status=None):
                   autosave_interval=100000, autosave_slots=1)
         (run_dir / "server-settings.json").write_text(json.dumps(ss))
         cmd = [str(FACTORIO), "-c", conf, "--start-server", str(save), "--server-settings",
-               str(run_dir / "server-settings.json"), "--port", str(port or 34200), "--bind", "127.0.0.1"]
+               str(run_dir / "server-settings.json"), "--port", str(port or free_port()), "--bind", "127.0.0.1"]
     else:
         cmd = [str(FACTORIO), "-c", conf, "--benchmark", str(save), "--benchmark-ticks", str(ticks)]
     log_path = out_dir / "factorio-stdout.log"
     watch = FailFast(run.get("fail_fast") or {}, data / "factorio-current.log", from_save is not None)
+    recorder = RecorderCheck(run.get("recorder", True), script_out / "record", int(cfg["mod"].get("factionCount", 1)))
     started = time.time()
     stopped_early = False
     failed_fast = None
@@ -536,7 +666,7 @@ def run_seed(cfg, seed, out_dir, port=None, from_save=None, status=None):
         rss_csv.write("wall_s,game_tick,rss_mb,swap_mb\n")
         while proc.poll() is None:
             time.sleep(1)
-            failed_fast = watch.poll()
+            failed_fast = watch.poll() or recorder.poll(watch.tick, watch.start_tick)
             # Soak memory (2026-12-17): the game's resident and swapped memory each minute, against the game tick, to
             # line up with the memory-census probe's `[probe-memory-*]` lines.
             if time.time() - rss_sampled >= RSS_SAMPLE_SECONDS:
@@ -578,16 +708,20 @@ def run_seed(cfg, seed, out_dir, port=None, from_save=None, status=None):
     if (script_out / "frames").exists():
         shutil.rmtree(out_dir / "frames", ignore_errors=True)
         shutil.copytree(script_out / "frames", out_dir / "frames")
-    for sub in ("graphs", "failed-plans", "plans"):
+    for sub in ("graphs", "failed-plans", "plans", "record"):
         if (script_out / sub).exists():
             shutil.rmtree(out_dir / sub, ignore_errors=True)
-            shutil.copytree(script_out / sub, out_dir / sub)
+            shutil.copytree(script_out / sub, out_dir / sub, **({"copy_function": copy_gzip} if sub == "plans" else {}))
     telemetry = {}
     if (script_out / "telemetry.json").exists():
         telemetry = json.loads((script_out / "telemetry.json").read_text())
         (out_dir / "telemetry.json").write_text(json.dumps(telemetry, indent=1))
     r = summarize(seed, telemetry, out_dir / "factorio-current.log", log_path, wall, stopped_early, done_milestone(cfg))
     r["failed_fast"] = failed_fast
+    recorder.poll(watch.tick, watch.start_tick)
+    r["records"] = recorder.lines
+    gap = recorder.gaps(watch.tick, watch.start_tick)
+    r["errors"] += [f"recorder: {p}" for p in ([gap] if gap else []) + recorder.late[:3]]
     r["saves"] = sorted(str(p) for p in (data / "saves").glob("min-*.zip")) if snapshots else []
     r["milestone_saves"] = file_milestone_saves(cfg, seed, data) if run["save_at"] else []
     fatal = exit_reason == "process-exit" and proc.returncode != 0
@@ -794,12 +928,15 @@ def main():
     parser.add_argument("--name", help="run name (output directory under out/soak/; one config only)")
     parser.add_argument("-j", "--jobs", type=int, help="concurrent Factorio runs (default: $SOAK_JOBS, else half the cores)")
     parser.add_argument("--no-build", action="store_true")
-    parser.add_argument("--port-base", type=int, default=34200,
-                        help="first server port for --snapshots runs (give a second concurrent soak its own range)")
+    parser.add_argument("--port-base", type=int,
+                        help="first server port for --snapshots runs (default: any free port per run)")
+    parser.add_argument("--question", help="what the sweep is to show (needed from 3 seeds on, or [measure] question)")
+    parser.add_argument("--metrics", help="comma-separated recorded values that show it: goal, or a section of recorder.lua "
+                                          "with an optional path (robots.robotBuilt)")
     parser.add_argument("--gif", action="store_true", help="render a timelapse GIF per seed and faction")
     parser.add_argument("--no-fail-fast", action="store_true", help="ignore the config's run.fail_fast rules")
     parser.add_argument("--snapshots", type=int, metavar="MIN",
-                        help="save the game every MIN game-minutes (runs a headless server instead of --benchmark)")
+                        help="save the game every MIN game-minutes (default 60; 0: none, and the game runs as --benchmark)")
     parser.add_argument("--helper-lua", metavar="LUA",
                         help="append this Lua to the generated helper mod's control.lua (debug probes; see docs/DEVELOPMENT.md)")
     parser.add_argument("--save-at", metavar="MILESTONES",
@@ -816,6 +953,10 @@ def main():
     if args.name and len(paths) > 1:
         sys.exit("--name needs a single config")
     cfgs = [load_config(p, args) for p in paths]
+    for c in cfgs:
+        problem = check_measure(c, len(c["run"]["seeds"]))
+        if problem:
+            sys.exit(f"{c['run']['config_stem']}: {problem}")
     names = [c["run"]["name"] for c in cfgs]
     if len(set(names)) != len(names):
         sys.exit(f"configs share a run name: {names}")
@@ -847,7 +988,7 @@ def main():
     started = time.time()
     print(f"{len(tasks)} run(s), {jobs} at a time", flush=True)
 
-    ports = {(c["run"]["name"], s): args.port_base + i for i, (c, s) in enumerate(tasks)}
+    ports = {(c["run"]["name"], s): args.port_base and args.port_base + i for i, (c, s) in enumerate(tasks)}
 
     def task(cfg, seed):
         name = cfg["run"]["name"]
@@ -902,6 +1043,10 @@ def main():
             (out_dirs[name] / "scorecard.json").write_text(json.dumps({"meta": meta, "config": cfg, "results": ordered}, indent=1))
             warning = f"> **PARTIAL:** {meta['finishedSeeds']}/{meta['totalSeeds']} seeds finished. See `run.json`.\n\n" if meta["partial"] else ""
             (out_dirs[name] / "scorecard.md").write_text(warning + markdown(cfg, ordered))
+            try:  # the database can be rebuilt from the files: a problem there never costs a sweep
+                results_db.add(out_dirs[name], [seed])
+            except Exception as e:
+                print(f"  WARNING: not in the results database: {e!r} (tools/harness/results_db.py add {out_dirs[name]})", flush=True)
     for cfg in cfgs:
         name = cfg["run"]["name"]
         manifests[name].finish()

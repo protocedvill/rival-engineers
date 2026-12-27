@@ -90,6 +90,23 @@ Seeds and configs run concurrently, `-j` at a time (default `$SOAK_JOBS`, else h
 write-data directory `.factorio-test/soak/<name>/seed-N/`. Concurrent runs slow each other: compare wall and AI
 ms/tick only between runs with the same `-j` (recorded as `config.run.jobs` in `scorecard.json`).
 
+**What every soak records** (user, 2026-12-27: runs were repeated because the value a question needed had not been kept):
+
+- `tools/harness/recorder.lua` runs in every soak as a mod of its own and only reads the game. Every 10 game-minutes it
+  writes a line per faction: items and fluids made and used, what the crew and the robots built, robot networks, machines
+  by product and status, energy, the crew's time by task, pending goals and what holds them, and losses. `soak.py` stops a
+  game whose recorder is silent or lacks a section (`[run] recorder = false` turns it off). **A change that adds a
+  mechanism also records whether it was used and what it cost:** a new section goes in `SECTIONS` and in `results_db.py`.
+- Every soak saves hourly to `.factorio-test/soak/<name>/seed-N/data/saves/min-MMMM.zip` (`--snapshots 0` turns it off). For
+  a value nobody recorded, resume the save before the hour in question with a probe (`--from-save`, `--helper-lua`)
+  instead of playing the game again. A run of the same name deletes them.
+- A sweep of 3 or more seeds must say what it is to show: `--question "..." --metrics goal,robots.robotBuilt` (or
+  `[measure]` in the config). A metric the recorder does not write is refused before the sweep starts.
+- `tools/harness/results_db.py` keeps every finished game of all worktrees in one SQLite file (`list`, `compare A B
+  --metric M --hour H`, `show M`, `sql`). `soak.py` fills it; `add <run> --live` reads running games. Look there before
+  starting a run.
+- `npm run test:harness` tests these.
+
 **Debugging a failing soak seed (don't re-run 20-minute soaks per fix):**
 
 1. **Fail fast:** a config's `[run.fail_fast]` (on in the m5/m6/m7 configs) stops a seed at its 2nd STALL, 8 failed plans in a
