@@ -575,11 +575,13 @@ function booked(f: FactoryState, id: string, item: string): number {
  * the plan"): a production or mall goal whose supplier cannot carry it yet waits until the supplier has grown. `c3fix`
  * seed 46464 connected two circuit rows (7.2/s) to a 5/s copper smelter at 7.5 h while its growth stood last in the queue;
  * it never grew. `why`: what each spec waits for. `limits`: the goals waited for (growths, new mines) take their waiting goals' rank (P94).
+ * `robots`: the goals that build the robot network; what they wait for takes their place in the queue too (user, in-session
+ * 2026-12-27: "robots should still keep priority"; `c6first` seed 3891760 left four robot rows behind a steel growth last in line).
  * Only while something that adds supply is pending or building: a growth of the supplier or of a module feeding it, or
  * another goal's belt into either. A growth that keeps failing (`maxFails`) is not waited for; the next design gives the
  * row another supplier (B227). Two goals never wait for each other.
  */
-export function growthFirst(f: FactoryState, specs: GoalSpec[], exempt: boolean[], failed: (this: void, role: string) => number, maxFails: number, limits?: number[]): { why: (string | undefined)[]; limits?: number[] } {
+export function growthFirst(f: FactoryState, specs: GoalSpec[], exempt: boolean[], failed: (this: void, role: string) => number, maxFails: number, limits?: number[], robots?: boolean[]): { why: (string | undefined)[]; limits?: number[]; robots: boolean[] } {
   const growing: Record<string, boolean> = {}
   for (const g of f.goals) if (g.growth !== undefined && (g.status === "planning" || g.status === "building")) growing[g.growth.node] = true
   const why: (string | undefined)[] = []
@@ -639,15 +641,22 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], exempt: boolean[
   for (const i of free) why[i] = undefined
   const rank = limits === undefined ? undefined : [...limits]
   // Down the chain: a row may wait for a mine whose goal waits for a growth of its own.
-  let raised = rank !== undefined
+  const first = specs.map((_s, i) => robots?.[i] === true)
+  let raised = true
   while (raised) {
     raised = false
-    for (let i = 0; i < specs.length; i++) if (why[i] !== undefined) for (const j of after[i]) if (rank![j] < rank![i]) {
-      rank![j] = rank![i]
-      raised = true
+    for (let i = 0; i < specs.length; i++) if (why[i] !== undefined) for (const j of after[i]) {
+      if (rank !== undefined && rank[j] < rank[i]) {
+        rank[j] = rank[i]
+        raised = true
+      }
+      if (first[i] && !first[j]) {
+        first[j] = true
+        raised = true
+      }
     }
   }
-  return { why, limits: rank }
+  return { why, limits: rank, robots: first }
 }
 
 /** B442: a goal not started yet leaves the connections from held providers out, where it can go on without them. */

@@ -443,6 +443,9 @@ test("P122: a row waits until its supplier, and what feeds that, can carry it", 
   // The row waits for a new belt into the smelter, whose goal waits for the growth of the mine it comes from.
   const chain = growthFirst(f, [row("b", 2.6), row("smelt", 9, "mine"), grow("mine", "n1")], [], () => 0, 3, [0.7, 0.2, 0])
   eq(chain.limits!.join(","), "0.7,0.7,0.7", "the rank passes down the chain")
+  const net = growthFirst(f, [row("b", 2.6), row("smelt", 9, "mine"), grow("mine", "n1"), grow("other", "n3")], [], () => 0, 3, undefined, [true, false, false, false])
+  eq(net.robots.join(","), "true,true,true,false", "what a robot row waits for takes the robots' place, down the chain, ranked or not")
+  eq(growthFirst(f, specs, [], () => 0, 3, undefined, [true, false, false]).robots.join(","), "true,false,false", "a robot row that does not wait passes nothing on")
   // Two goals that feed each other's supplier: neither waits.
   const loop = [row("mine", 9), row("smelt", 9, "mine")]
   eq(why(loop)[0] ?? "-", "-", "no deadlock")
