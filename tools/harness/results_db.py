@@ -80,6 +80,11 @@ def flatten(rec):
     for sec in ("built", "deaths"):
         for name, n in (rec.get(sec) or {}).items():
             yield sec, name, "", n
+    for key, v in (rec.get("time") or {}).items():
+        yield "time", key, "", v
+    for how, names in (rec.get("removed") or {}).items():
+        for name, n in (names.items() if isinstance(names, dict) else ()):
+            yield "removed", how, name, n
     for key, v in (rec.get("robots") or {}).items():
         if isinstance(v, dict):
             for name, n in v.items():

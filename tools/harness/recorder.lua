@@ -4,7 +4,8 @@
 -- soak.py checks SECTIONS in the first records and stops a game whose recorder is silent or incomplete;
 -- results.py loads the lines into the results database. A new section needs a line in both SECTIONS and results.py.
 local PERIOD = 36000
-local SECTIONS = { "items", "fluids", "built", "robots", "machines", "power", "crew", "goals", "deaths" }
+local SECTIONS = { "items", "fluids", "built", "robots", "machines", "power", "crew", "goals", "deaths", "time", "removed" }
+local SAMPLE = 20 -- ticks between two looks at what each crew member does
 local IFACE = "rival-engineers"
 
 local function add(t, k, n) t[k] = (t[k] or 0) + (n or 1) end
@@ -14,7 +15,7 @@ local function counts(force)
   storage.rec = storage.rec or {}
   local c = storage.rec[force] or {}
   storage.rec[force] = c
-  for _, k in ipairs({ "robotBuilt", "personalBuilt", "crewBuilt", "deaths" }) do c[k] = c[k] or {} end
+  for _, k in ipairs({ "robotBuilt", "personalBuilt", "crewBuilt", "deaths", "deconstructed", "replaced", "time" }) do c[k] = c[k] or {} end
   c.robotMined = c.robotMined or 0
   return c
 end
@@ -35,15 +36,37 @@ local function personal(robot)
   return true
 end
 
+-- Remembers a placed structure, to count it when it goes: the crew's own mining raises no event a mod could listen to.
+local function watch(e)
+  if e.type == "car" or e.type == "entity-ghost" then return end -- the crew picks its car up after each drive
+  storage.placed = storage.placed or {}
+  storage.placed[script.register_on_object_destroyed(e)] = { name = e.name, type = e.type, unit = e.unit_number, at = e.position, surface = e.surface.index, force = e.force.name }
+end
+on(defines.events.on_object_destroyed, function(e)
+  local p = storage.placed and storage.placed[e.registration_number]
+  if p == nil then return end
+  storage.placed[e.registration_number] = nil
+  local died = storage.died and storage.died[p.unit]
+  if died then storage.died[p.unit] = nil return end -- in `deaths`
+  local s = game.surfaces[p.surface]
+  -- One of the same kind in its place: an upgrade, not a removal.
+  local follows = s and s.count_entities_filtered({ position = p.at, type = p.type, force = p.force, limit = 1 }) > 0
+  add(follows and counts(p.force).replaced or counts(p.force).deconstructed, p.name)
+end)
+
 on(defines.events.on_robot_built_entity, function(e)
   if e.robot.valid and e.entity.valid and mine(e.robot.force.name) then
     local c = counts(e.robot.force.name)
     add(personal(e.robot) and c.personalBuilt or c.robotBuilt, e.entity.name)
+    watch(e.entity)
   end
 end)
 -- The crew places by script (a revived ghost or a new entity), which the game's own build statistics leave out.
 on({ defines.events.script_raised_revive, defines.events.script_raised_built }, function(e)
-  if e.entity.valid and mine(e.entity.force.name) then add(counts(e.entity.force.name).crewBuilt, e.entity.name) end
+  if e.entity.valid and mine(e.entity.force.name) then
+    add(counts(e.entity.force.name).crewBuilt, e.entity.name)
+    watch(e.entity)
+  end
 end)
 on(defines.events.on_robot_mined_entity, function(e)
   if e.robot.valid and mine(e.robot.force.name) then
@@ -52,7 +75,45 @@ on(defines.events.on_robot_mined_entity, function(e)
   end
 end)
 on(defines.events.on_entity_died, function(e)
-  if e.entity.valid and mine(e.entity.force.name) then add(counts(e.entity.force.name).deaths, e.entity.name) end
+  if e.entity.valid and mine(e.entity.force.name) then
+    add(counts(e.entity.force.name).deaths, e.entity.name)
+    if e.entity.unit_number and e.entity.type ~= "character" then
+      storage.died = storage.died or {}
+      storage.died[e.entity.unit_number] = true
+    end
+  end
+end)
+
+-- What each member's body does, in ticks: the mod's own counters know the job (`take` and `place` hold the walk to the
+-- chest or the spot: 64 of 155 minutes walked were under `walk`), not whether it walks or drives, nor how
+-- long hand-crafts run beside other work. A member in a car is not on the surface, so the list outlives the search.
+local function sample(e)
+  local chars = storage.chars or {}
+  storage.chars = chars
+  if e.tick % 600 == 0 then
+    for id, c in pairs(chars) do if not c.valid then chars[id] = nil end end
+    for _, force in pairs(game.forces) do
+      if mine(force.name) then
+        for _, s in pairs(game.surfaces) do
+          for _, c in pairs(s.find_entities_filtered({ type = "character", force = force })) do chars[c.unit_number] = c end
+        end
+      end
+    end
+  end
+  for _, c in pairs(chars) do
+    if c.valid then
+      local t = counts(c.force.name).time
+      add(t, "total", SAMPLE)
+      if c.vehicle ~= nil then add(t, "car", SAMPLE)
+      elseif c.walking_state.walking then add(t, "walking", SAMPLE)
+      elseif c.mining_state.mining then add(t, "mining", SAMPLE) end
+      if c.crafting_queue_size > 0 then add(t, "crafting", SAMPLE) end
+    end
+  end
+end
+script.on_nth_tick(SAMPLE, function(e)
+  local ok, err = pcall(sample, e)
+  if not ok then storage.event_error = tostring(err) end
 end)
 
 local status = {}
@@ -139,6 +200,21 @@ function read.crew(force, name)
   for i, s in pairs(remote.call(IFACE, "faction_stats", name).crew) do out[i] = s end
   if next(out) == nil then error("no crew stats") end
   return out
+end
+
+-- In crew-minutes. Crafting is blocking while the member's own action is to craft (it waits for it), else background.
+function read.time(force, name)
+  local out, blocking = {}, 0
+  for k, v in pairs(counts(force.name).time) do out[k] = v / 3600 end
+  for _, m in pairs(remote.call(IFACE, "faction_stats", name).crew) do blocking = blocking + ((m.stats.byAction or {}).craft or 0) / 3600 end
+  out.craftBlocking = blocking
+  out.craftBackground = math.max(0, (out.crafting or 0) - blocking)
+  return out
+end
+
+function read.removed(force)
+  local c = counts(force.name)
+  return { deconstructed = c.deconstructed, replaced = c.replaced }
 end
 
 function read.goals(_, name)

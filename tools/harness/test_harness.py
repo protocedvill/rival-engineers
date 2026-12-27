@@ -163,7 +163,23 @@ class Viewer(unittest.TestCase):
                 db.close()
                 zeros = json.loads(get("/api/series?games=1,2&metric=robots.robots")[1])["series"]
                 self.assertEqual(zeros, {"1": [], "2": [[10, 0], [20, 5]]})  # a record without the value is a zero
+                with results_db.connect() as db:
+                    db.executemany("insert into sample values (2, ?, ?, ?, ?, 1)", [(10, "time", "total", ""), (20, "time", "total", ""), (20, "removed", "deconstructed", "inserter")])
+                self.assertEqual(json.loads(get("/api/series?games=2&metric=removed.deconstructed")[1])["series"], {"2": [[10, 0], [20, 1]]})
                 self.assertEqual(json.loads(get("/api/series?games=2&metric=robots.typo")[1]), {"series": {"2": []}})
+                with results_db.connect() as db:
+                    db.executemany("insert into game (id, run, seed, faction, tree, status, pass, started) values (?, 'c', ?, '1', 't', ?, ?, ?)",
+                                   [(i, i, "failed" if i == 5 else "passed", int(i != 5), f"2020-{i:02}") for i in range(3, 6)])
+                    db.executemany("insert into sample values (?, ?, 'flow', 'ore', 'x', ?)", [(i, m, i * m) for i in range(3, 6) for m in (10, 20)])
+                avg = lambda q: json.loads(get("/api/average?games=1,2&metric=flow.ore" + q)[1])  # noqa: E731
+                self.assertEqual(avg("&group=last20"), {"average": {"flow.ore": [[10, 40, 3, 35, 45], [20, 80, 3, 70, 90]]}, "games": 3})
+                self.assertEqual(avg("&group=passed")["average"]["flow.ore"][0][:3], [10, 35, 2])
+                self.assertEqual(avg("&group=all&runs=zz"), {"average": {"flow.ore": []}, "games": 0})
+                self.assertEqual(json.loads(get("/api/average?games=3&metric=flow.ore~&group=all&runs=c")[1])["average"], {"flow.ore~": [[20, 4.5, 2, 4.25, 4.75]]})
+                self.assertEqual(json.loads(get("/api/series?games=3&metric=flow.ore%20/%20flow.ore")[1])["series"], {"3": [[10, 100], [20, 100]]})
+                self.assertEqual(get("/api/average?group=odd&metric=a")[0], 400)
+                with results_db.connect() as db:
+                    db.execute("delete from game where id > 2")
                 games = json.loads(get("/api/games")[1])["games"]
                 self.assertEqual([(g["run"], g["top"]) for g in games], [("a", {"kind": "size", "role": "coal", "share": 0.75}), ("b", None)])
                 self.assertEqual(json.loads(get("/api/series?games=1&metric=flow.coal")[1]), {"series": {"1": [[10, 1], [20, 3]]}})

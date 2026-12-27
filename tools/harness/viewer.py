@@ -7,6 +7,7 @@ It listens on this computer only and opens the database read-only. Every --refre
 import argparse
 import json
 import sqlite3
+import statistics
 import subprocess
 import sys
 import threading
@@ -23,6 +24,7 @@ import results_db  # noqa: E402
 GAME = ("id", "run", "seed", "faction", "tree", "status", "commit_sha", "config", "question", "started", "minutes", "pass", "goal_min",
         "techs_min", "best_share", "records")
 SAMPLED = ("science", "flow")  # sections every game has; the others need the recorder
+LATER = ("time", "removed")  # sections the first recorders did not have
 MAX_GAMES = 8  # the page draws no more lines than it has distinct colours
 state = {"refreshed": None, "refreshing": False, "problem": None}
 
@@ -52,17 +54,94 @@ def api_metrics(db, query):
     return {"metrics": sorted(out)}
 
 
-def api_series(db, query):
-    metric = query["metric"][0]
-    out = {g: results_db.series(db, g, metric) for g in ids(query)}
+def points(db, game, metric):
+    """One game's [(minute, value)]. `a / b`: a in percent of b."""
+    if " / " in metric:
+        a, b = metric.split(" / ", 1)
+        below = dict(points(db, game, b))
+        return [(m, 100 * v / below[m]) for m, v in points(db, game, a) if below.get(m)]
+    out = results_db.series(db, game, metric)
     section, key, sub = (metric.split(".", 2) + ["*", "*"])[:3]
-    if section not in SAMPLED and db.execute("select 1 from sample where section=? and key glob ? and sub glob ? limit 1", (section, key, sub)).fetchone():
-        # The recorder leaves zeros out: a record without the value says 0 (a value no game ever had is a typing error).
-        for g in out:
-            have = dict(out[g])
-            records = {m for (m,) in db.execute("select distinct minute from sample where game=? and section='machines'", (g,))}  # every record has machines
-            out[g] = [(m, have.get(m, 0)) for m in sorted(records | set(have))]
-    return {"series": out}
+    if section in SAMPLED:
+        return out
+    # The recorder leaves zeros out: a record without the value says 0, if its recorder had the section (a value no game
+    # ever had is a typing error).
+    have = dict(out)
+    records = {m for (m,) in db.execute("select distinct minute from sample where game=? and section=?", (game, "time" if section in LATER else "machines"))}  # both are in every record
+    if not out and not (records and known(db, section, key, sub)):
+        return out
+    return [(m, have.get(m, 0)) for m in sorted(records | set(have))]
+
+
+seen = {}
+
+
+def known(db, section, key, sub):
+    """Whether any game recorded the value. Looks through all samples, so the answer is kept (a "no" for a minute)."""
+    at = (str(results_db.db_path()), section, key, sub)
+    if at not in seen or (not seen[at][0] and time.time() - seen[at][1] > 60):
+        seen[at] = (db.execute("select 1 from sample where section=? and key glob ? and sub glob ? limit 1", at[1:]).fetchone() is not None, time.time())
+    return seen[at][0]
+
+
+def per_minute(pts):
+    """A total's growth a minute, over the 30 minutes before (from the first point on)."""
+    out, first = [], 0
+    for i, (m, v) in enumerate(pts):
+        while m - pts[first][0] > 31:
+            first += 1
+        if first < i and m > pts[first][0]:
+            out.append((m, (v - pts[first][1]) / (m - pts[first][0])))
+    return out
+
+
+cache = {}  # (database, game, metric): its points; a refreshed game gets a new id
+
+
+def series(db, game, metric):
+    """`points`; a metric that ends in ~ is a total to be shown per minute."""
+    at = (str(results_db.db_path()), game, metric)
+    if at not in cache:
+        if len(cache) > 20000:
+            cache.clear()
+        cache[at] = per_minute(points(db, game, metric[:-1])) if metric.endswith("~") else points(db, game, metric)
+    return cache[at]
+
+
+def api_series(db, query):
+    return {"series": {g: series(db, g, query["metric"][0]) for g in ids(query)}}
+
+
+def group(db, query):
+    """The games an average is made of: without the compared ones and the short tests of the tools."""
+    name, runs, own = query["group"][0], query.get("runs", [""])[0].replace(",", " ").split(), set(ids(query))
+    rows = db.execute("select id, run, status, pass from game where run not glob 'rtest*' order by started desc, id desc").fetchall()
+    rows = [r for r in rows if r[0] not in own and (not runs or any(r[1].startswith(p) for p in runs))]
+    if name == "last20":
+        rows = rows[:20]
+    elif name in ("passed", "missed"):
+        rows = [r for r in rows if r[2] not in ("running", "stopped") and bool(r[3]) == (name == "passed")]
+    elif name != "all":
+        raise ValueError(f"no group {name}")
+    return [r[0] for r in rows]
+
+
+def api_average(db, query):
+    """Per metric, every 10 game minutes: [minute, mean, games, lower quartile, upper quartile]."""
+    games = group(db, query)
+    out = {}
+    for metric in query.get("metric", []):
+        at = defaultdict(list)
+        for g in games:
+            for m, v in {int(m / 10 + 0.5) * 10: v for m, v in series(db, g, metric)}.items():
+                at[m].append(v)
+        rows = []
+        for m in sorted(at):
+            vs = sorted(at[m])
+            q = statistics.quantiles(vs, n=4, method="inclusive") if len(vs) > 1 else [vs[0]] * 3
+            rows.append([m, statistics.fmean(vs), len(vs), q[0], q[2]])
+        out[metric] = rows
+    return {"average": out, "games": len(games)}
 
 
 def api_sources(db, query):
@@ -76,7 +155,7 @@ def api_sources(db, query):
     return {"sources": out}
 
 
-API = {"/api/games": api_games, "/api/metrics": api_metrics, "/api/series": api_series, "/api/sources": api_sources}
+API = {"/api/games": api_games, "/api/metrics": api_metrics, "/api/series": api_series, "/api/sources": api_sources, "/api/average": api_average}
 
 
 class Handler(BaseHTTPRequestHandler):

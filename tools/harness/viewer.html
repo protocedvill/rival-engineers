@@ -39,6 +39,7 @@ svg { display: block; width: 100%; max-width: 620px; height: auto; touch-action:
 #tip { position: fixed; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 3px 12px #0003; padding: 7px 10px; max-width: 420px; z-index: 9; }
 #tip div { display: flex; gap: 7px; align-items: center; } #tip i { width: 12px; height: 3px; } #tip span { color: var(--ink2); }
 .row { display: flex; flex-wrap: wrap; gap: 5px; margin: 5px 0; } #entries { max-height: 340px; margin-top: 8px; } #entries .row .entry:first-child { font-weight: 600; }
+.out { text-decoration: underline; } #against td .note { margin: 0; font-size: 12px; } #against .part { position: static; color: var(--ink); font-weight: 600; padding-top: 12px; }
 .entry { padding: 2px 8px; } [aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); } .tools { float: right; display: flex; gap: 6px; } .tools button { padding: 1px 8px; }
 details summary { cursor: pointer; color: var(--ink2); margin-top: 6px; } .error { color: var(--bad); }
 @media (max-width: 560px) { .charts { grid-template-columns: 1fr; } .bar { grid-template-columns: 1fr 70px; } .bar .track { grid-column: 1 / -1; order: 3; } }
@@ -78,13 +79,14 @@ const PACKS = [["automation-science-pack", "Red"], ["logistic-science-pack", "Gr
 const KINDS = { size: "too small", growing: "being expanded", "not built": "not built yet", taken: "taken by others", link: "doesn't arrive", "no belt": "no belt", "ore used up": "ore used up", power: "power", fuel: "fuel", "not known": "not known" };
 const PRESETS = [["flow.advanced-circuit.chemical-science-pack", "Red circuits to blue science, per second", 0], ["flow.engine-unit.chemical-science-pack", "Engines to blue science, per second", 0],
   ["flow.copper-plate.*", "Copper plates on belts, per second", 0], ["flow.iron-plate.*", "Iron plates on belts, per second", 0], ["items.advanced-circuit.made", "Red circuits made", 1], ["robots.robots", "Robots in the network", 0], ["robots.robotBuilt", "Built by robots (total)", 0], ["built", "Built by the crew (total)", 0],
-  ["flow.advanced-circuit.stock:roboport", "Red circuits to roboports, per second", 0], ["goals.held", "Goals held back", 0], ["machines.*.working", "Machines working", 0]];
+  ["flow.advanced-circuit.stock:roboport", "Red circuits to roboports, per second", 0], ["time.walking", "Crew walking, minutes", 0], ["time.car", "Crew in a car, minutes", 0], ["time.craftBlocking", "Crafting that holds the crew up, minutes", 0], ["time.craftBackground", "Crafting in the background, minutes", 0],
+  ["removed.deconstructed", "Structures taken down (total)", 0], ["goals.held", "Goals held back", 0], ["machines.*.working", "Machines working", 0]];
 /** "engine-unit>chemical-science-pack>labs" is the engine module that feeds blue science. */
 const word = (w) => ({ "automation-science-pack": "red science", "logistic-science-pack": "green science", "chemical-science-pack": "blue science", "advanced-circuit": "red circuits", "electronic-circuit": "green circuits" })[w] || w.replace(/^stock:/, "stock of ").replaceAll("-", " ");
 const plain = (role) => { const p = role.split(">"); return p.length === 1 ? word(p[0]) + (/science-pack$/.test(role) ? " (all rows)" : "") : p.filter((w, i) => !(w === "labs" && i)).map(word).join(" → "); };
 const num = (v, d = 0) => v === null || v === undefined ? "—" : v.toLocaleString("en", { maximumFractionDigits: d });
 const hours = (m) => m === null || m === undefined ? "—" : num(m / 60, 1) + " h";
-const S = { games: [], tab: "games", picked: new Map(), plots: new Map(), find: "", open: new Set(), sort: ["started", -1], refreshed: undefined };
+const S = { games: [], group: "last20", groupRuns: "", tab: "games", picked: new Map(), plots: new Map(), find: "", open: new Set(), sort: ["started", -1], refreshed: undefined };
 
 const result = (g) => g.status === "running" || g.status === "stopped" ? g.status : g.pass ? "passed" : "missed";
 const mark = (g) => el("span", { class: { passed: "good", missed: "bad", running: "run" }[result(g)] }, result(g));
@@ -105,12 +107,14 @@ function showTip(x, y, rows) {
 const hideTip = () => { tip.hidden = true; };
 
 /** One line per game over game time; the crosshair reads every line at the nearest hour. */
-function lineChart(title, unit, series, target) {
+function lineChart(title, unit, series, target, average = []) {
   const W = 460, H = 215, L = 40, R = 12, T = 10, B = 26;
   const all = series.flatMap((s) => s.points);
   const card = el("div", { class: "card" }, el("h2", {}, title), el("div", { class: "note" }, unit));
   if (!all.length) { card.append(el("p", { class: "note" }, "Nothing yet: this has not happened in these games so far, or the name is not one that is recorded.")); return card; }
-  const xMax = Math.max(...all.map((p) => p[0]), 60), top = Math.max(...all.map((p) => p[1]), target || 0, 1e-9);
+  const xMax = Math.max(...all.map((p) => p[0]), 60);
+  average = average.filter((p) => p[0] <= xMax);  // as far as the compared games got
+  const top = Math.max(...all.map((p) => p[1]), ...average.map((p) => Math.max(p[1], p[4])), target || 0, 1e-9);
   const mag = 10 ** Math.floor(Math.log10(top / 4)), step = [1, 2, 5, 10].map((k) => k * mag).find((v) => top / v <= 5), yMax = Math.ceil(top / step - 1e-9) * step;
   const x = (m) => L + (W - L - R) * m / xMax, y = (v) => H - B - (H - T - B) * v / yMax;
   const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", tabindex: 0, "aria-label": `${title}, ${unit}. Arrow keys move the reading; the table below has the values.` });
@@ -118,6 +122,10 @@ function lineChart(title, unit, series, target) {
   const hs = xMax > 900 ? 3 : xMax > 420 ? 2 : 1;
   for (let h = 0; h * 60 <= xMax; h += hs) svg.append(el("text", { x: x(h * 60), y: H - 8, "text-anchor": "middle" }, h + " h"));
   if (target) svg.append(el("line", { x1: L, x2: W - R, y1: y(target), y2: y(target), stroke: "var(--ink2)", "stroke-dasharray": "4 4" }), el("text", { x: L + 4, y: y(target) - 4 }, `goal ${target}`));
+  const bands = [[]];  // broken where fewer than four games have a value
+  for (const p of average) p[2] >= 4 ? bands.at(-1).push(p) : bands.at(-1).length && bands.push([]);
+  for (const band of bands) if (band.length > 1) svg.append(el("path", { d: "M" + [...band.map((p) => `${x(p[0]).toFixed(1)},${y(p[4]).toFixed(1)}`), ...band.toReversed().map((p) => `${x(p[0]).toFixed(1)},${y(p[3]).toFixed(1)}`)].join("L") + "Z", fill: "var(--ink2)", opacity: .15 }));
+  if (average.length > 1) svg.append(el("path", { class: "avg", d: "M" + average.map((p) => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("L"), fill: "none", stroke: "var(--ink2)", "stroke-width": 2 }));
   for (const s of series) if (s.points.length) svg.append(el("path", { d: "M" + s.points.map((p) => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("L"), fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round" }));
   const cross = el("line", { y1: T, y2: H - B, stroke: "var(--ink2)", visibility: "hidden" });
   svg.append(cross);
@@ -127,7 +135,8 @@ function lineChart(title, unit, series, target) {
   const read = (cx, cy) => {
     const m = steps[at];
     cross.setAttribute("x1", x(m)); cross.setAttribute("x2", x(m)); cross.setAttribute("visibility", "visible");
-    showTip(cx, cy, [el("span", {}, hours(m)), ...series.map((s) => { const p = near(s, m); return Math.abs(p[0] - m) > 10 ? null : el("div", {}, el("i", { style: `background:${s.color}` }), el("b", {}, num(p[1], 2)), el("span", {}, s.name)); }).filter(Boolean)]);
+    showTip(cx, cy, [el("span", {}, hours(m)), ...series.map((s) => { const p = near(s, m); return Math.abs(p[0] - m) > 10 ? null : el("div", {}, el("i", { style: `background:${s.color}` }), el("b", {}, num(p[1], 2)), el("span", {}, s.name)); }).filter(Boolean),
+      ...average.filter((p) => p[0] === m).map((p) => el("div", {}, el("i", { style: "background:var(--ink2)" }), el("b", {}, num(p[1], 2)), el("span", {}, `average of ${p[2]} (middle half ${num(p[3], 2)} to ${num(p[4], 2)})`)))]);
   };
   const off = () => { cross.setAttribute("visibility", "hidden"); hideTip(); };
   svg.addEventListener("pointermove", (e) => {
@@ -143,8 +152,8 @@ function lineChart(title, unit, series, target) {
     const b = svg.getBoundingClientRect(); read(b.left + x(steps[at]) / W * b.width, b.top + 20);
   });
   const hoursIn = steps.filter((m) => m % 60 === 0);
-  card.append(svg, el("details", {}, el("summary", {}, "Table"), el("div", { class: "scroll" }, table([["Hour"], ...series.map((s) => [s.name, 1])],
-    hoursIn.map((m) => [num(m / 60), ...series.map((s) => { const p = near(s, m); return Math.abs(p[0] - m) > 10 ? "—" : num(p[1], 2); })])))));
+  card.append(svg, el("details", {}, el("summary", {}, "Table"), el("div", { class: "scroll" }, table([["Hour"], ...series.map((s) => [s.name, 1]), ...(average.length ? [["Average", 1], ["Games in it", 1]] : [])],
+    hoursIn.map((m) => [num(m / 60), ...series.map((s) => { const p = near(s, m); return Math.abs(p[0] - m) > 10 ? "—" : num(p[1], 2); }), ...(average.length ? (() => { const p = average.find((a) => a[0] === m); return p ? [num(p[1], 2), num(p[2])] : ["—", "0"]; })() : [])])))));
   return card;
 }
 
@@ -164,9 +173,33 @@ function bars(items) {
   });
 }
 
+/** What a game is compared with. */
+const GROUPS = { last20: "last 20 runs", all: "all runs", passed: "runs that passed", missed: "runs that missed", none: "nothing" };
+/** The table against the average: [name, metric (~: a total per minute; a / b: percent of b), unit, decimals]. */
+const HEADLINES = [["Science", null], ...PACKS.flatMap(([p, n]) => [[`${n} packs used`, `science.${p}.used~`, "/min", 1]]), ["Blue packs made", "science.chemical-science-pack.made~", "/min", 1],
+  ["Materials", null], ["Iron plates made", "items.iron-plate.made~", "/min", 0], ["Copper plates made", "items.copper-plate.made~", "/min", 0], ["Steel made", "items.steel-plate.made~", "/min", 1], ["Green circuits made", "items.electronic-circuit.made~", "/min", 0], ["Red circuits made", "items.advanced-circuit.made~", "/min", 1], ["Engines made", "items.engine-unit.made~", "/min", 1],
+  ["Building", null], ["Built by the crew", "built", " in all", 0], ["Built by robots", "robots.robotBuilt", " in all", 0], ["Taken down", "removed.deconstructed", " in all", 0], ["Robots", "robots.robots", "", 0], ["Machines working", "machines.*.working", "", 0], ["Goals held back", "goals.held", "", 0],
+  ["Where the crew’s time went, since the start", null], ["Walking, for whatever job", "time.walking / time.total", "%", 1], ["In a car", "time.car / time.total", "%", 1], ["Crafting in the background", "time.craftBackground / time.total", "%", 1], ["Jobs, with the walk to each", null], ["Going to a work place", "crew.byAction.walk / crew.ticks", "%", 1], ["Taking items out", "crew.byAction.take / crew.ticks", "%", 1], ["Putting items in", "crew.byAction.insert / crew.ticks", "%", 1], ["Mining by hand", "crew.byAction.mine / crew.ticks", "%", 1],
+  ["Crafting, waiting for it", "crew.byAction.craft / crew.ticks", "%", 1], ["Placing", "crew.byAction.place / crew.ticks", "%", 1], ["Idle with work ready", "crew.idleTicks / crew.ticks", "%", 1]];
+/** Each game at its latest reading beside the average at that same game hour. */
+function againstAverage(games, values, averages) {
+  const cell = (p, metric, unit, dec) => {
+    const pts = values.get(metric)[p.g.id] || [], own = pts.at(-1);
+    if (!own) return el("span", { class: "note" }, p.g.records && !/^(time|removed)\./.test(metric) ? "none yet" : p.g.records ? "none yet, or not recorded" : "not recorded");
+    // At the latest hour that another game reached too: usually this game's last reading.
+    const ten = (m) => Math.round(m / 10) * 10, a = (averages[metric] || []).filter((r) => r[0] <= ten(own[0])).at(-1), then = a && pts.filter((p) => ten(p[0]) <= a[0]).at(-1);
+    if (!a || !then) return el("div", {}, el("b", {}, num(own[1], dec) + unit), el("div", { class: "note" }, `at ${hours(own[0])}; no other game to compare`));
+    const v = then[1], late = a[0] !== ten(own[0]), d = a[1] ? 100 * (v - a[1]) / Math.abs(a[1]) : null, out = a[2] >= 4 && (v < a[3] || v > a[4]);
+    const diff = d === null ? "" : Math.abs(d) < .5 ? "same" : `${d > 0 ? "▲" : "▼"} ${num(Math.abs(d))}%`;
+    return el("div", { title: `At ${hours(a[0])}. Middle half of the ${a[2]} games: ${num(a[3], dec)} to ${num(a[4], dec)}` }, el("b", {}, num(own[1], dec) + unit), " ", out ? el("b", { class: "out" }, diff) : diff, el("div", { class: "note" }, (late ? `at ${hours(a[0])}: ${num(v, dec)}${unit}, ` : "") + `average ${num(a[1], dec)}${unit}, ${a[2]} game${a[2] === 1 ? "" : "s"}`));
+  };
+  return el("div", { class: "card scroll", id: "against" }, el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, ""), games.map((p) => el("th", {}, el("span", { class: "key" }, el("i", { style: `background:${p.color}` }), `${name(p.g)}, ${hours(p.g.minutes)}`))))),
+    el("tbody", {}, HEADLINES.map(([label, metric, unit, dec]) => metric === null ? el("tr", {}, el("th", { colspan: games.length + 1, class: "part" }, label)) : el("tr", {}, el("td", {}, label), games.map((p) => el("td", {}, cell(p, metric, unit, dec))))))));
+}
+
 /** Every entry the games recorded, by section, to search and to chart: one chart for each chosen entry. */
 const SECTIONS = { science: "Science packs, totals", flow: "Belt flows, per second: item, then who gets it", items: "Items made and used, totals", built: "Built by the crew, totals", robots: "Robots", machines: "Machines by state",
-  crew: "Crew", goals: "Goals", power: "Power", fluids: "Fluids", deaths: "Deaths" };
+  time: "Crew time, crew-minutes in total", removed: "Structures taken down or replaced, totals", crew: "Crew jobs, times in ticks with the walk to each", goals: "Goals", power: "Power", fluids: "Fluids", deaths: "Deaths" };
 const MAX_PLOTS = 12;
 async function recorded(games, metrics, load) {
   const needsRecorder = (m) => !/^(flow|science)(\.|$)/.test(m), without = games.filter((p) => !p.g.records);
@@ -178,9 +211,9 @@ async function recorded(games, metrics, load) {
     toAddress();
     const cards = await Promise.all([...S.plots].map(async ([m, rate]) => {
       let lines, failed;
-      try { lines = await load(m, rate); } catch (e) { lines = []; failed = e.message; }
+      try { lines = await load(m, rate); } catch (e) { lines = { lines: [] }; failed = e.message; }
       const total = !/^(flow|machines|goals|power)(\.|$)/.test(m);
-      const card = lineChart(label(m), rate ? "per minute, averaged over 30 minutes" : m.startsWith("flow") ? "per second" : "as recorded", lines);
+      const card = lineChart(label(m), rate ? "per minute, averaged over 30 minutes" : m.startsWith("flow") ? "per second" : "as recorded", lines.lines, undefined, lines.average);
       if (failed) card.replaceChildren(el("p", { class: "error" }, `Could not load ${label(m)}: ${failed}`));
       card.prepend(el("div", { class: "tools" }, total ? el("button", { "aria-pressed": String(rate), onclick: () => { S.plots.set(m, !rate); plot(); } }, "Per minute") : null,
         el("button", { "aria-label": `Remove ${label(m)}`, onclick: () => { S.plots.delete(m); show(); plot(); } }, "✕")));
@@ -262,18 +295,29 @@ const VIEWS = {
     const games = [...S.picked].map(([id, c]) => ({ g: S.games.find((g) => g.id === id), color: `var(--s${c})` })).filter((p) => p.g);
     if (!games.length) return [el("div", { class: "card" }, el("p", {}, "Tick games in the Games tab to compare them here."))];
     const q = { games: games.map((p) => p.g.id).join(",") };
-    const load = async (metric, rate, pct) => {
-      const { series } = await get("/api/series", { ...q, metric });
-      return games.map((p) => {
-        let pts = series[p.g.id] || [];
-        if (rate) pts = pts.map((b, i) => { const a = pts.find((o, j) => j < i && b[0] - o[0] <= 31); return a ? [b[0], (b[1] - a[1]) / (b[0] - a[0])] : null; }).filter(Boolean);
-        return { name: name(p.g), color: p.color, points: pts };
-      });
+    const lines = (series) => games.map((p) => ({ name: name(p.g), color: p.color, points: series[p.g.id] || [] }));
+    const averages = async (metrics) => {
+      if (S.group === "none") return { average: {}, games: 0 };
+      return get("/api/average", [["games", q.games], ["group", S.group], ["runs", S.groupRuns], ...metrics.map((m) => ["metric", m])]);
     };
-    const [used, made, sources, metrics] = await Promise.all([Promise.all(PACKS.map(([p]) => load(`science.${p}.used`, true))), Promise.all(PACKS.map(([p]) => load(`science.${p}.made`, true))), get("/api/sources", q), get("/api/metrics", q)]);
+    const load = async (metric, rate) => {
+      const m = metric + (rate ? "~" : ""), [own, avg] = await Promise.all([get("/api/series", { ...q, metric: m }), averages([m])]);
+      return { lines: lines(own.series), average: avg.average[m] };
+    };
+    const packs = PACKS.flatMap(([p]) => [`science.${p}.used~`, `science.${p}.made~`]), wanted = [...new Set([...packs, ...HEADLINES.map((h) => h[1]).filter(Boolean)])];
+    const [avg, sources, metrics, ...own] = await Promise.all([averages(wanted), get("/api/sources", q), get("/api/metrics", q), ...wanted.map((m) => get("/api/series", { ...q, metric: m }))]);
+    const values = new Map(wanted.map((m, i) => [m, own[i].series]));
+    const pack = (what) => PACKS.map(([p, n]) => { const m = `science.${p}.${what}~`; return lineChart(`${n} packs ${what}`, "per minute", lines(values.get(m)), 30, avg.average[m]); });
+    const choose = el("select", { onchange: (e) => { S.group = e.target.value; draw(); } }, Object.entries(GROUPS).map(([k, n]) => el("option", { value: k, selected: S.group === k }, n)));
+    const of = el("input", { type: "text", value: S.groupRuns, placeholder: "any run (or: c6 c8)", style: "width:160px", onchange: (e) => { S.groupRuns = e.target.value.trim(); draw(); } });
     return [el("div", { class: "keys" }, games.map((p) => el("span", { class: "key" }, el("i", { style: `background:${p.color}` }), name(p.g), mark(p.g), el("button", { "aria-label": `Remove ${name(p.g)}`, onclick: () => { pick(p.g, false); draw(); } }, "✕")))),
+      el("div", { class: "filters" }, el("label", {}, "Compare with the average of ", choose), el("label", {}, "only from ", of),
+        S.group === "none" ? null : el("span", { class: "key" }, el("i", { style: "background:var(--ink2)" }), `${avg.games} game${avg.games === 1 ? "" : "s"}, without the ones above; shaded: the middle half`)),
+      S.group === "none" ? null : el("h2", {}, "Against the average"),
+      S.group === "none" ? null : el("p", { class: "note" }, "Each game’s latest reading, next to the average of the other games at the same game hour (or the last hour that another game reached). In bold: outside the middle half of them. More is not always better. Fewer games count where few recorded a value or got that far."),
+      S.group === "none" ? null : againstAverage(games, values, avg.average),
       el("h2", {}, "Science packs"), el("p", { class: "note" }, "Per game minute, averaged over 30 minutes. Used is what counts for the goal; made shows what the factory can keep up. Long games from before the recorder miss their early hours."),
-      el("div", { class: "charts" }, PACKS.map(([, n], i) => lineChart(`${n} packs used`, "per minute", used[i], 30)), PACKS.map(([, n], i) => lineChart(`${n} packs made`, "per minute", made[i], 30))),
+      el("div", { class: "charts" }, pack("used"), pack("made")),
       el("h2", { style: "margin-top:22px" }, "What cost the packs"), el("p", { class: "note" }, "Science packs missed from the first blue row to the goal, traced up to modules that were not short themselves. An estimate: fixing one source shows the next. Hover a bar for the numbers; “engine unit → blue science” is the engine module that feeds blue science."),
       el("div", { class: "charts" }, games.map((p) => {
         const src = sources.sources[p.g.id] || [], total = src.reduce((a, s) => a + s.packs, 0);
@@ -310,11 +354,12 @@ function tabs() {
 const gameKey = (g) => [g.tree, g.run, g.seed, g.faction].join(":");
 function toAddress() {
   const p = [...S.picked].map(([i, c]) => { const g = S.games.find((o) => o.id === i); return g && `${gameKey(g)}:${c}`; }).filter(Boolean);
-  history.replaceState(null, "", "#" + new URLSearchParams({ tab: S.tab, ...(p.length && { games: p.join(",") }), ...(S.plots.size && { plots: [...S.plots].map(([m, rate]) => m + (rate ? "~" : "")).join(",") }) }));
+  history.replaceState(null, "", "#" + new URLSearchParams({ tab: S.tab, ...(p.length && { games: p.join(",") }), ...(S.group !== "last20" && { group: S.group }), ...(S.groupRuns && { of: S.groupRuns }), ...(S.plots.size && { plots: [...S.plots].map(([m, rate]) => m + (rate ? "~" : "")).join(",") }) }));
 }
 function fromAddress() {
   const q = new URLSearchParams(location.hash.slice(1));
   if (Object.hasOwn(VIEWS, q.get("tab") || "")) S.tab = q.get("tab");
+  S.group = Object.hasOwn(GROUPS, q.get("group") || "") ? q.get("group") : "last20"; S.groupRuns = q.get("of") || "";
   S.plots = new Map((q.get("plots") || "").split(",").filter(Boolean).slice(0, MAX_PLOTS).map((m) => [m.replace(/~$/, ""), m.endsWith("~")])); S.picked = new Map();
   for (const k of (q.get("games") || "").split(",")) {
     const at = k.lastIndexOf(":"), g = S.games.find((o) => gameKey(o) === k.slice(0, at)), c = Number(k.slice(at + 1));
@@ -349,7 +394,7 @@ async function poll() {
     S.games = j.games;
     if (first) fromAddress();
     $("#fresh").textContent = (j.refreshed ? `Updated ${new Date(j.refreshed * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Not updated yet") + (j.refreshing ? ", reading games now…" : "") + (j.problem ? `. Last update failed: ${j.problem}` : "");
-    if ((changed || first) && !(S.tab === "compare" && document.activeElement?.matches("#find"))) draw();
+    if ((changed || first) && !(S.tab === "compare" && document.activeElement?.matches("#find, #view .filters input, #view select"))) draw();
   } catch (e) { $("#fresh").textContent = "The viewer is not answering: " + e.message; }
 }
 for (const f of ["#f-run", "#f-seed"]) $(f).addEventListener("input", () => draw());
