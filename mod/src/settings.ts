@@ -1330,7 +1330,7 @@ data.extend([
     type: "int-setting",
     name: Settings.factoryNetworkRobots,
     setting_type: "runtime-global",
-    default_value: 50,
+    default_value: 0, // no limit (user, 2026-12-27)
     minimum_value: 0,
     maximum_value: 1000,
     order: "j-bm",

@@ -309,6 +309,12 @@ function equipCrew(ctx: Ctx): void {
   if (loadout.length === 0) return
   const facts: LD.LoadoutFacts = {
     enabled: (item) => {
+      // B554: robots come from machines only, so a member asks for its share once it is there; until then it goes on
+      // with the rest of its equipment.
+      if (machineOnly(item)) {
+        for (const e of loadout) if (e.item === item && (ctx.stock[item] ?? 0) >= (e.carry ?? 1)) return true
+        return false
+      }
       const hr = handRecipe(ctx.force, item)
       return hr !== undefined ? hr.enabled : ctx.force.recipes[item]?.enabled === true
     },
@@ -1553,10 +1559,22 @@ function feedSmelt(ctx: Ctx, s: { raw: string; product: string; per: number }, s
   return { inbound, need }
 }
 
+/**
+ * Items the crew never hand-crafts (user, 2026-12-27: "robots don't need to be handcrafted as a priority, waste of time.
+ * Let them only be automated"): construction robots. The robot row makes them.
+ */
+function machineOnly(item: string): boolean {
+  return prototypes.item[item]?.place_result?.type === "construction-robot"
+}
+
 function produce(ctx: Ctx, item: string, short: number): void {
   const note = (action: string): void => {
     const f = ctx.shortfalls[item]
     if (f !== undefined) f.action = action
+  }
+  if (machineOnly(item)) {
+    ctx.waiting.push(`${item}: only machines make it`)
+    return note("left to its stock row")
   }
   // 1. B32: what the supply points hold is already in the stock (the crew takes it from there). 1b. D38: a temporary factory makes it: count what it will make within the wait, feed it what it lacks.
   const before = short

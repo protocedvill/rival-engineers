@@ -7,6 +7,8 @@ import { addStockpile } from "../jobs/faction"
 import { keyTaken } from "../jobs/keys"
 import { failJob } from "../jobs/board"
 import { takeable } from "../jobs/supply"
+import { wornBy } from "../character/equipment"
+import { carryAllowance, parseLoadout } from "./loadout"
 import { FactionState } from "../jobs/types"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { Vec } from "../planner/grid"
@@ -97,9 +99,25 @@ export function hubRoboport(ctx: ExploreCtx): { roboport: LuaEntity; chests: Lua
 }
 
 /**
+ * Robots the crew still lacks for its personal roboports. They come from the row like the network's (B554: nobody
+ * hand-crafts one), so the upkeep leaves this many in the chests; the row's first chest feeds the hub either way.
+ */
+function robotsOwed(ctx: RobotsCtx, robot: string): number {
+  const loadout = parseLoadout(ctx.config.crewEquipment)
+  let owed = 0
+  for (const id of ctx.faction.crew) {
+    const m = storage.crew[id]
+    if (m === undefined || m.dead || !m.character.valid) continue
+    const worn = wornBy(m.character, loadout)
+    owed += math.max(0, (carryAllowance(loadout, worn)[robot] ?? 0) - (worn.carried?.[robot] ?? 0))
+  }
+  return owed
+}
+
+/**
  * M7d.5: the network's upkeep. The hub's storage chests become the crew's depot (robots build ghosts from what the crew
- * leaves there), and the crew puts construction robots into the hub roboport until the network has
- * `factory-network-robots`.
+ * leaves there), and the crew puts construction robots into the hub roboport: every one the row makes (user, 2026-12-27:
+ * "There should be no limit to the amount of robots in the network"), or up to `factory-network-robots` where it is set.
  */
 export function robotsUpkeep(ctx: RobotsCtx, priority: number): void {
   if (!ctx.config.factoryRobots) return
@@ -119,12 +137,14 @@ export function robotsUpkeep(ctx: RobotsCtx, priority: number): void {
   // for good, and the crew hand-crafted robots for it from the engines the robot row lacked.
   const robot = robotName(ctx)
   const have = hub.roboport.logistic_network?.all_construction_robots ?? 0
-  const want = ctx.config.factoryNetworkRobots - have
+  const limit = ctx.config.factoryNetworkRobots
+  const room = hub.roboport.get_inventory(defines.inventory.roboport_robot)?.get_insertable_count(robot) ?? 0
+  const want = math.min(room, limit > 0 ? limit - have : math.huge)
   ctx.f.networkRobots = have
   const key = `robots:${hub.roboport.unit_number}`
   let inStock = 0
   for (const h of takeable(ctx.faction, ctx.config.supplyMinTake)) if (h.item === robot) inStock += h.amount
-  const count = math.min(want, inStock, prototypes.item[robot]?.stack_size ?? 50)
+  const count = math.min(want, inStock - robotsOwed(ctx, robot), prototypes.item[robot]?.stack_size ?? 50)
   // An open job asking for more than is in stock (sized before this rule, or the stock was taken since) is replaced.
   const old = ctx.f.jobKeys[key] !== undefined ? ctx.faction.board.jobs[ctx.f.jobKeys[key]] : undefined
   if (old !== undefined && old.status === "open" && old.payload.kind === "fuel" && old.payload.count > math.max(count, 0)) {

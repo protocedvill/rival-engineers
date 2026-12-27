@@ -283,6 +283,39 @@ for (const headFed of [1, 0]) {
   })
 }
 
+test("B554: steel and electric engines that fill both lanes of their belts leave the robot cell's circuits and batteries a lane", () => {
+  // Soak c8randb seed 5581724: steel came on both lanes, straight onto the belt it shares with the circuits; no frame
+  // machine ever got a circuit, and the crew hand-crafted every robot.
+  const lab = createLab(24)
+  const def = generatedModule("robot-cell", { count: 2, machine: "assembling-machine-1" })
+  const origin = { x: lab.origin.x - 6, y: lab.origin.y - 10 }
+  stampModule(lab.surface, labForce(), def, origin)
+  const at = (x: number, y: number) => lab.surface.find_entities_filtered({ type: "transport-belt", position: worldPos(origin, { x, y }) })[0]
+  const feed = (id: string) => {
+    const port = def.ports.find((q) => q.id === id)!
+    const b = at(port.pos.x, port.pos.y)
+    for (const li of [1, 2]) b.get_transport_line(li).insert_at_back({ name: port.item!, count: 1 })
+  }
+  on_tick((t) => {
+    if (t > 1500) return false
+    feed("in-steel-plate")
+    feed("in-electric-engine-unit")
+    if (t > 600) {
+      feed("in-electronic-circuit-frame")
+      feed("in-battery")
+    }
+  })
+  after_ticks(1500, () => {
+    // The frame machines' inserters take from rows 16 and 17: every tile there has both items, one on each lane.
+    for (const [y, x0, x1, a, b] of [[16.5, 3.5, 8.5, "steel-plate", "electronic-circuit"], [17.5, 2.5, 7.5, "electric-engine-unit", "battery"]] as [number, number, number, string, string][]) {
+      for (let x = x0; x <= x1; x++) {
+        const lanes = [1, 2].map((li) => at(x, y).get_transport_line(li).get_contents().map((c) => c.name).join("+")).sort()
+        assert(lanes.join(" | ") === [a, b].sort().join(" | "), `belt ${x},${y}: ${lanes.join(" | ")}`)
+      }
+    }
+  })
+})
+
 test("M7d.5: the game's facts find a fluid's recipe, so the design makes sulfuric acid in a chemistry row", () => {
   // Soak m7d5-robots6: recipeForItem searched products by item only, so the design had "no module makes sulfuric-acid",
   // the battery plant stood without acid, and no robot was ever made. T1 facts hid it (they look recipes up by name).

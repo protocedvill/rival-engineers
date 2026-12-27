@@ -120,6 +120,18 @@ test("robot cell contains its flying robot frames", () => {
   ok(rateOf(cell.rates.outputs, "construction-robot") > 0, "construction robots leave the module")
 })
 
+test("B554: both items of each of the robot cell's frame belts come from the side, with nothing behind the merge", () => {
+  for (const count of [2, 4]) {
+    const cell = robotCell(F, { count })
+    eq(portsOffEdge(cell).join("; "), "", "ports on the edge")
+    const belt = (x: number, y: number) => cell.entities.find((e) => e.name === "transport-belt" && e.x === x && e.y === y)?.dir
+    const e = 4 * count + 1.5
+    eq([belt(e, 16.5), belt(e, 15.5), belt(e, 17.5), belt(e + 1, 16.5)].join(","), [12, 8, 0, undefined].join(","), "steel from the north, circuits from the south")
+    eq([belt(1.5, 17.5), belt(1.5, 16.5), belt(1.5, 18.5), belt(0.5, 17.5)].join(","), [4, 8, 0, undefined].join(","), "engines from the north, batteries from the south")
+    eq(belt(2.5, 16.5), undefined, "steel and circuits do not run on into the engines")
+  }
+})
+
 test("robot cell includes the first roboport and still rates its robots", () => {
   const cell = robotCell(F, { count: 2, buffer: "iron-chest", roboport: "roboport" })
   eq(cell.entities.filter((e) => e.name === "roboport").length, 1, "one roboport")

@@ -1274,8 +1274,9 @@ export interface RobotCellParams extends CommonParams {
  * takes frames straight up into the robot. Every robot assembler drops its output into a buffer chest on row 5; an
  * inserter beside the first chest fills the 4x4 roboport above it, so the cell's robots become a network. Frame inputs
  * arrive on two belts: steel + electronic circuits on row 16 (flowing west from the east edge) and electric engines +
- * batteries on row 17 (flowing east from the west edge). Both belts feed the frames only, so their mixed lanes are
- * harmless; the robots' own electronic circuits come on row 11. Only electric engines, batteries, steel plates and
+ * batteries on row 17 (flowing east from the west edge). B554: both items of a belt sideload onto a merge tile with
+ * nothing behind it, so each keeps one lane however full its own belt comes (steel used to enter straight, on both
+ * lanes, and no circuit ever got in). The robots' own electronic circuits come on row 11. Only electric engines, batteries, steel plates and
  * electronic circuits cross the module boundary; no frame route does.
  */
 export function robotCell(facts: ProtoFacts, p: RobotCellParams): ModuleDef {
@@ -1286,6 +1287,8 @@ export function robotCell(facts: ProtoFacts, p: RobotCellParams): ModuleDef {
   const product = mainProduct(robot)
   const n = p.count
   const W = 4 * n
+  /** Columns of the west head, laid last; everything before it is placed from x = 0 and moved. */
+  const D = 2
   const long = p.longInserter ?? "long-handed-inserter"
   const bufferName = p.buffer !== undefined && p.buffer !== "" ? p.buffer : "iron-chest"
   const bufferFlag = p.buffer !== undefined && p.buffer !== ""
@@ -1324,26 +1327,30 @@ export function robotCell(facts: ProtoFacts, p: RobotCellParams): ModuleDef {
     for (let i = 0; i < storage; i++) L.add(p.storageChest ?? "storage-chest", 4.5 + i, 0.5)
   }
   L.poleAt(4.5, 4.5)
-  for (let x = 0; x < W; x++) {
-    L.beltAt(x + 0.5, 11.5, WEST)
-    L.beltAt(x + 0.5, 16.5, WEST)
-    // Row 17 ends at the last frame machine: the east edge tile is the row-16 merge.
-    if (x < W - 2) L.beltAt(x + 0.5, 17.5, EAST)
-  }
-  // Row 16's second lane enters from below at the east edge; row 17's from below at the west edge. Both need a belt
-  // tile on the south-edge row: the port must sit outside the footprint, not one tile inside it.
-  L.beltAt(W - 0.5, 17.5, NORTH)
-  L.beltAt(W - 0.5, 18.5, NORTH)
-  L.beltAt(0.5, 18.5, NORTH)
+  for (const e of L.entities) e.x += D
+  // Rows 11 and 16 end at the last inserter (B25); row 17 before the tiles that bring the circuits up to row 16.
+  for (let x = 1; x < W + 1; x++) L.beltAt(D + x + 0.5, 11.5, WEST)
+  for (let x = 1; x < W; x++) L.beltAt(D + x + 0.5, 16.5, WEST)
+  for (let x = -1; x < W - 2; x++) L.beltAt(D + x + 0.5, 17.5, EAST)
+  // Row 16's merge tile is (W + 1, 16): steel sideloads from the north, circuits from the south.
+  const east = D + W - 0.5
+  L.beltAt(east + 1, 15.5, WEST)
+  L.beltAt(east, 15.5, SOUTH)
+  L.beltAt(east, 17.5, NORTH)
+  L.beltAt(east, 18.5, NORTH)
+  // Row 17's is (1, 17): electric engines from the north, batteries from the south.
+  L.beltAt(0.5, 16.5, EAST)
+  L.beltAt(1.5, 16.5, SOUTH)
+  L.beltAt(1.5, 18.5, NORTH)
   const ports: Port[] = []
-  for (let i = 0; i < n; i++) ports.push({ id: `out-${i}`, kind: "chest-out", pos: { x: 1.5 + 4 * i, y: 5.5 }, dir: NORTH, item: product.name })
+  for (let i = 0; i < n; i++) ports.push({ id: `out-${i}`, kind: "chest-out", pos: { x: D + 1.5 + 4 * i, y: 5.5 }, dir: NORTH, item: product.name })
   ports.push(
-    { id: "in-electronic-circuit-robot", kind: "belt-in", pos: { x: W - 0.5, y: 11.5 }, dir: WEST, item: "electronic-circuit" },
-    { id: "in-steel-plate", kind: "belt-in", pos: { x: W - 0.5, y: 16.5 }, dir: WEST, item: "steel-plate" },
-    { id: "in-electronic-circuit-frame", kind: "belt-in", pos: { x: W - 0.5, y: 18.5 }, dir: NORTH, item: "electronic-circuit" },
-    { id: "in-electric-engine-unit", kind: "belt-in", pos: { x: 0.5, y: 17.5 }, dir: EAST, item: "electric-engine-unit" },
-    { id: "in-battery", kind: "belt-in", pos: { x: 0.5, y: 18.5 }, dir: NORTH, item: "battery" },
-    { id: "power", kind: "power", pos: { x: 4.5, y: 4.5 }, dir: NORTH },
+    { id: "in-electronic-circuit-robot", kind: "belt-in", pos: { x: east + 1, y: 11.5 }, dir: WEST, item: "electronic-circuit" },
+    { id: "in-steel-plate", kind: "belt-in", pos: { x: east + 1, y: 15.5 }, dir: WEST, item: "steel-plate" },
+    { id: "in-electronic-circuit-frame", kind: "belt-in", pos: { x: east, y: 18.5 }, dir: NORTH, item: "electronic-circuit" },
+    { id: "in-electric-engine-unit", kind: "belt-in", pos: { x: 0.5, y: 16.5 }, dir: EAST, item: "electric-engine-unit" },
+    { id: "in-battery", kind: "belt-in", pos: { x: 1.5, y: 18.5 }, dir: NORTH, item: "battery" },
+    { id: "power", kind: "power", pos: { x: D + 4.5, y: 4.5 }, dir: NORTH },
   )
   const draft: ModuleDraft = {
     id: `robot-cell/${p.count}/${machine}/${L.belt}/${L.inserter}${p.buffer !== undefined && p.buffer !== "" ? `/buffer=${p.buffer}` : ""}${robo !== undefined ? `/roboport=${p.roboport}${(p.storage ?? 0) > 0 ? `+${p.storage}` : ""}` : ""}`,
@@ -1351,7 +1358,7 @@ export function robotCell(facts: ProtoFacts, p: RobotCellParams): ModuleDef {
     generator: "robot-cell",
     provenance: "generator robot-cell (Rival Engineers)",
     description: `${n} construction-robot and ${n} flying-robot-frame assemblers; frames direct-inserted${robo !== undefined ? ", first roboport" : ""}`,
-    footprint: { w: W, h: 19 },
+    footprint: { w: D + W + 1, h: 19 },
     entities: L.entities,
     ports,
     recipe: product.name,
@@ -1359,9 +1366,6 @@ export function robotCell(facts: ProtoFacts, p: RobotCellParams): ModuleDef {
     mirrorable: true,
     params: { count: p.count, machine, belt: L.belt, inserter: L.inserter, buffer: bufferFlag ? bufferName : "", roboport: p.roboport ?? "", ...(robo !== undefined && (p.storage ?? 0) > 0 ? { storageChest: p.storageChest ?? "storage-chest", storage: p.storage } : {}) },
   }
-  // Rows 11 and 16 flow west out of the module without a port: drop their west edge tile.
-  draft.entities = dropBelt(draft.entities, L.belt, 0.5, 11.5)
-  draft.entities = dropBelt(draft.entities, L.belt, 0.5, 16.5)
   return finalizeModule(draft, facts)
 }
 

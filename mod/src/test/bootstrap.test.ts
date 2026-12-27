@@ -260,6 +260,31 @@ describe("burner bootstrap", () => {
     })
   })
 
+  test("B554: nobody hand-crafts a construction robot, and waiting for one holds up no other equipment", () => {
+    const lab = createLab(40)
+    setConfigOverride("bootstrapSites", "")
+    setConfigOverride("firstElectricityItems", "")
+    // Everything a robot is made of is in stock: only the rule keeps the crew from crafting them.
+    const faction = labFaction(lab, "norobots", { "iron-plate": 100, "modular-armor": 2, "personal-roboport-equipment": 2, "battery-equipment": 2, "flying-robot-frame": 40, "electronic-circuit": 100 })
+    const force = game.forces[faction.force]
+    setConfigOverride("crewEquipment", "modular-armor,personal-roboport-equipment,construction-robot=10,battery-equipment")
+    for (const item of ["modular-armor", "personal-roboport-equipment", "construction-robot", "battery-equipment"]) force.recipes[item].enabled = true
+    const robots = (): number => {
+      let n = 0
+      for (const id of faction.crew) n += storage.crew[id].character.get_main_inventory()!.get_item_count("construction-robot")
+      for (const c of faction.stockpiles) if (c.valid) n += c.get_item_count("construction-robot")
+      return n
+    }
+    until(3600 * 2, () => {
+      assert(robots() === 0, `${robots()} robots were crafted by hand`)
+      for (const id of faction.crew) {
+        const stack = storage.crew[id].character.get_inventory(defines.inventory.character_armor)![0]
+        if (!stack.valid_for_read || stack.grid?.equipment.some((e) => e.name === "battery-equipment") !== true) return false
+      }
+      return true
+    })
+  })
+
   // Review fix (D82 b): free cells are not a free shape. Panels split the grid into 2x2 corners; the exoskeleton
   // (2x4) only fits once they are taken out and put back around it.
   test("D82 b: a grid split by solar panels is repacked to take the exoskeleton", () => {
