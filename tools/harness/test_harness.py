@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bottleneck  # noqa: E402
 import results_db  # noqa: E402
 import soak  # noqa: E402
 
@@ -103,8 +104,8 @@ class Database(unittest.TestCase):
                 record(36000, items={"iron-plate": [5, 2]}, crew=[{"stats": {"ticks": 9, "byKind": {"walk": 4}}}, {"stats": {"ticks": 1, "byKind": {"walk": 1}}}])
                 + record(72000, items={"iron-plate": [50, 20]}, robots={"robotBuilt": {"pipe": 3, "lab": 1}, "robots": 2}))
             (seed / "graphs" / "1" / "t36000.json").write_text(json.dumps({"logical": {
-                "nodes": [{"id": "a", "role": "x"}, {"id": "b", "role": "electric-engine-unit>stock:roboport~2", "item": "roboport"}],
-                "edges": [{"from": "a", "to": "b", "item": "steel-plate", "measuredRate": 1.5}]}}))
+                "nodes": [module("a", "steel-plate", 2, 1, working=1), {**module("b", "roboport", 1, 1, working=1), "role": "electric-engine-unit>stock:roboport~2"}],
+                "edges": [{"id": "e", "kind": "belt", "plannedRate": 1, "from": "a", "to": "b", "item": "steel-plate", "measuredRate": 1.5}]}}))
             (run / "run.json").write_text(json.dumps({"config": {"run": {"config_stem": "m7"}, "mod": {"x": True}, "measure": {"question": "?", "metrics": ["goal"]}},
                 "repo": {"commit": "c"}, "build": {"sha256": "b"}, "seeds": {"7": {"status": "passed"}, "8": {"status": "pending"}}}))
             for _ in range(2):  # adding again replaces
@@ -118,6 +119,96 @@ class Database(unittest.TestCase):
             self.assertEqual(results_db.series(db, g[0], "crew.byKind.walk"), [(10.0, 5.0)])
             self.assertEqual(results_db.series(db, g[0], "flow.steel-plate.stock:roboport"), [(10.0, 1.5)])
             db.close()
+
+
+def module(nid, item, cap, made, inputs=(), missing=None, kind="module", **states):
+    out = lambda v: [{"item": item, "perSecond": v, "kind": "item"}]  # noqa: E731
+    known = {k: states.pop(k) for k in ("lifecycle", "builtTick", "goal") if k in states}
+    return {"id": nid, "role": nid, "item": item, "kind": kind, "lifecycle": "built", "createdTick": 0, "builtTick": 1, **known,
+            "capacity": {"inputs": [{"item": i, "perSecond": v} for i, v in inputs], "outputs": out(cap)},
+            "measured": {"outputs": out(made), "states": states, "missing": missing or {}}}
+
+
+def belt(a, b, item, planned, measured, port=None):
+    return {"id": f"{a}>{b}:{item}", "kind": "belt", "item": item, "from": a, "to": b, "toPort": port or item, "plannedRate": planned, "measuredRate": measured}
+
+
+class Bottleneck(unittest.TestCase):
+    BLUE = "chemical-science-pack"
+
+    def trace(self, nodes, edges, loss=100.0, pack=BLUE):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "t36000.json"
+            p.write_text(json.dumps({"logical": {"nodes": nodes, "edges": edges}}))
+            g = bottleneck.Graph(p, 36000)
+        g.pack(pack, loss)
+        self.assertAlmostEqual(sum(f[0] for f in g.found), loss)  # nothing is lost on the way
+        return {(k, r): round(v) for v, k, r, _, _ in g.found}
+
+    def blue(self, made=0.0):
+        return module("blue", self.BLUE, 0.5, made, [("engine", 0.5)], {"engine": 1}, starved=1)
+
+    def test_follows_the_shortage_to_its_source(self):
+        nodes = [self.blue(), module("engines", "engine", 0.5, 0, [("steel", 0.5)], {"steel": 1}, starved=1),
+                 module("steel", "steel", 2, 0, [("coal", 0.6)], {}, unfuelled=1), module("mine", "coal", 2, 2, working=1)]
+        edges = [belt("engines", "blue", "engine", 0.5, 0), belt("steel", "engines", "steel", 0.5, 0),
+                 belt("mine", "steel", "coal", 0.6, 0, "in-fuel"), belt("mine", "other", "coal", 6.8, 2)]
+        self.assertEqual(self.trace(nodes, edges), {("size", "mine"): 100})
+
+    def test_two_shortages_share_the_loss(self):
+        nodes = [module("blue", self.BLUE, 0.5, 0, [("engine", 0.5), ("sulfur", 0.5)], {"engine": 0.75, "sulfur": 0.25}, starved=1),
+                 module("engines", "engine", 0.2, 0.2, working=1), module("sulfur", "sulfur", 1, 1, lifecycle="building", builtTick=None)]
+        edges = [belt("engines", "blue", "engine", 0.5, 0.2), belt("sulfur", "blue", "sulfur", 0.5, 0)]
+        self.assertEqual(self.trace(nodes, edges), {("size", "engines"): 75, ("not built", "sulfur"): 25})
+
+    def test_growing_taken_link_and_plan(self):
+        grown = module("engines", "engine", 0.5, 0, lifecycle="building", goal="g7")
+        self.assertEqual(self.trace([self.blue(), grown], [belt("engines", "blue", "engine", 0.5, 0)]), {("growing", "engines"): 100})
+        nodes = [self.blue(), module("engines", "engine", 0.5, 0.5, working=1), module("robots", "robot", 1, 1, working=1)]
+        edges = [belt("engines", "blue", "engine", 0.4, 0), belt("engines", "robots", "engine", 0.1, 0.6)]
+        self.assertEqual(self.trace(nodes, edges), {("taken", "engines"): 100})
+        nodes = [self.blue(), module("engines", "engine", 0.5, 0, blocked=1)]
+        self.assertEqual(self.trace(nodes, [belt("engines", "blue", "engine", 0.5, 0)]), {("link", "engines"): 100})
+        nodes = [self.blue(0.18), module("engines", "engine", 0.5, 0.18, blocked=1)]
+        self.assertEqual(self.trace(nodes, [belt("engines", "blue", "engine", 0.18, 0.18)]), {("link", "engines"): 100})
+        # The belt brings all it was planned for: the source is still upstream, where the engines are short of steel.
+        nodes = [self.blue(0.18), module("engines", "engine", 0.5, 0.18, [("steel", 0.5)], {"steel": 1}, starved=0.64, working=0.36), module("steel", "steel", 0.18, 0.18, working=1)]
+        edges = [belt("engines", "blue", "engine", 0.18, 0.18), belt("steel", "engines", "steel", 0.18, 0.18)]
+        self.assertEqual(self.trace(nodes, edges), {("size", "steel"): 100})
+        self.assertEqual(self.trace([self.blue()], []), {("no belt", "blue"): 100})
+
+    def test_only_what_is_inside_the_time_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "run" / "seed-1"
+            (d / "graphs" / "1").mkdir(parents=True)
+            rows = [module(p, p, 0.5, 0.5, working=1) for p in bottleneck.PACKS[:2]] + [self.blue()]
+            for t in (36000, 72000, 108000):
+                (d / "graphs" / "1" / f"t{t}.json").write_text(json.dumps({"logical": {"nodes": rows, "edges": []}}))
+            made = lambda i: {p: 30 * i if p != self.BLUE else 0 for p in bottleneck.PACKS}  # noqa: E731
+            samples = [{"tick": 3600 * i, "made": made(i), "used": made(i)} for i in range(31)]
+            samples.insert(5, samples[5])  # a sample written twice
+            (d / "telemetry.json").write_text(json.dumps({"tick": 108000, "factions": {"1": {"factory": {"science": {"samples": samples}}}}}))
+            self.assertAlmostEqual(bottleneck.analyse(d)[0]["lost"], 600)  # 20 minutes at 30 a minute
+            self.assertAlmostEqual(bottleneck.analyse(d, start=0.25, stop=0.4)[0]["lost"], 270)
+
+    def test_a_supplier_without_a_reading_of_why(self):
+        nodes = [self.blue(), module("engines", "engine", 0.5, 0.2, working=0.8)]
+        self.assertEqual(self.trace(nodes, [belt("engines", "blue", "engine", 0.5, 0.2)]), {("not known", "engines"): 100})
+
+    def test_loop_ends(self):
+        nodes = [self.blue(), module("engines", "engine", 0.5, 0, [("steel", 1)], {"steel": 1}, starved=1), module("steel", "steel", 1, 0, [("engine", 1)], {"engine": 1}, starved=1)]
+        edges = [belt("engines", "blue", "engine", 0.5, 0), belt("steel", "engines", "steel", 1, 0), belt("engines", "steel", "engine", 0.0, 0), belt("steel", "steel", "engine", 1, 0)]
+        self.assertEqual(sum(self.trace(nodes, edges).values()), 100)
+
+    def test_a_full_row_waits_for_another_pack(self):
+        red, green = "automation-science-pack", "logistic-science-pack"
+        nodes = [module("red", red, 0.3, 0.3, working=1), module("green", green, 0.6, 0.3, blocked=0.5, working=0.5), module("blue", self.BLUE, 0.6, 0.0, blocked=1),
+                 module("labs", "research-unit", 0.5, 0.3, kind="labs", missing={red: 0.4}, starved=0.4, working=0.6)]
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "t36000.json"
+            p.write_text(json.dumps({"logical": {"nodes": nodes, "edges": []}}))
+            g = bottleneck.Graph(p, 36000)
+        self.assertEqual(g.holding({red: 0.3, green: 0.3, self.BLUE: 0.0}), red)
 
 
 if __name__ == "__main__":

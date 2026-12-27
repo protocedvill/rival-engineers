@@ -105,6 +105,9 @@ ms/tick only between runs with the same `-j` (recorded as `config.run.jobs` in `
 - `tools/harness/results_db.py` keeps every finished game of all worktrees in one SQLite file (`list`, `compare A B
   --metric M --hour H`, `show M`, `sql`). `soak.py` fills it; `add <run> --live` reads running games. Look there before
   starting a run.
+- **Before naming a cause, run `tools/harness/bottleneck.py <seed dir>`** (P123; running games too): it follows what the
+  labs lack up to modules that are not short themselves and ranks them by science packs lost, with the chain and its
+  numbers. `--all <GLOB>` ranks the sources over many games: look there whether a fix is worth building.
 - `npm run test:harness` tests these.
 
 **Debugging a failing soak seed (don't re-run 20-minute soaks per fix):**

@@ -5,12 +5,14 @@ soak.py adds each game when it ends. One file for all worktrees: <main checkout>
 overrides it). It holds nothing the run directories don't, so it can be deleted and filled again.
 
   results_db.py add <out/soak/run>... [--live]       add or refresh runs (--live: games still running too)
+  results_db.py refresh                              new and running games of every sweep (viewer.py does this)
   results_db.py list [--name GLOB]                   one line per game and faction
   results_db.py compare A B [--metric M] [--hour H]  two runs (GLOBs) seed by seed: goal, techs, best share, and metrics
   results_db.py show M --name GLOB [--seed N]        one metric over game time
   results_db.py sql "select ..."                     anything else
 
-Tables: `game` (one row per run, seed and faction) and `sample` (game, minute, section, key, sub, value). Metrics are
+Tables: `game` (one row per run, seed and faction), `sample` (game, minute, section, key, sub, value) and `source` (what
+cost each game its science packs, from bottleneck.py: game, kind, role, packs). Metrics are
 section.key.sub with GLOBs, summed over what matches: robots.robotBuilt.*, machines.iron-plate.working,
 items.advanced-circuit.made, crew.byKind.walk. Recorder counts are totals since the start. Sections made here, from files
 that old games have too: `science` (packs made and used) and `flow` (measured belt flow per second of each item into
@@ -23,12 +25,14 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
 import tomllib
 from collections import defaultdict
 from fnmatch import fnmatchcase
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bottleneck  # noqa: E402
 import m6_scorecard  # noqa: E402
 
 # D75: 30 of each pack a minute, used, over 30 game-minutes, within 16 game-hours.
@@ -41,6 +45,7 @@ create table if not exists game (
   config text, settings text, question text, metrics text, started text, minutes real, pass integer,
   goal_min real, techs_min real, best_share real, records integer, unique (tree, run, seed, faction));
 create table if not exists sample (game integer, minute real, section text, key text, sub text, value real);
+create table if not exists source (game integer, kind text, role text, packs real, readings integer, detail text);
 create index if not exists sample_at on sample (game, section, key, minute);
 """
 
@@ -172,6 +177,11 @@ def add(run_dir, seeds=None, live=False, db=None):
             continue
         if scored is None:
             continue
+        try:
+            traced = {t["faction"]: t["sources"] for t in bottleneck.analyse(data)}
+        except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as e:
+            print(f"  WARNING: {run_dir.name} seed {seed}: bottlenecks not traced: {e!r}", flush=True)
+            traced = {}
         for faction, f in scored["factions"].items():
             rows = []
             records = bad = 0
@@ -200,6 +210,7 @@ def add(run_dir, seeds=None, live=False, db=None):
                 old = db.execute("select id from game where tree=? and run=? and seed=? and faction=?", (tree.name, run_dir.name, int(seed), faction)).fetchone()
                 if old:
                     db.execute("delete from sample where game=?", old)
+                    db.execute("delete from source where game=?", old)
                     db.execute("delete from game where id=?", old)
                 gid = db.execute(
                     "insert into game (run, seed, faction, tree, status, commit_sha, build_sha, config, settings, question, metrics, started, minutes,"
@@ -208,11 +219,52 @@ def add(run_dir, seeds=None, live=False, db=None):
                      (cfg.get("run") or {}).get("config_stem"), json.dumps(cfg.get("mod") or {}, sort_keys=True), measure.get("question"),
                      ",".join(measure.get("metrics") or []), info.get("startedAt"), round(scored["tick"] / 3600, 1), int(f["pass"]),
                      f["sustained_minutes"], f["research_minutes"], f["best_window"], records)).lastrowid
+                db.executemany("insert into source values (?,?,?,?,?,?)", [
+                    (gid, kind, role, s["packs"], len(s["times"]), s["worst"][2]) for (kind, role), s in traced.get(faction, {}).items()])
                 db.executemany("insert into sample values (?,?,?,?,?,?)", [(gid, *r) for r in rows])
             added += 1
     if own:
         db.close()
     return added
+
+
+def refresh(max_age=900):
+    """Every sweep of every worktree: games that ended since, and the running ones as they stand (a game whose telemetry is
+    older than `max_age` seconds no longer runs). Returns the number of games read."""
+    trees = subprocess.run(["git", "worktree", "list", "--porcelain"], check=True, text=True, cwd=Path(__file__).resolve().parent, stdout=subprocess.PIPE).stdout
+    db = connect()
+    count = 0
+    for line in trees.splitlines():
+        if not line.startswith("worktree "):
+            continue
+        tree = Path(line.split(" ", 1)[1])
+        for manifest in sorted(tree.glob("out/soak/*/run.json")):
+            run = manifest.parent
+            try:
+                seeds = json.loads(manifest.read_text())["seeds"]
+            except (OSError, ValueError, KeyError):
+                continue
+            known = dict(db.execute("select seed, status from game where tree=? and run=?", (tree.name, run.name)))
+            if not known and time.time() - manifest.stat().st_mtime > 86400:
+                continue  # sweeps from before the database: `add` them by hand
+            due = []
+            for seed, info in seeds.items():
+                if info.get("status") == "running":
+                    tele = tree / ".factorio-test" / "soak" / run.name / f"seed-{seed}" / "data" / "script-output" / "rival-engineers" / "telemetry.json"
+                    if tele.exists() and time.time() - tele.stat().st_mtime < max_age:
+                        due.append(int(seed))
+                    elif known.get(int(seed)) == "running":
+                        with db:
+                            db.execute("update game set status='stopped' where tree=? and run=? and seed=?", (tree.name, run.name, int(seed)))
+                elif info.get("status") != "pending" and known.get(int(seed)) != info.get("status"):
+                    due.append(int(seed))
+            if due:
+                try:
+                    count += add(run, due, live=True, db=db)
+                except (OSError, LookupError, TypeError, ValueError) as e:
+                    print(f"  WARNING: {run}: {e!r}", flush=True)
+    db.close()
+    return count
 
 
 def games(db, name, seed=None):
@@ -268,6 +320,7 @@ def main():
     p = sub.add_parser("add")
     p.add_argument("runs", nargs="+")
     p.add_argument("--live", action="store_true")
+    sub.add_parser("refresh")
     p = sub.add_parser("list")
     p.add_argument("--name", default="*")
     p = sub.add_parser("compare")
@@ -282,6 +335,9 @@ def main():
     p = sub.add_parser("sql")
     p.add_argument("query")
     args = ap.parse_args()
+    if args.cmd == "refresh":
+        print(f"{refresh()} game(s) read")
+        return
     db = connect()
     if args.cmd == "add":
         for run in args.runs:
