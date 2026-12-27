@@ -111,7 +111,7 @@ ms/tick only between runs with the same `-j` (recorded as `config.run.jobs` in `
 - **`npm run runs`** (`tools/harness/viewer.py`) serves a page over the database at http://127.0.0.1:8770/, on this computer
   only: every game, each seed across the runs, up to 8 games side by side (science, bottlenecks, and charts of any entries picked from a searchable list of all that was recorded) and
   the bottlenecks over all games. Compared games stand against
-  the average of the last 20 runs, all, those that passed or missed, or of named runs, at the same game hour. It reads new and running games every 10 minutes (`results_db.py refresh`; `--refresh`,
+  the average of the last 20 runs, all, those that passed or missed, or of named runs (on request only those of the same seed), at the same game hour. It reads new and running games every 10 minutes (`results_db.py refresh`; `--refresh`,
   `--port`). The address keeps the tab and the picked games. It is no part of the mod.
 - `npm run test:harness` tests these.
 

@@ -115,8 +115,10 @@ def api_series(db, query):
 def group(db, query):
     """The games an average is made of: without the compared ones and the short tests of the tools."""
     name, runs, own = query["group"][0], query.get("runs", [""])[0].replace(",", " ").split(), set(ids(query))
-    rows = db.execute("select id, run, status, pass from game where run not glob 'rtest*' order by started desc, id desc").fetchall()
+    rows = db.execute("select id, run, status, pass, seed from game where run not glob 'rtest*' order by started desc, id desc").fetchall()
     rows = [r for r in rows if r[0] not in own and (not runs or any(r[1].startswith(p) for p in runs))]
+    if query.get("seed"):
+        rows = [r for r in rows if r[4] == int(query["seed"][0])]
     if name == "last20":
         rows = rows[:20]
     elif name in ("passed", "missed"):

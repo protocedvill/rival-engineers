@@ -86,7 +86,7 @@ const word = (w) => ({ "automation-science-pack": "red science", "logistic-scien
 const plain = (role) => { const p = role.split(">"); return p.length === 1 ? word(p[0]) + (/science-pack$/.test(role) ? " (all rows)" : "") : p.filter((w, i) => !(w === "labs" && i)).map(word).join(" → "); };
 const num = (v, d = 0) => v === null || v === undefined ? "—" : v.toLocaleString("en", { maximumFractionDigits: d });
 const hours = (m) => m === null || m === undefined ? "—" : num(m / 60, 1) + " h";
-const S = { games: [], group: "last20", groupRuns: "", tab: "games", picked: new Map(), plots: new Map(), find: "", open: new Set(), sort: ["started", -1], refreshed: undefined };
+const S = { games: [], group: "last20", groupRuns: "", sameSeed: false, tab: "games", picked: new Map(), plots: new Map(), find: "", open: new Set(), sort: ["started", -1], refreshed: undefined };
 
 const result = (g) => g.status === "running" || g.status === "stopped" ? g.status : g.pass ? "passed" : "missed";
 const mark = (g) => el("span", { class: { passed: "good", missed: "bad", running: "run" }[result(g)] }, result(g));
@@ -107,14 +107,16 @@ function showTip(x, y, rows) {
 const hideTip = () => { tip.hidden = true; };
 
 /** One line per game over game time; the crosshair reads every line at the nearest hour. */
-function lineChart(title, unit, series, target, average = []) {
+/** `averages`: [{ points: [minute, mean, games, lower, upper], color, name }], one, or one for each seed. */
+function lineChart(title, unit, series, target, averages = []) {
   const W = 460, H = 215, L = 40, R = 12, T = 10, B = 26;
   const all = series.flatMap((s) => s.points);
   const card = el("div", { class: "card" }, el("h2", {}, title), el("div", { class: "note" }, unit));
   if (!all.length) { card.append(el("p", { class: "note" }, "Nothing yet: this has not happened in these games so far, or the name is not one that is recorded.")); return card; }
   const xMax = Math.max(...all.map((p) => p[0]), 60);
-  average = average.filter((p) => p[0] <= xMax);  // as far as the compared games got
-  const top = Math.max(...all.map((p) => p[1]), ...average.map((p) => Math.max(p[1], p[4])), target || 0, 1e-9);
+  averages = averages.map((a) => ({ ...a, points: a.points.filter((p) => p[0] <= xMax) })).filter((a) => a.points.length);  // as far as the compared games got
+  const one = averages.length === 1 && !averages[0].dashed;
+  const top = Math.max(...all.map((p) => p[1]), ...averages.flatMap((a) => a.points.map((p) => one ? Math.max(p[1], p[4]) : p[1])), target || 0, 1e-9);
   const mag = 10 ** Math.floor(Math.log10(top / 4)), step = [1, 2, 5, 10].map((k) => k * mag).find((v) => top / v <= 5), yMax = Math.ceil(top / step - 1e-9) * step;
   const x = (m) => L + (W - L - R) * m / xMax, y = (v) => H - B - (H - T - B) * v / yMax;
   const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", tabindex: 0, "aria-label": `${title}, ${unit}. Arrow keys move the reading; the table below has the values.` });
@@ -123,9 +125,9 @@ function lineChart(title, unit, series, target, average = []) {
   for (let h = 0; h * 60 <= xMax; h += hs) svg.append(el("text", { x: x(h * 60), y: H - 8, "text-anchor": "middle" }, h + " h"));
   if (target) svg.append(el("line", { x1: L, x2: W - R, y1: y(target), y2: y(target), stroke: "var(--ink2)", "stroke-dasharray": "4 4" }), el("text", { x: L + 4, y: y(target) - 4 }, `goal ${target}`));
   const bands = [[]];  // broken where fewer than four games have a value
-  for (const p of average) p[2] >= 4 ? bands.at(-1).push(p) : bands.at(-1).length && bands.push([]);
+  if (one) for (const p of averages[0].points) p[2] >= 4 ? bands.at(-1).push(p) : bands.at(-1).length && bands.push([]);
   for (const band of bands) if (band.length > 1) svg.append(el("path", { d: "M" + [...band.map((p) => `${x(p[0]).toFixed(1)},${y(p[4]).toFixed(1)}`), ...band.toReversed().map((p) => `${x(p[0]).toFixed(1)},${y(p[3]).toFixed(1)}`)].join("L") + "Z", fill: "var(--ink2)", opacity: .15 }));
-  if (average.length > 1) svg.append(el("path", { class: "avg", d: "M" + average.map((p) => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("L"), fill: "none", stroke: "var(--ink2)", "stroke-width": 2 }));
+  for (const a of averages) svg.append(el("path", { class: "avg", d: "M" + a.points.map((p) => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("L"), fill: "none", stroke: a.color, "stroke-width": one ? 2 : 1.5, "stroke-dasharray": one ? undefined : "5 4" }));
   for (const s of series) if (s.points.length) svg.append(el("path", { d: "M" + s.points.map((p) => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("L"), fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round" }));
   const cross = el("line", { y1: T, y2: H - B, stroke: "var(--ink2)", visibility: "hidden" });
   svg.append(cross);
@@ -136,7 +138,7 @@ function lineChart(title, unit, series, target, average = []) {
     const m = steps[at];
     cross.setAttribute("x1", x(m)); cross.setAttribute("x2", x(m)); cross.setAttribute("visibility", "visible");
     showTip(cx, cy, [el("span", {}, hours(m)), ...series.map((s) => { const p = near(s, m); return Math.abs(p[0] - m) > 10 ? null : el("div", {}, el("i", { style: `background:${s.color}` }), el("b", {}, num(p[1], 2)), el("span", {}, s.name)); }).filter(Boolean),
-      ...average.filter((p) => p[0] === m).map((p) => el("div", {}, el("i", { style: "background:var(--ink2)" }), el("b", {}, num(p[1], 2)), el("span", {}, `average of ${p[2]} (middle half ${num(p[3], 2)} to ${num(p[4], 2)})`)))]);
+      ...averages.flatMap((a) => a.points.filter((p) => p[0] === m).map((p) => [a, p])).map(([a, p]) => el("div", {}, el("i", { style: `background:${a.color}` }), el("b", {}, num(p[1], 2)), el("span", {}, `${a.name}, ${p[2]} game${p[2] === 1 ? "" : "s"} (middle half ${num(p[3], 2)} to ${num(p[4], 2)})`)))]);
   };
   const off = () => { cross.setAttribute("visibility", "hidden"); hideTip(); };
   svg.addEventListener("pointermove", (e) => {
@@ -152,8 +154,8 @@ function lineChart(title, unit, series, target, average = []) {
     const b = svg.getBoundingClientRect(); read(b.left + x(steps[at]) / W * b.width, b.top + 20);
   });
   const hoursIn = steps.filter((m) => m % 60 === 0);
-  card.append(svg, el("details", {}, el("summary", {}, "Table"), el("div", { class: "scroll" }, table([["Hour"], ...series.map((s) => [s.name, 1]), ...(average.length ? [["Average", 1], ["Games in it", 1]] : [])],
-    hoursIn.map((m) => [num(m / 60), ...series.map((s) => { const p = near(s, m); return Math.abs(p[0] - m) > 10 ? "—" : num(p[1], 2); }), ...(average.length ? (() => { const p = average.find((a) => a[0] === m); return p ? [num(p[1], 2), num(p[2])] : ["—", "0"]; })() : [])])))));
+  card.append(svg, el("details", {}, el("summary", {}, "Table"), el("div", { class: "scroll" }, table([["Hour"], ...series.map((s) => [s.name, 1]), ...averages.flatMap((a) => [[a.name, 1], ["Games in it", 1]])],
+    hoursIn.map((m) => [num(m / 60), ...series.map((s) => { const p = near(s, m); return Math.abs(p[0] - m) > 10 ? "—" : num(p[1], 2); }), ...averages.flatMap((a) => { const p = a.points.find((r) => r[0] === m); return p ? [num(p[1], 2), num(p[2])] : ["—", "0"]; })])))));
   return card;
 }
 
@@ -187,7 +189,7 @@ function againstAverage(games, values, averages) {
     const pts = values.get(metric)[p.g.id] || [], own = pts.at(-1);
     if (!own) return el("span", { class: "note" }, p.g.records && !/^(time|removed)\./.test(metric) ? "none yet" : p.g.records ? "none yet, or not recorded" : "not recorded");
     // At the latest hour that another game reached too: usually this game's last reading.
-    const ten = (m) => Math.round(m / 10) * 10, a = (averages[metric] || []).filter((r) => r[0] <= ten(own[0])).at(-1), then = a && pts.filter((p) => ten(p[0]) <= a[0]).at(-1);
+    const ten = (m) => Math.round(m / 10) * 10, a = averages(p.g, metric).filter((r) => r[0] <= ten(own[0])).at(-1), then = a && pts.filter((p) => ten(p[0]) <= a[0]).at(-1);
     if (!a || !then) return el("div", {}, el("b", {}, num(own[1], dec) + unit), el("div", { class: "note" }, `at ${hours(own[0])}; no other game to compare`));
     const v = then[1], late = a[0] !== ten(own[0]), d = a[1] ? 100 * (v - a[1]) / Math.abs(a[1]) : null, out = a[2] >= 4 && (v < a[3] || v > a[4]);
     const diff = d === null ? "" : Math.abs(d) < .5 ? "same" : `${d > 0 ? "▲" : "▼"} ${num(Math.abs(d))}%`;
@@ -295,27 +297,32 @@ const VIEWS = {
     const games = [...S.picked].map(([id, c]) => ({ g: S.games.find((g) => g.id === id), color: `var(--s${c})` })).filter((p) => p.g);
     if (!games.length) return [el("div", { class: "card" }, el("p", {}, "Tick games in the Games tab to compare them here."))];
     const q = { games: games.map((p) => p.g.id).join(",") };
+    const seeds = [...new Set(games.map((p) => p.g.seed))];
     const lines = (series) => games.map((p) => ({ name: name(p.g), color: p.color, points: series[p.g.id] || [] }));
     const averages = async (metrics) => {
-      if (S.group === "none") return { average: {}, games: 0 };
-      return get("/api/average", [["games", q.games], ["group", S.group], ["runs", S.groupRuns], ...metrics.map((m) => ["metric", m])]);
+      if (S.group === "none") return [];
+      return Promise.all((S.sameSeed ? seeds : [null]).map(async (seed) => ({ seed, ...await get("/api/average", [["games", q.games], ["group", S.group], ["runs", S.groupRuns], ...(seed === null ? [] : [["seed", seed]]), ...metrics.map((m) => ["metric", m])]) })));
     };
+    /** The averages as chart lines: grey, or one in the colour of the first game of each seed. */
+    const asLines = (avgs, m) => avgs.map((a) => ({ points: a.average[m] || [], name: a.seed === null ? "average" : `average of seed ${a.seed}`, dashed: avgs.length > 1, color: avgs.length === 1 ? "var(--ink2)" : games.find((p) => p.g.seed === a.seed).color }));
     const load = async (metric, rate) => {
       const m = metric + (rate ? "~" : ""), [own, avg] = await Promise.all([get("/api/series", { ...q, metric: m }), averages([m])]);
-      return { lines: lines(own.series), average: avg.average[m] };
+      return { lines: lines(own.series), average: asLines(avg, m) };
     };
     const packs = PACKS.flatMap(([p]) => [`science.${p}.used~`, `science.${p}.made~`]), wanted = [...new Set([...packs, ...HEADLINES.map((h) => h[1]).filter(Boolean)])];
     const [avg, sources, metrics, ...own] = await Promise.all([averages(wanted), get("/api/sources", q), get("/api/metrics", q), ...wanted.map((m) => get("/api/series", { ...q, metric: m }))]);
     const values = new Map(wanted.map((m, i) => [m, own[i].series]));
-    const pack = (what) => PACKS.map(([p, n]) => { const m = `science.${p}.${what}~`; return lineChart(`${n} packs ${what}`, "per minute", lines(values.get(m)), 30, avg.average[m]); });
+    const pack = (what) => PACKS.map(([p, n]) => { const m = `science.${p}.${what}~`; return lineChart(`${n} packs ${what}`, "per minute", lines(values.get(m)), 30, asLines(avg, m)); });
     const choose = el("select", { onchange: (e) => { S.group = e.target.value; draw(); } }, Object.entries(GROUPS).map(([k, n]) => el("option", { value: k, selected: S.group === k }, n)));
+    const same = el("input", { type: "checkbox", id: "same-seed", onchange: (e) => { S.sameSeed = e.target.checked; draw(); } }); same.checked = S.sameSeed;
     const of = el("input", { type: "text", value: S.groupRuns, placeholder: "any run (or: c6 c8)", style: "width:160px", onchange: (e) => { S.groupRuns = e.target.value.trim(); draw(); } });
     return [el("div", { class: "keys" }, games.map((p) => el("span", { class: "key" }, el("i", { style: `background:${p.color}` }), name(p.g), mark(p.g), el("button", { "aria-label": `Remove ${name(p.g)}`, onclick: () => { pick(p.g, false); draw(); } }, "✕")))),
-      el("div", { class: "filters" }, el("label", {}, "Compare with the average of ", choose), el("label", {}, "only from ", of),
-        S.group === "none" ? null : el("span", { class: "key" }, el("i", { style: "background:var(--ink2)" }), `${avg.games} game${avg.games === 1 ? "" : "s"}, without the ones above; shaded: the middle half`)),
+      el("div", { class: "filters" }, el("label", {}, "Compare with the average of ", choose), el("label", {}, "only from ", of), el("label", {}, same, " same seed only"),
+        avg.map((a) => el("span", { class: "key" }, el("i", { style: `background:${asLines(avg, "")[avg.indexOf(a)].color}` }),
+          (a.seed === null ? "" : `seed ${a.seed}: `) + (a.games ? `${a.games} other game${a.games === 1 ? "" : "s"}` : "no other game") + (avg.length === 1 ? "; shaded: the middle half" : " (dashed)")))),
       S.group === "none" ? null : el("h2", {}, "Against the average"),
       S.group === "none" ? null : el("p", { class: "note" }, "Each game’s latest reading, next to the average of the other games at the same game hour (or the last hour that another game reached). In bold: outside the middle half of them. More is not always better. Fewer games count where few recorded a value or got that far."),
-      S.group === "none" ? null : againstAverage(games, values, avg.average),
+      S.group === "none" ? null : againstAverage(games, values, (g, m) => avg.find((a) => a.seed === null || a.seed === g.seed)?.average[m] || []),
       el("h2", {}, "Science packs"), el("p", { class: "note" }, "Per game minute, averaged over 30 minutes. Used is what counts for the goal; made shows what the factory can keep up. Long games from before the recorder miss their early hours."),
       el("div", { class: "charts" }, pack("used"), pack("made")),
       el("h2", { style: "margin-top:22px" }, "What cost the packs"), el("p", { class: "note" }, "Science packs missed from the first blue row to the goal, traced up to modules that were not short themselves. An estimate: fixing one source shows the next. Hover a bar for the numbers; “engine unit → blue science” is the engine module that feeds blue science."),
@@ -354,12 +361,12 @@ function tabs() {
 const gameKey = (g) => [g.tree, g.run, g.seed, g.faction].join(":");
 function toAddress() {
   const p = [...S.picked].map(([i, c]) => { const g = S.games.find((o) => o.id === i); return g && `${gameKey(g)}:${c}`; }).filter(Boolean);
-  history.replaceState(null, "", "#" + new URLSearchParams({ tab: S.tab, ...(p.length && { games: p.join(",") }), ...(S.group !== "last20" && { group: S.group }), ...(S.groupRuns && { of: S.groupRuns }), ...(S.plots.size && { plots: [...S.plots].map(([m, rate]) => m + (rate ? "~" : "")).join(",") }) }));
+  history.replaceState(null, "", "#" + new URLSearchParams({ tab: S.tab, ...(p.length && { games: p.join(",") }), ...(S.group !== "last20" && { group: S.group }), ...(S.groupRuns && { of: S.groupRuns }), ...(S.sameSeed && { sameseed: 1 }), ...(S.plots.size && { plots: [...S.plots].map(([m, rate]) => m + (rate ? "~" : "")).join(",") }) }));
 }
 function fromAddress() {
   const q = new URLSearchParams(location.hash.slice(1));
   if (Object.hasOwn(VIEWS, q.get("tab") || "")) S.tab = q.get("tab");
-  S.group = Object.hasOwn(GROUPS, q.get("group") || "") ? q.get("group") : "last20"; S.groupRuns = q.get("of") || "";
+  S.group = Object.hasOwn(GROUPS, q.get("group") || "") ? q.get("group") : "last20"; S.groupRuns = q.get("of") || ""; S.sameSeed = q.has("sameseed");
   S.plots = new Map((q.get("plots") || "").split(",").filter(Boolean).slice(0, MAX_PLOTS).map((m) => [m.replace(/~$/, ""), m.endsWith("~")])); S.picked = new Map();
   for (const k of (q.get("games") || "").split(",")) {
     const at = k.lastIndexOf(":"), g = S.games.find((o) => gameKey(o) === k.slice(0, at)), c = Number(k.slice(at + 1));

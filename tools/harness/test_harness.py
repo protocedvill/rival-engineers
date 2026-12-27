@@ -174,6 +174,7 @@ class Viewer(unittest.TestCase):
                 avg = lambda q: json.loads(get("/api/average?games=1,2&metric=flow.ore" + q)[1])  # noqa: E731
                 self.assertEqual(avg("&group=last20"), {"average": {"flow.ore": [[10, 40, 3, 35, 45], [20, 80, 3, 70, 90]]}, "games": 3})
                 self.assertEqual(avg("&group=passed")["average"]["flow.ore"][0][:3], [10, 35, 2])
+                self.assertEqual(avg("&group=last20&seed=4"), {"average": {"flow.ore": [[10, 40, 1, 40, 40], [20, 80, 1, 80, 80]]}, "games": 1})
                 self.assertEqual(avg("&group=all&runs=zz"), {"average": {"flow.ore": []}, "games": 0})
                 self.assertEqual(json.loads(get("/api/average?games=3&metric=flow.ore~&group=all&runs=c")[1])["average"], {"flow.ore~": [[20, 4.5, 2, 4.25, 4.75]]})
                 self.assertEqual(json.loads(get("/api/series?games=3&metric=flow.ore%20/%20flow.ore")[1])["series"], {"3": [[10, 100], [20, 100]]})
