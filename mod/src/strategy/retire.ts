@@ -131,15 +131,17 @@ export function hasOpenPort(r: RetireRecord, feeds: RetireFeed[], noMerge?: Reco
  * P92 (B484; user, in-session 2026-12-23): what the new providers on `r`'s ports take over of the `made` items/s it still
  * makes: a share per role, or undefined while they cannot make that much together. `capacity` is what each role can make,
  * `booked` what it already took over from other retired providers. Three mines making 12 ore/s went for one that could
- * make 4.
+ * make 4. B543: `busy` is what each role already makes; only the rest is free. (`c1keptfix` seed 98765: a 5/s coal mine of
+ * the steam block went for a 1/s mine that ran flat out for eight other consumers.)
  */
-export function takeOver(r: RetireRecord, feeds: RetireFeed[], made: number, capacity: Record<string, number>, booked: Record<string, number>): Record<string, number> | undefined {
+export function takeOver(r: RetireRecord, feeds: RetireFeed[], made: number, capacity: Record<string, number>, booked: Record<string, number>, busy?: Record<string, number>): Record<string, number> | undefined {
   const ports = portsOf(feeds, r.role)
   const out: Record<string, number> = {}
   let left = made
   for (const f of feeds) {
     if (!f.built || f.role === r.role || out[f.role] !== undefined || ports.indexOf(f.port) < 0 || r.had.indexOf(`${f.role}@${f.port}`) >= 0) continue
-    const share = math.min(left, math.max(0, (capacity[f.role] ?? 0) - (booked[f.role] ?? 0)))
+    // What it took over before is part of what it makes by now: the larger counts, not both.
+    const share = math.min(left, math.max(0, (capacity[f.role] ?? 0) - math.max(booked[f.role] ?? 0, busy?.[f.role] ?? 0)))
     out[f.role] = share
     left -= share
   }

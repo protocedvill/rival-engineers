@@ -588,10 +588,18 @@ export function serviceRetiring(ctx: FuelCtx): void {
     if (((ctx.config.mineOutputKept && heir !== "") || forSealed) && (rec.early === true || rec.depleting === true) && heir !== undefined && resource !== undefined && !fluidResource(resource) && !mineDry(ctx, n)) {
       const item = n.item ?? resource
       const capacity: Record<string, number> = {}
+      // B543: what a replacement already makes for others is not free. Not in B489's case: its old mine is mostly dry and
+      // its sealed ports have no other supply until it goes.
+      const busy: Record<string, number> = {}
       // A replacement that is being replaced itself takes nothing over (review).
-      for (const id of f.graph.nodeOrder) if (f.retiring[f.graph.nodes[id].role] === undefined) capacity[f.graph.nodes[id].role] = LG.rateIn(f.graph.nodes[id].capacity.outputs, item)
+      for (const id of f.graph.nodeOrder) {
+        const p = f.graph.nodes[id]
+        if (f.retiring[p.role] !== undefined) continue
+        capacity[p.role] = LG.rateIn(p.capacity.outputs, item)
+        if (!forSealed) busy[p.role] = LG.rateIn(p.measured?.outputs ?? [], item)
+      }
       const made = LG.rateIn(n.measured?.outputs ?? n.capacity.outputs, item)
-      const shares = RE.takeOver(rec, feeds, made, capacity, (f.takenOver ??= {}))
+      const shares = RE.takeOver(rec, feeds, made, capacity, (f.takenOver ??= {}), busy)
       if (shares === undefined) {
         if (rec.kept !== true) log(string.format("[rival-engineers] faction %s: %s (%s) stays: it makes %.1f/s, more than %s can take over (%s)", ctx.faction.name, n.role, n.id, made, forSealed ? "its open ports' new feeds" : heir, forSealed ? "B489" : "P92"))
         rec.kept = true

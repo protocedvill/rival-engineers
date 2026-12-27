@@ -142,6 +142,10 @@ test("P92: connected replacements take over only what they can make together, le
   eq(two?.["ore~11"], 4, "two replacements together")
   eq(takeOver(r, [...now, feed("ore~11", "b.in", false)], 8, { "ore/3~2": 4, "ore~11": 10 }, {}), undefined, "one still being built does not count")
   ok(takeOver(r, now, 0, {}, {}) !== undefined, "a mine that makes nothing goes")
+  // B543 (c1keptfix seed 98765, 3.92 h): the 1/s mine ran flat out for others and counted as 1/s free.
+  eq(takeOver(r, now, 1, { "ore/3~2": 1 }, {}, { "ore/3~2": 1 }), undefined, "what it makes for others is not free")
+  eq(takeOver(r, now, 1, { "ore/3~2": 4 }, {}, { "ore/3~2": 3 })?.["ore/3~2"], 1, "the rest is")
+  eq(takeOver(r, now, 1, { "ore/3~2": 4 }, { "ore/3~2": 2 }, { "ore/3~2": 3 })?.["ore/3~2"], 1, "what it took over is in what it makes: not counted twice")
 })
 
 test("B489 (pp76rand seed 6752307): a mine freed for its sealed ports first needs its open ports' new feeds to match it", () => {
