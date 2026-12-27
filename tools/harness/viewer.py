@@ -43,6 +43,7 @@ def api_games(db, _):
             "select game, kind, role, packs, sum(packs) over (partition by game) from source order by packs"):
         top[game] = {"kind": kind, "role": role, "share": packs / total if total else 0}
     has = {s: {g for (g,) in db.execute("select id from game where exists (select 1 from sample where game=game.id and section=?)", (s,))} for s in ("time", "travel")}
+    has["robotTicks"] = {g for (g,) in db.execute("select id from game where exists (select 1 from sample where game=game.id and section='robots' and key='robotTicks')")}
     games = [dict(zip(GAME, row)) | {"top": top.get(row[0]), "has": [s for s in has if row[0] in has[s]]} for row in db.execute(f"select {', '.join(GAME)} from game order by started desc")]
     return {"games": games, **state}
 

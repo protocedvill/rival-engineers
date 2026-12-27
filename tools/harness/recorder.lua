@@ -6,6 +6,7 @@
 local PERIOD = 36000
 local SECTIONS = { "items", "fluids", "built", "robots", "machines", "power", "crew", "goals", "deaths", "time", "removed", "travel" }
 local SAMPLE = 20 -- ticks between two looks at what each crew member does
+local ROBOT_SAMPLE = 60 -- ticks between two looks at how many robots are out: a job takes seconds, a record is 10 minutes
 local IFACE = "rival-engineers"
 
 local function add(t, k, n) t[k] = (t[k] or 0) + (n or 1) end
@@ -17,6 +18,7 @@ local function counts(force)
   storage.rec[force] = c
   for _, k in ipairs({ "robotBuilt", "personalBuilt", "crewBuilt", "deaths", "deconstructed", "replaced", "time", "travel" }) do c[k] = c[k] or {} end
   c.robotMined = c.robotMined or 0
+  c.robotTicks, c.robotBusyTicks = c.robotTicks or 0, c.robotBusyTicks or 0
   return c
 end
 
@@ -175,18 +177,36 @@ function read.fluids(force) return flows(force, "get_fluid_production_statistics
 function read.built(force) return counts(force.name).crewBuilt end
 function read.deaths(force) return counts(force.name).deaths end
 
-function read.robots(force)
-  local c = counts(force.name)
-  local r = { robotBuilt = c.robotBuilt, personalBuilt = c.personalBuilt, robotMined = c.robotMined, networks = 0, robots = 0, available = 0, roboports = 0, ghosts = 0 }
-  for _, nets in pairs(force.logistic_networks) do
-    for _, n in pairs(nets) do
+-- Networks, their construction robots and those free for a job (one flying home or charging is not), without the crew's own roboports.
+local function robots(force)
+  local nets, all, free = 0, 0, 0
+  for _, list in pairs(force.logistic_networks) do
+    for _, n in pairs(list) do
       if not (n.cells[1] and n.cells[1].mobile) then
-        r.networks = r.networks + 1
-        r.robots = r.robots + n.all_construction_robots
-        r.available = r.available + n.available_construction_robots
+        nets, all, free = nets + 1, all + n.all_construction_robots, free + n.available_construction_robots
       end
     end
   end
+  return nets, all, free
+end
+script.on_nth_tick(ROBOT_SAMPLE, function()
+  local ok, err = pcall(function()
+    for _, force in pairs(game.forces) do
+      if mine(force.name) then
+        local _, all, free = robots(force)
+        local c = counts(force.name)
+        c.robotTicks = c.robotTicks + all * ROBOT_SAMPLE
+        c.robotBusyTicks = c.robotBusyTicks + (all - free) * ROBOT_SAMPLE
+      end
+    end
+  end)
+  if not ok then storage.event_error = tostring(err) end
+end)
+
+function read.robots(force)
+  local c = counts(force.name)
+  local r = { robotBuilt = c.robotBuilt, personalBuilt = c.personalBuilt, robotMined = c.robotMined, robotTicks = c.robotTicks, robotBusyTicks = c.robotBusyTicks, roboports = 0, ghosts = 0 }
+  r.networks, r.robots, r.available = robots(force)
   for _, s in pairs(game.surfaces) do
     r.roboports = r.roboports + s.count_entities_filtered({ force = force, type = "roboport" })
     r.ghosts = r.ghosts + s.count_entities_filtered({ force = force, type = "entity-ghost" })

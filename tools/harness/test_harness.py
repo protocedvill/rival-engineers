@@ -140,13 +140,13 @@ def belt(a, b, item, planned, measured, port=None):
 class Ratios(unittest.TestCase):
     def test_ratios(self):
         crew = lambda jobs: [{"stats": {"jobsDone": jobs}}]  # noqa: E731
-        a = {"tick": 0, "machines": {}, "power": {"made": {"steam-engine": 0}}, "crew": crew(10), "travel": {"tilesWalked": 100, "paths": 1, "pathTiles": 5}}
-        b = {"tick": 36000, "robots": {"robots": 10, "available": 4}, "power": {"made": {"steam-engine": 600 * 450e3, "solar-panel": 1e12}}, "crew": crew(30),
+        a = {"tick": 0, "robots": {"robotTicks": 1000, "robotBusyTicks": 900}, "machines": {}, "power": {"made": {"steam-engine": 0}}, "crew": crew(10), "travel": {"tilesWalked": 100, "paths": 1, "pathTiles": 5}}
+        b = {"tick": 36000, "robots": {"robots": 10, "available": 4, "robotTicks": 5000, "robotBusyTicks": 1900}, "power": {"made": {"steam-engine": 600 * 450e3, "solar-panel": 1e12}}, "crew": crew(30),
              "machines": {"lab": {"working": 1, "missing_science_packs": 3}, "iron-plate": {"working": 3, "full_output": 1}, "steam-engine": {"working": 1}, "boiler": {"working": 9}},
              "travel": {"tilesWalked": 180, "tilesDriven": 20, "paths": 5, "pathTiles": 45}}
         got = {(k, s): v for _, k, s, v in results_db.ratios(b, a)}
         want = {("working", "lab"): 25, ("working", "iron-plate"): 75, ("machines", "working"): 50, ("machines", "output-full"): 12.5, ("machines", "input-short"): 37.5,
-                ("robots-busy", ""): 60, ("power-used", ""): 50, ("tiles-per-job", ""): 5, ("path-length", ""): 10}
+                ("robots-busy", ""): 60, ("robots-used", ""): 25, ("power-used", ""): 50, ("tiles-per-job", ""): 5, ("path-length", ""): 10}
         self.assertEqual({k: got[k] for k in want}, want)
         first = {k for _, k, _, _ in results_db.ratios(b, None)}
         self.assertEqual(first, {"working", "machines", "robots-busy"})  # rates need a record before

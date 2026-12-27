@@ -94,6 +94,10 @@ def ratios(rec, prev):
     if prev is None or rec["tick"] <= prev["tick"]:
         return
     seconds = (rec["tick"] - prev["tick"]) / 60
+    was = prev.get("robots") or {}
+    had = (robots.get("robotTicks") or 0) - (was.get("robotTicks") or 0)
+    if had > 0 and "robotTicks" in was:  # else the time before the count began would be left out unseen
+        yield "ratio", "robots-used", "", 100 * ((robots.get("robotBusyTicks") or 0) - (was.get("robotBusyTicks") or 0)) / had
     power, before = rec.get("power") or {}, prev.get("power") or {}
     engines = (rec.get("machines") or {}).get("steam-engine") or {}
     capacity = power.get("capacity") or 900e3 * sum(engines.values())  # records from before `capacity`
