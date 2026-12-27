@@ -487,7 +487,9 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       if (v === "broken" || (v === "sparse" && prod.status === "backed-up")) return brokenFeed(t, n, item, e, prod, depth)
       // The belt is sparse at both ends: the producer doesn't make enough.
       // B346: a producer starved because its ore ran out is the fallback cause (see below): another feed may say more.
-      if (prod.status === "starved" && (prod.measured?.missing?.depleted ?? 0) >= p.badShare) {
+      // B541 (`c1rand117` seed 3891760, 9.2-12.7 h): below `badShare` too when dry drills are what it lacks most. Retiring
+      // mine n49 had 33-40% dry drills; the trace ended at it and never reached the 1/s mine beside it, flat out for 16/s.
+      if (prod.status === "starved" && ((prod.measured?.missing?.depleted ?? 0) >= p.badShare || missingItems(t, prod)[0] === "depleted")) {
         const dep = depleted(t, prod)
         if (passive === undefined || passive.what !== "depleted") passive = dep
         continue

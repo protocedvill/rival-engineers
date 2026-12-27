@@ -436,6 +436,36 @@ test("B346: a consumer fed by a depleted, retiring mine and by its flat-out repl
   eq(h.nodes.smelt.cause!.what, "depleted", h.nodes.smelt.cause!.why)
 })
 
+test("B541: a retiring mine with a third of its drills dry does not hide the flat-out mine beside it", () => {
+  // c1rand117 seed 3891760, 9.2-12.7 h: n49 starved with 33-40% of its drills dry (under `badShare`), so the trace ended at
+  // it and n66 (1/s, flat out, belts planned for 16/s) was never asked to grow.
+  const build = (withNew: boolean) => {
+    const g = newGraph()
+    node(g, "old", "outpost", "iron-ore", 2, st({ working: 0.66, starved: 0.34 }), 0, {
+      measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-ore", perSecond: 1.3 }], machines: 15, states: st({ working: 0.66, starved: 0.34 }), missing: { depleted: 0.34 }, estimated: true },
+    })
+    if (withNew) {
+      node(g, "new", "outpost", "iron-ore", 1, st({ working: 1 }), 0, {
+        measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-ore", perSecond: 1 }], machines: 2, states: st({ working: 1 }), estimated: true },
+      })
+    }
+    node(g, "smelt", "module", "iron-plate", 10, st({ working: 0.1, starved: 0.9 }), 0, {
+      measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-plate", perSecond: 1.2 }], machines: 16, states: st({ working: 0.1, starved: 0.9 }), missing: { "iron-ore": 0.9 } },
+    })
+    belt(g, "ore-old", "old", "smelt", "iron-ore", 0.6, { rate: 0.3, from: 0, to: 0 })
+    if (withNew) belt(g, "ore-new", "new", "smelt", "iron-ore", 5.1, { rate: 0.9, from: 0, to: 0 })
+    return g
+  }
+  const g = build(true)
+  const r = reconcile(g, newReconcileState(), { tick: TICK, params: P, isFuel, retiring: (n) => n.id === "old" })
+  eq(g.nodes.smelt.cause!.id, "new", g.nodes.smelt.cause!.why)
+  eq(r.remedies.filter((x) => x.kind === "grow" && x.node === "new").length, 1, "the small mine grows")
+  // Alone, the retiring mine is still the cause.
+  const h = build(false)
+  reconcile(h, newReconcileState(), { tick: TICK, params: P, isFuel, retiring: (n) => n.id === "old" })
+  eq(h.nodes.smelt.cause!.what, "depleted", h.nodes.smelt.cause!.why)
+})
+
 test("B348: a producer partly short of an input is traced through that input (its flat-out supplier grows)", () => {
   // b346r seed 3333: a circuit block 77% working, 23% short of plates, read "below plan" (its belt brought more than its
   // stale plan) and the trace ended there with no remedy while the consumer starved.
