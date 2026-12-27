@@ -3355,7 +3355,11 @@ function replanGhosts(ctx: Ctx, g: FactoryGoal, b: NonNullable<ReturnType<typeof
       g.clearing ??= {}
       const old = g.clearing[k]
       const j = old !== undefined ? getJob(faction.board, old) : undefined
-      if (j !== undefined && j.status !== "done" && j.status !== "failed") continue
+      if (j !== undefined && j.status !== "done" && j.status !== "failed") {
+        // B548 (`c3two` seed 11): two ghosts covered one tree and took turns being lifted, so one always covered it.
+        if (gh.valid && LIFT.liftedFor(g.lifted, old!)) g.lifted!.push(LIFT.liftGhost(gh, old!))
+        continue
+      }
       const job = JF.addClearJob(faction, e, b!.priority)
       g.clearing[k] = job
       log(`[rival-engineers] faction ${faction.name}: goal ${g.id}: clearing ${e.name} at ${k} under a leftover ${ghostName} ghost${j !== undefined ? ` (last clear job ${j.status}: ${j.reason ?? "?"})` : ""}`)

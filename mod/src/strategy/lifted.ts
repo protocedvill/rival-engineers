@@ -29,6 +29,11 @@ export function liftGhost(gh: LuaEntity, clear: number): LiftedGhost {
   return l
 }
 
+/** B548: whether a ghost was lifted for clear job `clear`: any other ghost over the same tree or rock must go too. */
+export function liftedFor(lifted: LiftedGhost[] | undefined, clear: number): boolean {
+  return lifted !== undefined && lifted.some((l) => l.clear === clear)
+}
+
 /** Puts a lifted ghost back; undefined if it can't be created. */
 export function restoreGhost(l: LiftedGhost, force: string): LuaEntity | undefined {
   const surface = game.surfaces[l.surface]
