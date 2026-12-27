@@ -629,8 +629,8 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
         for (const r of n.capacity.outputs) caps[r.item] = (caps[r.item] ?? 0) + r.perSecond
         oilCaps[n.role] = caps
       }
-      const lube = (m?.canonical.params?.lubePlants as number | undefined) ?? 0
-      if (lube > 0) oilLube[n.role] = true
+      // Not laid out yet: unknown, so the design still sizes it for all it is asked.
+      if (m !== undefined) oilLube[n.role] = ((m.canonical.params?.lubePlants as number | undefined) ?? 0) > 0
     }
   }
   return {

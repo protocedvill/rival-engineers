@@ -1861,6 +1861,23 @@ test("B193: lubricant with a built complex that has no lubricant plant goes to a
   eq(d.nodes.filter((n) => n.generator === "oil-complex").map((n) => n.role).join(","), "oil-complex~2", "one new complex, not the built role")
 })
 
+test("B557: a placed complex without a lubricant plant, not built yet, is never asked for lubricant", () => {
+  const enabled = { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true, "advanced-oil-processing": true, lubricant: true, "electric-engine-unit": true }
+  const base = { enabled, resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"], assemblers: ["assembling-machine-1", "assembling-machine-2"], rowInputs: 4, packs: [RED, "logistic-science-pack", "chemical-science-pack"] }
+  const from = (oilLube: Record<string, boolean>, providerCaps?: Record<string, number>): string => {
+    const d = design(ctx({ ...base, oilLube, providerCaps }), { item: "chemical-science-pack", perSecond: 10 / 60, stock: [{ item: "electric-engine-unit", perSecond: 0.1 }] })
+    eq(d.errors.length, 0, d.errors.join("; "))
+    const of = (item: string): string => [...new Set(d.edges.filter((e) => e.item === item && string.find(e.from, "oil-complex", 1, true)[0] !== undefined).map((e) => e.from))].sort().join(",")
+    return `gas ${of("petroleum-gas")}; lubricant ${of("lubricant")}`
+  }
+  eq(from({}), "gas oil-complex; lubricant oil-complex", "nothing placed: one complex for both")
+  eq(from({ "oil-complex": false }), "gas oil-complex; lubricant oil-complex~2", "the placed one keeps its gas")
+  eq(from({ "oil-complex": false, "oil-complex~2": true }), "gas oil-complex; lubricant oil-complex~2", "planned again once its own complex is placed: the same one")
+  eq(from({ "oil-complex": true }), "gas oil-complex; lubricant oil-complex", "a placed one with a lubricant plant serves both")
+  eq(from({ "oil-complex": false, "oil-complex~2": false }), "gas oil-complex; lubricant oil-complex~3", "nor the second")
+  eq(from({ "oil-complex": false, "oil-complex~2": false }, { "oil-complex": 1 }), "gas oil-complex~2; lubricant oil-complex~3", "a built one too small, a second one placed")
+})
+
 test("B336: a complex run for lubricant burns its surplus petroleum as solid fuel in a steam block of its own", () => {
   // `b335v` seed 44444: the lubricant-only complex's petroleum had no consumer; backed up, it stopped the refinery, so
   // no heavy oil and no lubricant (and no construction robots).

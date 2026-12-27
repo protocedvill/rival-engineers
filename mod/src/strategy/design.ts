@@ -151,7 +151,7 @@ export interface DesignContext {
   advancedOil?: string
   /** M7d.4: the fluids the oil complex makes (default petroleum gas and lubricant). */
   oilComplexOutputs?: string[]
-  /** M7d.5: built oil-complex roles that have a lubricant plant, so they can serve lubricant demand. */
+  /** M7d.5: whether each oil complex in the graph, built or not, has a lubricant plant, so can serve lubricant demand. */
   oilLube?: Record<string, boolean>
   /** B336: each built oil-complex role's output capacity per fluid: only a built complex gets a surplus burner. */
   oilCaps?: Record<string, Record<string, number>>
@@ -1255,7 +1255,7 @@ function collides(w: Walk, candidate: string): boolean {
  * also a consumer's suffix (`power#2`, `labs#2`), so `coal>power#2` was both the second coal provider of `power` and the
  * coal supply of `power#2`, and the design merged the two into one node.
  */
-function parallelRole(w: Walk, role: string, avoidBuilt = false, spent = false): string {
+function parallelRole(w: Walk, role: string, avoidBuilt = false, spent = false, lube = false): string {
   // TSTL wraps `string.match`'s returns in a 0-based TS array; [0] is the first capture (empty when no match).
   const m = string.match(role ?? "", "^(.*)~%d+$")
   const base = m[0] !== undefined ? m[0] : (role ?? "provider")
@@ -1268,6 +1268,7 @@ function parallelRole(w: Walk, role: string, avoidBuilt = false, spent = false):
     // B199: a built provider another cluster's walk already used up.
     if (spent && (builtLeft(w, candidate) ?? 1) <= EPS) used = true
     for (const node of w.nodes) if (node.role === candidate) used = true
+    if (lube && w.ctx.oilLube?.[candidate] === false) used = true // B557
     // B274 (acc4 seed 44444, 10.4 h): `~N` is also the suffix of a parallel consumer, so a provider's name can be
     // `<item>><parallel consumer>`. The second steel row of the first engine row (`steel>engine…labs~2`) was the very
     // name of the second engine row's own steel row: the design bound engine row 2's steel feed to the built row that
@@ -1903,7 +1904,17 @@ function expandOilComplex(w: Walk): void {
     const candidate = family.find((r) => ctx.retiring?.[r] !== true)
     if (candidate !== undefined) for (const d of fresh) if (d.merge !== true) noteOilRebuild(w, candidate, d)
   }
-  addOilComplex(w, taken ? parallelRole(w, role, true) : role, fresh)
+  const target = taken ? parallelRole(w, role, true) : role
+  // B557 (c10randb seed 1264816, 6.3 h): a complex placed for petroleum only and not built yet has no capacity to name it:
+  // its role was planned again with a lubricant plant, and the pipe asked of the placed one failed every plan. It keeps
+  // its petroleum; the lubricant gets a complex of its own.
+  if (needLube > EPS && ctx.oilLube?.[target] === false) {
+    const gas = fresh.filter((d) => d.item !== outs[1])
+    if (gas.length > 0) addOilComplex(w, target, gas)
+    addOilComplex(w, parallelRole(w, role, true, false, true), fresh.filter((d) => d.item === outs[1]))
+    return
+  }
+  addOilComplex(w, target, fresh)
 }
 
 /** Whether `role` is a member of an oil family: the base complex or a cluster/parallel one (`#2`, `~2`). */
