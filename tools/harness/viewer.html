@@ -19,7 +19,7 @@ nav { display: flex; gap: 4px; margin: 14px 0 12px; border-bottom: 1px solid var
 nav button { border: 0; background: none; padding: 8px 12px; color: var(--ink2); border-bottom: 2px solid transparent; border-radius: 0; }
 nav button[aria-selected=true] { color: var(--ink); border-color: var(--accent); font-weight: 600; }
 button, input, select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; }
-button { cursor: pointer; } :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button { cursor: pointer; } button:disabled { cursor: not-allowed; opacity: .45; } :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 12px; } .filters label { color: var(--ink2); }
 .filters input[type=text] { width: 210px; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
@@ -38,6 +38,8 @@ svg { display: block; width: 100%; max-width: 620px; height: auto; touch-action:
 .bar:hover, .bar:focus { background: var(--hover); } .bar .v { text-align: right; font-variant-numeric: tabular-nums; }
 #tip { position: fixed; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 3px 12px #0003; padding: 7px 10px; max-width: 420px; z-index: 9; }
 #tip div { display: flex; gap: 7px; align-items: center; } #tip i { width: 12px; height: 3px; } #tip span { color: var(--ink2); }
+.row { display: flex; flex-wrap: wrap; gap: 5px; margin: 5px 0; } #entries { max-height: 340px; margin-top: 8px; } #entries .row .entry:first-child { font-weight: 600; }
+.entry { padding: 2px 8px; } [aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); } .tools { float: right; display: flex; gap: 6px; } .tools button { padding: 1px 8px; }
 details summary { cursor: pointer; color: var(--ink2); margin-top: 6px; } .error { color: var(--bad); }
 @media (max-width: 560px) { .charts { grid-template-columns: 1fr; } .bar { grid-template-columns: 1fr 70px; } .bar .track { grid-column: 1 / -1; order: 3; } }
 </style>
@@ -50,6 +52,7 @@ details summary { cursor: pointer; color: var(--ink2); margin-top: 6px; } .error
   <label>Run <input type="text" id="f-run" placeholder="c3 c6 (any of these)"></label>
   <label>Seed <input type="text" id="f-seed" placeholder="all" style="width:110px"></label>
   <label>Result <select id="f-result"><option value="">all</option><option>passed</option><option>missed</option><option>running</option><option>stopped</option></select></label>
+  <label><input type="checkbox" id="f-rec"> only with the recorder</label>
   <label><input type="checkbox" id="f-tests"> show short tests</label>
   <button id="clear">Clear filters</button>
 </div>
@@ -73,14 +76,15 @@ const get = async (path, q = {}) => {
 };
 const PACKS = [["automation-science-pack", "Red"], ["logistic-science-pack", "Green"], ["chemical-science-pack", "Blue"]];
 const KINDS = { size: "too small", growing: "being expanded", "not built": "not built yet", taken: "taken by others", link: "doesn't arrive", "no belt": "no belt", "ore used up": "ore used up", power: "power", fuel: "fuel", "not known": "not known" };
-const PRESETS = [["items.advanced-circuit.made", "Red circuits made", 1], ["robots.robots", "Robots in the network", 0], ["robots.robotBuilt", "Built by robots (total)", 0], ["built", "Built by the crew (total)", 0],
+const PRESETS = [["flow.advanced-circuit.chemical-science-pack", "Red circuits to blue science, per second", 0], ["flow.engine-unit.chemical-science-pack", "Engines to blue science, per second", 0],
+  ["flow.copper-plate.*", "Copper plates on belts, per second", 0], ["flow.iron-plate.*", "Iron plates on belts, per second", 0], ["items.advanced-circuit.made", "Red circuits made", 1], ["robots.robots", "Robots in the network", 0], ["robots.robotBuilt", "Built by robots (total)", 0], ["built", "Built by the crew (total)", 0],
   ["flow.advanced-circuit.stock:roboport", "Red circuits to roboports, per second", 0], ["goals.held", "Goals held back", 0], ["machines.*.working", "Machines working", 0]];
 /** "engine-unit>chemical-science-pack>labs" is the engine module that feeds blue science. */
 const word = (w) => ({ "automation-science-pack": "red science", "logistic-science-pack": "green science", "chemical-science-pack": "blue science", "advanced-circuit": "red circuits", "electronic-circuit": "green circuits" })[w] || w.replace(/^stock:/, "stock of ").replaceAll("-", " ");
 const plain = (role) => { const p = role.split(">"); return p.length === 1 ? word(p[0]) + (/science-pack$/.test(role) ? " (all rows)" : "") : p.filter((w, i) => !(w === "labs" && i)).map(word).join(" → "); };
 const num = (v, d = 0) => v === null || v === undefined ? "—" : v.toLocaleString("en", { maximumFractionDigits: d });
 const hours = (m) => m === null || m === undefined ? "—" : num(m / 60, 1) + " h";
-const S = { games: [], tab: "games", picked: new Map(), metric: "", rate: false, sort: ["started", -1], refreshed: undefined };
+const S = { games: [], tab: "games", picked: new Map(), plots: new Map(), find: "", open: new Set(), sort: ["started", -1], refreshed: undefined };
 
 const result = (g) => g.status === "running" || g.status === "stopped" ? g.status : g.pass ? "passed" : "missed";
 const mark = (g) => el("span", { class: { passed: "good", missed: "bad", running: "run" }[result(g)] }, result(g));
@@ -88,7 +92,7 @@ const name = (g) => `${g.run} ${g.seed}` + (S.games.some((o) => o !== g && o.run
 function shown() {
   const runs = $("#f-run").value.trim().split(/[\s,]+/).filter(Boolean), seeds = $("#f-seed").value.trim().split(/[\s,]+/).filter(Boolean), res = $("#f-result").value;
   return S.games.filter((g) => (!runs.length || runs.some((r) => g.run.startsWith(r))) && (!seeds.length || seeds.includes(String(g.seed)))
-    && (!res || result(g) === res) && ($("#f-tests").checked || !/^rtest/.test(g.run)));
+    && (!res || result(g) === res) && (!$("#f-rec").checked || g.records > 0) && ($("#f-tests").checked || !/^rtest/.test(g.run)));
 }
 
 const tip = $("#tip");
@@ -105,7 +109,7 @@ function lineChart(title, unit, series, target) {
   const W = 460, H = 215, L = 40, R = 12, T = 10, B = 26;
   const all = series.flatMap((s) => s.points);
   const card = el("div", { class: "card" }, el("h2", {}, title), el("div", { class: "note" }, unit));
-  if (!all.length) { card.append(el("p", { class: "note" }, "Nothing recorded for these games so far. Zeros are not stored, so this can also mean none yet.")); return card; }
+  if (!all.length) { card.append(el("p", { class: "note" }, "Nothing yet: this has not happened in these games so far, or the name is not one that is recorded.")); return card; }
   const xMax = Math.max(...all.map((p) => p[0]), 60), top = Math.max(...all.map((p) => p[1]), target || 0, 1e-9);
   const mag = 10 ** Math.floor(Math.log10(top / 4)), step = [1, 2, 5, 10].map((k) => k * mag).find((v) => top / v <= 5), yMax = Math.ceil(top / step - 1e-9) * step;
   const x = (m) => L + (W - L - R) * m / xMax, y = (v) => H - B - (H - T - B) * v / yMax;
@@ -160,6 +164,68 @@ function bars(items) {
   });
 }
 
+/** Every entry the games recorded, by section, to search and to chart: one chart for each chosen entry. */
+const SECTIONS = { science: "Science packs, totals", flow: "Belt flows, per second: item, then who gets it", items: "Items made and used, totals", built: "Built by the crew, totals", robots: "Robots", machines: "Machines by state",
+  crew: "Crew", goals: "Goals", power: "Power", fluids: "Fluids", deaths: "Deaths" };
+const MAX_PLOTS = 12;
+async function recorded(games, metrics, load) {
+  const needsRecorder = (m) => !/^(flow|science)(\.|$)/.test(m), without = games.filter((p) => !p.g.records);
+  const label = (m) => (PRESETS.find((p) => p[0] === m) || [])[1] || m;
+  const charts = el("div", { class: "charts" }), list = el("div", { class: "scroll", id: "entries" }), count = el("span", { class: "note" });
+  let turn = 0;
+  const plot = async () => {
+    const mine = ++turn;
+    toAddress();
+    const cards = await Promise.all([...S.plots].map(async ([m, rate]) => {
+      let lines, failed;
+      try { lines = await load(m, rate); } catch (e) { lines = []; failed = e.message; }
+      const total = !/^(flow|machines|goals|power)(\.|$)/.test(m);
+      const card = lineChart(label(m), rate ? "per minute, averaged over 30 minutes" : m.startsWith("flow") ? "per second" : "as recorded", lines);
+      if (failed) card.replaceChildren(el("p", { class: "error" }, `Could not load ${label(m)}: ${failed}`));
+      card.prepend(el("div", { class: "tools" }, total ? el("button", { "aria-pressed": String(rate), onclick: () => { S.plots.set(m, !rate); plot(); } }, "Per minute") : null,
+        el("button", { "aria-label": `Remove ${label(m)}`, onclick: () => { S.plots.delete(m); show(); plot(); } }, "✕")));
+      return card;
+    }));
+    if (mine === turn) charts.replaceChildren(...cards);
+  };
+  const toggle = (m, rate = false) => {
+    if (S.plots.has(m)) S.plots.delete(m); else if (S.plots.size < MAX_PLOTS) S.plots.set(m, rate); else return;
+    show(); plot();
+  };
+  const entry = (m, text, off) => el("button", { class: "entry", "data-m": m, "aria-pressed": String(S.plots.has(m)), disabled: off, title: off ? "Needs a game with the recorder" : m, onclick: () => toggle(m, !!(PRESETS.find((p) => p[0] === m) || [])[2]) }, text);
+  const show = () => {
+    const words = S.find.toLowerCase().split(/\s+/).filter(Boolean), hits = metrics.filter((m) => words.every((w) => m.toLowerCase().includes(w)));
+    const tree = new Map();
+    for (const m of hits) {
+      const [sec, key, ...rest] = m.split("."), keys = tree.get(sec) || new Map();
+      tree.set(sec, keys); keys.set(key, [...(keys.get(key) || []), rest.join(".")]);
+    }
+    count.textContent = `${num(hits.length)} of ${num(metrics.length)} entries, ${S.plots.size} charted (at most ${MAX_PLOTS})`;
+    const y = list.scrollTop, focus = document.activeElement?.dataset?.m;
+    list.replaceChildren(...Object.keys(SECTIONS).concat([...tree.keys()].filter((k) => !SECTIONS[k])).filter((k) => tree.has(k)).map((sec) => {
+      const keys = tree.get(sec), d = el("details", { open: words.length > 0 || S.open.has(sec) }, el("summary", {}, `${SECTIONS[sec] || sec} (${[...keys.values()].reduce((a, v) => a + v.length, 0)})`));
+      // An unsearched section is filled when it is opened: the belt flows alone can be hundreds.
+      const fill = () => d.childElementCount < 2 && d.append(...[...keys].map(([key, subs]) => el("div", { class: "row" }, entry(subs.length === 1 && !subs[0] ? `${sec}.${key}` : `${sec}.${key}.*`, key),
+        subs.filter(Boolean).map((sub) => entry(`${sec}.${key}.${sub}`, sub)))));
+      if (d.open) fill();
+      d.addEventListener("toggle", () => { if (d.open) fill(); if (!words.length) d.open ? S.open.add(sec) : S.open.delete(sec); });
+      return d;
+    }), ...(hits.length ? [] : [el("p", { class: "note" }, "No entry has all of these words.")]));
+    list.scrollTop = y;
+    common.replaceChildren(...PRESETS.map(([m, n]) => entry(m, n, needsRecorder(m) && without.length === games.length)));
+    if (focus && document.activeElement === document.body) [...box.querySelectorAll("[data-m]")].find((b) => b.dataset.m === focus)?.focus({ preventScroll: true });
+  };
+  const find = el("input", { type: "search", id: "find", value: S.find, placeholder: "Search, for example: circuit robo", "aria-label": "Search the recorded entries", style: "width:300px" });
+  find.addEventListener("input", () => { S.find = find.value; show(); });
+  const common = el("div", { class: "row" });
+  const box = el("div", { class: "card" }, el("div", { class: "filters" }, find, count, el("button", { onclick: () => { S.plots.clear(); show(); plot(); } }, "Clear charts")), common, list);
+  show(); await plot();  // drawn before it is shown, so an update does not move the page
+  const lacking = without.length === games.length ? "None of these games has the recorder" : `These games do not have the recorder: ${without.map((p) => name(p.g)).join(", ")}`;
+  return el("div", {}, el("p", { class: "note" }, "Click an entry to chart it, click again to remove it. An item’s name in front charts the sum of everything after it."),
+    without.length ? el("p", { class: "note" }, `${lacking}. They only have belt flows and science; what the crew and robots built, machines, items, power and goals need it. In the Games tab, tick “only with the recorder” to find games that have everything.`) : null,
+    box, charts);
+}
+
 function pick(g, on) {
   if (!on) S.picked.delete(g.id);
   else if (S.picked.size < 8) S.picked.set(g.id, [1, 2, 3, 4, 5, 6, 7, 8].find((c) => ![...S.picked.values()].includes(c)));
@@ -205,11 +271,6 @@ const VIEWS = {
       });
     };
     const [used, made, sources, metrics] = await Promise.all([Promise.all(PACKS.map(([p]) => load(`science.${p}.used`, true))), Promise.all(PACKS.map(([p]) => load(`science.${p}.made`, true))), get("/api/sources", q), get("/api/metrics", q)]);
-    const own = S.metric ? await load(S.metric, S.rate) : null;
-    const input = el("input", { type: "text", list: "metrics", value: S.metric, placeholder: "section.key.sub, * for any", style: "width:340px", "aria-label": "Recorded value" });
-    const rate = el("input", { type: "checkbox" }); rate.checked = S.rate;
-    const go = () => { S.metric = input.value.trim(); S.rate = rate.checked; draw(); };
-    input.addEventListener("change", go); rate.addEventListener("change", go);
     return [el("div", { class: "keys" }, games.map((p) => el("span", { class: "key" }, el("i", { style: `background:${p.color}` }), name(p.g), mark(p.g), el("button", { "aria-label": `Remove ${name(p.g)}`, onclick: () => { pick(p.g, false); draw(); } }, "✕")))),
       el("h2", {}, "Science packs"), el("p", { class: "note" }, "Per game minute, averaged over 30 minutes. Used is what counts for the goal; made shows what the factory can keep up. Long games from before the recorder miss their early hours."),
       el("div", { class: "charts" }, PACKS.map(([, n], i) => lineChart(`${n} packs used`, "per minute", used[i], 30)), PACKS.map(([, n], i) => lineChart(`${n} packs made`, "per minute", made[i], 30))),
@@ -220,9 +281,7 @@ const VIEWS = {
           bars(src.slice(0, 7).map((s) => ({ ...s, value: s.packs, label: `${num(100 * s.packs / total)}%`, more: [s.detail, `${num(s.packs)} packs, in ${s.readings} reading(s)`] }))));
       })),
       el("h2", { style: "margin-top:22px" }, "Anything else that was recorded"),
-      el("div", { class: "filters" }, input, el("datalist", { id: "metrics" }, metrics.metrics.map((m) => el("option", { value: m }))), el("label", {}, rate, " per minute (for totals)"),
-        PRESETS.map(([m, n, r]) => el("button", { onclick: () => { S.metric = m; S.rate = !!r; draw(); } }, n))),
-      own ? el("div", {}, lineChart(S.metric, S.rate ? "per minute, averaged over 30 minutes" : "as recorded", own)) : el("p", { class: "note" }, "Pick a value. Crew, robots, machines, power and goals exist only for games with the recorder (from 27 December).")];
+      await recorded(games, metrics.metrics, load)];
   },
   async bottlenecks(list) {
     const { sources } = await get("/api/sources", { games: list.map((g) => g.id).join(",") });
@@ -251,12 +310,12 @@ function tabs() {
 const gameKey = (g) => [g.tree, g.run, g.seed, g.faction].join(":");
 function toAddress() {
   const p = [...S.picked].map(([i, c]) => { const g = S.games.find((o) => o.id === i); return g && `${gameKey(g)}:${c}`; }).filter(Boolean);
-  history.replaceState(null, "", "#" + new URLSearchParams({ tab: S.tab, ...(p.length && { games: p.join(",") }), ...(S.metric && { metric: S.metric }), ...(S.rate && { rate: 1 }) }));
+  history.replaceState(null, "", "#" + new URLSearchParams({ tab: S.tab, ...(p.length && { games: p.join(",") }), ...(S.plots.size && { plots: [...S.plots].map(([m, rate]) => m + (rate ? "~" : "")).join(",") }) }));
 }
 function fromAddress() {
   const q = new URLSearchParams(location.hash.slice(1));
   if (Object.hasOwn(VIEWS, q.get("tab") || "")) S.tab = q.get("tab");
-  S.metric = q.get("metric") || ""; S.rate = q.has("rate"); S.picked = new Map();
+  S.plots = new Map((q.get("plots") || "").split(",").filter(Boolean).slice(0, MAX_PLOTS).map((m) => [m.replace(/~$/, ""), m.endsWith("~")])); S.picked = new Map();
   for (const k of (q.get("games") || "").split(",")) {
     const at = k.lastIndexOf(":"), g = S.games.find((o) => gameKey(o) === k.slice(0, at)), c = Number(k.slice(at + 1));
     if (g && c >= 1 && c <= 8) S.picked.set(g.id, c);
@@ -271,9 +330,11 @@ async function draw() {
   try {
     const kids = await VIEWS[S.tab](shown());
     if (mine !== turn) return;  // a newer click won
-    const old = view.querySelector(".scroll"), y = old ? old.scrollTop : 0;
-    view.replaceChildren(...kids);
+    const old = view.querySelector(".scroll"), y = old ? old.scrollTop : 0, inList = $("#entries")?.scrollTop || 0, page = scrollY;
+    view.replaceChildren(...kids.filter(Boolean));
     const now = view.querySelector(".scroll"); if (now && view.dataset.tab === S.tab) now.scrollTop = y;
+    if ($("#entries")) $("#entries").scrollTop = inList;
+    if (view.dataset.tab === S.tab) scrollTo(0, page);
     view.dataset.tab = S.tab;
   } catch (e) { if (mine === turn) view.replaceChildren(el("p", { class: "error" }, "Could not load this: " + e.message)); }
   if (mine === turn) view.style.opacity = "";
@@ -288,12 +349,12 @@ async function poll() {
     S.games = j.games;
     if (first) fromAddress();
     $("#fresh").textContent = (j.refreshed ? `Updated ${new Date(j.refreshed * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Not updated yet") + (j.refreshing ? ", reading games now…" : "") + (j.problem ? `. Last update failed: ${j.problem}` : "");
-    if ((changed || first) && !(S.tab === "compare" && document.activeElement?.matches("#view input[type=text]"))) draw();
+    if ((changed || first) && !(S.tab === "compare" && document.activeElement?.matches("#find"))) draw();
   } catch (e) { $("#fresh").textContent = "The viewer is not answering: " + e.message; }
 }
 for (const f of ["#f-run", "#f-seed"]) $(f).addEventListener("input", () => draw());
-for (const f of ["#f-result", "#f-tests"]) $(f).addEventListener("change", () => draw());
-$("#clear").addEventListener("click", () => { for (const f of ["#f-run", "#f-seed", "#f-result"]) $(f).value = ""; $("#f-tests").checked = false; draw(); });
+for (const f of ["#f-result", "#f-rec", "#f-tests"]) $(f).addEventListener("change", () => draw());
+$("#clear").addEventListener("click", () => { for (const f of ["#f-run", "#f-seed", "#f-result"]) $(f).value = ""; $("#f-tests").checked = $("#f-rec").checked = false; draw(); });
 tabs(); poll(); setInterval(poll, 30000);
 </script>
 </body>

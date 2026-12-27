@@ -158,9 +158,14 @@ class Viewer(unittest.TestCase):
                     db.execute("insert into game (id, run, seed, faction, tree, status, started) values (1, 'a', 7, '1', 't', 'passed', '2026')")
                     db.executemany("insert into sample values (1, ?, 'flow', 'coal', 'x', ?)", [(10, 1), (20, 3)])
                     db.executemany("insert into source values (1, ?, 'coal', ?, 1, 'd')", [("size", 30), ("taken", 10)])
+                    db.execute("insert into game (id, run, seed, faction, tree, status, started) values (2, 'b', 7, '1', 't', 'running', '2025')")
+                    db.executemany("insert into sample values (2, ?, ?, ?, ?, ?)", [(10, "machines", "lab", "working", 1), (20, "machines", "lab", "working", 1), (20, "robots", "robots", "", 5)])
                 db.close()
+                zeros = json.loads(get("/api/series?games=1,2&metric=robots.robots")[1])["series"]
+                self.assertEqual(zeros, {"1": [], "2": [[10, 0], [20, 5]]})  # a record without the value is a zero
+                self.assertEqual(json.loads(get("/api/series?games=2&metric=robots.typo")[1]), {"series": {"2": []}})
                 games = json.loads(get("/api/games")[1])["games"]
-                self.assertEqual([(g["run"], g["top"]) for g in games], [("a", {"kind": "size", "role": "coal", "share": 0.75})])
+                self.assertEqual([(g["run"], g["top"]) for g in games], [("a", {"kind": "size", "role": "coal", "share": 0.75}), ("b", None)])
                 self.assertEqual(json.loads(get("/api/series?games=1&metric=flow.coal")[1]), {"series": {"1": [[10, 1], [20, 3]]}})
                 self.assertEqual([s["packs"] for s in json.loads(get("/api/sources?games=1")[1])["sources"]["1"]], [30, 10])
                 self.assertEqual(json.loads(get("/api/metrics?games=1")[1]), {"metrics": ["flow.coal.x"]})

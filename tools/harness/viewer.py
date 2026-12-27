@@ -22,6 +22,7 @@ import results_db  # noqa: E402
 
 GAME = ("id", "run", "seed", "faction", "tree", "status", "commit_sha", "config", "question", "started", "minutes", "pass", "goal_min",
         "techs_min", "best_share", "records")
+SAMPLED = ("science", "flow")  # sections every game has; the others need the recorder
 MAX_GAMES = 8  # the page draws no more lines than it has distinct colours
 state = {"refreshed": None, "refreshing": False, "problem": None}
 
@@ -53,7 +54,15 @@ def api_metrics(db, query):
 
 def api_series(db, query):
     metric = query["metric"][0]
-    return {"series": {g: results_db.series(db, g, metric) for g in ids(query)}}
+    out = {g: results_db.series(db, g, metric) for g in ids(query)}
+    section, key, sub = (metric.split(".", 2) + ["*", "*"])[:3]
+    if section not in SAMPLED and db.execute("select 1 from sample where section=? and key glob ? and sub glob ? limit 1", (section, key, sub)).fetchone():
+        # The recorder leaves zeros out: a record without the value says 0 (a value no game ever had is a typing error).
+        for g in out:
+            have = dict(out[g])
+            records = {m for (m,) in db.execute("select distinct minute from sample where game=? and section='machines'", (g,))}  # every record has machines
+            out[g] = [(m, have.get(m, 0)) for m in sorted(records | set(have))]
+    return {"series": out}
 
 
 def api_sources(db, query):
