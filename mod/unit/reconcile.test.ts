@@ -372,6 +372,7 @@ test("B463: a mine with a few dry drills whose others never stop runs flat out a
   const mk = (working: number, dry: number): ReturnType<typeof reconcile> => {
     const g = newGraph()
     node(g, "mine", "outpost", "iron-ore", 0.68, st({ working, starved: dry }), 0, {
+      capacity: { inputs: [], outputs: [{ item: "iron-ore", perSecond: 2 }] },
       measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-ore", perSecond: 1.5 }], machines: 4, states: st({ working, starved: dry }), missing: { depleted: dry }, estimated: true },
     })
     node(g, "smelt", "module", "iron-plate", 2.5, st({ working: 0.35, starved: 0.65 }), 0, {
@@ -386,6 +387,24 @@ test("B463: a mine with a few dry drills whose others never stop runs flat out a
   const mostly = mk(0.4, 0.6)
   eq(grows(mostly), 0, "mostly dry: worked out, not undersized")
   eq(mostly.remedies.filter((x) => x.kind === "deplete").length, 1, "its own remedy covers it (B339)")
+})
+
+test("B546: a row that makes its full size runs flat out though some of its machines stand idle", () => {
+  // c2fix seed 98765, 9.2 h: plastic row n97 made 0.9 of 0.9/s, 62% working and 38% idle; red circuits 54% short of it.
+  const grows = (makes: number): number => {
+    const g = newGraph()
+    node(g, "plastic", "module", "plastic-bar", 0.55, st({ working: 0.62, idle: 0.38 }), 0, {
+      capacity: { inputs: [], outputs: [{ item: "plastic-bar", perSecond: 0.9 }] },
+      measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "plastic-bar", perSecond: makes }], machines: 8, states: st({ working: 0.62, idle: 0.38 }), missing: {}, estimated: false },
+    })
+    node(g, "circuits", "module", "advanced-circuit", 0.5, st({ working: 0.3, starved: 0.7 }), 0, {
+      measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "advanced-circuit", perSecond: 0.2 }], machines: 6, states: st({ working: 0.3, starved: 0.7 }), missing: { "plastic-bar": 0.7 }, estimated: false },
+    })
+    belt(g, "bars", "plastic", "circuits", "plastic-bar", 0.55, { rate: makes, from: 0, to: 0 })
+    return settle(g).r.remedies.filter((x) => x.kind === "grow" && x.node === "plastic").length
+  }
+  eq(grows(0.9), 1, "all it can make: it grows")
+  eq(grows(0.6), 0, "two thirds of it: something else holds it")
 })
 
 test("B98: a depleted outpost that is retiring (D67, D76) gets no deplete remedy (its retirement owns it)", () => {

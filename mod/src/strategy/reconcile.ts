@@ -138,6 +138,20 @@ function shares(n: LogicalNode): StateShares {
 }
 
 /**
+ * B546 (`c2fix` seed 98765, 8.3-10.2 h): whether a producer makes all it can (`busyShare` of its size). A plastic row made
+ * its full 0.9/s while 38% of its machines stood idle (it needs only some of its refining), so it read "62% working, below
+ * plan" and never grew, with red circuits short of plastic more than half the time.
+ */
+function atSize(n: LogicalNode, busyShare: number): boolean {
+  const item = n.item
+  if (item === undefined || n.measured === undefined) return false
+  // Short of an input or backed up, it is traced through that (B348, B357).
+  if (shares(n).starved + shares(n).blocked > 1 - busyShare) return false
+  const size = rateIn(n.capacity.outputs, item)
+  return size > 0 && rateIn(n.measured.outputs, item) >= busyShare * size
+}
+
+/**
  * Whether a producer runs flat out. B463 (`yf34` seed 46464, 6-10 h): a mine's dry drills are out of it. Copper mine n55
  * had one of its 4 drills over worked-out ore: 75% working never reached `busyShare` and 25% dry never `badShare`, so it
  * read "below plan" with no remedy for hours while its smelter lacked ore 65% of the time. From `badShare` up the mine is
@@ -145,7 +159,7 @@ function shares(n: LogicalNode): StateShares {
  */
 export function flatOut(n: LogicalNode, busyShare = BUSY_SHARE, badShare = BAD_SHARE): boolean {
   const dry = n.measured?.missing?.depleted ?? 0
-  return shares(n).working >= busyShare * (dry < badShare ? 1 - dry : 1)
+  return shares(n).working >= busyShare * (dry < badShare ? 1 - dry : 1) || atSize(n, busyShare)
 }
 
 /**
@@ -595,7 +609,7 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
         if (passive === undefined || passive.what !== "depleted") passive = dep
         continue
       }
-      if (shares(prod).working < p.busyShare && flatOut(prod, p.busyShare, p.badShare)) {
+      if (shares(prod).working < p.busyShare && !atSize(prod, p.busyShare) && flatOut(prod, p.busyShare, p.badShare)) {
         // B463: a partly dry mine grows only when no other feed is the cause: a mine with all its ore is the better one.
         partlyDry ??= () => {
           askGrowth()
@@ -603,7 +617,7 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
         }
         continue
       }
-      if (shares(prod).working >= p.busyShare) {
+      if (shares(prod).working >= p.busyShare || atSize(prod, p.busyShare)) {
         askGrowth()
         return { kind: "node", id: prod.id, what: "undersized", why: `${label(prod)} runs flat out and ${label(n)} still lacks ${item}` }
       }

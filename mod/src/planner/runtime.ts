@@ -676,6 +676,36 @@ export function cutOff(base: TerrainView, left: LuaEntity[], reason: string | un
 }
 
 /**
+ * B545 (`c2rand` seed 1677299, 8.1-9.6 h): whether a leftover ghost stands on water nobody can fill: all ground in fill
+ * reach is ground the crew found no way to (B505) or an island. The pipe was planned before that was known, each round
+ * failed `cannot-place` on the water, and only later plans kept off it.
+ */
+export function onUnfillable(base: TerrainView, left: LuaEntity[], reach = fillReachTiles()): boolean {
+  const noShore = base.noShore
+  if (noShore === undefined) return false
+  const isle = islands(base)
+  for (const gh of left) {
+    if (!gh.valid) continue
+    const x = math.floor(gh.position.x)
+    const y = math.floor(gh.position.y)
+    if (base.block(x, y) !== WATER) continue
+    let noted = false
+    let open = false
+    for (const [dx, dy] of fillDisc(reach)) {
+      const b = base.block(x + dx, y + dy)
+      if (b !== FREE && b !== TREE && b !== ROCK) continue
+      if (noShore(x + dx, y + dy)) noted = true
+      else if (!isle(x + dx, y + dy)) {
+        open = true
+        break
+      }
+    }
+    if (noted && !open) return true
+  }
+  return false
+}
+
+/**
  * Whether a land tile is on an island: a 4-connected flood fill over everything but water closes within
  * `ISLAND_MAX_TILES` without reaching unscanned ground (assumed mainland) or a tile already known to be mainland.
  * Memoized per view; every tile a fill visits shares its answer.

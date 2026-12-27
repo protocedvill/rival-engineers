@@ -3001,9 +3001,14 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
     g.reason = `${left.length} ghosts left (round ${g.rounds}): ${failureReasons(ctx, b.placeJobs)}`
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} ${g.reason}`)
     const t = storage.terrains?.[ctx.f.terrain]
-    const cutOff = t !== undefined && RT.cutOff(terrainView(t), left, g.reason)
-    if ((stuckRound(ctx, g, left.length) || cutOff) && (g.repairs ?? 0) < ctx.config.conflictMaxRepairs && planning(ctx.f) === undefined) {
-      if (cutOff) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} has pieces on land nobody can walk to: planned again (B514)`)
+    const wet = t !== undefined && RT.onUnfillable(terrainView(t), left)
+    const cutOff = wet || (t !== undefined && RT.cutOff(terrainView(t), left, g.reason))
+    const again = (stuckRound(ctx, g, left.length) || cutOff) && (g.repairs ?? 0) < ctx.config.conflictMaxRepairs
+    // B545: a try that meets a plan in progress is made at the next round, not `build-stuck-rounds` rounds later.
+    if (again && planning(ctx.f) !== undefined) g.stuck = ctx.config.buildStuckRounds
+    if (GH.rebuildTurn(ctx.f, g.id, again, planning(ctx.f) !== undefined, ctx.tick)) {
+      if (wet) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} has pieces on water nobody can fill: planned again (B545)`)
+      else if (cutOff) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} has pieces on land nobody can walk to: planned again (B514)`)
       g.repairs = (g.repairs ?? 0) + 1
       // M7 (seed 11 g113, user request in-session 2026-11-04): ghosts that are all route pieces only reroute those routes
       // around their tiles; the goal gave up 5653 built entities for one underground belt that could not be placed.
@@ -3027,6 +3032,7 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
     replanGhosts(ctx, g, b, left, entry.job?.layout ?? ctx.f.layout)
     return
   }
+  GH.rebuildTurn(ctx.f, g.id, false, false, ctx.tick)
   transitionGoal(g, "done")
   g.builtTick = ctx.tick
   // B375 (`b374s33` seed 3333, 9.75 h): a route-only goal sets no node's `builtTick`, so a shared-port reading taken
@@ -4081,6 +4087,16 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
           if (planning(f) !== undefined) {
             say(`its routes do not reach ${e.to}.${e.toPort} in the layout: rerouted after the current plan (B83)`, true)
             return
+          }
+          // B547 (`c2randb` seed 8033112, 5.55 h): a plastic row's coal came over a line a reroute goal was still laying; the
+          // edge had no route of its own, "0 routes dropped", and its new 8/s mine was never joined to the row again.
+          if (own.length === 0) {
+            const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
+            const busy = GH.placingAtPort(f.layout.routes, placing, to, e.toPort, e.physical)
+            if (busy !== undefined) {
+              say(`waits for ${placing[busy]} to finish placing ${busy} (B180)`, undefined, true)
+              return
+            }
           }
           if (rerouteInPlace(own, r.why)) return
           // The reroute failed. A kept tapped route still bore the connection's id, and planned again the new route

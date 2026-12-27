@@ -15,7 +15,7 @@ import { latePoleFlowing, LATE_POLE_START_POLES } from "../strategy/late-pole"
 import { BuildState, deferLines, deferUntilSwapped, PlannerEntry, queueFills, stepBuild } from "../planner/runtime"
 import { at, createLab, itemCount, Lab } from "./lab"
 import { fillReachTiles } from "../character/cliffs"
-import { claimView } from "../planner/runtime"
+import { claimView, onUnfillable } from "../planner/runtime"
 import { WATER } from "../planner/grid"
 import { deleteTerrain, newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 
@@ -1643,6 +1643,11 @@ describe("job board", () => {
     assert(fillReachTiles() === 7, `the fill reach: ${fillReachTiles()}`)
     const cost = (x: number, y: number): number => claimView(faction.name, lab.surface.name, terrainView(t)).clearCost?.(o.x + x, o.y + y) ?? 0
     assert(cost(4, 0) > 0 && cost(3, 1) > 0, "fillable before the crew tried")
+    // B545: a ghost planned there before that was known is given up; one the open shore reaches is not.
+    const ghostAt = (x: number, y: number): LuaEntity => lab.surface.create_entity({ name: "entity-ghost", inner_name: "pipe-to-ground", position: { x: o.x + x + 0.5, y: o.y + y + 0.5 }, force: faction.force })!
+    const sealed = ghostAt(4, 0)
+    const reached = ghostAt(-3, -12)
+    assert(!onUnfillable(terrainView(t), [sealed, reached]), "both wait for their landfill")
     addFillJob(faction, lab.surface, { x: o.x + 4, y: o.y }, "landfill")
     awaitEscape(
       faction,
@@ -1651,6 +1656,10 @@ describe("job board", () => {
         if (t.noShore === undefined) return false
         assert(cost(4, 0) === 0 && cost(3, 1) === 0, "no plan fills it now, nor the tile beside it")
         assert(cost(-3, -12) > 0, "water by the open shore stays fillable")
+        assert(onUnfillable(terrainView(t), [reached, sealed]), "the ghost over it is given up (B545)")
+        assert(!onUnfillable(terrainView(t), [reached]), "the other is not")
+        sealed.destroy()
+        reached.destroy()
         assert(claimView(faction.name, lab.surface.name, terrainView(t)).block(o.x + 4, o.y) === WATER, "it is water still")
         game.forces[faction.force].recipes["landfill"].enabled = false
         delete storage.factories![faction.name]

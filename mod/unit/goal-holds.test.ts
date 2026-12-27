@@ -1,4 +1,4 @@
-import { plainEdges, foundSource, finishCut, powerPriority, powerShort, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { placingAtPort, rebuildTurn, rerouteWaiting, plainEdges, foundSource, finishCut, powerPriority, powerShort, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -7,6 +7,29 @@ import { eq, run, test } from "./harness"
 function goal(status: FactoryGoal["status"], extra: Partial<FactoryGoal> = {}): FactoryGoal {
   return { id: "g1", kind: "production", status, nodes: [], edges: [], techs: [], attempts: 1, radius: 112, createdTick: 0, placed: 0, rounds: 0, ...extra } as unknown as FactoryGoal
 }
+
+test("B547: an edge without a route of its own waits for the goal laying a line to its port", () => {
+  const to = (module: string, port: string): { to: { module: string; port: string } } => ({ to: { module, port } })
+  const routes = { "route:a": to("n64", "in-coal"), "route:b": to("n64", "in-petroleum-gas"), "route:c": to("n51", "in-fuel") }
+  eq(placingAtPort(routes, { "route:a": "g89" }, "n64", "in-coal", []), "route:a", "a line to the port is being laid")
+  eq(placingAtPort(routes, { "route:b": "g89", "n64": "g90" }, "n64", "in-coal", []), undefined, "another port's line")
+  eq(placingAtPort(routes, { "route:c": "g89" }, "n64", "in-coal", ["route:c"]), "route:c", "the line it rides on")
+  eq(placingAtPort(routes, {}, "n64", "in-coal", ["route:c"]), undefined, "nothing is being laid")
+})
+
+test("B545: a stuck build that meets a plan in progress keeps its turn, and new plans wait for it", () => {
+  const f = {} as unknown as FactoryState
+  eq(rebuildTurn(f, "g140", true, true, 100), false, "another goal is being planned")
+  eq(rerouteWaiting(f, 200, 1000), "build:g140", "new plans wait")
+  eq(rebuildTurn(f, "g140", true, true, 300), false, "still")
+  eq(rerouteWaiting(f, 1100, 1000), undefined, "but no longer than stall-ticks since it first asked")
+  eq(rebuildTurn(f, "g140", true, true, 1200), false, "it asks again")
+  eq(rebuildTurn(f, "g140", true, false, 1300), true, "its turn")
+  eq(rerouteWaiting(f, 1300, 1000), undefined, "nothing waits any more")
+  rebuildTurn(f, "g141", true, true, 1400)
+  eq(rebuildTurn(f, "g141", false, true, 1500), false, "its pieces were placed after all")
+  eq(rerouteWaiting(f, 1500, 1000), undefined, "and it holds nothing")
+})
 
 test("M7c: a building goal with no placement for stall-ticks holds no lock (seed 11 blue line)", () => {
   const stall = 54000

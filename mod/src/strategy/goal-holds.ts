@@ -344,6 +344,33 @@ export function stockWaits(f: FactoryState, specs: GoalSpec[], spec: GoalSpec, i
   return out
 }
 
+/** B547: a route a goal is still placing (`placing`: owner → goal) among `physical` or those that end at `module`.`port`. */
+export function placingAtPort(routes: Record<string, { to: { module: string; port: string } }>, placing: Record<string, string>, module: string, port: string, physical: string[]): string | undefined {
+  const owners: string[] = []
+  for (const [k] of pairs(placing)) owners.push(k as string)
+  owners.sort()
+  for (const o of owners) {
+    const r = routes[o]
+    if (physical.indexOf(o) >= 0 || (r !== undefined && r.to.module === module && r.to.port === port)) return o
+  }
+  return undefined
+}
+
+/**
+ * B545: whether goal `id`, whose leftover pieces must be planned again (`want`), may do so now. While another goal is
+ * planned (`busy`) it asks for its turn as a deferred reroute does (B253): new plans wait for it. The one try after
+ * `build-stuck-rounds` rounds was dropped when it met a plan in progress, and the count began again.
+ */
+export function rebuildTurn(f: FactoryState, id: string, want: boolean, busy: boolean, tick: number): boolean {
+  const key = `build:${id}`
+  if (want && busy) {
+    ;(f.rerouteWaits ??= {})[key] ??= tick
+    return false
+  }
+  if (f.rerouteWaits !== undefined) delete f.rerouteWaits[key]
+  return want
+}
+
 /** B253: the first deferred reroute still holding new plans (keys older than `stall-ticks` are dropped), if any. */
 export function rerouteWaiting(f: FactoryState, tick: number, stallTicks: number): string | undefined {
   const w = f.rerouteWaits
