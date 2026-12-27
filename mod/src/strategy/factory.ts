@@ -776,6 +776,7 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   const dctx = designContext(ctx, stageIndex)
   dctx.handMade = handMade
   dctx.stockHandMadeBelts = ctx.config.stockHandMadeBelts
+  dctx.stockHandMadeBeltParts = ctx.config.stockHandMadeBeltParts
   if (ctx.config.planForFinal) {
     const end = stages[stages.length - 1].map((t) => ({ item: t.item, perSecond: (t.perMinute / 60) * margin }))
     // The robot stock counts before its technology is researched: it always comes.

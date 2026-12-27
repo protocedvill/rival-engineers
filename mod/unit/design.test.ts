@@ -2147,6 +2147,23 @@ test("B326 (D91): before robots, a building the crew keeps hand-crafting gets a 
   ok(math.abs((fast()?.perSecond ?? 0) - 0.1) < 1e-9, "setting on: a row at the hand rate")
   c.handMade = { "stone-furnace": 0.05 }
   eq(fast(), undefined, "a tier nobody hand-crafts gets none")
+  // P121: undergrounds and splitters are only in routes.
+  c.enabled["underground-belt"] = true
+  c.enabled["fast-underground-belt"] = true
+  c.enabled.splitter = true
+  c.handMade = { "fast-underground-belt": 0.1, splitter: 0.02 }
+  const parts = () => buildStock(c, first, target, {}).filter((x) => string.find(x.item, "underground-belt", 1, true)[0] !== undefined || x.item === "splitter").map((x) => `${x.item}=${string.format("%.3g", x.perSecond)}`).join(",")
+  eq(parts(), "", "setting off: no row")
+  c.stockHandMadeBeltParts = true
+  eq(parts(), "fast-underground-belt=0.2,splitter=0.02", "a row each at the hand rate (two undergrounds a craft); none for the tier nobody crafts")
+  eq(buildStock(c, first, target, { "fast-underground-belt": true }).some((x) => x.item === "fast-underground-belt"), false, "not twice")
+  c.enabled["fast-splitter"] = true
+  c.handMade = { "fast-underground-belt": 0.01, splitter: 0.01, "fast-splitter": 0.01 }
+  const full = design(c, target)
+  eq(full.errors.length, 0, full.errors.join("; "))
+  for (const item of ["fast-underground-belt", "splitter", "fast-splitter"]) ok(full.nodes.some((n) => n.role === `stock:${item}`), `a row for ${item}: ${full.nodes.map((n) => n.role).join(",")}`)
+  c.rowInputs = 2
+  eq(buildStock(c, first, target, {}).some((x) => x.item === "splitter"), false, "a splitter takes three ingredients: no row where rows take two")
 })
 
 test("B211: each generated stock row plans as its own goal, with the rows only it needs, after every production layer", () => {

@@ -1003,6 +1003,14 @@ data.extend([
     order: "l-kh",
   },
   {
+    // P121 (user, 2026-12-27): off while it is compared with the present behaviour.
+    type: "bool-setting",
+    name: Settings.stockHandMadeBeltParts,
+    setting_type: "runtime-global",
+    default_value: false,
+    order: "l-ky",
+  },
+  {
     // P92 (user, 2026-12-23): off while it is compared with the present behaviour.
     type: "bool-setting",
     name: Settings.mineOutputKept,

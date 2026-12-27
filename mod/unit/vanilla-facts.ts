@@ -42,6 +42,11 @@ const RECIPES: RecipeFacts[] = [
   r("electric-mining-drill", 2, [["electronic-circuit", 3], ["iron-gear-wheel", 5], ["iron-plate", 10]], [["electric-mining-drill", 1]]),
   r("burner-mining-drill", 2, [["iron-gear-wheel", 3], ["stone-furnace", 1], ["iron-plate", 3]], [["burner-mining-drill", 1]]),
   r("fast-transport-belt", 0.5, [["iron-gear-wheel", 5], ["transport-belt", 1]], [["fast-transport-belt", 1]]),
+  // P121 (base/prototypes/recipe.lua, 2.0.77).
+  r("underground-belt", 1, [["iron-plate", 10], ["transport-belt", 5]], [["underground-belt", 2]]),
+  r("fast-underground-belt", 2, [["iron-gear-wheel", 40], ["underground-belt", 2]], [["fast-underground-belt", 2]]),
+  r("splitter", 1, [["electronic-circuit", 5], ["iron-plate", 5], ["transport-belt", 4]], [["splitter", 1]]),
+  r("fast-splitter", 2, [["splitter", 1], ["iron-gear-wheel", 10], ["electronic-circuit", 10]], [["fast-splitter", 1]]),
   r("express-transport-belt", 0.5, [["iron-gear-wheel", 10], ["fast-transport-belt", 1]], [["express-transport-belt", 1]]),
   r("burner-inserter", 0.5, [["iron-plate", 1], ["iron-gear-wheel", 1]], [["burner-inserter", 1]]),
   // M7c: the blue chain.

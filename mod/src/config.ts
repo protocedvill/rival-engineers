@@ -244,6 +244,8 @@ export interface Config {
   newPiecesFirst: boolean
   /** P91: belt tiers the crew keeps hand-crafting get a stock row also when only the route planner chose them. */
   stockHandMadeBelts: boolean
+  /** P121: underground belts and splitters the crew keeps hand-crafting get a stock row. */
+  stockHandMadeBeltParts: boolean
   /** P92: a retiring mine stays until the mines that replace it can make what it still makes. */
   mineOutputKept: boolean
   /** P94: production, mall and growth goals start in the order of how far they hold science back. */

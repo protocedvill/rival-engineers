@@ -169,6 +169,8 @@ export interface DesignContext {
   handMade?: Record<string, number>
   /** P91 (`Config.stockHandMadeBelts`): a hand-made belt tier counts as placed though no design edge uses it. */
   stockHandMadeBelts?: boolean
+  /** P121 (`Config.stockHandMadeBeltParts`): so do hand-made underground belts and splitters, which only routes use. */
+  stockHandMadeBeltParts?: boolean
   /** Science packs the labs take (one belt port each). */
   packs: string[]
   /** Seconds per research unit the lab count is sized for. */
@@ -399,9 +401,15 @@ export function buildStock(ctx: DesignContext, d: Design, target: DesignTarget, 
   }
   // P91 (user, in-session 2026-12-23; B482): the route planner raises routes a belt tier after the design, so the design's
   // own edges miss the belts the crew then makes by hand all game.
-  if (ctx.stockHandMadeBelts === true) for (const t of ctx.tiers) {
-    const r = ctx.facts.recipeForItem(ctx.facts.itemToPlace(t.belt) ?? t.belt)
-    if (r !== undefined && ctx.handMade?.[r] !== undefined) place(t.belt)
+  const handPlaced = (entity: string): void => {
+    const r = ctx.facts.recipeForItem(ctx.facts.itemToPlace(entity) ?? entity)
+    if (r !== undefined && ctx.handMade?.[r] !== undefined) place(entity)
+  }
+  if (ctx.stockHandMadeBelts === true) for (const t of ctx.tiers) handPlaced(t.belt)
+  // P121 (user, in-session 2026-12-27: "have machine for underground belts and splitters"): no design edge names them.
+  if (ctx.stockHandMadeBeltParts === true) for (const t of ctx.tiers) {
+    handPlaced(t.underground)
+    handPlaced(t.splitter)
   }
   items.sort()
   const out: StockItem[] = []

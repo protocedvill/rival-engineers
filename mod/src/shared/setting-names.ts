@@ -117,6 +117,7 @@ export const Settings = {
   factoryBesideItems: "rival-engineers-factory-beside-items",
   newPiecesFirst: "rival-engineers-new-pieces-first",
   stockHandMadeBelts: "rival-engineers-stock-hand-made-belts",
+  stockHandMadeBeltParts: "rival-engineers-stock-hand-made-belt-parts",
   mineOutputKept: "rival-engineers-mine-output-kept",
   rankByLimit: "rival-engineers-rank-by-bottleneck",
   partsFollowRank: "rival-engineers-parts-follow-rank",
