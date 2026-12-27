@@ -285,6 +285,36 @@ describe("burner bootstrap", () => {
     })
   })
 
+  test("B554: two members want ten robots each, ten are in stock: the missing ten are not hand-crafted", () => {
+    const lab = createLab(40)
+    setConfigOverride("bootstrapSites", "")
+    setConfigOverride("firstElectricityItems", "")
+    const faction = labFaction(lab, "tenrobots", { "iron-plate": 100, "modular-armor": 2, "personal-roboport-equipment": 2, "flying-robot-frame": 40, "electronic-circuit": 100 })
+    const chest = lab.surface.create_entity({ name: "steel-chest", position: at(lab, 4, 8), force: faction.force })!
+    chest.insert({ name: "construction-robot", count: 10 })
+    addStockpile(faction, chest)
+    const force = game.forces[faction.force]
+    setConfigOverride("crewEquipment", "modular-armor,personal-roboport-equipment,construction-robot=10")
+    for (const item of ["modular-armor", "personal-roboport-equipment", "construction-robot"]) force.recipes[item].enabled = true
+    assert(faction.crew.length === 2, `two members: ${faction.crew.length}`)
+    let asked = 0
+    let since = 0
+    until(3600 * 2, () => {
+      let robots = 0
+      for (const id of faction.crew) robots += storage.crew[id].character.get_main_inventory()!.get_item_count("construction-robot")
+      for (const c of faction.stockpiles) if (c.valid) robots += c.get_item_count("construction-robot")
+      assert(robots <= 10, `${robots} robots: some were crafted by hand`)
+      asked = 0
+      for (const id of faction.board.active) {
+        const p = faction.board.jobs[id].payload
+        if (p.kind === "equip" && p.item === "construction-robot") asked++
+      }
+      // Both asked at once, or the first is served and the second still asks.
+      if (asked > 0) since++
+      return since > 1200
+    })
+  })
+
   // Review fix (D82 b): free cells are not a free shape. Panels split the grid into 2x2 corners; the exoskeleton
   // (2x4) only fits once they are taken out and put back around it.
   test("D82 b: a grid split by solar panels is repacked to take the exoskeleton", () => {
