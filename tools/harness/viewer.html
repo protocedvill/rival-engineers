@@ -78,9 +78,9 @@ const get = async (path, q = {}) => {
 const PACKS = [["automation-science-pack", "Red"], ["logistic-science-pack", "Green"], ["chemical-science-pack", "Blue"]];
 const KINDS = { size: "too small", growing: "being expanded", "not built": "not built yet", taken: "taken by others", link: "doesn't arrive", "no belt": "no belt", "ore used up": "ore used up", power: "power", fuel: "fuel", "not known": "not known" };
 const PRESETS = [["flow.advanced-circuit.chemical-science-pack", "Red circuits to blue science, per second", 0], ["flow.engine-unit.chemical-science-pack", "Engines to blue science, per second", 0],
-  ["flow.copper-plate.*", "Copper plates on belts, per second", 0], ["flow.iron-plate.*", "Iron plates on belts, per second", 0], ["items.advanced-circuit.made", "Red circuits made", 1], ["robots.robots", "Robots in the network", 0], ["robots.robotBuilt", "Built by robots (total)", 0], ["built", "Built by the crew (total)", 0],
+  ["flow.copper-plate.*", "Copper plates on belts, per second", 0], ["flow.iron-plate.*", "Iron plates on belts, per second", 0], ["items.advanced-circuit.made", "Red circuits made", 1], ["ratio.machines.working", "Machines working, %", 0], ["ratio.power-used", "Steam power used, %", 0], ["ratio.path-length", "Average path length, tiles", 0], ["ratio.tiles-per-job", "Distance travelled per job, tiles", 0], ["robots.robots", "Robots in the network", 0], ["robots.robotBuilt", "Built by robots (total)", 0], ["built", "Built by the crew (total)", 0],
   ["flow.advanced-circuit.stock:roboport", "Red circuits to roboports, per second", 0], ["time.walking", "Crew walking, minutes", 0], ["time.car", "Crew in a car, minutes", 0], ["time.craftBlocking", "Crafting that holds the crew up, minutes", 0], ["time.craftBackground", "Crafting in the background, minutes", 0],
-  ["removed.deconstructed", "Structures taken down (total)", 0], ["goals.held", "Goals held back", 0], ["machines.*.working", "Machines working", 0]];
+  ["removed.deconstructed", "Structures taken down (total)", 0], ["goals.held", "Goals held back", 0], ["ratio.working.lab", "Labs working, %", 0]];
 /** "engine-unit>chemical-science-pack>labs" is the engine module that feeds blue science. */
 const word = (w) => ({ "automation-science-pack": "red science", "logistic-science-pack": "green science", "chemical-science-pack": "blue science", "advanced-circuit": "red circuits", "electronic-circuit": "green circuits" })[w] || w.replace(/^stock:/, "stock of ").replaceAll("-", " ");
 const plain = (role) => { const p = role.split(">"); return p.length === 1 ? word(p[0]) + (/science-pack$/.test(role) ? " (all rows)" : "") : p.filter((w, i) => !(w === "labs" && i)).map(word).join(" → "); };
@@ -180,14 +180,16 @@ const GROUPS = { last20: "last 20 runs", all: "all runs", passed: "runs that pas
 /** The table against the average: [name, metric (~: a total per minute; a / b: percent of b), unit, decimals]. */
 const HEADLINES = [["Science", null], ...PACKS.flatMap(([p, n]) => [[`${n} packs used`, `science.${p}.used~`, "/min", 1]]), ["Blue packs made", "science.chemical-science-pack.made~", "/min", 1],
   ["Materials", null], ["Iron plates made", "items.iron-plate.made~", "/min", 0], ["Copper plates made", "items.copper-plate.made~", "/min", 0], ["Steel made", "items.steel-plate.made~", "/min", 1], ["Green circuits made", "items.electronic-circuit.made~", "/min", 0], ["Red circuits made", "items.advanced-circuit.made~", "/min", 1], ["Engines made", "items.engine-unit.made~", "/min", 1],
-  ["Building", null], ["Built by the crew", "built", " in all", 0], ["Built by robots", "robots.robotBuilt", " in all", 0], ["Taken down", "removed.deconstructed", " in all", 0], ["Robots", "robots.robots", "", 0], ["Machines working", "machines.*.working", "", 0], ["Goals held back", "goals.held", "", 0],
-  ["Where the crew’s time went, since the start", null], ["Walking, for whatever job", "time.walking / time.total", "%", 1], ["In a car", "time.car / time.total", "%", 1], ["Crafting in the background", "time.craftBackground / time.total", "%", 1], ["Jobs, with the walk to each", null], ["Going to a work place", "crew.byAction.walk / crew.ticks", "%", 1], ["Taking items out", "crew.byAction.take / crew.ticks", "%", 1], ["Putting items in", "crew.byAction.insert / crew.ticks", "%", 1], ["Mining by hand", "crew.byAction.mine / crew.ticks", "%", 1],
+  ["Building", null], ["Built by the crew", "built", " in all", 0], ["Built by robots", "robots.robotBuilt", " in all", 0], ["Robots", "robots.robots", "", 0], ["Machines working", "machines.*.working", "", 0], ["Taken down", "removed.deconstructed", " in all", 0], ["Goals held back", "goals.held", "", 0],
+  ["How well it is used (machines and robots: at that moment; power: over the last 10 minutes)", null], ["Machines working", "ratio.machines.working", "%", 0], ["Machines stopped by a full output", "ratio.machines.output-full", "%", 0], ["Machines short of input", "ratio.machines.input-short", "%", 0], ["Labs working", "ratio.working.lab", "%", 0], ["Steam power used", "ratio.power-used", "%", 0], ["Robots busy", "ratio.robots-busy", "%", 0],
+  ["Getting around, over the last 10 minutes", null], ["Average path length", "ratio.path-length", " tiles", 1], ["Distance travelled per job", "ratio.tiles-per-job", " tiles", 1],
+  ["Where the crew’s time went, since the start", null], ["On foot, moving", "time.walking / time.total", "%", 1], ["In a car", "time.car / time.total", "%", 1], ["Crafting in the background", "time.craftBackground / time.total", "%", 1], ["Jobs, with the walk to each", null], ["Going to a work place", "crew.byAction.walk / crew.ticks", "%", 1], ["Taking items out", "crew.byAction.take / crew.ticks", "%", 1], ["Putting items in", "crew.byAction.insert / crew.ticks", "%", 1], ["Mining by hand", "crew.byAction.mine / crew.ticks", "%", 1],
   ["Crafting, waiting for it", "crew.byAction.craft / crew.ticks", "%", 1], ["Placing", "crew.byAction.place / crew.ticks", "%", 1], ["Idle with work ready", "crew.idleTicks / crew.ticks", "%", 1]];
 /** Each game at its latest reading beside the average at that same game hour. */
 function againstAverage(games, values, averages) {
   const cell = (p, metric, unit, dec) => {
     const pts = values.get(metric)[p.g.id] || [], own = pts.at(-1);
-    if (!own) return el("span", { class: "note" }, p.g.records && !/^(time|removed)\./.test(metric) ? "none yet" : p.g.records ? "none yet, or not recorded" : "not recorded");
+    if (!own) return el("span", { class: "note" }, p.g.records && !/^(time|removed|travel|ratio)\./.test(metric) ? "none yet" : p.g.records ? "none yet, or not recorded" : "not recorded");
     // At the latest hour that another game reached too: usually this game's last reading.
     const ten = (m) => Math.round(m / 10) * 10, a = averages(p.g, metric).filter((r) => r[0] <= ten(own[0])).at(-1), then = a && pts.filter((p) => ten(p[0]) <= a[0]).at(-1);
     if (!a || !then) return el("div", {}, el("b", {}, num(own[1], dec) + unit), el("div", { class: "note" }, `at ${hours(own[0])}; no other game to compare`));
@@ -200,8 +202,8 @@ function againstAverage(games, values, averages) {
 }
 
 /** Every entry the games recorded, by section, to search and to chart: one chart for each chosen entry. */
-const SECTIONS = { science: "Science packs, totals", flow: "Belt flows, per second: item, then who gets it", items: "Items made and used, totals", built: "Built by the crew, totals", robots: "Robots", machines: "Machines by state",
-  time: "Crew time, crew-minutes in total", removed: "Structures taken down or replaced, totals", crew: "Crew jobs, times in ticks with the walk to each", goals: "Goals", power: "Power", fluids: "Fluids", deaths: "Deaths" };
+const SECTIONS = { ratio: "Ratios: machines working by what they make, power, robots, distances", science: "Science packs, totals", flow: "Belt flows, per second: item, then who gets it", items: "Items made and used, totals", built: "Built by the crew, totals", robots: "Robots", machines: "Machines by state",
+  travel: "Distance travelled and paths found, totals in tiles", time: "Crew time, crew-minutes in total", removed: "Structures taken down or replaced, totals", crew: "Crew jobs, times in ticks with the walk to each", goals: "Goals", power: "Power", fluids: "Fluids", deaths: "Deaths" };
 const MAX_PLOTS = 12;
 async function recorded(games, metrics, load) {
   const needsRecorder = (m) => !/^(flow|science)(\.|$)/.test(m), without = games.filter((p) => !p.g.records);
@@ -214,7 +216,7 @@ async function recorded(games, metrics, load) {
     const cards = await Promise.all([...S.plots].map(async ([m, rate]) => {
       let lines, failed;
       try { lines = await load(m, rate); } catch (e) { lines = { lines: [] }; failed = e.message; }
-      const total = !/^(flow|machines|goals|power)(\.|$)/.test(m);
+      const total = !/^(flow|machines|goals|ratio)(\.|$)/.test(m);
       const card = lineChart(label(m), rate ? "per minute, averaged over 30 minutes" : m.startsWith("flow") ? "per second" : "as recorded", lines.lines, undefined, lines.average);
       if (failed) card.replaceChildren(el("p", { class: "error" }, `Could not load ${label(m)}: ${failed}`));
       card.prepend(el("div", { class: "tools" }, total ? el("button", { "aria-pressed": String(rate), onclick: () => { S.plots.set(m, !rate); plot(); } }, "Per minute") : null,

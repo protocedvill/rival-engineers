@@ -102,6 +102,11 @@ ms/tick only between runs with the same `-j` (recorded as `config.run.jobs` in `
   instead of playing the game again. A run of the same name deletes them.
 - A sweep of 3 or more seeds must say what it is to show: `--question "..." --metrics goal,robots.robotBuilt` (or
   `[measure]` in the config). A metric the recorder does not write is refused before the sweep starts.
+- `ratio.*` in the results DB is worked out from the records (`results_db.py` `ratios`), per 10 minutes:
+  `ratio.machines.<working|output-full|input-short|...>` (% of machines at that moment, boilers and steam engines left
+  out), `ratio.working.<item>`, `ratio.robots-busy`, `ratio.power-used` (% of what the steam engines could make),
+  `ratio.path-length` (tiles per path the pathfinder returned) and `ratio.tiles-per-job` (positions read every 20 ticks,
+  so slightly under the real distance). The last two need a sweep started with a recorder that has the `travel` section.
 - `tools/harness/results_db.py` keeps every finished game of all worktrees in one SQLite file (`list`, `compare A B
   --metric M --hour H`, `show M`, `sql`). `soak.py` fills it; `add <run> --live` reads running games. Look there before
   starting a run.

@@ -71,6 +71,45 @@ def as_list(v):
     return v if isinstance(v, list) else [v[k] for k in sorted(v, key=int)] if v else []
 
 
+WAITS = {"full_output": "output-full", "waiting_for_space_in_destination": "output-full", "item_ingredient_shortage": "input-short", "no_ingredients": "input-short",
+         "fluid_ingredient_shortage": "input-short", "missing_science_packs": "input-short", "no_minable_resources": "ore-gone", "no_fuel": "no-fuel", "no_power": "no-power", "low_power": "low-power"}
+
+
+def ratios(rec, prev):
+    """Percentages, and distances in tiles, worked out from a record (and, for rates, the one before it)."""
+    makers = {k: v for k, v in (rec.get("machines") or {}).items() if isinstance(v, dict) and k not in ("boiler", "steam-engine", "steam-turbine")}
+    why = {"working": 0, **{w: 0 for w in WAITS.values()}, "other": 0}
+    for what, states in makers.items():
+        total = sum(states.values())
+        if total:
+            yield "ratio", "working", what, 100 * states.get("working", 0) / total
+        for state, n in states.items():
+            why["working" if state == "working" else WAITS.get(state, "other")] += n
+    if sum(why.values()):
+        for state, n in why.items():
+            yield "ratio", "machines", state, 100 * n / sum(why.values())
+    robots = rec.get("robots") or {}
+    if robots.get("robots"):
+        yield "ratio", "robots-busy", "", 100 * (robots["robots"] - robots.get("available", 0)) / robots["robots"]
+    if prev is None or rec["tick"] <= prev["tick"]:
+        return
+    seconds = (rec["tick"] - prev["tick"]) / 60
+    power, before = rec.get("power") or {}, prev.get("power") or {}
+    engines = (rec.get("machines") or {}).get("steam-engine") or {}
+    capacity = power.get("capacity") or 900e3 * sum(engines.values())  # records from before `capacity`
+    made = [sum(v for k, v in (p.get("made") or {}).items() if k.startswith("steam-")) for p in (power, before)]
+    if capacity and made[0] >= made[1]:  # a lost network takes its count with it
+        yield "ratio", "power-used", "", 100 * (made[0] - made[1]) / seconds / capacity
+    now, then = rec.get("travel") or {}, prev.get("travel") or {}
+    grew = lambda k: (now.get(k) or 0) - (then.get(k) or 0)  # noqa: E731
+    tiles = grew("tilesWalked") + grew("tilesDriven")
+    jobs = [sum((m.get("stats") or {}).get("jobsDone") or 0 for m in as_list(r.get("crew") or [])) for r in (rec, prev)]
+    if "tilesWalked" in now and jobs[0] > jobs[1]:
+        yield "ratio", "tiles-per-job", "", tiles / (jobs[0] - jobs[1])
+    if grew("paths") > 0:
+        yield "ratio", "path-length", "", grew("pathTiles") / grew("paths")
+
+
 def flatten(rec):
     """A record's (section, key, sub, value) rows."""
     for sec in ("items", "fluids"):
@@ -80,8 +119,9 @@ def flatten(rec):
     for sec in ("built", "deaths"):
         for name, n in (rec.get(sec) or {}).items():
             yield sec, name, "", n
-    for key, v in (rec.get("time") or {}).items():
-        yield "time", key, "", v
+    for sec in ("time", "travel"):
+        for key, v in (rec.get(sec) or {}).items():
+            yield sec, key, "", v
     for how, names in (rec.get("removed") or {}).items():
         for name, n in (names.items() if isinstance(names, dict) else ()):
             yield "removed", how, name, n
@@ -96,6 +136,8 @@ def flatten(rec):
             yield "machines", what, status, n
     power = rec.get("power") or {}
     yield "power", "networks", "", power.get("networks", 0)
+    if "capacity" in power:  # an older recorder did not write it
+        yield "power", "capacity", "", power["capacity"]
     for key in ("made", "used"):
         for name, j in (power.get(key) or {}).items():
             yield "power", key, name, j
@@ -190,6 +232,7 @@ def add(run_dir, seeds=None, live=False, db=None):
         for faction, f in scored["factions"].items():
             rows = []
             records = bad = odd = 0
+            prev = None
             rec_file = data / "record" / f"{faction}.jsonl"
             if rec_file.exists():
                 for line in rec_file.read_text().splitlines():
@@ -199,7 +242,8 @@ def add(run_dir, seeds=None, live=False, db=None):
                         bad += 1
                         continue
                     records += 1
-                    flat = list(flatten(rec))
+                    flat = list(flatten(rec)) + list(ratios(rec, prev))
+                    prev = rec
                     odd += sum(1 for r in flat if not isinstance(r[3], (int, float)))
                     rows += [(rec["tick"] / 3600, *r) for r in flat if isinstance(r[3], (int, float))]
             if bad > (1 if status == "running" else 0):  # a running game may be writing its last line

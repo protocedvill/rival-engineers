@@ -4,7 +4,7 @@
 -- soak.py checks SECTIONS in the first records and stops a game whose recorder is silent or incomplete;
 -- results.py loads the lines into the results database. A new section needs a line in both SECTIONS and results.py.
 local PERIOD = 36000
-local SECTIONS = { "items", "fluids", "built", "robots", "machines", "power", "crew", "goals", "deaths", "time", "removed" }
+local SECTIONS = { "items", "fluids", "built", "robots", "machines", "power", "crew", "goals", "deaths", "time", "removed", "travel" }
 local SAMPLE = 20 -- ticks between two looks at what each crew member does
 local IFACE = "rival-engineers"
 
@@ -15,7 +15,7 @@ local function counts(force)
   storage.rec = storage.rec or {}
   local c = storage.rec[force] or {}
   storage.rec[force] = c
-  for _, k in ipairs({ "robotBuilt", "personalBuilt", "crewBuilt", "deaths", "deconstructed", "replaced", "time" }) do c[k] = c[k] or {} end
+  for _, k in ipairs({ "robotBuilt", "personalBuilt", "crewBuilt", "deaths", "deconstructed", "replaced", "time", "travel" }) do c[k] = c[k] or {} end
   c.robotMined = c.robotMined or 0
   return c
 end
@@ -85,13 +85,20 @@ on(defines.events.on_entity_died, function(e)
 end)
 
 -- What each member's body does, in ticks: the mod's own counters know the job (`take` and `place` hold the walk to the
--- chest or the spot: 64 of 155 minutes walked were under `walk`), not whether it walks or drives, nor how
+-- chest or the spot), not whether it walks or drives, nor how
 -- long hand-crafts run beside other work. A member in a car is not on the surface, so the list outlives the search.
+local function craftBlocking(name)
+  local sum = 0
+  for _, m in pairs(remote.call(IFACE, "faction_stats", name).crew) do sum = sum + ((m.stats.byAction or {}).craft or 0) / 3600 end
+  return sum
+end
 local function sample(e)
   local chars = storage.chars or {}
   storage.chars = chars
+  local was = storage.was or {} -- where each member stood at the last look
+  storage.was = was
   if e.tick % 600 == 0 then
-    for id, c in pairs(chars) do if not c.valid then chars[id] = nil end end
+    for id, c in pairs(chars) do if not c.valid then chars[id], was[id] = nil, nil end end
     for _, force in pairs(game.forces) do
       if mine(force.name) then
         for _, s in pairs(game.surfaces) do
@@ -100,17 +107,49 @@ local function sample(e)
       end
     end
   end
-  for _, c in pairs(chars) do
+  for id, c in pairs(chars) do
     if c.valid then
-      local t = counts(c.force.name).time
+      local all = counts(c.force.name)
+      local t, p, q = all.time, c.position, was[id]
+      was[id] = p
+      -- A resumed save may have hours behind it that were not sampled.
+      if all.craftBefore == nil then all.craftBefore = craftBlocking(string.sub(c.force.name, 7)) end
       add(t, "total", SAMPLE)
+      -- Told to walk is not walking: count it only if the member got on (a walk covers 3 tiles between two looks).
+      local got = q and math.sqrt((p.x - q.x) ^ 2 + (p.y - q.y) ^ 2) or 0
+      local moved = got > 0.3
+      if got > 100 then moved, got = false, 0 end -- a teleport
+      if moved then add(all.travel, c.vehicle ~= nil and "tilesDriven" or "tilesWalked", got) end
       if c.vehicle ~= nil then add(t, "car", SAMPLE)
-      elseif c.walking_state.walking then add(t, "walking", SAMPLE)
+      elseif moved then add(t, "walking", SAMPLE)
+      elseif c.walking_state.walking then add(t, "walkingOnTheSpot", SAMPLE)
       elseif c.mining_state.mining then add(t, "mining", SAMPLE) end
       if c.crafting_queue_size > 0 then add(t, "crafting", SAMPLE) end
     end
   end
 end
+-- Every path the game found for a walk or a detour: how long they are. The event does not say whose: the member who
+-- stands nearest to its start.
+on(defines.events.on_script_path_request_finished, function(e)
+  if e.path == nil or #e.path < 2 then return end
+  local tiles, a = 0, e.path[1].position
+  local best, owner = 100, nil
+  for _, c in pairs(storage.chars or {}) do
+    if c.valid then
+      local d = math.abs(c.position.x - a.x) + math.abs(c.position.y - a.y)
+      if d < best then best, owner = d, c.force.name end
+    end
+  end
+  if owner == nil then return end
+  for i = 2, #e.path do
+    local b = e.path[i].position
+    tiles = tiles + math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
+    a = b
+  end
+  local t = counts(owner).travel
+  add(t, "paths")
+  add(t, "pathTiles", tiles)
+end)
 script.on_nth_tick(SAMPLE, function(e)
   local ok, err = pcall(sample, e)
   if not ok then storage.event_error = tostring(err) end
@@ -176,7 +215,8 @@ function read.machines(force)
   return out
 end
 
--- Energy in joules by prototype, over all pole networks standing now: { made = .., used = .. }.
+-- Energy in joules by prototype, over all pole networks standing now: { made = .., used = .. }; `capacity`: what the
+-- steam engines and other generators could make, in watts (solar panels and accumulators left out: they follow the sun).
 function read.power(force)
   local seen, made, used, networks = {}, {}, {}, 0
   for _, s in pairs(game.surfaces) do
@@ -191,7 +231,11 @@ function read.power(force)
       end
     end
   end
-  return { networks = networks, made = made, used = used }
+  local capacity = 0
+  for _, s in pairs(game.surfaces) do
+    for _, g in pairs(s.find_entities_filtered({ force = force, type = "generator" })) do capacity = capacity + g.prototype.get_max_energy_production(g.quality) * 60 end
+  end
+  return { networks = networks, made = made, used = used, capacity = capacity }
 end
 
 -- What each crew member's time went to so far (the mod's own counters, in ticks) and what it carries out by hand.
@@ -204,13 +248,14 @@ end
 
 -- In crew-minutes. Crafting is blocking while the member's own action is to craft (it waits for it), else background.
 function read.time(force, name)
-  local out, blocking = {}, 0
+  local out, blocking = {}, craftBlocking(name) - (counts(force.name).craftBefore or 0)
   for k, v in pairs(counts(force.name).time) do out[k] = v / 3600 end
-  for _, m in pairs(remote.call(IFACE, "faction_stats", name).crew) do blocking = blocking + ((m.stats.byAction or {}).craft or 0) / 3600 end
   out.craftBlocking = blocking
   out.craftBackground = math.max(0, (out.crafting or 0) - blocking)
   return out
 end
+
+function read.travel(force) return counts(force.name).travel end
 
 function read.removed(force)
   local c = counts(force.name)

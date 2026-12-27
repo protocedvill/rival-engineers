@@ -23,8 +23,8 @@ import results_db  # noqa: E402
 
 GAME = ("id", "run", "seed", "faction", "tree", "status", "commit_sha", "config", "question", "started", "minutes", "pass", "goal_min",
         "techs_min", "best_share", "records")
-SAMPLED = ("science", "flow")  # sections every game has; the others need the recorder
-LATER = ("time", "removed")  # sections the first recorders did not have
+SAMPLED = ("science", "flow", "ratio")  # a missing value here is no zero; in the recorder's own sections it is
+LATER = ("time", "removed", "travel")  # sections the first recorders did not have
 MAX_GAMES = 8  # the page draws no more lines than it has distinct colours
 state = {"refreshed": None, "refreshing": False, "problem": None}
 
