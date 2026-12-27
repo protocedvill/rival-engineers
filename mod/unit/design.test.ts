@@ -1588,14 +1588,16 @@ test("M7c.9: an edge more clusters do not shrink stops the split", () => {
 test("B555: a mine's whole rate may fill a belt; a made item keeps its margin", () => {
   // c9rand seed 3891760: a 15/s iron mine on a yellow belt (15/s) was over the 0.99 cap, and 2600 belts went fast.
   const c = ctx()
-  const belt = (item: string, rate: number): string => {
+  const belt = (item: string, rate: number, share = 1): string => {
     const edge = { role: `${item}>x`, item, from: "a", fromPort: "out", to: "x", toPort: "in", rate, headroomRate: rate, belt: "transport-belt", decision: { action: "none" } } as unknown as DesignEdge
-    checkEdges({ ...c, policy: { ...c.policy, utilization: 0.99 }, researched: { "logistics-2": true } }, { ctx: c, cluster: 1, suffix: "", nodes: [], edges: [edge], demands: [], errors: [], short: false } as unknown as Parameters<typeof checkEdges>[1], {})
+    checkEdges({ ...c, policy: { ...c.policy, utilization: 0.99 }, researched: { "logistics-2": true } }, { ctx: c, cluster: 1, suffix: "", nodes: [], edges: [edge], demands: [], errors: [], short: false } as unknown as Parameters<typeof checkEdges>[1], {}, false, {}, {}, { x: share })
     return edge.belt
   }
   eq(belt("iron-ore", 15), "transport-belt", "ore at the belt's own limit")
   eq(belt("iron-ore", 15.2), "fast-transport-belt", "ore past it")
   eq(belt("iron-plate", 15), "fast-transport-belt", "plates keep the margin")
+  eq(belt("iron-ore", 24, 0.5), "transport-belt", "a full-size mine whose smelter is half asked for")
+  eq(belt("iron-ore", 24, 0.7), "fast-transport-belt", "and once more is asked for")
 })
 
 test("M7d.5: construction robots and roboports stocked: the robot frame chain is planned (engines on lubricant, batteries)", () => {

@@ -2733,7 +2733,7 @@ function steamDemands(ctx: DesignContext, w: Walk, role: string, inputs: DesignP
   }
 }
 
-/** B552: per producer, the part of its full rate its consumers ask for. The rest of its raw feed is no reason to split the target. */
+/** B552: per producer, the part of its full rate its consumers ask for. The rest of its raw feed is no reason to split the target or to lay faster belts. */
 function askedShares(bookedRates: Record<string, number>): Record<string, number> {
   const out: Record<string, number> = {}
   const prefix = wholeKey("")
@@ -2746,42 +2746,33 @@ function askedShares(bookedRates: Record<string, number>): Record<string, number
   return out
 }
 
-/** Whether `d` asks for more production clusters. */
-function splits(d: OverflowDecision): boolean {
-  return d.action === "parallel-route" || d.action === "new-producer-cluster"
-}
-
+/** What `e` is really asked to carry: a raw feed is planned at its consumer's full rate. */
 function askedRate(ctx: DesignContext, e: DesignEdge, asked: Record<string, number> | undefined): number {
   return resourceFor(ctx, e.item) !== undefined ? e.rate * (asked?.[e.to] ?? 1) : e.rate
 }
 
 /**
- * B555: what a belt planned at `full` (of which `needed` is really asked for) calls for. The utilization cap leaves room
- * for a rate that was guessed too low. A raw feed is planned at the most its mine and its consumers can do (B552), which
- * nothing exceeds, so it may fill the belt. c9rand seed 3891760: a mine's 15/s on a yellow belt (15/s) went over the cap
- * of 14.85, and 2600 laid belts were swapped for fast ones. Only what is needed splits the target into clusters.
+ * B555: what a belt asked to carry `demand` calls for. A raw feed's mine and smelter are planned at their full rate (B552),
+ * but its belts follow what is asked for: a laid belt is only swapped for a faster one when something needs it. c10randb
+ * seed 7587711: 996 ore belts went fast for a rate nobody asked for, and the crew waited for crafts 41% of its time.
+ * A raw feed may fill the belt; the utilization cap leaves room only for a made item's rate, which may be guessed too low.
  */
-function beltDecision(ctx: DesignContext, item: string, tier: BeltTier, lanes: number, full: number, needed: number, available: BeltTier[]): OverflowDecision {
+function beltDecision(ctx: DesignContext, item: string, tier: BeltTier, lanes: number, demand: number, available: BeltTier[]): OverflowDecision {
   const utilization = resourceFor(ctx, item) !== undefined ? 1 : ctx.policy.utilization
-  const decide = (demand: number): OverflowDecision => decideOverflow({ demand, edge: { tier, lanes, utilization }, available, order: ctx.policy.overflow.order, maxParallel: ctx.policy.overflow.maxParallel })
-  const d = decide(full)
-  return splits(d) ? decide(needed) : d
+  return decideOverflow({ demand, edge: { tier, lanes, utilization }, available, order: ctx.policy.overflow.order, maxParallel: ctx.policy.overflow.maxParallel })
 }
 
 export function checkEdges(ctx: DesignContext, w: Walk, overflow: Record<string, string>, sharedPower = false, splitRates: Record<string, number> = {}, prevRates: Record<string, number> = {}, asked?: Record<string, number>): number {
   const available = availableTiers(ctx.tiers, ctx.researched)
   let split = 1
-  const outputs: Record<string, number> = {}
   const outputsAsked: Record<string, number> = {}
   const faster: Record<string, boolean> = {}
   for (const n of w.nodes ?? []) if (typeof n.params.belt === "string" && n.params.belt !== ctx.tiers[0]?.belt) faster[n.role] = true
   for (const e of w.edges) if (faster[e.from] === true) {
     const key = `${e.from}.${e.fromPort}`
-    outputs[key] = (outputs[key] ?? 0) + e.rate
     outputsAsked[key] = (outputsAsked[key] ?? 0) + askedRate(ctx, e, asked)
   }
   for (const e of w.edges) {
-    const full = outputs[`${e.from}.${e.fromPort}`] ?? e.rate
     const demand = outputsAsked[`${e.from}.${e.fromPort}`] ?? askedRate(ctx, e, asked)
     // M7c.9: a fluid edge is a pipe, not a belt (a pipe carries ~1000/s within the pipeline extent, M7b finding): belt
     // capacity never limits it. Seed 11 split a 54/s crude edge into ×4 clusters per attempt (2 → 1250 clusters).
@@ -2790,7 +2781,7 @@ export function checkEdges(ctx: DesignContext, w: Walk, overflow: Record<string,
       // Still a faster tier when researched; never a cluster split.
       const tier = ctx.tiers[0]
       if (tier === undefined) continue
-      const d = beltDecision(ctx, e.item, tier, 2, full, demand, available)
+      const d = beltDecision(ctx, e.item, tier, 2, demand, available)
       e.decision = d.action === "upgrade-tier" ? d : { action: "none" }
       if (d.action === "upgrade-tier") {
         e.belt = d.belt
@@ -2800,7 +2791,7 @@ export function checkEdges(ctx: DesignContext, w: Walk, overflow: Record<string,
     }
     const tier = ctx.tiers[0]
     if (tier === undefined) break
-    const d = beltDecision(ctx, e.item, tier, 2, full, demand, available)
+    const d = beltDecision(ctx, e.item, tier, 2, demand, available)
     e.decision = d
     if (d.action === "upgrade-tier") {
       e.belt = d.belt
@@ -2857,7 +2848,7 @@ export function checkMergeLoads(ctx: DesignContext, edges: DesignEdge[], overflo
     // The trunk uses two lanes. Side-loaded branches may all land on the same lane.
     const full = total - trunk / 2
     const demand = full * (group[0].rate > EPS ? askedRate(ctx, group[0], asked) / group[0].rate : 1)
-    const d = beltDecision(ctx, group[0].item, tier, 1, full, demand, available)
+    const d = beltDecision(ctx, group[0].item, tier, 1, demand, available)
     if (d.action === "upgrade-tier") {
       for (const e of group) {
         promoteEdge(ctx, e, d.belt)
@@ -2897,9 +2888,8 @@ function checkSharedLoads(ctx: DesignContext, edges: DesignEdge[], overflow: Rec
   for (const key of Object.keys(outputs).sort()) {
     const group = outputs[key]
     if (group.length < 2) continue
-    const full = group.reduce((sum, e) => sum + e.rate, 0)
     const demand = group.reduce((sum, e) => sum + askedRate(ctx, e, asked), 0)
-    const d = beltDecision(ctx, group[0].item, tier, 2, full, demand, available)
+    const d = beltDecision(ctx, group[0].item, tier, 2, demand, available)
     if (d.action === "upgrade-tier") {
       for (const e of group) promoteEdge(ctx, e, d.belt)
     } else if (d.action !== "none") {
@@ -3121,6 +3111,7 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
   let walks: Walk[] = []
   let electric = 0
   let prevRates: Record<string, number> = {}
+  let asked: Record<string, number> = {}
   const pooled = canMergeFeeds(ctx)
   for (let attemptsLeft = 4; attemptsLeft > 0; attemptsLeft--) {
     walks = []
@@ -3163,7 +3154,7 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
       for (const w of walks) electric += designPower(ctx, w)
       extraClusterSteam(ctx, walks)
     }
-    const asked = askedShares(bookedRates)
+    asked = askedShares(bookedRates)
     for (const w of walks) {
       // A shared steam block's flows don't shrink with more clusters: they never split the target.
       split = math.max(split, clusters * checkEdges(ctx, w, overflow, shared, splitRates, prevRates, asked))
@@ -3188,8 +3179,8 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
   }
   mergeShared(nodes)
   mergeSharedEdges(edges)
-  checkMergeLoads(ctx, edges, overflow, {}, {})
-  checkSharedLoads(ctx, edges, overflow, {}, {})
+  checkMergeLoads(ctx, edges, overflow, {}, {}, asked)
+  checkSharedLoads(ctx, edges, overflow, {}, {}, asked)
   if (accountedDraw !== undefined) {
     for (const e of edges) accountedDraw[`${e.from}|${e.item}@${e.to}@${e.toPort}`] = true
   }
