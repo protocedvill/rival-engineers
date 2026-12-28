@@ -254,8 +254,6 @@ export interface Config {
   beltPerLine: boolean
   /** P93: an in-place upgrade starts beside other builds while no more than this many goals run, itself included (0: it waits for all). */
   upgradeGoalsAtOnce: number
-  /** P97: where a belt splits between science and stock rows, science goes first. */
-  scienceBeforeStock: boolean
   /** P98: a route that cannot be found rules out that feed, not its whole provider. */
   banFailedFeedOnly: boolean
   /** P105: power builds go before all others only while at least this share of the built power is in use (0: always). */

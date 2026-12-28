@@ -11,9 +11,9 @@ import { isPassing } from "../world/passing"
 import * as PF from "../profiling"
 import { evictableTiles } from "../strategy/evict"
 import type { JobId, RouteId } from "../shared/ids"
-import { hardGhostFailure, leavingPipesBeside, obstaclesFor, preflightSpecs, specTiles, staleUnderRoutes, staleUnderSpecs, tuneMergeSplitters, tuneTapSplitters } from "./conflicts"
+import { hardGhostFailure, leavingPipesBeside, obstaclesFor, preflightSpecs, specTiles, staleUnderRoutes, staleUnderSpecs, tuneMergeSplitters } from "./conflicts"
 
-export { tuneMergeSplitters, tuneTapSplitters }
+export { tuneMergeSplitters }
 export { requestCorridor } from "./terrain"
 import { LuaEntity, LuaForce, LuaSurface, MapPosition } from "factorio:runtime"
 import { Config, getConfig } from "../config"

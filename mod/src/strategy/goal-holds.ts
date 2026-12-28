@@ -14,7 +14,6 @@ import { servesPower } from "./node-facts"
 import { PRIORITY_MAX_FAILS, priorityRoles } from "./priority-builds"
 import { flatOut, MIN_ACTIVE } from "./reconcile"
 
-export { tapSplitters, uses } from "./stock-yield"
 export { priorityGoals } from "./priority-builds"
 export { byLimit, limitOf, limitPriority, limitScores, trackLimits } from "./bottleneck"
 

@@ -284,8 +284,6 @@ export interface FactoryState extends LatePoleState {
   retiring?: Record<string, RetireRecord>
   /** B574: what mines took over from the retired mines they replaced. */
   takeovers?: import("./retire").Takeover[]
-  /** P97: tap splitters have been given priorities (to undo when the setting goes off). */
-  tapPriorities?: boolean
   /** P94: the last readings of what holds science back (`strategy/bottleneck.ts`). */
   limits?: import("./bottleneck").LimitReading[]
   rebuildFailedNeed?: Record<string, Record<string, number>>
@@ -3483,14 +3481,6 @@ function measureAndReconcile(ctx: Ctx): void {
     // B125: built merge splitters get their filter and trunk-side priority (the crew sets them like a player would).
     const tuned = RT.tuneMergeSplitters(ctx.surface, ctx.faction.force, f.layout)
     if (tuned > 0) log(`[rival-engineers] faction ${ctx.faction.name}: ${tuned} merge splitter(s) set to their item, trunk side first (B125)`)
-    if (ctx.config.scienceBeforeStock || f.tapPriorities === true) {
-      // A build that has stalled may be waiting for what a stock row makes: the splits are even until it goes on.
-      const even = !ctx.config.scienceBeforeStock || f.goals.some((g) => GH.goalStalled(ctx.tick, ctx.config.stallTicks, g))
-      const taps = GH.tapSplitters(f.layout, even ? {} : GH.uses(f.graph))
-      const set = RT.tuneTapSplitters(ctx.surface, ctx.faction.force, taps)
-      f.tapPriorities = ctx.config.scienceBeforeStock || undefined
-      if (set > 0) log(`[rival-engineers] faction ${ctx.faction.name}: ${set} tap splitter(s) set, ${taps.filter((t) => t.first !== undefined).length} of ${taps.length} serve science before stock${even ? " (even: a build is stalled)" : ""} (P97)`)
-    }
     f.reconciler ??= newReconcileState()
     // D49: labs are hand-fed by the crew until a built producer belts their pack in. B329 (Codex review): so is a sink's
     // item that no built belt brings (a temp chest cell's crew-filled chest, the mall's internal intermediates).

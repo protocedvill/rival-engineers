@@ -1,6 +1,6 @@
 import { addEdge, addNode, LogicalGraph, newGraph } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
-import { PRIORITY_TARGETS, priorityNodes, priorityRoles } from "../src/strategy/priority-builds"
+import { PRIORITY_TARGETS, priorityRoles } from "../src/strategy/priority-builds"
 import { eq, run, test } from "./harness"
 
 function node(g: LogicalGraph, role: string, lifecycle = "built", more: object = {}): void {
@@ -59,9 +59,10 @@ test("B572: rows for hand-crafted buildings count once robots are coming (B326)"
   const g = newGraph()
   node(g, "stock:stone-furnace", "built", { generatedStock: true })
   node(g, "stock:battery")
-  eq(priorityNodes(g).join(" "), "stock:battery")
+  eq(priorityRoles(g, [])["stock:battery"], true)
+  eq(priorityRoles(g, [])["stock:stone-furnace"], undefined, "no robots yet")
   node(g, "stock:roboport", "planned", { generator: "roboport" })
-  eq(priorityNodes(g).join(" "), "stock:stone-furnace stock:battery stock:roboport")
+  eq(priorityRoles(g, [])["stock:stone-furnace"], true, "robots are coming")
 })
 
 run("priority-builds")

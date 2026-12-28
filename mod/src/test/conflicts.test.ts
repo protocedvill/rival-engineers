@@ -9,7 +9,7 @@ import { prototypeFacts } from "../modules/prototype-facts"
 import { EAST, ModuleDef } from "../modules/types"
 import { allParts, factoryReserveTiles, partEntities } from "../planner/build-list"
 import { beltTiers } from "../planner/capacity"
-import { abandonParts, applyDiff, checkBuild, cloggedBelts, ghostBlockerKind, ghostKey, hardGhostFailure, mergeBranchOutlet, mergeTrunkSide, routeCheck, specKey, staleUnderRoutes, tuneMergeSplitters, tuneTapSplitters } from "../planner/conflicts"
+import { abandonParts, applyDiff, checkBuild, cloggedBelts, ghostBlockerKind, ghostKey, hardGhostFailure, mergeBranchOutlet, mergeTrunkSide, routeCheck, specKey, staleUnderRoutes, tuneMergeSplitters } from "../planner/conflicts"
 import { boxTiles, FOREIGN, FREE, keyX, keyY, OWN, TerrainView, tkey, TREE, Vec } from "../planner/grid"
 import { commitModule, findModule, growthUnitRects, layoutMargins, LayoutState, newLayout, PlacedModule } from "../planner/layout"
 import { addEdge, addNode, newGraph } from "../planner/logical"
@@ -1024,26 +1024,6 @@ describe("faction conflicts", () => {
     old.destroy()
     const then = applyDiff(s, a, [], add, {})
     assert(then.failed.length === 0 && then.ghosts.length === 1, `then it is laid (${then.failed.join("; ")})`)
-  })
-
-  test("P97: a tap splitter serves the side that goes first, and the other side takes what backs up", () => {
-    const lab = createLab(24)
-    const a = faction(lab, "tap-first", 30, 0)
-    const s = lab.surface
-    const x0 = math.floor(lab.origin.x)
-    const y0 = math.floor(lab.origin.y)
-    // Trunk at x0, tap at x0+1, both flowing north.
-    const tap = { x: x0, y: y0, dir: 0, x2: x0 + 1, y2: y0 }
-    const sp = s.create_entity({ name: "splitter", position: { x: x0 + 1, y: y0 + 0.5 }, direction: 0 as never, force: a.force })!
-    assert(tuneTapSplitters(s, a.force, [tap]) === 0, "even already")
-    assert(tuneTapSplitters(s, a.force, [{ ...tap, first: "trunk" }]) === 1, "set")
-    assert((sp.splitter_output_priority as string) === "left", "the trunk is on the left")
-    assert(tuneTapSplitters(s, a.force, [{ ...tap, first: "trunk" }]) === 0, "already set")
-    assert(tuneTapSplitters(s, a.force, [{ ...tap, first: "tap" }]) === 1, "the other side")
-    assert((sp.splitter_output_priority as string) === "right", "the tap is on the right")
-    assert(tuneTapSplitters(s, a.force, [{ ...tap, dir: 2, first: "trunk" }]) === 0, "one facing another way is not this tap")
-    assert(tuneTapSplitters(s, a.force, [tap]) === 1, "back to even")
-    assert((sp.splitter_output_priority as string) === "none", "even")
   })
 
   test("B129: a merge splitter whose branch-side outlet is dead gets no filter", () => {

@@ -43,12 +43,6 @@ function isTarget(row: PriorityRow, robots: boolean): boolean {
   return PRIORITY_TARGETS.some((t) => t.row(row, robots))
 }
 
-/** The ids of the priority rows standing or planned in the graph (`uses` follows their supply for belt sharing). */
-export function priorityNodes(g: LogicalGraph): string[] {
-  const robots = robotsComing(g)
-  return g.nodeOrder.filter((id) => isTarget(g.nodes[id], robots))
-}
-
 /**
  * The roles that are priority builds: the targets and what they need, all the way up the chain, over the graph and the
  * goals not started yet (`specs`). A supplier counts when it is still to be built for a row that is still to be built, or
