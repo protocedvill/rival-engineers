@@ -807,6 +807,8 @@ describe("M5b reconciler", () => {
     const placed = findModule(job.layout, moduleId("mine"))!
     const r = stampParts(s, faction.force, job.layout, { modules: [moduleId("mine"), moduleId("smelt")], routes: [routeId("route:ore")], poles: [] }, false)
     assert(r.failed.length === 0, r.failed.join("; "))
+    // A line of this kind is never put back in part (P138): the move picks up more than the cap of 1 below.
+    job.layout.routes[routeId("route:ore")].external = true
     f.layout = job.layout
     const tick = game.tick
     node(f.graph, placed, "outpost", "iron-ore", 1, tick)
