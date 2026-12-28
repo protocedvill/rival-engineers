@@ -80,11 +80,12 @@ test("B180 (m7-fresh6 seed 11, g111/g112): the parts building goals still place,
   const stalled = goal("building", { id: "g99", kind: "repair", plannedTick: 0, progressTick: 0, growBuild: { phase: "place", clearJobs: [], add: [spec("route:c")], ghosts: [], placeJobs: [] } } as never)
   const done = goal("done", { id: "g98", kind: "repair", growBuild: { phase: "done", clearJobs: [], add: [spec("route:d")], ghosts: [], placeJobs: [] } } as never)
   const f = { goals: [repair, plan, stalled, done] } as unknown as FactoryState
-  const owners = placingOwners(f, 3000, 2500, (id) => (id === "1:g120:1" ? { modules: ["n200"], routes: ["route:b"], poles: [] } : undefined) as never)
+  const owners = placingOwners(f, 3000, 2500, (id) => (id === "1:g120:1" ? { parts: { modules: ["n200"], routes: ["route:b"], poles: [] }, extraAdd: [spec("route:below")] } : undefined) as never)
   eq(owners["route:a"], "g111", "a repair's route")
   eq(owners["n63"], "g111", "a repair's module poles")
   eq(owners["route:b"], "g120", "a plan's route")
   eq(owners["n200"], "g120", "a plan's module")
+  eq(owners["route:below"], "g120", "a route the plan lays again to tunnel below it")
   eq(owners["route:c"], undefined, "a stalled goal holds nothing")
   eq(owners["route:d"], undefined, "a finished goal holds nothing")
 })
@@ -124,6 +125,9 @@ test("B535 (b532rand seed 8646103, g276): a stalled repair whose old line still 
   eq(owners["route:poles"], undefined, "poles only: a stalled goal holds nothing")
   eq(owners["route:lost"], undefined, "its old belts are gone: a stalled goal holds nothing")
   eq(owners["route:grow"], undefined, "a stalled growth holds nothing, as before")
+  const forGrowth = placingOwners(f, 3000, 2500, () => undefined, true)
+  eq(forGrowth["route:grow"], growth.id, "but another growth leaves its pieces alone (P137)")
+  eq(forGrowth["route:cut"], undefined, "a stalled repair is ended by the growth (B379)")
   eq(owners["route:cut"], undefined, "a repair that has cut its line holds nothing, as before")
 })
 

@@ -1429,7 +1429,13 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   const f = ctx.f
   const gr = spec.growth!
   const node = f.graph.nodes[gr.node]
-  if (gr.upgrade === true && node !== undefined && node.lifecycle === "built") return startUpgrade(ctx, gr)
+  if (gr.upgrade === true && node !== undefined && node.lifecycle === "built") {
+    // P137: an upgrade runs beside anything but a build of the same module.
+    const by = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build, true)[gr.node]
+    if (by === undefined) return startUpgrade(ctx, gr)
+    ctx.waiting.push(`${gr.role} upgrade waits for ${by} to finish building it (P137)`)
+    return "wait"
+  }
   if (gr.units < 1 || node === undefined || node.lifecycle !== "built") {
     ctx.waiting.push(`${gr.role} short (${string.format("%.3g", gr.have)}/${string.format("%.3g", gr.need)}): cannot expand`)
     return false
@@ -1455,7 +1461,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   if (blocker !== undefined) {
     // B479: or for a goal (a repair) placing belts it reroutes.
     const held = f.goals.find((x) => x.id === blocker)
-    if (held?.status === "building" && !GH.goalStalled(ctx.tick, ctx.config.stallTicks, held)) {
+    if (held !== undefined && GH.holdsPieces(ctx.tick, ctx.config.stallTicks, held, true)) {
       ctx.waiting.push(`${gr.role} growth waits for ${blocker} to finish placing belts it reroutes (B479)`)
       return "wait"
     }
@@ -1551,7 +1557,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   // the old trunk picked up, and iron was short for five game-hours. It waits as another repair would (B180).
   const changed: string[] = []
   for (const e of [...plan.remove, ...plan.add]) if (changed.indexOf(e.owner) < 0 && (f.layout.routes[e.owner] !== undefined || LO.findModule(f.layout, e.owner) !== undefined)) changed.push(e.owner)
-  const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
+  const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build, true)
   const busy = changed.find((o) => placing[o] !== undefined)
   if (busy !== undefined) {
     ctx.waiting.push(`${gr.role} growth waits for ${placing[busy]} to finish placing ${busy} (B479)`)
@@ -2881,7 +2887,8 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
     if (layout !== undefined) {
       for (const gn of g.nodes) {
         const node = f.graph.nodes[gn.id]
-        if (node === undefined || node.lifecycle === "built") continue
+        // A growth or upgrade that took the module over ends that itself.
+        if (node === undefined || node.lifecycle === "built" || GH.growingNode(f, gn.id)) continue
         const m = LO.findModule(layout, gn.id)
         if (m === undefined) continue
         const own: { x: number; y: number }[] = []
@@ -3018,7 +3025,7 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
   LG.markEdgesBuilt(f.graph, builtRoutes, ctx.tick)
   for (const n of g.nodes) {
     const node = f.graph.nodes[n.id]
-    if (node !== undefined) {
+    if (node !== undefined && !GH.growingNode(f, n.id)) {
       node.lifecycle = "built"
       node.builtTick = ctx.tick
     }
@@ -3716,7 +3723,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       if (t === undefined || routes.length === 0) return false
       const tree = LO.dependentRoutes(f.layout, routes)
       // B180: never reroute a route another goal is still placing; try again once it is built.
-      const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
+      const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build)
       const busy = tree.find((rid) => placing[rid] !== undefined)
       if (busy !== undefined) {
         say(`reroute waits for ${placing[busy]} to finish placing ${busy} (B180)`, true)
@@ -3827,7 +3834,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       // B52: a belt facing the wrong way is picked up first, then placed as planned (a ghost on the live one never revives).
       // B56: so are the faction's own stale belt pieces standing where a missing route piece goes.
       // B180: pieces another goal is still placing are its own to place: re-placing them too raced it for the same tiles.
-      const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
+      const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build)
       const busy = [...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec), ...clogged.map((c) => c.spec)].find((x) => placing[x.owner] !== undefined)
       if (busy !== undefined) {
         say(`waits for ${placing[busy.owner]} to finish placing ${busy.owner} (B180)`, undefined, true)
@@ -3913,7 +3920,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         const to = LG.connectModule(f.graph, rep.to, (id: string) => LO.findModule(f.layout, id) !== undefined) ?? rep.to
         const clog = cloggedBelts(ctx.surface, ctx.faction.force, f.layout, to, rep.toPort, routes)
         if (clog.length > 0) {
-          const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
+          const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build)
           const busy = clog.find((c) => placing[c.spec.owner] !== undefined)
           if (busy !== undefined) {
             say(`waits for ${placing[busy.spec.owner]} to finish placing ${busy.spec.owner} (B180)`, undefined, true)
@@ -4022,7 +4029,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
           // B547 (`c2randb` seed 8033112, 5.55 h): a plastic row's coal came over a line a reroute goal was still laying; the
           // edge had no route of its own, "0 routes dropped", and its new 8/s mine was never joined to the row again.
           if (own.length === 0) {
-            const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
+            const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build)
             const busy = GH.placingAtPort(f.layout.routes, placing, to, e.toPort, e.physical)
             if (busy !== undefined) {
               say(`waits for ${placing[busy]} to finish placing ${busy} (B180)`, undefined, true)

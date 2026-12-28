@@ -212,16 +212,24 @@ export function keepsOldLine(g: Pick<FactoryGoal, "kind" | "growth" | "growBuild
  * with its goal. A remedy that changed one of them under such a goal left that goal placing pieces no layout owned any
  * more (reported as orphans) and then blocked it on the new pieces; the remedy waits for the goal instead. A stalled
  * goal places nothing, so nothing waits for it (as in B52), but for a repair whose old line still runs (B535).
+ * `growing`: asked for a growth. P137: a stalled growth no longer holds the others, but its pieces stay its own: nothing
+ * ends it, and it goes on when its parts come.
  */
-export function placingOwners(f: FactoryState, tick: number, stallTicks: number, planParts: (this: void, plan: string) => BuildParts | undefined): Record<string, GoalId> {
+export function placingOwners(f: FactoryState, tick: number, stallTicks: number, buildOf: (this: void, plan: string) => { parts?: BuildParts; extraAdd?: { owner?: string }[] } | undefined, growing = false): Record<string, GoalId> {
   const out: Record<string, GoalId> = {}
   for (const g of f.goals) {
-    if (g.status !== "building" || (goalStalled(tick, stallTicks, g) && !keepsOldLine(g))) continue
-    for (const e of g.growBuild?.add ?? []) out[e.owner] ??= g.id
-    const parts = g.plan !== undefined ? planParts(g.plan) : undefined
-    for (const id of [...(parts?.routes ?? []), ...(parts?.modules ?? [])]) out[id] ??= g.id
+    if (!holdsPieces(tick, stallTicks, g, growing)) continue
+    const b = g.plan !== undefined ? buildOf(g.plan) : undefined
+    // A plan also lays again the routes it tunnels below, and completes a mine it shares (`extraAdd`).
+    for (const e of [...(g.growBuild?.add ?? []), ...(g.rework?.add ?? []), ...(b?.extraAdd ?? [])]) if (e.owner !== undefined) out[e.owner] ??= g.id
+    for (const id of [...(b?.parts?.routes ?? []), ...(b?.parts?.modules ?? [])]) out[id] ??= g.id
   }
   return out
+}
+
+/** Whether what goal `g` is placing is still its own (`placingOwners`). */
+export function holdsPieces(tick: number, stallTicks: number, g: FactoryGoal, growing: boolean): boolean {
+  return g.status === "building" && (!goalStalled(tick, stallTicks, g) || keepsOldLine(g) || (growing && g.growth !== undefined))
 }
 
 /**
