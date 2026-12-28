@@ -28,6 +28,12 @@ export type PlanFailureKind =
   /** Anything else (blocked routes, pole paths, port mismatches): retried by the ordinary attempt ladder. */
   | "other"
 
+/**
+ * B597: how a failure of any kind came about, where the factory decides by it: a belt search with no free start tile, a pipe
+ * search that found nothing, a pole search that found nothing.
+ */
+export type PlanFailureCause = "no-start" | "no-pipe-path" | "no-pole-path"
+
 export interface PlanFailure {
   kind: PlanFailureKind
   /** The text logged and shown in diagnostics. */
@@ -36,10 +42,11 @@ export interface PlanFailure {
   what?: string
   /** B400: the tile that kept a fixed-spot module (`ModuleRequest.at`) off its spot. */
   at?: { x: number; y: number }
+  cause?: PlanFailureCause
 }
 
-export function planFailure(kind: PlanFailureKind, reason: string, what?: string, at?: { x: number; y: number }): PlanFailure {
-  return { kind, reason, what, at }
+export function planFailure(kind: PlanFailureKind, reason: string, what?: string, at?: { x: number; y: number }, cause?: PlanFailureCause): PlanFailure {
+  return { kind, reason, what, at, cause }
 }
 
 /** Whether `x` is a failure rather than the result it stands in for (results never carry `kind` + `reason`). */

@@ -73,6 +73,8 @@ export interface PoleJob {
   failures: Record<string, string>
   /** B469: owners left with part of their poles off the grid, and why (`poleFailure`); logged, no plan failure. */
   partial?: Record<string, string>
+  /** Of `failures`, the owners whose pole search found no path (B597). */
+  noPath?: Record<string, boolean>
   work: number
   /** Module ids that ended up powered (or were). */
   connected: ModuleId[]
@@ -403,12 +405,15 @@ function ownerPowered(job: PoleJob, owner: string): boolean {
 }
 
 /** An owner that could not be joined. B421: one with part of its poles on the grid is as it was, no reason to fail a plan. */
-function poleFailure(job: PoleJob, owner: ModuleId, why: string): void {
+function poleFailure(job: PoleJob, owner: ModuleId, why: string, noPath = false): void {
   if (partlyPowered(job, owner)) {
     job.connected.push(owner)
     job.partial ??= {}
     job.partial[owner] = why
-  } else job.failures[owner] = why
+  } else {
+    job.failures[owner] = why
+    if (noPath) (job.noPath ??= {})[owner] = true
+  }
 }
 
 function ownerHasPoles(job: PoleJob, owner: string): boolean {
@@ -738,7 +743,7 @@ export function stepPoles(job: PoleJob, layout: LayoutState, terrain: TerrainVie
       job.current = undefined
       const i = MARGINS.indexOf(s.margin)
       if (i >= 0 && i + 1 < MARGINS.length) startNext(job, { owner: s.target, margin: MARGINS[i + 1] })
-      else poleFailure(job, s.target, `no pole path (window margin ${s.margin})`)
+      else poleFailure(job, s.target, `no pole path (window margin ${s.margin})`, true)
     }
   }
   job.work += used

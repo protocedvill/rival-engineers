@@ -17,7 +17,7 @@ import { DEFAULT_PIPELINE_EXTENT } from "./fluids"
 import { FREE, isWet, OWN, TerrainView, tkey } from "./grid"
 import { bumpLayout, claimModuleGrowth, dependentRoutes, findModule, growthEnd, LayoutState, markModule, PlacedModule, portOutside, ripRoute, unmarkModule } from "./layout"
 import { cloneLayout, ConnectionRequest, fluidSegments, newRoutingJob, PlanJob, runJob } from "./plan"
-import { growthRouteBlockers, HEAD_GROWTH_OPENS_BELT, isMining, moduleFluidBlocker, tryExpand } from "./placement"
+import { growthRouteBlockers, isMining, moduleFluidBlocker, tryExpand } from "./placement"
 import { LayoutPolicy } from "./policy"
 import { polesNow, unpoweredModules } from "./power"
 import { pumpPoles, rerouteConnection } from "./reroute"
@@ -352,7 +352,7 @@ function growKeepingRoutes(base: LayoutState, terrain: TerrainView, facts: Proto
     const moves = expandMoves(m.canonical, units)
     const first = r
     r = tryExpand(layout, view, facts, policy, id, units, moves.originShift.x !== 0 || moves.originShift.y !== 0 ? "tail" : "head")
-    if (!r.ok && r.reason === HEAD_GROWTH_OPENS_BELT) r = first
+    if (!r.ok && r.by === "opens-belt") r = first
   }
   m.fixed = true
   expanding = false
@@ -517,9 +517,8 @@ export function outOfOre(base: LayoutState, terrain: TerrainView, facts: ProtoFa
   for (const end of growthEnds(m, false)) {
     const r = probeGrowth(base, terrain, facts, policy, m, 1, end)
     if (r.ok) return false
-    const why = r.reason ?? ""
-    if (why === HEAD_GROWTH_OPENS_BELT) continue
-    if (string.find(why, " under a drill at ", 1, true)[0] === undefined && string.sub(why, 1, 12) !== "foreign ore ") return false
+    if (r.by === "opens-belt") continue
+    if (r.by !== "ore") return false
     oreBlocked = true
   }
   return oreBlocked

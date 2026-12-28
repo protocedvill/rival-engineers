@@ -34,6 +34,7 @@ import { goalId } from "../shared/ids"
 import { addClearJob, addPlaceJob, addStockpile, addUpgradeJob } from "../jobs/faction"
 import { failJob, getJob } from "../jobs/board"
 import * as CS from "../strategy/constraints"
+import { exploreStep } from "../strategy/explore"
 
 // M5a.2: factions sharing ground. A faction never plans on another faction's claim (its reserved tiles) or ghosts; a
 // route blocked by something the faction doesn't own is rerouted (old pieces picked up); a module whose ground was
@@ -540,6 +541,25 @@ describe("faction conflicts", () => {
     assert(g.status === "failed", `given up (${g.status}, ${g.growBuild!.phase}: ${g.reason})`)
     assert(c.lacks() === 1, `one piece missing (${c.lacks()})`)
     assert(c.made() <= before + 1e-6, `it counts ${c.made()}/s (${before}/s before)`)
+  })
+
+  test("B597: an outpost goal says by a code why it ended, whatever its text says", () => {
+    const lab = createLab(16)
+    const a = faction(lab, "b597", 6, 0)
+    const f = startFactory(a)
+    const step = (cause: FactoryGoal["cause"]): void => {
+      f.explore = { resource: "iron-ore", kind: "production", since: 0, phase: "outpost", goal: "g900", outposts: 1 }
+      f.arms = { next: 2, steps: [0, 3, 0, 0], strips: [], outposts: [] }
+      f.goals = [{ id: goalId("g900"), kind: "radar", status: "failed", nodes: [], edges: [], techs: [], attempts: 1, radius: 0, createdTick: 0, placed: 0, rounds: 0, reason: "worded anew", cause, site: { x: 0, y: 0, arm: 1, step: 2, strip: { x: 0, y: 0, w: 1, h: 1 } } } as unknown as FactoryGoal]
+      exploreStep({ faction: a, f, force: game.forces[a.force], config: getConfig(), surface: lab.surface, tick: game.tick, entities: {}, waiting: [] } as never, {} as never)
+      assert(f.explore?.goal === undefined, "the failed goal is let go")
+    }
+    step("no-pole-path")
+    assert(f.arms!.cut?.[1] === true && f.arms!.cut?.[2] === false, "its poles found no way: the arm is skipped from now on")
+    step("late-pole")
+    assert(f.arms!.cut === undefined && f.arms!.steps[1] === 2 && f.arms!.next === 1, "given up for the other pole: planned again at the same place")
+    step(undefined)
+    assert(f.arms!.cut === undefined && f.arms!.steps[1] === 3 && f.arms!.next === 2, "any other end changes neither")
   })
 
   test("B365: a mine whose growth area is blocked (ore left) counts failed growths and gets a parallel provider", () => {

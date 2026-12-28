@@ -669,10 +669,11 @@ assert(ISLAND_MAX_TILES < 1024, "ISLAND_MAX_TILES must stay under a chunk's 1024
 
 /**
  * B514 (`ch10rand` seed 1459426, 6.8-9.0 h): whether leftover ghosts the crew found no path to stand on an island. A route
- * planned before the island was known (B448) was tried 20 rounds; a new plan keeps off it.
+ * planned before the island was known (B448) was tried 20 rounds; a new plan keeps off it. `noPath`: a walk to one of
+ * them failed so.
  */
-export function cutOff(base: TerrainView, left: LuaEntity[], reason: string | undefined): boolean {
-  if (reason === undefined || reason.indexOf("no-path") < 0) return false
+export function cutOff(base: TerrainView, left: LuaEntity[], noPath: boolean): boolean {
+  if (!noPath) return false
   const isle = islands(base)
   for (const gh of left) if (gh.valid && isle(math.floor(gh.position.x), math.floor(gh.position.y))) return true
   return false
@@ -1318,7 +1319,7 @@ export function polesPending(faction: FactionState, poleJobs: JobId[], opts: { f
       continue
     }
     const ghost = j.payload.kind === "place" ? j.payload.ghost : undefined
-    if (ghost === undefined || !ghost.valid || j.reason === undefined || string.find(j.reason, "missing-item", 1, true)[0] !== 1) continue
+    if (ghost === undefined || !ghost.valid || j.failure !== "missing-item") continue
     pending = true
     if (game.tick - (j.finishedTick ?? 0) < POLE_RETRY_TICKS) continue
     const id = addPlaceJob(faction, ghost, opts)

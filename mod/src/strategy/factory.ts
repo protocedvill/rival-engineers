@@ -117,6 +117,11 @@ export interface FactoryGoal {
   id: IDS.GoalId
   kind: GoalKind
   status: GoalStatus
+  /**
+   * B597: what ended its last plan or build, where the exploration decides by it: a module's poles found no way to the base's
+   * (`no-pole-path`), or it gave up its place because the crew can no longer make the better pole (`late-pole`, B325).
+   */
+  cause?: "no-pole-path" | "late-pole"
   nodes: GoalNode[]
   edges: DesignEdge[]
   techs: string[]
@@ -221,7 +226,7 @@ export interface FactoryState extends LatePoleState {
   jobKeys: Record<string, number>
   /** B82: keys whose job failed, with the tick (jobs/keys.ts). */
   failedKeys?: Record<string, number>
-  research: { current?: string; reason?: string; started: Record<string, string>; stuck?: { tech: string; progress: number; tick: number } }
+  research: { current?: string; reason?: string; /** B597: it unblocks a goal of the factory, not only the research goal. */ unblocks?: boolean; started: Record<string, string>; stuck?: { tech: string; progress: number; tick: number } }
   /** Automated science check: research units done since hand-feeding stopped, and what was left in the labs then. */
   verify?: { tick: number; leftover: number; units: number; tech?: string; progress: number; made: number }
   progressSteps: number
@@ -549,7 +554,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
           const j = getJob(ctx.faction.board, id)
           return j?.status === "open" && j.payload.kind === "place" && j.payload.ghost.valid && j.payload.ghost.ghost_name === latePole
         })
-        if (waits) relocateGoal(ctx, g, entry, `B325: its ${latePole} jobs wait for materials the crew can no longer take`)
+        if (waits) relocateGoal(ctx, g, entry, `B325: its ${latePole} jobs wait for materials the crew can no longer take`, "late-pole")
       }
     }
     upkeep(ctx)
@@ -2255,6 +2260,7 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
     }
     if (contest !== undefined) why.push(contest)
     g.reason = why.join("; ")
+    g.cause = failures.some((x) => x.failure.cause === "no-pole-path") ? "no-pole-path" : undefined
     // eff2 seed 3333 (13-14 h): before a replan at once too; six of those into one port left nothing to replay.
     // With frame dumps on (soaks), keep the failed layout for tools/render (--graph over the nearest frame).
     // The plan's input too (for a T1 replay: mod/unit/fixtures).
@@ -3019,7 +3025,10 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} ${g.reason}`)
     const t = storage.terrains?.[ctx.f.terrain]
     const wet = t !== undefined && RT.onUnfillable(terrainView(t), left)
-    const cutOff = wet || (t !== undefined && RT.cutOff(terrainView(t), left, g.reason))
+    const cutOff = wet || (t !== undefined && RT.cutOff(terrainView(t), left, b.placeJobs.some((id) => {
+      const j = getJob(ctx.faction.board, id)
+      return j?.status === "failed" && j.failure === "no-path"
+    })))
     const again = (stuckRound(ctx, g, left.length) || cutOff) && (g.repairs ?? 0) < ctx.config.conflictMaxRepairs
     // B545: a try that meets a plan in progress is made at the next round, not `build-stuck-rounds` rounds later.
     if (again && planning(ctx.f) !== undefined) g.stuck = ctx.config.buildStuckRounds
@@ -3208,7 +3217,7 @@ export function rework(ctx: Ctx, g: FactoryGoal, b: NonNullable<Entry["build"]>)
 }
 
 /** Gives up a goal's location: deconstructs what it built, drops its parts and nodes; the design starts it again. */
-function relocateGoal(ctx: Ctx, g: FactoryGoal, entry: Entry, what: string): void {
+function relocateGoal(ctx: Ctx, g: FactoryGoal, entry: Entry, what: string, cause?: FactoryGoal["cause"]): void {
   const f = ctx.f
   const b = entry.build!
   const r = abandonParts(ctx.surface, ctx.faction, f.layout, b.parts!, b.priority)
@@ -3267,6 +3276,7 @@ function relocateGoal(ctx: Ctx, g: FactoryGoal, entry: Entry, what: string): voi
   if (g.edges.length > 0) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} gives up ${g.edges.length} connection(s): ${keptEdges} keep their earlier routes, ${leftover.length} leftover route(s) picked up (${r.clearJobs.length - before} entities)`)
   transitionGoal(g, "failed")
   g.reason = `relocating: ${what}`
+  g.cause = cause
   RT.removePlan(entry.id)
   const kept = r.keptPoles > 0 ? `, ${r.keptPoles} pole(s) kept as a power bridge` : ""
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} (${g.kind}) gives up its location: ${r.clearJobs.length} built entities to deconstruct, ${r.routes.length} routes dropped${kept}; the design plans it again elsewhere`)
@@ -4122,12 +4132,10 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         for (const rid of LO.dependentRoutes(f.layout, e.physical.map((x) => IDS.routeId(x)))) mine[rid] = true
         const broken: IDS.RouteId[] = []
         const first: string[] = []
-        for (const prob of LO.checkLayout(f.layout, { block: () => 0 } as never, (ug) => prototypes.entity[ug]?.max_underground_distance ?? 5).problems) {
-          const cut = prob.indexOf(": ")
-          const rid = cut > 0 ? prob.substring(0, cut) : ""
-          if (mine[rid] !== true || prob.indexOf("blocked terrain") >= 0 || prob.indexOf("shares a tile") >= 0 || prob.indexOf("inside module") >= 0) continue
-          if (broken.indexOf(rid as IDS.RouteId) < 0) broken.push(rid as IDS.RouteId)
-          if (first.length < 2) first.push(prob)
+        for (const prob of LO.checkLayout(f.layout, { block: () => 0 } as never, (ug) => prototypes.entity[ug]?.max_underground_distance ?? 5).broken) {
+          if (mine[prob.route] !== true) continue
+          if (broken.indexOf(prob.route as IDS.RouteId) < 0) broken.push(prob.route as IDS.RouteId)
+          if (first.length < 2) first.push(`${prob.route}: ${prob.what}`)
         }
         if (broken.length > 0) {
           if (planning(f) !== undefined) {

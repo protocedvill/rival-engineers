@@ -977,7 +977,7 @@ describe("M5a power and growth", () => {
     const first = addPlaceJob(faction, ghost)!
     const jobs = [first]
     assert(polesPending(faction, jobs, {}), "an open job is waited on")
-    failJob(faction.board, first, "missing-item: small-electric-pole", game.tick)
+    failJob(faction.board, first, "missing-item: small-electric-pole", game.tick, 0, "missing-item")
     assert(polesPending(faction, jobs, {}) && jobs[0] === first, "a job short of its item is waited on, not retried at once")
     getJob(faction.board, first)!.finishedTick = game.tick - 1800
     assert(polesPending(faction, jobs, {}) && jobs[0] !== first, "it gets a new job later")

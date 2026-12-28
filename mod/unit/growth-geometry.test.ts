@@ -16,7 +16,7 @@ import { beltDrillCap, candidateOk, connectedPatch, planWholePatch } from "../sr
 import { placeNow, tryExpand } from "../src/planner/placement"
 import { prepareWholePatchPlacement } from "../src/planner/whole-patch"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
-import { planGrowth } from "../src/planner/grow"
+import { outOfOre, planGrowth } from "../src/planner/grow"
 import { newRoutingJob, runJob } from "../src/planner/plan"
 import { beltTiers } from "../src/planner/capacity"
 import { eq, ok, run, test } from "./harness"
@@ -300,6 +300,24 @@ test("B33 a point-to-point mine claims one lane of the grid, up to its template'
   print(`  point-to-point: ${n} drills (cap ${cap}), footprint ${m.minePlan!.full.footprint.w}x${m.minePlan!.full.footprint.h}`)
   ok(n <= cap && n >= cap - 2, `${n} drills, the template's cap ${cap}`)
   ok(math.min(m.minePlan!.full.footprint.w, m.minePlan!.full.footprint.h) <= 11, "one lane wide (2 drills + belt + poles)")
+})
+
+test("B597: a mine is out of ore when only its ore stops its growth, not when something stands in the way", () => {
+  // As "B33 strip growth refuses": two units on ore, and nothing but grazed ore below them.
+  const ore = (x: number, y: number): string | undefined => ((x >= 10 && x < 19 && y >= 1 && y < 20) || ((x === 10 || x === 18) && y >= 1 && y < 40) ? "iron-ore" : undefined)
+  const region = { x: 0, y: 0, w: 60, h: 60 }
+  const view = patchTerrain(region, ore)
+  const raw = { ...miningOutpost(F, { resource: "iron-ore", rows: 2, sides: 2 }), rotatable: false, mirrorable: false }
+  const state = newLayout()
+  const m: PlacedModule = { id: moduleId("mine"), canonical: raw, def: raw, transform: { rot: 0, mirror: false }, origin: { x: 10, y: 1 }, rect: { x: 10, y: 1, w: raw.footprint.w, h: raw.footprint.h } }
+  commitModule(state, m, F, P2P.corridor.preferred)
+  eq(outOfOre(state, view, F, P2P, "mine"), false, "it can still grow")
+  ok(tryExpand(state, view, F, P2P, "mine", 2).ok, "two units")
+  eq(tryExpand(state, view, F, P2P, "mine", 1).by, "ore", "refused for its ore")
+  eq(outOfOre(state, view, F, P2P, "mine"), true, "out of ore")
+  const wet = patchTerrain(region, ore, (x, y) => (y >= 21 ? 5 : undefined))
+  eq(tryExpand(state, wet, F, P2P, "mine", 1).by, undefined, "refused for the water")
+  eq(outOfOre(state, wet, F, P2P, "mine"), false, "water in the way is no lack of ore")
 })
 
 test("B33 a second point-to-point mine on the same field takes the unclaimed part", () => {
