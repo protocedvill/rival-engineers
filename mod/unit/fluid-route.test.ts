@@ -6,10 +6,10 @@ import type { RouteStep } from "../src/planner/layout"
 import { checkLayout, commitModule, commitRoute, dependentRoutes, findModule, fluidJoinIndex, LayoutState, newLayout, PlacedModule, portTag, routesLand } from "../src/planner/layout"
 import { laneLeadsOut, layoutLaneGround, portLaneEnd, sealedInputs } from "../src/planner/placement"
 import { defPortSegment, fluidExtent } from "../src/planner/fluids"
-import { ConnectionRequest, fluidSegments, newPlanJob, newRoutingJob, overlongSegment, overlongTaps, PlanRequest, pumpPoleSpot, runJob } from "../src/planner/plan"
+import { cloneLayout, ConnectionRequest, fluidSegments, newPlanJob, newRoutingJob, overlongSegment, overlongTaps, PlanRequest, pumpPoleSpot, runJob } from "../src/planner/plan"
 import { selectPolicy } from "../src/planner/policy"
 import { planReroute } from "../src/planner/reroute"
-import { rerootInputs } from "../src/planner/orphans"
+import { handOver, rerootInputs } from "../src/planner/orphans"
 import { unpoweredModules } from "../src/planner/power"
 import { fluidChain, oilComplex, pumpjackField, steamBlock } from "../src/modules/generators"
 import { beltTiers } from "../src/planner/capacity"
@@ -438,6 +438,11 @@ test("B270: a relocated consumer's fluid trunk keeps its taps: the tap takes ove
   const fmt = (es: { name: string; x: number; y: number; dir: number }[]) => es.map((e) => `${e.name}@${e.x},${e.y}/${e.dir}`).sort().join(" ")
   const before = routeEntities(state).filter((e) => !tail[tkey(math.floor(e.x), math.floor(e.y))] && !(e.name === "pump" && tail[tkey(math.floor(e.x - 0.5), math.floor(e.y - 0.5))]))
   const tapLength = tap.length
+  // B584: what a cutover of b hands on (D103's check and `relocate` both ask this) keeps the line of c, which taps b's.
+  const trial = cloneLayout(state)
+  const handed = handOver(trial, "b", "heir")
+  eq(handed.renamed["route:sb"], "route:sc", "the check sees the tap take over the line")
+  ok(routesLand(trial, ["route:sc"], { module: "c", port: "in" }), "c keeps its supply when b goes")
   const out = rerootInputs(state, "b")
   eq(out.renamed["route:sb"], "route:sc", "the tap carries the trunk now")
   eq(state.routes["route:sb"], undefined, "the trunk to b is gone")

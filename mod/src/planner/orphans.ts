@@ -119,6 +119,25 @@ export function rerootInputs(layout: LayoutState, mid: string): { renamed: Recor
 }
 
 /**
+ * Everything module `mid` hands on before it goes: the belts and pipes into it that others tap (`rerootInputs`), then
+ * those out of it that its replacement joins (`rerootOutputs`). B584: D103's check of a cutover handed over the outputs only,
+ * while the cutover itself (`relocate`) does both, so a complex whose water or crude line another consumer taps was never
+ * replaced, with its larger replacement already standing beside it. Both call this now.
+ */
+export function handOver(layout: LayoutState, mid: string, heir?: string, tooSmall?: (this: void, joining: string[], ports: PortRef[]) => boolean): { renamed: Record<string, RouteId>; dangling: RouteId[] } {
+  const before: Record<string, boolean> = {}
+  for (const id of layout.routeOrder) if (routeDangles(layout, id)) before[id] = true
+  const { renamed } = rerootInputs(layout, mid)
+  const out = rerootOutputs(layout, mid, heir, tooSmall)
+  // A line the first half renamed may be renamed again by the second: follow it to the name it has now.
+  for (const [from, to] of pairs(renamed)) renamed[from as string] = out[to] ?? to
+  for (const [from, to] of pairs(out)) renamed[from as string] = to
+  // Whichever half cut the line a merge joined, the merge brings nothing any more.
+  const dangling = layout.routeOrder.filter((id) => before[id] !== true && routeDangles(layout, id))
+  return { renamed, dangling }
+}
+
+/**
  * B289 (`b288` seed 44444, min 885): before module `mid` is relocated, each belt out of it that a provider-group merge
  * joins (D76: a retiring mine's replacement merges into the belt the mine still feeds) is handed to the merge that joins
  * furthest upstream (`rerootMerge`): the replacement keeps feeding the consumer through the built tail, and only the

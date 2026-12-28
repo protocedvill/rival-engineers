@@ -3,7 +3,7 @@ import { routeEntities } from "../src/planner/build-list"
 import { tkey } from "../src/planner/grid"
 import { cloneLayout } from "../src/planner/plan"
 import { addEdge, addNode, LogicalGraph, LogicalNode, newGraph } from "../src/planner/logical"
-import { adoptFeeds, dropOrphans, goalEdgeRoutes, rerootOutputs } from "../src/planner/orphans"
+import { handOver, adoptFeeds, dropOrphans, goalEdgeRoutes, rerootOutputs } from "../src/planner/orphans"
 import { ConnectionId, moduleId, RouteId } from "../src/shared/ids"
 import { eq, run, test } from "./harness"
 
@@ -83,6 +83,24 @@ test("B289: a replacement merging into a relocated mine's belt keeps the belt's 
   // Pieces lost: trunk belts 0, 1, 3 and 4 and the t2 tap (splitter + belt); belts 2 and 5 stood under splitters.
   eq(before - routeEntities(layout).length, 4 + 2, "only the first part's pieces leave the world")
   eq(checkLayoutIndexes(layout).problems.join("; "), "", "the layout's indexes agree")
+})
+
+// B584 review: a belt that joined the part of the old belt that goes brings nothing any more, and the caller must hear of it.
+test("B584: a hand-over reports a belt left joining nothing", () => {
+  const layout = newLayout()
+  const box = (id: string, x: number, y: number, port: unknown): void => {
+    layout.modules.push({ id: moduleId(id), origin: { x, y }, rect: { x, y, w: 1, h: 1 }, def: { footprint: { w: 1, h: 1 }, entities: [], ports: [port], rates: { inputs: [], outputs: [] } } } as never)
+  }
+  box("c", 10, 0, { id: "in", kind: "belt-in", pos: { x: 0.5, y: 0.5 }, dir: 4, item: "iron-ore" })
+  const trunk: RouteStep[] = []
+  for (let x = 0; x < 10; x++) trunk.push({ kind: "belt", x, y: 0, dir: 1 })
+  commitRoute(layout, laid("route:old", "old", "c", trunk))
+  // The replacement joins at x = 5; another provider, laid for a consumer that has gone, joined at x = 2.
+  commitRoute(layout, laid("route:new", "new", "c", [{ kind: "belt", x: 5, y: 2, dir: 0 }, { kind: "belt", x: 5, y: 1, dir: 0 }], { merge: { x: 5, y: 0, dir: 1, side: "right" } }))
+  commitRoute(layout, laid("route:q", "q", "gone", [{ kind: "belt", x: 2, y: 2, dir: 0 }, { kind: "belt", x: 2, y: 1, dir: 0 }], { merge: { x: 2, y: 0, dir: 1, side: "right" } }))
+  const handed = handOver(layout, "old")
+  eq(handed.renamed["route:old"] ?? "-", "route:new", "the replacement takes over the belt")
+  eq(handed.dangling.join(","), "route:q", "the belt that joined the part that goes is reported, and no other")
 })
 
 /** B427: a retired mine's belt (y = 0, x = 0-9 into consumer c) handed to a merge along y = 1 whose splitter is at x = `at`. */

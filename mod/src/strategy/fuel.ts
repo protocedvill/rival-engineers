@@ -6,7 +6,7 @@ import { FactionState } from "../jobs/types"
 import { abandonParts, applyDiff } from "../planner/conflicts"
 import { entityDiff, partEntities, routeEntities } from "../planner/build-list"
 import { dependentRoutes, findModule, growthDef, ripRoute, routesLand } from "../planner/layout"
-import { adoptFeeds, dropOrphans, rerootInputs, rerootOutputs } from "../planner/orphans"
+import { adoptFeeds, dropOrphans, handOver } from "../planner/orphans"
 import type { LayoutState } from "../planner/layout"
 import type { Rect } from "../planner/grid"
 import * as LG from "../planner/logical"
@@ -528,8 +528,8 @@ export function failGoalRebuilds(ctx: FuelCtx, goal: FactoryState["goals"][numbe
 function rebuildCutoverProblem(ctx: FuelCtx, old: LogicalNode, heir: LogicalNode): string | undefined {
   const f = ctx.f
   const trial = cloneLayout(f.layout)
-  const renamed = rerootOutputs(trial, old.id, heir.id)
-  const touching = trial.routeOrder.filter((rid) => trial.routes[rid].from?.module === old.id || trial.routes[rid].to.module === old.id)
+  const { renamed, dangling } = handOver(trial, old.id, heir.id)
+  const touching = trial.routeOrder.filter((rid) => trial.routes[rid].from?.module === old.id || trial.routes[rid].to.module === old.id || dangling.indexOf(rid) >= 0)
   const removed = dependentRoutes(trial, touching)
   // Pre-soak review (DeepSeek V4.1 Flash): take the removed routes off the trial too, as `relocate` will. Filtering only
   // the routes a check starts from let `routesLand` follow a join or merge into a removed route still on the trial and
@@ -542,7 +542,8 @@ function rebuildCutoverProblem(ctx: FuelCtx, old: LogicalNode, heir: LogicalNode
     const to = { module: e.to, port: e.toPort }
     if (e.from !== old.id) {
       const paths = e.physical ?? []
-      if (paths.some((id) => !survives(id)) && routesLand(f.layout, paths, to) && !routesLand(trial, paths.filter((id) => survives(id)), to)) {
+      const kept = paths.map((id) => renamed[id] ?? id).filter((id) => survives(id))
+      if (paths.some((id) => !survives(id)) && routesLand(f.layout, paths, to) && !routesLand(trial, kept, to)) {
         return `cutover would disconnect ${e.role}`
       }
       continue
@@ -661,8 +662,6 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
   // B231: belts into it that feed other consumers through taps stay up to their last tap; only the tail past it goes.
   const beforeReroot = routeEntities(f.layout)
   const beforeRoutes = heir !== undefined ? [...f.layout.routeOrder] : []
-  const rr = rerootInputs(f.layout, n.id)
-  // B289: a replacement merging into its belts keeps their tail past its join.
   const sealedPorts = heir === undefined ? noMergePorts(f) : undefined
   const tooSmall = (joining: string[], ports: { module: string; port: string }[]): boolean => {
     const sealed = ports.filter((p) => sealedPorts?.[`${p.module}.${p.port}`] === true)
@@ -670,7 +669,8 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
     log(`[rival-engineers] faction ${ctx.faction.name}: ${n.role} (${n.id}) goes, and with it its belt to ${sealed.map((p) => `${f.graph.nodes[p.module]?.role}.${p.port}`).join(", ")}, which takes one feed only: what joins it (${joining.join(", ")}) has too little to spare (B511)`)
     return true
   }
-  for (const [from, to] of pairs(rerootOutputs(f.layout, n.id, heir, tooSmall))) rr.renamed[from as string] = to
+  // B289: a replacement merging into its belts keeps their tail past its join.
+  const rr = handOver(f.layout, n.id, heir, tooSmall)
   const tail = entityDiff(beforeReroot, routeEntities(f.layout)).remove
   const tailJobs = tail.length > 0 ? applyDiff(ctx.surface, ctx.faction, tail, [], { priority: ctx.config.factoryBuildPriority }, f.layout).clearJobs : []
   for (const eid of f.graph.edgeOrder) {
