@@ -111,22 +111,34 @@ export function reservedAt(faction: FactionState, entity: LuaEntity, item: strin
  * sources (`supplyStock`), so it never hand-sources what a supply point holds.
  */
 export function takeable(faction: FactionState, minTake: number): Holding[] {
+  return worthTaking(unclaimed(faction, cachedHoldings(faction)), minTake)
+}
+
+/** The holdings of `list`, less what takes already on their way will fetch. */
+function unclaimed(faction: FactionState, list: Holding[]): Holding[] {
+  const out: Holding[] = []
+  for (const h of list) {
+    if (!h.entity.valid) continue
+    const amount = h.amount - reservedAt(faction, h.entity, h.item)
+    if (amount > 0) out.push({ entity: h.entity, item: h.item, amount, depot: h.depot, kind: h.kind })
+  }
+  return out
+}
+
+/** The holdings of `list` the crew takes from: all but the small ones of an item another source has (B568: one rule for crew and brain). */
+function worthTaking(list: Holding[], minTake: number): Holding[] {
   const out: Holding[] = []
   const small: Holding[] = []
   const has: Record<string, boolean> = {}
-  for (const h of cachedHoldings(faction)) {
-    if (!h.entity.valid) continue
-    const amount = h.amount - reservedAt(faction, h.entity, h.item)
-    if (amount <= 0) continue
-    const entry = { entity: h.entity, item: h.item, amount, depot: h.depot, kind: h.kind }
-    if (!h.depot && h.kind !== "module-out" && h.kind !== "stock-out" && amount < minTake) {
-      small.push(entry)
+  for (const h of list) {
+    if (!h.depot && h.kind !== "module-out" && h.kind !== "stock-out" && h.amount < minTake) {
+      small.push(h)
       continue
     }
     // D98 (Codex review): only a source the crew takes from before the small one makes it redundant. A production
     // buffer is the last resort: counting it here dropped a mall buffer holding 4 steel and sent the crew to production.
     if (!TR.lastResort(h.kind)) has[h.item] = true
-    out.push(entry)
+    out.push(h)
   }
   // B311 (b308r seed 11, 13.8 h): the minimum skips walks that are not worth it when another source has the item. The
   // only splitters were 4 in a chest-out: hidden below the minimum of 5, a splitter's place job on the iron trunk was
@@ -135,16 +147,27 @@ export function takeable(faction: FactionState, minTake: number): Holding[] {
   return out
 }
 
-/** The brain's view: items at the supply points (not the stockpiles), above the minimum take. */
+/**
+ * The brain's view: what the supply points (not the stockpiles) hold that the crew would take (`worthTaking`). B568: before, a
+ * small holding never counted here, though the crew takes it when no other source has the item (B311): four splitters in
+ * a chest were usable, and the brain saw none and ordered more by hand.
+ */
+export function supplyHoldings(faction: FactionState, minTake: number): Holding[] {
+  // P74 (c): the steam fuel reserve is the restart's last resort, not stock the economy plans with.
+  const list = rawHoldings(faction).filter((h) => !reserveKind(h.kind))
+  const out = worthTaking(unclaimed(faction, list), minTake).filter((h) => !h.depot)
+  // What a member is on its way to fetch is stock until it is taken: the job it is for still asks for it.
+  for (const h of list) {
+    const amount = math.min(h.amount, reservedAt(faction, h.entity, h.item))
+    if (!h.depot && amount > 0) out.push({ entity: h.entity, item: h.item, amount, depot: false, kind: h.kind })
+  }
+  return out
+}
+
+/** `supplyHoldings`, summed by item. */
 export function supplyStock(faction: FactionState, minTake: number): Record<string, number> {
   const out: Record<string, number> = {}
-  for (const p of faction.supplies ?? []) {
-    // P74 (c): the steam fuel reserve is the restart's last resort, not stock the economy plans with.
-    if (!p.entity.valid || reserveKind(p.kind)) continue
-    const list: Holding[] = []
-    addInventory(list, p.entity, p.inventory, p.kind, p.item, p.keep)
-    for (const h of list) if (h.amount >= minTake || h.kind === "module-out" || h.kind === "stock-out") out[h.item] = (out[h.item] ?? 0) + h.amount
-  }
+  for (const h of supplyHoldings(faction, minTake)) out[h.item] = (out[h.item] ?? 0) + h.amount
   return out
 }
 

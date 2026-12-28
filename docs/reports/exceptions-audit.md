@@ -2,18 +2,22 @@
 
 **Decision (user, in-session 2026-12-27):** "Yes, let's slowly work through the entire list. Validate the one calculation with me, since it's
 important to get that right. The rest of those can be fixed with the one rule." The first round, approved: entries 1, 2 (including its change of
-crew priorities), 4 (keeping D103's rebuild) and 11. Entry 3 waits for the user's check of the calculation. For the others: one at a time, each
-with a test; what changes a priority or the goal order, or is marked "Ask", goes to the user first.
+crew priorities), 4 (keeping D103's rebuild) and 11. Entry 3 waits for the user's check of the calculation. 
+**For all the others (user, in-session 2026-12-27):** "I more meant you would check with me on the proposed fix/problem pair and I would say if they
+were good to go or not, in little batches." Nothing below is built before the user's yes.
 
 | Entry | State |
 |---|---|
-| 5 | fixed as B562 |
+| 5 | fixed as B562 (committed before the user was asked) |
 | 1 | fixed as B563 |
 | 2 | fixed as B566 |
 | 11 | fixed as B565 |
 | 4 | approved; after entry 3, whose calculation it will use |
-| new | B558 hurries goals that feed an urgent goal, but not a *growth* that does (DeepSeek review). Changes a crew priority: for the user |
-| 3 | measured, waiting for the user (below) |
+| new | fixed as B570: growths that feed an urgent goal are hurried too (user, in-session 2026-12-27: "Yes") |
+| 3 | decided by the user (below); next to build |
+| 6 | fixed as B567 with the review's additions (a car left parked is scanned again; the oil field's box check); user, in-session 2026-12-27: yes |
+| 16 | fixed as B568, with the review's addition (claimed items); user, in-session 2026-12-27: yes |
+| 17 | fixed as B569; user, in-session 2026-12-27: yes |
 | the rest | not started |
 
 **Entry 3, measured** (`out/checks/spare/`; 1,081 hourly graphs of 141 `c*` games, from 4 h). Correction to the audit: P96's approved text says the
@@ -26,7 +30,14 @@ Worked examples (`out/checks/spare/examples.py`, 23,062 hourly readings of mines
 `c3rand` 3891760 n36 at 9.0 h: 15 ore/s, 87% of its drills dry, 2.0/s asked: the last resort sees 13.0/s, sharing 0. `c1rand` 7718665 n18 at 10.0 h:
 14 ore/s, 68% dry, 4.8/s asked by 5: 9.2/s against 0.
 
-**Proposed calculation (waiting for the user):** left to give = made now - asked, plus room to grow in place. Made now: the machines' full rate without
+**Decided (user, in-session 2026-12-27):** "A mine is either fully booked or it is undersubscribed and has room for more connections. [...] I would not let
+anything oversubscribe to anything." Oil fields: "Same logic applies." Growth: "If it can be proven that the supplier can grow, then it should count
+as available. Growth should still be always prioritized instead of parallel providers." So: one number for every supplier and both offers, no
+exemption; room to grow counts only as far as the growth planner's check of the real ground finds it possible, and P122 (the growth stands before
+the new consumer is connected) becomes the only behaviour. That check sees the causes of about 80% of refused growths
+(`out/checks/spare/growths.py`, 172 games); routes and too many pick-ups show only in the real plan, which P122 waits for.
+
+**The calculation as proposed:** left to give = made now - asked, plus room to grow in place. Made now: the machines' full rate without
 the dry drills; for wells, their present output. Asked: the larger of what its belts draw and the demand counted up the chain. Nothing is offered when
 more is asked than made. The last resort uses the same number. For the user: (1) whether the last resort refuses overbooked modules too (P96 left it
 out); (2) whether the oil field's exemption becomes one for anything that delivers by pipe (a pipe has no full belt to join), and overbooked fields are

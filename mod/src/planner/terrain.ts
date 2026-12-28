@@ -6,6 +6,7 @@
 import { LuaEntity, LuaSurface, MapPosition } from "factorio:runtime"
 import { boxTiles, CLIFF, FOREIGN, FREE, keyX, keyY, OWN, Rect, ROCK, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
 import { findEntities } from "../work"
+import { isPassing } from "../world/passing"
 import { cache as registerCache } from "../cache-registry"
 
 export interface ChunkScan {
@@ -49,29 +50,6 @@ declare global {
   interface RivalEngineersStorage {
     terrains?: Record<string, TerrainState>
   }
-}
-
-const IGNORED: Record<string, boolean> = {
-  character: true,
-  "character-corpse": true,
-  corpse: true,
-  "item-entity": true,
-  fish: true,
-  "particle-source": true,
-  projectile: true,
-  sticker: true,
-  explosion: true,
-  "highlight-box": true,
-  "speech-bubble": true,
-  "deconstructible-tile-proxy": true,
-  "tile-ghost": true,
-  "item-request-proxy": true,
-  "smoke-with-trigger": true,
-  "fire": true,
-  "stream": true,
-  "beam": true,
-  "arrow": true,
-  "flying-text": true,
 }
 
 function terrains(): Record<string, TerrainState> {
@@ -145,14 +123,15 @@ function resourceId(t: TerrainState, name: string): number {
   return i
 }
 
-/** M7c.9: whether an entity of `type` is a structure the planner never plans over (OWN or FOREIGN in the scan). */
-export function isStructureType(type: string): boolean {
-  return !IGNORED[type] && type !== "tree" && type !== "simple-entity" && type !== "cliff" && type !== "resource"
+/** M7c.9: whether `e` is a structure the planner never plans over (OWN or FOREIGN in the scan). */
+export function isStructure(e: LuaEntity): boolean {
+  const type = e.type
+  return !isPassing(e) && type !== "tree" && type !== "simple-entity" && type !== "cliff" && type !== "resource"
 }
 
 function classify(t: TerrainState, e: LuaEntity): number | undefined {
   const type = e.type
-  if (IGNORED[type]) return undefined
+  if (isPassing(e)) return undefined
   if (type === "tree") return TREE
   if (type === "simple-entity") return ROCK
   if (type === "cliff") return CLIFF

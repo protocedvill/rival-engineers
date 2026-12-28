@@ -10,7 +10,7 @@ import type { PlacedModule } from "../planner/layout"
 import { boxTiles } from "../planner/grid"
 import type { Rect, Vec } from "../planner/grid"
 import type { ConnectionRequest } from "../planner/plan"
-import { isStructureType } from "../planner/terrain"
+import { isStructure } from "../planner/terrain"
 import { findEntities } from "../work"
 
 /** Wells this close (Chebyshev tiles) belong to one field (agent guess: vanilla fields space wells a few tiles apart). */
@@ -233,7 +233,7 @@ function layField(surface: LuaSurface, wells: Well[], resource: string, pumpjack
     blockers.push({ x: tonumber(parts[0])!, y: tonumber(parts[1])!, w: 1, h: 1 })
   }
   for (const e of findEntities(surface, { area: fieldArea })) {
-    if (!isStructureType(e.type)) continue
+    if (!isStructure(e)) continue
     const bb = e.bounding_box
     const x = math.floor(bb.left_top.x)
     const y = math.floor(bb.left_top.y)

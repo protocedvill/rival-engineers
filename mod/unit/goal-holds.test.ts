@@ -1,4 +1,4 @@
-import { feederGoals, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, plainEdges, foundSource, finishCut, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { goalJobs, feederGoals, hurryFeeders, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, plainEdges, foundSource, finishCut, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { tkey } from "../src/planner/grid"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
@@ -17,9 +17,27 @@ test("B558: an urgent goal's unbuilt feeders go with it, through any depth", () 
   const other = goal("building", { id: "g3" as FactoryGoal["id"], nodes: node("iron") })
   const complex = goal("planning", { id: "g4" as FactoryGoal["id"], nodes: node("complex"), edges: edge("crude", "complex"), robots: true })
   const ids = (l: FactoryGoal[]): string => l.map((g) => g.id as string).join(",")
-  eq(ids(feederGoals([oil, pump, other, complex], complex)), "g1,g2", "the oil field and its pump, once each; not the iron mine")
-  eq(ids(feederGoals([{ ...oil, robots: true }, pump, complex], complex)), "g2", "one already ahead is left as it is, its own feeder is not")
-  eq(ids(feederGoals([{ ...oil, status: "done" }, { ...pump, kind: "power" }, complex], complex)), "", "a built one needs nothing, power is above them")
+  const within = (goals: FactoryGoal[]): Pick<FactoryState, "goals" | "graph"> => ({ goals, graph: { nodes: {}, nodeOrder: [], edges: {}, edgeOrder: [] } as unknown as FactoryState["graph"] })
+  eq(ids(feederGoals(within([oil, pump, other, complex]), complex)), "g1,g2", "the oil field and its pump, once each; not the iron mine")
+  eq(ids(feederGoals(within([{ ...oil, robots: true }, pump, complex]), complex)), "g2", "one already ahead is left as it is, its own feeder is not")
+  eq(ids(feederGoals(within([{ ...oil, status: "done" }, { ...pump, kind: "power" }, complex]), complex)), "", "a built one needs nothing, power is above them")
+})
+
+test("B570: the growth of a module an urgent goal takes from goes with it, and what feeds that module", () => {
+  const graph = {
+    nodes: { n1: { id: "n1", role: "smelter" }, n2: { id: "n2", role: "mine" }, n3: { id: "n3", role: "wall" } }, nodeOrder: ["n1", "n2", "n3"],
+    edges: { e1: { id: "e1", kind: "belt", from: "n2", to: "n1", item: "iron-ore" } }, edgeOrder: ["e1"],
+  } as unknown as FactoryState["graph"]
+  const grow = (id: string, node: string): FactoryGoal => goal("building", { id: id as FactoryGoal["id"], kind: "grow", nodes: [], edges: [], growth: { node, units: 1 }, growBuild: { phase: "clear", clearJobs: [Number(id.slice(1)) as never], add: [], ghosts: [], placeJobs: [], priority: 85 } })
+  const urgent = goal("planning", { id: "g9" as FactoryGoal["id"], nodes: [], edges: [{ role: "smelter=>robots", from: "smelter", to: "robots" }] as unknown as FactoryGoal["edges"], robots: true })
+  const f = { goals: [grow("g1", "n1"), grow("g2", "n2"), grow("g3", "n3"), urgent], graph }
+  eq(feederGoals(f, urgent).map((g) => g.id as string).join(","), "g1,g2", "the smelter's growth and its mine's; not the wall row's")
+  const jobs: Record<number, { status: string; priority: number }> = { 1: { status: "open", priority: 85 }, 2: { status: "open", priority: 85 }, 3: { status: "open", priority: 85 } }
+  const said: string[] = []
+  hurryFeeders(f, jobs, 85, 100, () => undefined, (t) => said.push(t))
+  eq(jobs[1].priority > 85 && jobs[2].priority > 85 && jobs[3].priority === 85, true, "their jobs go ahead, the other growth's do not")
+  hurryFeeders(f, jobs, 85, 100, () => undefined, (t) => said.push(t))
+  eq(said.length, 2, "each once")
 })
 
 test("B547: an edge without a route of its own waits for the goal laying a line to its port", () => {
@@ -529,6 +547,13 @@ test("P93: robot cells and stalled goals take no place; only an upgrade counts a
   eq(room.growMovesNothing, true)
   eq(upgradeRoom(f([grow]), 1000, 500, 2).growMovesNothing, undefined)
   eq(upgradeRoom(f([]), 1000, 500, 2).growMovesNothing, undefined)
+})
+
+test("B569: a goal's jobs include its replacement poles, what they wait for, tap swaps and a reroute's pick-ups", () => {
+  const build = { clearJobs: [1], placeJobs: [2], poleJobs: [3], upgradeJobs: [4], poleWait: { blockers: [5] }, tapSwaps: { 77: 6 } }
+  const g = { growBuild: { clearJobs: [7], placeJobs: [], poleJobs: [8], poleWait: { specs: [], blockers: [9] } }, rework: { clearJobs: [10], add: [] } } as unknown as FactoryGoal
+  eq(goalJobs(g, build).sort((a, b) => a - b).join(","), "1,2,3,4,5,6,7,8,9,10")
+  eq(goalJobs({} as FactoryGoal, undefined).length, 0, "a goal still being planned has none")
 })
 
 test("B566: work goes by what it serves: power's pieces first while power is short, whoever places or picks them up", () => {

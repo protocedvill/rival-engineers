@@ -474,15 +474,26 @@ export function buildsRobotsAll(f: FactoryState, specs: GoalSpec[], robotRole: s
  * depth, that do not go ahead of other builds yet. The oil complex of the robots' lubricant was urgent, the far oil field
  * that feeds it was not: its last seven trees waited 77 min and its pipes 66 more behind nearer jobs of equal priority,
  * with the whole robot chain built and idle.
+ * B570 (user, in-session 2026-12-27: "Yes"): the growth of a module it takes from as well, and what feeds that module.
  */
-export function feederGoals(goals: FactoryGoal[], g: FactoryGoal): FactoryGoal[] {
+export function feederGoals(f: Pick<FactoryState, "goals" | "graph">, g: FactoryGoal): FactoryGoal[] {
+  const goals = f.goals
+  const grows = (o: FactoryGoal): string | undefined => (o.growth !== undefined ? f.graph.nodes[o.growth.node]?.role : undefined)
+  const suppliers = (o: FactoryGoal): string[] => {
+    const from = o.edges.map((e) => e.from as string)
+    if (o.growth !== undefined) for (const e of LG.edgesInto(f.graph, o.growth.node as never)) {
+      const p = e.from !== undefined ? f.graph.nodes[e.from] : undefined
+      if (e.kind === "belt" && p !== undefined) from.push(p.role)
+    }
+    return from
+  }
   const out: FactoryGoal[] = []
   const seen: Record<string, boolean> = { [g.id]: true }
   const todo = [g]
   for (let i = 0; i < todo.length; i++) {
-    for (const e of todo[i].edges) {
+    for (const from of suppliers(todo[i])) {
       for (const o of goals) {
-        if (seen[o.id] || (o.status !== "planning" && o.status !== "building") || !o.nodes.some((n) => n.role === e.from)) continue
+        if (seen[o.id] || (o.status !== "planning" && o.status !== "building") || (grows(o) !== from && !o.nodes.some((n) => n.role === from))) continue
         seen[o.id] = true
         todo.push(o)
         if (o.kind !== "power" && o.restores !== true && o.robots !== true && o.hurried !== true) out.push(o)
@@ -866,6 +877,20 @@ export function hurryGoal(jobs: Record<number, { status: string; priority: numbe
 }
 
 /**
+ * B558, B570: what an urgent goal or one of the robot chain (D88) takes its inputs from (`feederGoals`) goes ahead of other
+ * builds with it, however that work was started. `buildOf`: a plan's build.
+ */
+export function hurryFeeders(f: Pick<FactoryState, "goals" | "graph">, jobs: Record<number, { status: string; priority: number } | undefined>, build: number, power: number, buildOf: (this: void, plan: NonNullable<FactoryGoal["plan"]>) => HurriedBuild | undefined, say: (this: void, text: string) => void): void {
+  for (const first of f.goals) {
+    if ((first.status !== "planning" && first.status !== "building") || (first.restores !== true && first.robots !== true)) continue
+    for (const by of feederGoals(f, first)) {
+      const n = hurryGoal(jobs, by, goalPriority({ restores: true }, build, power), by.plan !== undefined ? buildOf(by.plan) : undefined, by.growBuild)
+      say(`goal ${by.id} goes ahead of other builds: goal ${first.id} takes its output (B558, ${n} jobs raised)`)
+    }
+  }
+}
+
+/**
  * P107 (user, in-session 2026-12-24; B521, `gn24fix` seed 3333, 7.28-10.58 h): whether goal `spec` holds the new source the
  * search (D62) looks for, once an outpost has opened ground with it (`retry`). Such a goal is planned next, once per
  * outpost (`foundTried`): if its plan fails for another reason, it waits for its turn like the rest.
@@ -879,6 +904,33 @@ export function foundSource(f: Pick<FactoryState, "graph" | "explore">, spec: Pi
 /** P102: whether an entity type is a piece of a belt line. */
 export function isBelt(type: string): boolean {
   return type === "transport-belt" || type === "underground-belt" || type === "splitter"
+}
+
+/** What a build counts its jobs by: those `hurryGoal` raises, what its poles wait for, and the swaps under its taps. */
+type CountedBuild = HurriedBuild & { poleWait?: { blockers: number[] }; tapSwaps?: Record<number, number> }
+
+/**
+ * B569: every job goal `g` counts on, its plan's `build` included. The job board keeps them while the goal is open. Its own list
+ * lacked the replacement poles, what they wait for and a reroute's pick-ups: a failed pole job was deleted 1800 ticks
+ * after its end, the very tick its retry was due, and a job that is gone reads as done, so the old line went first.
+ */
+export function goalJobs(g: Pick<FactoryGoal, "growBuild" | "rework">, build: CountedBuild | undefined): number[] {
+  const out: number[] = []
+  const add = (ids: number[] | undefined): void => {
+    for (const id of ids ?? []) out.push(id)
+  }
+  const all = (b: CountedBuild | undefined): void => {
+    add(b?.clearJobs)
+    add(b?.placeJobs)
+    add(b?.poleJobs)
+    add(b?.upgradeJobs)
+    add(b?.poleWait?.blockers)
+    for (const [, id] of pairs(b?.tapSwaps ?? {})) out.push(id)
+  }
+  all(build)
+  all(g.growBuild)
+  add(g.rework?.clearJobs)
+  return out
 }
 
 /**

@@ -17,7 +17,9 @@ import { buildCatalog, depotChests, expandRecipe, handRecipe, hasHandRecipe } fr
 import * as FRP from "./factory-report"
 import { pickTreeItem } from "./tree-products"
 import { bufferChests, bufferFeedsProduction } from "../modules/buffers"
-import { setSupplies, SupplyKind, SupplyPoint, supplyStock } from "../jobs/supply"
+import { goalJobs } from "./goal-holds"
+import type { SupplyKind, SupplyPoint } from "../jobs/supply"
+import * as SUP from "../jobs/supply"
 import { BrainState, Catalog, DepotBlock, Goal, Site, SiteKind, SitePart } from "./types"
 import { NO_SOURCE } from "./design"
 import { countEntities, findEntities } from "../work"
@@ -1141,7 +1143,7 @@ function countStock(ctx: Ctx): void {
   }
   for (const item in ctx.stock) ctx.depotStock[item] = ctx.stock[item]
   // B32: what the supply points hold is stock too: the crew takes it from there when a job needs it.
-  const supply = supplyStock(ctx.faction, ctx.config.supplyMinTake)
+  const supply = SUP.supplyStock(ctx.faction, ctx.config.supplyMinTake)
   for (const item in supply) ctx.stock[item] = (ctx.stock[item] ?? 0) + supply[item]
 }
 
@@ -1458,7 +1460,7 @@ function registerSupplies(ctx: Ctx): void {
   }
   // P74 (c): the steam fuel reserve (own belts and chests holding fuel) while a dead steam block waits for its restart.
   for (const r of FRP.reservePoints(ctx.faction.name, fuel)) add(r.entity, defines.inventory.chest, r.kind, r.item)
-  setSupplies(ctx.faction, points)
+  SUP.setSupplies(ctx.faction, points)
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -1529,12 +1531,15 @@ function feedSmelt(ctx: Ctx, s: { raw: string; product: string; per: number }, s
   const raw = s.raw
   const furnaces = furnacesFor(ctx, raw)
   let inbound = ctx.oreInbound[raw] ?? 0
+  const counted = SUP.supplyHoldings(ctx.faction, ctx.config.supplyMinTake).filter((h) => h.item === s.product)
   for (const f of furnaces) {
     inbound += f.get_inventory(defines.inventory.furnace_source)!.get_item_count(raw)
     // Review (B399): products the stock does not count yet are on their way too, as the ore they took: one in the
-    // making, and a result under the crew's take minimum (supply points count from it up).
+    // making, and a result too small for the crew to fetch (`supplyHoldings`).
     const made = f.get_inventory(defines.inventory.furnace_result)!.get_item_count(s.product)
-    inbound += ((made < ctx.config.supplyMinTake ? made : 0) + (f.is_crafting() ? 1 : 0)) * s.per
+    let stocked = 0
+    for (const h of counted) if (h.entity === f) stocked += h.amount
+    inbound += (math.max(0, made - stocked) + (f.is_crafting() ? 1 : 0)) * s.per
   }
   let need = math.ceil(short * s.per) - inbound
   let free = (ctx.depotStock[raw] ?? 0) - (ctx.oreInbound[raw] ?? 0)
@@ -2153,11 +2158,7 @@ function pruneBoard(faction: FactionState, tick: number): void {
     for (const goal of f.goals) {
       if (goal.status !== "planning" && goal.status !== "building") continue
       const b = goal.plan !== undefined ? storage.planner?.entries[goal.plan]?.build : undefined
-      for (const id of b?.clearJobs ?? []) needed[id] = true
-      for (const id of b?.placeJobs ?? []) needed[id] = true
-      for (const id of b?.upgradeJobs ?? []) needed[id] = true
-      for (const id of goal.growBuild?.clearJobs ?? []) needed[id] = true
-      for (const id of goal.growBuild?.placeJobs ?? []) needed[id] = true
+      for (const id of goalJobs(goal, b)) needed[id] = true
     }
   }
   for (const [idx, job] of pairs(board.jobs)) {

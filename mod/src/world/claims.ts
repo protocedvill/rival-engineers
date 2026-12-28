@@ -2,6 +2,7 @@ import { LuaEntity, LuaSurface } from "factorio:runtime"
 import { keyX, keyY, tkey } from "../planner/grid"
 import { claimOreFieldTile, hasOreFieldTile } from "./claim-index"
 import { findEntities } from "../work"
+import { isPassing } from "./passing"
 
 // Ground claims between factions (M5a.2). A faction's `brain.reserved` tiles are its claim on the ground: bootstrap
 // sites and their margins, and every adopted plan's tiles (modules with a 1-tile margin, routes, poles), built or not.
@@ -88,11 +89,9 @@ export function claimOwner(faction: string, surface: string, k: number): string 
   return undefined
 }
 
-const NOT_STRUCTURES: Record<string, boolean> = { character: true, "character-corpse": true, corpse: true, "item-entity": true, projectile: true }
-
 /**
  * Entities of another (non-neutral) force on tile key `keys`, including ghosts: other factions' and players'
- * structures. Trees, rocks, cliffs and ore are neutral; characters and corpses don't count.
+ * structures. Trees, rocks, cliffs and ore are neutral; what only passes (`isPassing`) doesn't count.
  */
 export function foreignEntitiesOn(surface: LuaSurface, force: string, keys: number[]): LuaEntity[] {
   if (keys.length === 0) return []
@@ -112,7 +111,7 @@ export function foreignEntitiesOn(surface: LuaSurface, force: string, keys: numb
   }
   const out: LuaEntity[] = []
   for (const e of findEntities(surface, { area: { left_top: { x: x1, y: y1 }, right_bottom: { x: x2, y: y2 } } })) {
-    if (!e.valid || NOT_STRUCTURES[e.type]) continue
+    if (!e.valid || isPassing(e)) continue
     const f = e.force.name
     if (f === force || f === "neutral") continue
     if (entityOnKeys(e, want)) out.push(e)

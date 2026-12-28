@@ -4,6 +4,7 @@
 // ghost is selected), then ghosts on the faction's force with place (and fuel) jobs, so the crew build it physically.
 // The Factory Graph of a plan is exported to JSON for tools/render (D29).
 
+import { isPassing } from "../world/passing"
 import * as PF from "../profiling"
 import { evictableTiles } from "../strategy/evict"
 import type { JobId, RouteId } from "../shared/ids"
@@ -800,9 +801,6 @@ export function layoutEntityKeys(layout: LayoutState): Record<string, boolean> {
   return keys
 }
 
-/** Types under a ghost that are not built structures (B453: a robot flying over is not in the way). */
-const NOT_STRUCTURES = ["entity-ghost", "tile-ghost", "character", "character-corpse", "item-request-proxy", "item-entity", "construction-robot", "logistic-robot"]
-
 /**
  * B42: the faction's own built entities under `ghost` that the layout (`layoutEntityKeys`) does not plan: an obsolete
  * route piece put back, say. Nothing else removes them, so the ghost could never be placed. A live entity with the
@@ -813,7 +811,7 @@ export function strayUnder(surface: LuaSurface, force: string, planned: Record<s
   const area = { left_top: { x: box.left_top.x + 0.05, y: box.left_top.y + 0.05 }, right_bottom: { x: box.right_bottom.x - 0.05, y: box.right_bottom.y - 0.05 } }
   const out: LuaEntity[] = []
   for (const e of findEntities(surface, { area, force })) {
-    if (NOT_STRUCTURES.indexOf(e.type) >= 0) continue
+    if (e.type === "entity-ghost" || isPassing(e)) continue
     if (e.name === ghost.ghost_name && e.position.x === ghost.position.x && e.position.y === ghost.position.y) continue
     if (planned[string.format("%s@%g,%g", e.name, e.position.x, e.position.y)]) continue
     out.push(e)

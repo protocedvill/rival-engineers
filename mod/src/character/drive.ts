@@ -1,6 +1,7 @@
 import { LuaEntity, MapPosition } from "factorio:runtime"
 import { Config } from "../config"
 import { countWork } from "../work"
+import { onEntityChanged } from "../planner/terrain"
 import { forgetPathRequest, getPathRequest } from "./pathing"
 import { distance } from "./steering"
 import { ActionStats, DriveState, WalkState } from "./types"
@@ -69,7 +70,10 @@ export function leaveVehicle(character: LuaEntity, config: Config): void {
   car.riding_state = { acceleration: defines.riding.acceleration.nothing, direction: defines.riding.direction.straight }
   car.set_driver(undefined)
   // mine_entity moves the vehicle and its fuel into the member's inventory; if that is full the vehicle stays parked.
-  if (!character.mine_entity(car, false)) log(string.format("[rival-engineers] drive: could not pick up the %s at %.1f,%.1f", car.name, car.position.x, car.position.y))
+  if (character.mine_entity(car, false)) return
+  log(string.format("[rival-engineers] drive: could not pick up the %s at %.1f,%.1f", car.name, car.position.x, car.position.y))
+  // B567: driven, it was no obstacle to the terrain scan (`isPassing`); parked, it is one.
+  onEntityChanged(car)
 }
 
 function carried(character: LuaEntity, item: string): number {

@@ -16,10 +16,13 @@ import { addEdge, addNode, newGraph } from "../planner/logical"
 import { newRoutingJob, runJob } from "../planner/plan"
 import { selectPolicy } from "../planner/policy"
 import { planReroute } from "../planner/reroute"
-import { claimView, obstaclesUnder, stampParts } from "../planner/runtime"
+import { claimView, obstaclesUnder, stampParts, strayUnder } from "../planner/runtime"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { startBootstrap } from "../strategy/bootstrap"
 import { sealedConsumers } from "../strategy/fuel"
+import { foreignEntitiesOn } from "../world/claims"
+import { leaveVehicle } from "../character/drive"
+import { supplyStock, takeable } from "../jobs/supply"
 import { claimOreField } from "../world/claims"
 import { at, createLab, Lab } from "./lab"
 import { followRoute } from "./route-lab"
@@ -1462,6 +1465,58 @@ describe("faction conflicts", () => {
     const d = applyDiff(s, a, [], specs, {}, layout)
     assert(d.failed.length === 0 && d.ghosts.length === 2, `both ghosts stand under the robots (${d.failed.join("; ")})`)
     for (const r of robots) assert(r.valid, "the robot is untouched")
+    // B567: nor for the scan, for a ghost's strays or for another faction, by the one rule (`isPassing`).
+    const tiles = specs.map((e) => tkey(math.floor(e.x), math.floor(e.y)))
+    assert(foreignEntitiesOn(s, "some-other-force", tiles).every((e) => e.type === "entity-ghost"), "no structure to another faction")
+    for (const g of d.ghosts) assert(strayUnder(s, a.force, {}, g).length === 0, "no stray under its ghost")
+    for (const g of d.ghosts) g.destroy()
+    const view = terrainView(scan(lab, `conf-robot-${seq}`, a.force))
+    for (const e of specs) assert(view.block(math.floor(e.x), math.floor(e.y)) === FREE, "free ground in the scan")
+  })
+
+  test("B567: a car is in the way while it is parked, not while it is driven", () => {
+    const lab = createLab(24)
+    const a = faction(lab, "car-over", -10, 10)
+    const s = lab.surface
+    const car = s.create_entity({ name: "car", position: at(lab, 0, 0), force: a.force })!
+    const key = [tkey(math.floor(car.position.x), math.floor(car.position.y))]
+    assert(foreignEntitiesOn(s, "some-other-force", key).length === 1, "parked: a structure")
+    const driver = s.create_entity({ name: "character", position: at(lab, 4, 0), force: a.force })!
+    car.set_driver(driver)
+    assert(foreignEntitiesOn(s, "some-other-force", key).length === 0, "driven: passing through")
+    // Left behind because the member's pockets are full: the scan sees it again.
+    const t = scan(lab, `conf-car-${seq}`, a.force)
+    ;(storage.terrains ??= {})[`conf-car-${seq}`] = t
+    const [cx, cy] = [math.floor(car.position.x), math.floor(car.position.y)]
+    assert(terrainView(t).block(cx, cy) === FREE, "driven: free ground in the scan")
+    const main = driver.get_main_inventory()!
+    for (let i = 0; i < main.length; i++) main.insert({ name: "wooden-chest", count: 50 })
+    leaveVehicle(driver, getConfig())
+    assert(car.valid && car.get_driver() === undefined, "it stays, parked")
+    while (stepTerrain(t, 100) > 0) {
+      // synchronous rescan
+    }
+    assert(terrainView(t).block(cx, cy) === OWN, "parked: in the way again")
+    delete storage.terrains![`conf-car-${seq}`]
+  })
+
+  // B568: the brain counts what the crew would take: a small holding too when nothing else has the item (B311).
+  test("B568: brain and crew agree on what a small holding is worth", () => {
+    const lab = createLab(24)
+    const a = faction(lab, "small-stock", -10, 10)
+    const chest = (x: number): LuaEntity => lab.surface.create_entity({ name: "iron-chest", position: at(lab, x, 0), force: a.force })!
+    const small = chest(0)
+    const large = chest(3)
+    small.insert({ name: "splitter", count: 4 })
+    a.supplies = [small, large].map((entity) => ({ entity, inventory: defines.inventory.chest, kind: "chest-out" as const }))
+    assert((supplyStock(a, 5)["splitter"] ?? 0) === 4, "the only four splitters count")
+    large.insert({ name: "splitter", count: 20 })
+    assert(supplyStock(a, 5)["splitter"] === 20, "not once another chest has plenty")
+    assert(takeable(a, 5).filter((h) => h.item === "splitter").map((h) => h.amount).join(",") === "20", "as the crew sees it")
+    // All 20 are being fetched: the four are the only ones left to take, and the 20 still count for the job that fetches them.
+    a.reservedAt = { [large.unit_number!]: { splitter: 20 } }
+    assert(takeable(a, 5).filter((h) => h.item === "splitter").map((h) => h.amount).join(",") === "4", "the crew can take the four")
+    assert(supplyStock(a, 5)["splitter"] === 24, `the brain counts them too (${supplyStock(a, 5)["splitter"]})`)
   })
 
   // B381 (fx4 seed 555555, 6.6-8.3 h): a tier rework queued 665 in-place swaps on a mine's ore routes; the layout said
