@@ -1400,6 +1400,11 @@ function laidAhead(entry: PlannerEntry, faction: FactionState, b: BuildState): b
         const own = partEntities(layout, { modules: [id], routes: [], poles: [] })
         if (own.some((e) => pre.blocked[specKey(e)] !== undefined || !free(e)) || heldInWay(faction, olds, own).length > 0) continue
         const r = stampParts(surface, entry.force, layout, { modules: [id], routes: [], poles: [] }, true)
+        if (r.failed.length > 0) {
+          // A piece could not be placed: the whole module waits for the final stamp, which retries it.
+          for (const g of r.entities) if (g.valid) g.destroy()
+          continue
+        }
         ;(b.aheadModules ??= []).push(id)
         for (const g of r.entities) {
           ;(b.aheadGhosts ??= []).push(g)
