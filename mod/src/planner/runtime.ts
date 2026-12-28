@@ -261,7 +261,7 @@ export function factionView(entry: PlannerEntry, base: TerrainView): TerrainView
 /** The consumer ports (`module.port`) a plan's belts and pipes go to. */
 function portsFed(entry: PlannerEntry): Record<string, boolean> {
   const out: Record<string, boolean> = {}
-  for (const c of entry.request.connections ?? []) out[`${c.to.module}.${c.to.port}`] = true
+  for (const c of entry.request?.connections ?? []) out[`${c.to.module}.${c.to.port}`] = true
   return out
 }
 
