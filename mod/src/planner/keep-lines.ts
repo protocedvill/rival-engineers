@@ -10,6 +10,7 @@ import { laneTag, portTag } from "./claim-tags"
 import { routeClaimConflict } from "./claims"
 import { ccw, cw, dirIndex, DX, DY, FOREIGN, keyX, keyY, TerrainView, tkey } from "./grid"
 import { commitRoute, findModule, findPort, LayoutState, lineKey, PlacedModule, PortRef, portOutside, portTile, Route, RouteStep, spanConflicts } from "./layout"
+import type { ProtoFacts } from "../modules/facts"
 import type { LayoutPolicy } from "./policy"
 import { RouteRequest, routeNow } from "./router"
 import type { BeltTier } from "./capacity"
@@ -46,7 +47,7 @@ interface Kept {
  * `layout` already. `terrain` reads their old tiles as free. Undefined: the module's own undergrounds cut a kept tunnel
  * (B406), and `layout` is spent.
  */
-export function keepLines(base: LayoutState, layout: LayoutState, terrain: TerrainView, policy: LayoutPolicy, tier: BeltTier, id: string, ripped: RouteId[]): KeptLines | undefined {
+export function keepLines(base: LayoutState, layout: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, ripped: RouteId[]): KeptLines | undefined {
   const out: KeptLines = { kept: [], relaid: [], left: [] }
   const m = findModule(layout, id)
   const was = findModule(base, id)
@@ -69,7 +70,7 @@ export function keepLines(base: LayoutState, layout: LayoutState, terrain: Terra
   const ends = moduleTunnelEnds(m.def)
   for (const rid of order) {
     const old = base.routes[rid]
-    const next = old !== undefined ? keepOne(base, layout, terrain, policy, tier, m, was, old, gone, ripped) : undefined
+    const next = old !== undefined ? keepOne(base, layout, terrain, policy, tierOf(old, tier, facts), m, was, old, gone, ripped) : undefined
     if (next === undefined) {
       out.left.push(rid)
       if (old !== undefined) for (const k of old.tiles) gone[k] = true
@@ -82,6 +83,12 @@ export function keepLines(base: LayoutState, layout: LayoutState, terrain: Terra
     for (const k of next.dropped) gone[k] = true
   }
   return out
+}
+
+/** The growth's `tier` with the line's own pieces, and what its own underground belt spans (1: no undergrounds yet). */
+function tierOf(old: Route, tier: BeltTier, facts: ProtoFacts): BeltTier {
+  const max = tier.maxUnderground === 1 ? 1 : facts.entity(old.underground)?.maxUnderground ?? tier.maxUnderground
+  return { ...tier, belt: old.belt, underground: old.underground, splitter: old.splitter, maxUnderground: max }
 }
 
 /** The route a line's far end joins (its merge), when that is not the line it taps. */
@@ -253,7 +260,7 @@ function relay(base: LayoutState, layout: LayoutState, terrain: TerrainView, pol
     const rest = splice(old, g.p, g.at, [], old.startDir, tap)
     if (rest === undefined) continue
     commitRoute(layout, rest.route)
-    const req: RouteRequest = { id: `relay:${old.id}`, conn: old.conn, item: old.item, from: old.from, to: old.to, start: g.start, goal: g.goal, merge: g.merge, tier: { ...tier, belt: old.belt, underground: old.underground, splitter: old.splitter }, own }
+    const req: RouteRequest = { id: `relay:${old.id}`, conn: old.conn, item: old.item, from: old.from, to: old.to, start: g.start, goal: g.goal, merge: g.merge, tier, own }
     const found = routeNow(layout, terrain, policy, req).route
     takeOut(layout, rest.route)
     if (found !== undefined) return splice(old, g.p, g.at, found.steps, startMoved ? g.start.dir : old.startDir, tap)

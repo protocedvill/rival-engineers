@@ -280,7 +280,7 @@ function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts,
     }
   }
   // P138: what the new ground does not touch goes back where it stood.
-  const kept = putBack ? keepLines(base, layout, view, policy, tier, id, ripped) : { kept: [], relaid: [], left: ripped }
+  const kept = putBack ? keepLines(base, layout, view, facts, policy, tier, id, ripped) : { kept: [], relaid: [], left: ripped }
   if (kept === undefined) return failedGrowth(base, "a kept tunnel would be cut")
   const relaid: string[] = []
   if (putBack) {
