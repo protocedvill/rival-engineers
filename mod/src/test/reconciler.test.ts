@@ -1,10 +1,11 @@
 import { fieldPotential, wellRate } from "../strategy/oil"
 import { LuaEntity, LuaForce, LuaSurface } from "factorio:runtime"
-import { getJob } from "../jobs/board"
+import { getJob, isReady } from "../jobs/board"
+import { hold, release } from "../jobs/held"
 import { clearConfigOverrides, getConfig, setConfigOverride } from "../config"
 import { moduleId, connectionId, routeId } from "../shared/ids"
 import type { ModuleId } from "../shared/ids"
-import { addPlaceJob, addStockpile, createFaction, destroyFaction } from "../jobs/faction"
+import { addClearJob, addPlaceJob, addStockpile, createFaction, destroyFaction } from "../jobs/faction"
 import { FactionState } from "../jobs/types"
 import { encodeWells, miningOutpost } from "../modules/generators"
 import { generatedModule } from "../modules/library"
@@ -22,7 +23,7 @@ import { newRoutingJob, runJob } from "../planner/plan"
 import { tryExpand } from "../planner/placement"
 import { prepareWholePatchPlacement } from "../planner/whole-patch"
 import { selectPolicy } from "../planner/policy"
-import { beforeBreak, placeBeforeBreak, stampParts } from "../planner/runtime"
+import { beforeBreak, leavingPieces, placeBeforeBreak, stampParts } from "../planner/runtime"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { startBootstrap } from "../strategy/bootstrap"
 import { unbuiltPoles } from "../strategy/built-poles"
@@ -626,6 +627,38 @@ describe("M5b reconciler", () => {
     serviceRetiring(ctx)
     assert(findModule(f.layout, moduleId("old")) === undefined && f.graph.nodes["old"] === undefined, "the new mine stands: the old one goes")
     assert(nextFeeds(f).some((x) => x.node === "next" && x.key === "smelter.in-ore"), "and the port waits for the new one's belt")
+    // B591: it leaves the plans, but stands and works until that belt does.
+    const jobs = (): { held?: boolean }[] => faction.board.active.map((id) => faction.board.jobs[id]).filter((j) => j.payload.kind === "clear")
+    const drill = s.find_entities_filtered({ type: "mining-drill", force: faction.force })[0]
+    assert(faction.handovers?.length === 1 && faction.handovers[0].ports.join() === "smelt.in-ore", `it is held for the smelter's port: ${serpent.line(faction.handovers?.map((h) => h.ports))}`)
+    assert(jobs().length > 0 && jobs().every((j) => j.held === true) && !drill.to_be_deconstructed(), "nobody may pick it up yet")
+    const at0 = tkey(math.floor(drill.position.x), math.floor(drill.position.y))
+    assert(leavingPieces(faction, s.name)[at0] === undefined && leavingPieces(faction, s.name, { "other.in": true })[at0] === undefined, "for other plans its ground is taken")
+    assert(leavingPieces(faction, s.name, { "smelt.in-ore": true })[at0] === drill, "the plan that feeds the smelter may use it")
+    // Without power it brings nothing: it goes.
+    serviceRetiring(ctx)
+    assert(faction.handovers === undefined && jobs().every((j) => j.held === undefined), "it brings nothing any more: it is let go")
+  })
+
+  test("B591: a build lays what touches nothing standing first; then the old line goes and the rest follows", () => {
+    const lab = createLab(24)
+    const { faction } = testFaction(lab, 0, 0)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    // An old line runs east across the way of a new one that runs north.
+    const old: LuaEntity[] = []
+    for (let x = -3; x <= 3; x++) old.push(s.create_entity({ name: "transport-belt", position: { x: ox + x + 0.5, y: oy + 0.5 }, direction: EAST, force: faction.force })!)
+    const ids = old.map((e) => addClearJob(faction, e))
+    hold(faction, "old", ["smelt.in"], ids)
+    const specs = [3, 2, 1, 0, -1, -2].map((y) => ({ name: "transport-belt", x: ox + 0.5, y: oy + y + 0.5, dir: NORTH, owner: "route:x" })) as unknown as Parameters<typeof placeBeforeBreak>[2]
+    const jobs = placeBeforeBreak(s, faction, specs, [], [], () => true, { priority: 50 })
+    const ghost = (y: number): boolean => s.find_entities_filtered({ name: "entity-ghost", position: { x: ox + 0.5, y: oy + y + 0.5 } }).length > 0
+    assert(jobs.length === 4 && ghost(3) && ghost(2) && ghost(-1) && ghost(-2), `all but the crossing and the belt that would run into it (${jobs.length})`)
+    assert(!ghost(0) && !ghost(1), "those two wait")
+    assert(old.every((e) => e.valid && !e.to_be_deconstructed()) && ids.every((id) => !isReady(faction.board, faction.board.jobs[id], game.tick)), "the old line works on")
+    release(faction, faction.handovers![0], "test")
+    assert(faction.handovers === undefined && ids.every((id) => isReady(faction.board, faction.board.jobs[id], game.tick)), "then it goes")
   })
 
   test("D67, D76: a science chain's mine with less than factory-mine-lead-minutes of ore left retires; 0 turns it off", () => {

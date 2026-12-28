@@ -78,6 +78,9 @@ function tryGenerate(facts: ProtoFacts, gen: GeneratorName, params: Record<strin
   return ok ? (def as ModuleDef) : undefined
 }
 
+/** B589: the parameter that names a machine of this prototype type, for the generators that keep it out of `params`. */
+const MACHINE_PARAMS: Record<string, string> = { furnace: "furnace", lab: "lab", "mining-drill": "drill", boiler: "boiler", generator: "engine" }
+
 /** Recover entity parameters omitted by older generators from the entities already in the template. */
 function regenerationParams(def: ModuleDef, facts: ProtoFacts): Record<string, number | string> {
   const params = { ...def.params }
@@ -86,10 +89,13 @@ function regenerationParams(def: ModuleDef, facts: ProtoFacts): Record<string, n
   for (const e of def.entities) {
     const f = facts.entity(e.name)
     if (f === undefined) continue
+    // B589: a column whose furnaces are steel was generated again with stone ones, stood nowhere in place, and never got
+    // the faster belts.
+    const machine: string | undefined = MACHINE_PARAMS[f.type]
+    if (machine !== undefined) params[machine] ??= e.name
     // B332: older definitions omitted the pole. Keep its type when regenerating.
     if (f.type === "electric-pole") params.pole ??= e.name
     if (!cell) {
-      if (params.pole !== undefined) break
       continue
     }
     if (f.type === "inserter") {

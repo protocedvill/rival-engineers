@@ -510,6 +510,9 @@ function isCrew(d: { to: string }): boolean {
   return d.to === CREW
 }
 
+/** The generators that assemble the same item from different inputs: a built one keeps its kind (`addProducer`). */
+const ASSEMBLED: Record<string, boolean> = { "assembler-row": true, "red-line": true, "circuit-block": true, "engine-cell": true, "robot-cell": true }
+
 /** The generators whose solid product passes a chest the crew takes from (`chestFor`). */
 const CHESTED: Record<string, boolean> = { "smelter-column": true, "red-line": true, "circuit-block": true, "engine-cell": true, "assembler-row": true, "chem-row": true }
 
@@ -1311,9 +1314,8 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   // input, circuit-block split copper, robot-cell frame inputs) do not exist on an assembler row built before the
   // change; planning to them failed "no belt-in port". New roles still get the cell.
   const builtGen = ctx.builtGenerators?.[builtRole]
-  if (builtGen !== undefined && builtGen !== gen && (builtGen === "assembler-row" || builtGen === "circuit-block" || builtGen === "engine-cell" || builtGen === "robot-cell")) {
-    if (gen === "engine-cell" || gen === "robot-cell" || gen === "circuit-block" || gen === "assembler-row") gen = builtGen
-  }
+  // B604: the red line too (since P136 boilers and fast belts are stocked from one; older saves have assembler rows).
+  if (builtGen !== undefined && gen !== undefined && ASSEMBLED[builtGen] === true && ASSEMBLED[gen] === true) gen = builtGen as GeneratorName
   if (gen === undefined) {
     w.errors.push(`no module makes ${item}`)
     return
@@ -1372,11 +1374,10 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   }
   // M7 (C, user request in-session 2026-11-03): a top-up into a belt that still feeds its consumer (a merge edge) below
   // `factory-min-top-up` items/s gets no provider: seed 11 g111 planned a coal mine and a 550-tile belt for 0.004/s.
-  // A lab feed is the stage target itself. A residual there must survive even when an existing belt carries most of it.
+  // Labs as well (audit 27; user, in-session 2026-12-28: "1, 2, are good").
   const minTopUp = ctx.minTopUp ?? 0
   if (fixedCapacity === undefined && !plannedParallel && minTopUp > 0 && mergePorts !== undefined) {
-    const kept = consumers.filter((c) => mergePorts![`${c.to}.${c.toPort}`] !== true || c.rate >= minTopUp - EPS ||
-      w.nodes.some((n) => n.role === c.to && n.kind === "labs"))
+    const kept = consumers.filter((c) => mergePorts![`${c.to}.${c.toPort}`] !== true || c.rate >= minTopUp - EPS)
     if (kept.length < consumers.length) {
       for (const c of consumers) if (kept.indexOf(c) < 0) rate -= c.rate
       consumers = kept
