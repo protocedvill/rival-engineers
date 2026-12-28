@@ -515,6 +515,10 @@ test("B291: a sealed provider's hold lasts while its goal builds, at most twice 
   const into = (toPort: string): GoalSpec => ({ kind: "production", nodes: [], edges: [{ role: `p=>c.${toPort}`, from: "p", to: "c", toPort }, { role: "p=>d.in", from: "p", to: "d", toPort: "in" }] }) as unknown as GoalSpec
   eq(heldBy(into("in-ore"), { "c.in-ore": "g141" }) ?? "-", "c's walled-in in-ore moves after goal g141 (B577)", "its feeder's goal waits")
   eq(heldBy(into("in-fuel"), { "c.in-ore": "g141" }) ?? "-", "-", "another port of it does not")
+  // B585: a goal whose plan failed is asked with its failed connections only: a held one that did route is no reason to wait.
+  const failed = (role: string): GoalSpec => { const g = into("in-ore"); return { ...g, edges: g.edges.filter((e) => e.role === role) } }
+  eq(heldBy(failed("p=>c.in-ore"), { "c.in-ore": "g141" }) ?? "-", "c's walled-in in-ore moves after goal g141 (B577)", "the held connection failed: wait")
+  eq(heldBy(failed("p=>d.in"), { "c.in-ore": "g141" }) ?? "-", "-", "another failed: try again")
   const held = { sealHolds: { c: { goal: "g1", tick: 1 }, "c.in-ore": { goal: "g1", tick: 1 }, "c~2.in-ore": { goal: "g1", tick: 1 } } } as unknown as FactoryState
   dropHolds(held, "c")
   eq(Object.keys(held.sealHolds!).join(), "c~2.in-ore", "a module that moved is held no longer, its parallel is")

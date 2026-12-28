@@ -2223,6 +2223,17 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
         return false
       },
     }
+    // P80: the goals an urgent one waits for go ahead of other builds too (power is above them already).
+    const hurryHolders = (): void => {
+      if (g.restores !== true) return
+      for (const e of g.edges) {
+        const id = failures.some((x) => x.key === e.role) ? (f.sealHolds?.[e.from] ?? f.sealHolds?.[CS.portKey(e.to, e.toPort ?? "")])?.goal : undefined
+        const by = id !== undefined ? f.goals.find((o) => o !== g && o.status === "building" && o.id === id) : undefined
+        if (by === undefined || by.kind === "power" || by.hurried === true) continue
+        const n = GH.hurryGoal(ctx.faction.board.jobs, by, GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY), by.plan !== undefined ? RT.getPlannerEntry(by.plan)?.build : undefined, by.growBuild)
+        log(`[rival-engineers] faction ${ctx.faction.name}: goal ${by.id} goes ahead of other builds: urgent goal ${g.id} waits for its route (P80, ${n} jobs raised)`)
+      }
+    }
     // B316 (b315 seed 222: g18/g28 learned "no tap"/"no merge" from B314's refusal, for good): a route that may only
     // start or merge on another goal's unbuilt route holds its provider (B291's seal hold) until that goal has built; when
     // nothing else failed, the goal waits instead of failing.
@@ -2249,13 +2260,7 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
         g.deferred = true
         g.busyWait = true
       }
-      // P80: the goals an urgent one waits for go ahead of other builds too (power is above them already).
-      if (g.restores === true) for (const e of g.edges) {
-        const by = failures.some((x) => x.key === e.role) ? f.goals.find((o) => o !== g && o.status === "building" && o.id === f.sealHolds?.[e.from]?.goal) : undefined
-        if (by === undefined || by.kind === "power" || by.hurried === true) continue
-        const n = GH.hurryGoal(ctx.faction.board.jobs, by, GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY), by.plan !== undefined ? RT.getPlannerEntry(by.plan)?.build : undefined, by.growBuild)
-        log(`[rival-engineers] faction ${ctx.faction.name}: goal ${by.id} goes ahead of other builds: urgent goal ${g.id} waits for its route (P80, ${n} jobs raised)`)
-      }
+      hurryHolders()
       if (free !== undefined) {
         // B442: planned again at once without them; each round leaves out at least one, so this ends.
         log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} goes on with ${free.length} of ${g.edges.length} connections; left out for now: ${why.join("; ")} (B442)`)
@@ -2373,6 +2378,24 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
       transitionGoal(g, "failed")
       g.deferred = true
       g.reason = `replan after relocating ${moved}: ${g.reason}`
+      return
+    }
+    // B585 (`full10` seed 3333, 5.5-6 h): its move waits for another goal, so this one waits too (B291 held new goals only:
+    // g102 and g103 spent three more plans each on the same walled-in inlet, and 8 failures in a row stopped the game).
+    // Only when nothing else failed: another failure needs its own remedy below.
+    const sealHeld = GH.sealHeld(f, ctx.tick, ctx.config.stallTicks)
+    let sealWait: string | undefined
+    for (const x of contest !== undefined ? [] : failures) {
+      sealWait = GH.heldBy({ kind: g.kind, edges: g.edges.filter((e) => e.role === x.key) }, sealHeld)
+      if (sealWait === undefined) break
+    }
+    if (sealWait !== undefined) {
+      hurryHolders()
+      transitionGoal(g, "failed")
+      g.deferred = true
+      g.busyWait = true
+      g.reason = `${sealWait}: ${g.reason}`
+      log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} waits: ${sealWait} (B585)`)
       return
     }
     // A plan can prove that the faction's *known* ground is exhausted (no free ore patch in the region, every known
