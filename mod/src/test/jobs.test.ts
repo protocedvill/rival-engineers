@@ -1500,6 +1500,60 @@ describe("job board", () => {
     })
   })
 
+  // B587 (rand20 seed 5387208, min 333-368): the inserter chosen first stood under a tree the walled-in member could not
+  // reach, so it could not be taken up; it was chosen again 1,360 times, and the pipes that blocked the member never.
+  test("B587: a pick-up that cannot be done from inside an enclosure gives the next piece its turn", () => {
+    const lab = createLab(24)
+    const faction = createFaction("b587-turns", { position: at(lab, 0.5, 0.5), crew: 1, starterItems: {} })
+    // One free tile: the member stays where the inserter is in reach and the tree is not.
+    for (let x = 0; x <= 2; x++) {
+      for (let y = 0; y <= 2; y++) {
+        if (x === 1 && y === 1) continue
+        lab.surface.create_entity({ name: "pipe", position: at(lab, x - 0.5, y - 0.5), force: faction.force })
+      }
+    }
+    const inserter = lab.surface.create_entity({ name: "burner-inserter", position: at(lab, 3.5, 1.5), force: faction.force })!
+    lab.surface.create_entity({ name: "tree-01", position: at(lab, 3.6, 2.8) })
+    const chest = lab.surface.create_entity({ name: "iron-chest", position: at(lab, 10.5, 0.5), force: faction.force })!
+    chest.insert({ name: "wooden-chest", count: 1 })
+    addStockpile(faction, chest)
+    lab.surface.create_entity({ name: "entity-ghost", inner_name: "wooden-chest", position: at(lab, 10.5, 6.5), force: faction.force })
+    planGhosts(faction)
+    awaitEscape(
+      faction,
+      60 * 60 * 3,
+      () => lab.surface.count_entities_filtered({ name: "wooden-chest", force: faction.force }) === 1,
+      () => {
+        const m = storage.crew[faction.crew[0]]
+        assert(inserter.valid, "the inserter under the tree could be taken up: the test no longer shows the case")
+        assert((m.stats.unboxed ?? 0) >= 2 && (m.stats.unboxed ?? 0) <= 4, `the inserter once, then a pipe: ${m.stats.unboxed ?? 0} pick-ups`)
+      },
+    )
+  })
+
+  // B587 review: the only own piece in reach cannot be taken up; the rocks around the member can be mined.
+  test("B587: when its only own piece in reach had its turn, a walled-in member mines its way out", () => {
+    const lab = createLab(24)
+    const faction = createFaction("b587-rocks", { position: at(lab, 0.5, 0.5), crew: 1, starterItems: {} })
+    for (const [x, y] of [[-1.4, 0.5], [2.4, 0.5], [0.5, -1.4], [0.5, 2.4], [-1.2, -1.2], [2.2, -1.2], [-1.2, 2.2], [2.2, 2.2]]) lab.surface.create_entity({ name: "big-rock", position: at(lab, x, y) })
+    const inserter = lab.surface.create_entity({ name: "burner-inserter", position: at(lab, 3.5, 1.5), force: faction.force })!
+    lab.surface.create_entity({ name: "tree-01", position: at(lab, 3.6, 2.8) })
+    const chest = lab.surface.create_entity({ name: "iron-chest", position: at(lab, 10.5, 0.5), force: faction.force })!
+    chest.insert({ name: "wooden-chest", count: 1 })
+    addStockpile(faction, chest)
+    lab.surface.create_entity({ name: "entity-ghost", inner_name: "wooden-chest", position: at(lab, 10.5, 6.5), force: faction.force })
+    planGhosts(faction)
+    awaitEscape(
+      faction,
+      60 * 60 * 5,
+      () => lab.surface.count_entities_filtered({ name: "wooden-chest", force: faction.force }) === 1,
+      () => {
+        const m = storage.crew[faction.crew[0]]
+        assert(inserter.valid && (m.stats.unboxed ?? 0) >= 2, `the inserter first, then the rocks: ${m.stats.unboxed ?? 0}`)
+      },
+    )
+  })
+
   // B513 (ch10fix seed 98765, 10.8-16 h): between two boilers and a pipe, with the boilers' coal belt in reach: the belt was
   // picked up and re-placed for 5 game-hours, though a character walks over belts.
   test("B513: a boxed-in member leaves belts alone and picks up what blocks it", () => {

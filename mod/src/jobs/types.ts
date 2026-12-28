@@ -180,6 +180,8 @@ export interface CrewMember {
   noPaths?: number
   /** B22: ticks one over the earliest tick of the next escape attempt when the last found nothing to clear. */
   unboxRetryAt?: number
+  /** B587: how often this member was sent to the piece on a tile to get out of the enclosure around `at`; gone once it is away. */
+  unboxTried?: { at: { x: number; y: number }; tiles: Record<number, number> }
   /** B30: ready fuel/transfer jobs when the member last planned; only jobs not in it can preempt its batch. */
   planSeen?: number[]
   /** B31: the urgent job this member just dropped its batch for; its next plan takes it first. */

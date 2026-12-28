@@ -423,6 +423,7 @@ function pollActions(faction: FactionState, member: CrewMember, config: Config, 
     } else if (status === "succeeded" && ca.job === undefined) {
       member.noPaths = 0
     }
+    if (status === "succeeded") forgetTries(member)
     if (reason === "no-path" && action!.detail === "pathfinder found no path") noteIsland(faction, member, action!, tick)
     // M7c.8 (seed 11, `fresh-11`: 2077 haul/deposit jobs open for 400 game-min): the unbox used to run here, before the
     // action's job was handled, and an unbox with nothing to clear keeps the actions. A haul whose last take was the
@@ -531,6 +532,25 @@ interface EscapeTarget {
 }
 
 /**
+ * B587 (`rand20` seed 5387208, min 333-368): a member was sent 1,360 times to an inserter it could not take up (a tree out
+ * of its reach covers it); the pipes that did block it ranked after it. How often it was sent to `e` from this enclosure.
+ */
+function tries(member: CrewMember, e: LuaEntity): number {
+  return member.unboxTried?.tiles[tkey(math.floor(e.position.x), math.floor(e.position.y))] ?? 0
+}
+
+/** Pieces tried fewer times go first, whatever their kind: more than all other parts of a rank add up to. */
+const TRIED_RANK = 1e6
+
+/** B587: forgets the tries once the member is farther from them than an enclosure can be wide. */
+function forgetTries(member: CrewMember): void {
+  const at = member.unboxTried?.at
+  if (at === undefined || !member.character.valid) return
+  const p = member.character.position
+  if (math.max(math.abs(p.x - at.x), math.abs(p.y - at.y)) > math.sqrt(POCKET_MAX_TILES)) member.unboxTried = undefined
+}
+
+/**
  * B22: what a boxed-in member clears to get out. Own structures go one at a time (cheap first: small, then big;
  * a ghost re-places each once the member is out); if none stands in the way, it mines the trees and rocks in its
  * reach — all of them, up to `UNBOX_TREES_PER_ESCAPE`, so a ring of them actually opens. Only what the member can
@@ -545,19 +565,20 @@ function escapePlan(faction: FactionState, member: CrewMember): EscapeTarget[] {
   const offer = (e: LuaEntity, slot: number): void => {
     if (!c.can_reach_entity(e)) return
     const d = (e.position.x - p.x) ** 2 + (e.position.y - p.y) ** 2
-    const rank = slot * 100 + d
+    const rank = slot * 100 + d + tries(member, e) * TRIED_RANK
     if (best === undefined || rank < best.rank || (rank === best.rank && (e.unit_number ?? 0) < (best.entity.unit_number ?? 0))) {
       best = { entity: e, act: "pickUp", rank }
     }
   }
   // Bench2 seed 3333: an own entity the member stands inside (built over it) is the blocker: nothing else frees it.
   for (const e of findEntities(surface, { force: faction.force, position: p, collision_mask: "player" })) {
-    if (e.type !== "character" && e.type !== "entity-ghost" && (UNBOX_TYPES.indexOf(e.type) >= 0 || UNBOX_BIG_TYPES.indexOf(e.type) >= 0) && c.can_reach_entity(e)) return [{ entity: e, act: "pickUp", rank: -1 }]
+    if (e.type !== "character" && e.type !== "entity-ghost" && (UNBOX_TYPES.indexOf(e.type) >= 0 || UNBOX_BIG_TYPES.indexOf(e.type) >= 0) && c.can_reach_entity(e) && tries(member, e) === 0) return [{ entity: e, act: "pickUp", rank: -1 }]
   }
   for (const e of findEntities(surface, { force: faction.force, type: UNBOX_TYPES, area, collision_mask: "player" })) offer(e, UNBOX_TYPES.indexOf(e.type))
   for (const e of findEntities(surface, { force: faction.force, type: UNBOX_BIG_TYPES, area, collision_mask: "player" })) offer(e, UNBOX_TYPES.length + UNBOX_BIG_TYPES.indexOf(e.type))
   // Its own structures stand between it and the way out: open a hole one pick-up at a time.
-  if (best !== undefined) return [best]
+  // B587: when each had its turn and the member is still here, trees and rocks in reach come first.
+  if (best !== undefined && tries(member, best.entity) === 0) return [best]
   const treeArea: BoundingBoxArray = [[p.x - UNBOX_TREE_RADIUS, p.y - UNBOX_TREE_RADIUS], [p.x + UNBOX_TREE_RADIUS, p.y + UNBOX_TREE_RADIUS]]
   const found = findEntities(surface, { type: ["tree", "simple-entity"], area: treeArea })
   const trees: EscapeTarget[] = []
@@ -567,7 +588,7 @@ function escapePlan(faction: FactionState, member: CrewMember): EscapeTarget[] {
   }
   trees.sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : (a.entity.unit_number ?? 0) - (b.entity.unit_number ?? 0)))
   while (trees.length > UNBOX_TREES_PER_ESCAPE) trees.pop()
-  return trees
+  return trees.length === 0 && best !== undefined ? [best] : trees
 }
 
 /** M7c.8: most tiles the pocket search floods; a bigger open area is not a pocket (agent guess: a 30 × 30 enclosure). */
@@ -621,7 +642,7 @@ function pocketEscape(faction: FactionState, member: CrewMember): { entity: LuaE
       const ox = bx + (bx - fx)
       const oy = by + (by - fy)
       const opens = !seen[tkey(ox, oy)] && walkableTile(surface, ox, oy)
-      const rank = slot * 1000 + (opens ? 0 : 500) + math.abs(fx - sx) + math.abs(fy - sy)
+      const rank = slot * 1000 + (opens ? 0 : 500) + math.abs(fx - sx) + math.abs(fy - sy) + tries(member, e) * TRIED_RANK
       if (best === undefined || rank < best.rank) best = { entity: e, stand: { x: fx + 0.5, y: fy + 0.5 }, rank }
     }
   }
@@ -653,9 +674,11 @@ function unbox(faction: FactionState, member: CrewMember, tick: number, noPath: 
   // M7c.8 (fresh seed 11): walled into a pocket wider than its reach (water on three sides, the factory's own modules on
   // the fourth, every blocker 5+ tiles away): it walks to the pocket's edge and picks up an own entity there.
   let stand: MapPosition | undefined
-  if (plan.length === 0) {
+  const again = plan.length === 1 && plan[0].act === "pickUp" ? tries(member, plan[0].entity) : 0
+  if (plan.length === 0 || again > 0) {
     const pocket = pocketEscape(faction, member)
-    if (pocket !== undefined) {
+    // B587: every piece in reach had its turn: one farther along the edge, if it had fewer.
+    if (pocket !== undefined && (again === 0 || tries(member, pocket.entity) < again)) {
       plan = [{ entity: pocket.entity, act: "pickUp", rank: 0 }]
       stand = pocket.stand
     }
@@ -665,6 +688,11 @@ function unbox(faction: FactionState, member: CrewMember, tick: number, noPath: 
     member.unboxRetryAt = tick + UNBOX_RETRY_TICKS
     log(`[rival-engineers] faction ${faction.name}: member ${member.id} ${open ? `finds no path from open ground at ${math.floor(p.x)},${math.floor(p.y)}: it clears nothing (B459)` : `is stuck at ${math.floor(p.x)},${math.floor(p.y)} and nothing in reach to clear`}; retrying in ${UNBOX_RETRY_TICKS} ticks`)
     return
+  }
+  // B587: every piece had its turn: go round again, at the pace of an escape that found nothing.
+  if (plan[0].act === "pickUp" && tries(member, plan[0].entity) > 0) {
+    if (tick < (member.unboxRetryAt ?? 0)) return
+    member.unboxRetryAt = tick + UNBOX_RETRY_TICKS
   }
   resetMember(faction, member, tick)
   member.stats.unboxed = (member.stats.unboxed ?? 0) + 1
@@ -681,6 +709,9 @@ function unbox(faction: FactionState, member: CrewMember, tick: number, noPath: 
     return
   }
   const e = plan[0].entity
+  const tile = tkey(math.floor(e.position.x), math.floor(e.position.y))
+  member.unboxTried ??= { at: { x: p.x, y: p.y }, tiles: {} }
+  member.unboxTried.tiles[tile] = (member.unboxTried.tiles[tile] ?? 0) + 1
   // B42: an entity the planner already wants gone (an obsolete route piece, a growth's pick-up) is not re-placed: the
   // pick-up does its clear job — claimed here when it is open, so it ends done — and no ghost brings it back.
   const clearId = clearJobFor(faction, e)
