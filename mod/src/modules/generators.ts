@@ -20,7 +20,7 @@ import { finalizeModule, ModuleDraft } from "./build"
 import { ProtoFacts, RecipeFacts } from "./facts"
 import { inserterCapacity } from "./rates"
 import { placePoles } from "./poles"
-import { Dir, EAST, ModuleDef, ModuleEntity, NORTH, Port, SOUTH, WEST } from "./types"
+import { Dir, EAST, ModuleDef, ModuleRates, ModuleEntity, NORTH, Port, SOUTH, WEST } from "./types"
 
 export interface CommonParams {
   belt?: string
@@ -2150,6 +2150,182 @@ export function oilComplex(facts: ProtoFacts, p: OilComplexParams): ModuleDef {
 }
 
 // ---------------------------------------------------------------------------------------------------------
+// Oil plant that grows (P143, proposed)
+
+export interface OilPlantParams extends CommonParams {
+  /** Blocks of `OIL_UNIT_REFINERIES` refineries with their crackers and a lubricant plant. */
+  units: number
+  refinery?: string
+  chemPlant?: string
+  pipe?: string
+  pipeToGround?: string
+  processing?: string
+  heavyCracking?: string
+  lightCracking?: string
+  lubricant?: string
+}
+
+/** P143: tiles before the first block: the ports, the three connector columns and the poles. */
+const OIL_HEAD_W = 7
+/** P143: a block's width: two refineries, or four chemical plants, with their poles. */
+const OIL_UNIT_W = 14
+const OIL_UNIT_REFINERIES = 2
+/** The most blocks one plant grows to: twelve refineries, as before (`OIL_COMPLEX_MAX_REFINERIES`). */
+export const OIL_MAX_UNITS = 6
+
+/**
+ * P143 (proposed; replaces the oil complex of D81 and its rebuild, D103): the oil complex as equal blocks, so a plant grows
+ * by adding blocks at its east end while the rest keeps running. All ports are on the west edge: nothing that stands moves.
+ *
+ * Rows as in `oilComplex`, but water on 24 and crude on 26. West part: ports (column 0), water (1), heavy oil (3), light oil
+ * (5), poles (6); petroleum and lubricant pass under the columns to their ports. Each block, from its first column:
+ * light cracker 0-2, light cracker 3-5, heavy cracker 7-9, lubricant plant 10-12, poles at 6 and 13; refineries 0-4 and
+ * 6-10, poles at 5 and 12. With the vanilla recipes its crackers can take all the oil two refineries make.
+ */
+export function oilPlant(facts: ProtoFacts, p: OilPlantParams): ModuleDef {
+  const refinery = p.refinery ?? "oil-refinery"
+  const chem = p.chemPlant ?? "chemical-plant"
+  const pipe = p.pipe ?? "pipe"
+  const ptg = p.pipeToGround ?? "pipe-to-ground"
+  const units = p.units
+  if (units < 1 || units > OIL_MAX_UNITS) error(`oil-plant: units must be 1..${OIL_MAX_UNITS}`)
+  const L = new Layout(p.belt ?? "transport-belt", p.inserter ?? "inserter", p.pole ?? "small-electric-pole")
+  const proc = solidRecipe(facts, p.processing ?? "advanced-oil-processing")
+  const hc = solidRecipe(facts, p.heavyCracking ?? "heavy-oil-cracking")
+  const lc = solidRecipe(facts, p.lightCracking ?? "light-oil-cracking")
+  const lube = solidRecipe(facts, p.lubricant ?? "lubricant")
+  const water = need(fluidInBox(proc.ingredients, 1), `${proc.name}: no fluid in input box 1`)
+  const crude = need(fluidInBox(proc.ingredients, 2), `${proc.name}: no fluid in input box 2`)
+  const heavy = need(fluidInBox(proc.products, 1), `${proc.name}: no fluid in output box 1`)
+  const light = need(fluidInBox(proc.products, 2), `${proc.name}: no fluid in output box 2`)
+  const petroleum = need(fluidInBox(proc.products, 3), `${proc.name}: no fluid in output box 3`)
+  const lubricant = need(lube.products.find((x) => x.fluid === true), `${lube.name} makes no fluid`).name
+  const W = OIL_HEAD_W + OIL_UNIT_W * units
+  const rows: Record<string, number> = { [water]: 0, [heavy]: 2, [light]: 4 }
+  const outRows: Record<string, number> = { [lubricant]: 10, [light]: 12, [petroleum]: 14, [heavy]: 16 }
+  const inRows: Record<string, number> = { [water]: 24, [crude]: 26 }
+  // Connector columns and what crosses the west part on the ground.
+  const down = (x: number, y0: number, y1: number): void => {
+    for (let y = y0; y <= y1; y++) L.add(pipe, x + 0.5, y + 0.5)
+  }
+  const across = (y: number, x0: number, x1: number): void => {
+    for (let x = x0; x <= x1; x++) L.add(pipe, x + 0.5, y + 0.5)
+  }
+  down(1, 0, 24)
+  down(3, 2, 16)
+  down(5, 4, 12)
+  across(0, 2, W - 1)
+  across(2, 4, W - 1)
+  across(4, 6, W - 1)
+  across(12, 6, W - 1)
+  across(16, 4, W - 1)
+  across(24, 0, 0)
+  across(24, 2, W - 1)
+  across(26, 0, W - 1)
+  // Petroleum passes under the heavy oil and the water, lubricant under the light oil as well.
+  L.add(ptg, 0.5, 14.5, WEST)
+  L.add(ptg, 4.5, 14.5, EAST)
+  across(14, 5, W - 1)
+  L.add(ptg, 0.5, 10.5, WEST)
+  L.add(ptg, 6.5, 10.5, EAST)
+  across(10, 7, W - 1)
+  for (const y of [7.5, 13.5, 20.5]) L.poleAt(6.5, y)
+  // The power port, on the edge.
+  L.poleAt(0.5, 12.5)
+  const riser = (x: number, y0: number, to: number): void => {
+    const up = to < y0
+    if (math.abs(to - y0) === 1) {
+      L.add(pipe, x + 0.5, y0 + 0.5)
+      return
+    }
+    L.add(ptg, x + 0.5, y0 + 0.5, up ? SOUTH : NORTH)
+    L.add(ptg, x + 0.5, (up ? to + 1 : to - 1) + 0.5, up ? NORTH : SOUTH)
+  }
+  const risers = (machine: string, cx: number, cy: number, recipe: RecipeFacts, ins: Record<string, number>, outs: Record<string, number>): void => {
+    for (let b = 1; b <= 3; b++) {
+      const fin = fluidInBox(recipe.ingredients, b)
+      if (fin !== undefined) {
+        const t = boxTile(facts, machine, "input", b, cx, cy, 0)
+        riser(t.x, t.y, need(ins[fin], `oil-plant: no input manifold for ${fin}`))
+      }
+      const fout = fluidInBox(recipe.products, b)
+      if (fout !== undefined) {
+        const t = boxTile(facts, machine, "output", b, cx, cy, 0)
+        riser(t.x, t.y, need(outs[fout], `oil-plant: no output manifold for ${fout}`))
+      }
+    }
+  }
+  for (let u = 0; u < units; u++) {
+    const x0 = OIL_HEAD_W + OIL_UNIT_W * u
+    for (const [recipe, at] of [[lc, 0], [lc, 3], [hc, 7], [lube, 10]] as [RecipeFacts, number][]) {
+      L.add(chem, x0 + at + 1.5, 7.5, NORTH, { recipe: recipe.name })
+      risers(chem, x0 + at + 1.5, 7.5, recipe, rows, outRows)
+    }
+    for (const at of [0, 6]) {
+      L.add(refinery, x0 + at + 2.5, 20.5, NORTH, { recipe: proc.name })
+      risers(refinery, x0 + at + 2.5, 20.5, proc, inRows, outRows)
+    }
+    L.poleAt(x0 + 6.5, 7.5)
+    L.poleAt(x0 + 13.5, 7.5)
+    L.poleAt(x0 + 5.5, 20.5)
+    L.poleAt(x0 + 12.5, 20.5)
+  }
+  // One block's rates at full speed. Lubricant and heavy cracking share the heavy oil by draw, as in `oilComplex`.
+  const refSpeed = facts.entity(refinery)?.craftingSpeed ?? 1
+  const chemSpeed = facts.entity(chem)?.craftingSpeed ?? 1
+  const procRate = (OIL_UNIT_REFINERIES * refSpeed) / proc.energy
+  const heavyMade = procRate * fluidAmount(proc.products, heavy)
+  const lightMade = procRate * fluidAmount(proc.products, light)
+  const lubeCap = (chemSpeed * fluidAmount(lube.ingredients, heavy)) / lube.energy
+  const hcCap = (chemSpeed * fluidAmount(hc.ingredients, heavy)) / hc.energy
+  const lcCap = (2 * chemSpeed * fluidAmount(lc.ingredients, light)) / lc.energy
+  const lightMost = lightMade + (heavyMade / fluidAmount(hc.ingredients, heavy)) * fluidAmount(hc.products, light)
+  if (hcCap < heavyMade - 1e-9 || lcCap < lightMost - 1e-9) error("oil-plant: a block's crackers cannot take all its oil")
+  const lubeHeavy = math.min(lubeCap, (heavyMade * lubeCap) / (lubeCap + hcCap))
+  const hcCrafts = (heavyMade - lubeHeavy) / fluidAmount(hc.ingredients, heavy)
+  const lcCrafts = (lightMade + hcCrafts * fluidAmount(hc.products, light)) / fluidAmount(lc.ingredients, light)
+  const lubeCrafts = lubeHeavy / fluidAmount(lube.ingredients, heavy)
+  const rates = (n: number): ModuleRates => ({
+    inputs: [
+      { item: crude, perSecond: n * procRate * fluidAmount(proc.ingredients, crude), kind: "fluid" },
+      { item: water, perSecond: n * (procRate * fluidAmount(proc.ingredients, water) + hcCrafts * fluidAmount(hc.ingredients, water) + lcCrafts * fluidAmount(lc.ingredients, water)), kind: "fluid" },
+    ],
+    outputs: [
+      { item: petroleum, perSecond: n * (procRate * fluidAmount(proc.products, petroleum) + lcCrafts * fluidAmount(lc.products, petroleum)), kind: "fluid" },
+      { item: lubricant, perSecond: n * lubeCrafts * fluidAmount(lube.products, lubricant), kind: "fluid" },
+    ],
+  })
+  const draft: ModuleDraft = {
+    id: `oil-plant/${units}`,
+    source: "generated",
+    generator: "oil-plant",
+    provenance: "generator oil-plant (Rival Engineers)",
+    description: `${OIL_UNIT_REFINERIES * units} ${refinery} (${proc.name}), ${units} + ${2 * units} crackers, ${units} lubricant plants`,
+    footprint: { w: W, h: 27 },
+    entities: L.entities,
+    ports: [
+      { id: `out-${petroleum}`, kind: "pipe-out", pos: { x: 0.5, y: 14.5 }, dir: WEST, item: petroleum },
+      { id: `out-${lubricant}`, kind: "pipe-out", pos: { x: 0.5, y: 10.5 }, dir: WEST, item: lubricant },
+      { id: `in-${crude}`, kind: "pipe-in", pos: { x: 0.5, y: 26.5 }, dir: EAST, item: crude },
+      { id: `in-${water}`, kind: "pipe-in", pos: { x: 0.5, y: 24.5 }, dir: EAST, item: water },
+      { id: "power", kind: "power", pos: { x: 0.5, y: 12.5 }, dir: NORTH },
+    ],
+    rotatable: true,
+    mirrorable: false,
+    params: { units },
+    rates: rates(units),
+    unitRates: rates(1),
+    expand: {
+      unit: { footprint: { w: OIL_UNIT_W, h: 27 }, entities: sliceUnit(L.entities, "x", OIL_HEAD_W, OIL_HEAD_W + OIL_UNIT_W) },
+      axis: "x",
+      insertAt: W,
+      maxUnits: OIL_MAX_UNITS - units,
+    },
+  }
+  return finalizeModule(draft, facts)
+}
+
+// ---------------------------------------------------------------------------------------------------------
 // Water pump (M7b)
 
 export interface WaterPumpParams extends CommonParams {
@@ -2413,7 +2589,7 @@ export function decodeWells(s: string): { x: number; y: number; perSecond: numbe
 /** Tiles of room around a pumpjack field's pumpjacks for its pipes and poles (agent guess). */
 const PUMPJACK_FIELD_MARGIN = 2
 
-export type GeneratorName = "smelter-column" | "mining-outpost" | "steam-block" | "assembler-row" | "red-line" | "circuit-block" | "engine-cell" | "robot-cell" | "lab-array" | "chest-cell" | "radar" | "roboport" | "fluid-chain" | "water-pump" | "pumpjack-field" | "oil-complex" | "chem-row" | "solar-field" | "buffer-sink"
+export type GeneratorName = "smelter-column" | "mining-outpost" | "steam-block" | "assembler-row" | "red-line" | "circuit-block" | "engine-cell" | "robot-cell" | "lab-array" | "chest-cell" | "radar" | "roboport" | "fluid-chain" | "water-pump" | "pumpjack-field" | "oil-complex" | "oil-plant" | "chem-row" | "solar-field" | "buffer-sink"
 
 /** Runs a generator by name with loosely typed params (remote interface, data-driven callers). */
 export function generate(facts: ProtoFacts, name: GeneratorName, params: Record<string, unknown>): ModuleDef {
@@ -2434,10 +2610,11 @@ export function generate(facts: ProtoFacts, name: GeneratorName, params: Record<
   if (name === "water-pump") return waterPump(facts, P)
   if (name === "pumpjack-field") return pumpjackField(facts, P)
   if (name === "oil-complex") return oilComplex(facts, P)
+  if (name === "oil-plant") return oilPlant(facts, P)
   if (name === "chem-row") return chemRow(facts, P)
   if (name === "solar-field") return solarField(facts, P)
   if (name === "buffer-sink") return bufferSink(facts, P)
   return error(`unknown generator ${name}`)
 }
 
-export const GENERATORS: GeneratorName[] = ["smelter-column", "mining-outpost", "steam-block", "assembler-row", "red-line", "circuit-block", "engine-cell", "robot-cell", "lab-array", "chest-cell", "radar", "roboport", "fluid-chain", "water-pump", "pumpjack-field", "oil-complex", "chem-row", "solar-field", "buffer-sink"]
+export const GENERATORS: GeneratorName[] = ["smelter-column", "mining-outpost", "steam-block", "assembler-row", "red-line", "circuit-block", "engine-cell", "robot-cell", "lab-array", "chest-cell", "radar", "roboport", "fluid-chain", "water-pump", "pumpjack-field", "oil-complex", "oil-plant", "chem-row", "solar-field", "buffer-sink"]

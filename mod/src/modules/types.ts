@@ -126,7 +126,8 @@ export interface ModuleExpand {
   insertAt: number
   /** Units that may be added on top of the base module (belt lane throughput, feeder capacity, …). */
   maxUnits: number
-  perUnit: { rates: ModuleRates; machines: MachineCount[] }
+  /** `own`: the generator gave these rates (and the module's) itself; a grown module's are the base's plus these per unit. */
+  perUnit: { rates: ModuleRates; machines: MachineCount[]; own?: boolean }
   ports: "shift" | Port[]
 }
 

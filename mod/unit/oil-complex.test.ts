@@ -1,4 +1,5 @@
-import { assemblerRow, chemRow, oilComplex } from "../src/modules/generators"
+import { assemblerRow, chemRow, oilComplex, oilPlant, OIL_MAX_UNITS } from "../src/modules/generators"
+import { expandModule, expandMoves } from "../src/modules/build"
 import { portOutsideTile, transformModule } from "../src/modules/geometry"
 import { powerCheck } from "../src/modules/poles"
 import { rateOf } from "../src/modules/rates"
@@ -191,6 +192,43 @@ test("oil complex: sizes from 1 to 6 refineries stay one fluid per network; no l
       // With no lubricant drawn, petroleum is 11/s per refinery plus every cracked drop: 11 + 9 × 2/3 + 5 × 3/4 × 2/3.
       if (lp === 0) near(rateOf(def.rates.outputs, "petroleum-gas"), r * (11 + 6 + 2.5), 1e-6, `${tag}: petroleum`)
     }
+  }
+})
+
+test("P143: an oil plant of 1 to 6 blocks: one fluid per network, all powered, equal rates per block", () => {
+  for (let n = 1; n <= OIL_MAX_UNITS; n++) {
+    const def = oilPlant(F, { units: n })
+    const net = networks(def)
+    const tag = `${n} blocks`
+    eq(net.unpaired.join(" "), "", `${tag}: pairs`)
+    eq(net.mixed.join("; "), "", `${tag}: one fluid per network`)
+    eq(net.unusedTouched.join(" "), "", `${tag}: unused boxes`)
+    for (const fl of ["crude-oil", "water", "heavy-oil", "light-oil", "petroleum-gas", "lubricant"]) eq(components(net.fluids[fl]).length, 1, `${tag}: ${fl} connected (${components(net.fluids[fl]).join(" ")})`)
+    const power = powerCheck(def.entities, F)
+    eq(power.unpowered.join(", "), "", `${tag}: powered`)
+    eq(power.networks, 1, `${tag}: one pole network`)
+    // The rates of the two-refinery complex with a lubricant plant, times the blocks.
+    const two = oilComplex(F, { refineries: 2, lubePlants: 1 })
+    for (const item of ["petroleum-gas", "lubricant"]) near(rateOf(def.rates.outputs, item), n * rateOf(two.rates.outputs, item), 1e-6, `${tag}: ${item}`)
+    for (const item of ["crude-oil", "water"]) near(rateOf(def.rates.inputs, item), n * rateOf(two.rates.inputs, item), 1e-6, `${tag}: ${item}`)
+  }
+})
+
+test("P143: a grown oil plant is the plant built that size at once, and nothing that stands moves", () => {
+  const at = (def: ModuleDef): string => def.entities.map((e) => `${e.name}@${e.x},${e.y}/${e.dir ?? 0}/${e.recipe ?? ""}`).sort().join(" ")
+  for (const [from, k] of [[1, 1], [1, 5], [2, 1], [3, 2]]) {
+    const base = oilPlant(F, { units: from })
+    const moves = expandMoves(base, k)
+    eq(`${moves.moved.length} ${moves.originShift.x} ${moves.originShift.y}`, "0 0 0", `${from}+${k}: nothing moves`)
+    const grown = expandModule(base, k, F)
+    const whole = oilPlant(F, { units: from + k })
+    eq(at(grown), at(whole), `${from}+${k}: the same entities`)
+    eq(grown.ports.map((p) => `${p.id}@${p.pos.x},${p.pos.y}`).join(" "), base.ports.map((p) => `${p.id}@${p.pos.x},${p.pos.y}`).join(" "), `${from}+${k}: the ports stay`)
+    eq(grown.expand!.maxUnits, OIL_MAX_UNITS - from - k, `${from}+${k}: room left`)
+    for (const r of whole.rates.outputs) near(rateOf(grown.rates.outputs, r.item), r.perSecond, 1e-6, `${from}+${k}: ${r.item}`)
+    for (const r of whole.rates.inputs) near(rateOf(grown.rates.inputs, r.item), r.perSecond, 1e-6, `${from}+${k}: ${r.item}`)
+    // Grown twice adds up as well.
+    if (k > 1) near(rateOf(expandModule(expandModule(base, 1, F), k - 1, F).rates.outputs, "petroleum-gas"), rateOf(whole.rates.outputs, "petroleum-gas"), 1e-6, `${from}+1+${k - 1}`)
   }
 })
 

@@ -1,6 +1,7 @@
 import { LuaEntity, LuaForce, LuaTechnologyPrototype } from "factorio:runtime"
 import { CatalogEntry, catalogModule, generatedModule, V1_CATALOG } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
+import { expandModule } from "../modules/build"
 import { ModuleDef } from "../modules/types"
 import { portOutsideTile } from "../modules/geometry"
 import { stampModule, worldPos } from "../modules/stamp"
@@ -446,7 +447,82 @@ function oilComplexLab(refineries: number, lubePlants: number): void {
   })
 }
 
+/**
+ * P143: the oil plant runs in the engine and makes its declared fluids, also when it is grown by `more` blocks while it runs
+ * (`expandModule`: only new pieces are placed). Inputs from infinity pipes, outputs pumped into drained pipes, as above.
+ */
+function oilPlantLab(units: number, more: number): void {
+  test(`validation slow: oil plant, ${units} blocks${more > 0 ? ` grown by ${more} while running` : ""} delivers its declared fluids`, () => {
+    async(60 * 60 * 8)
+    const base = generatedModule("oil-plant", { units })
+    const def = more > 0 ? expandModule(base, more, prototypeFacts) : base
+    writeDump(def)
+    const lab = createLab(math.ceil(math.max(def.footprint.w, def.footprint.h) / 2) + 12)
+    const surface = lab.surface
+    const force = labForce()
+    const ox = math.floor(lab.origin.x - def.footprint.w / 2)
+    const oy = math.floor(lab.origin.y - def.footprint.h / 2)
+    const origin = { x: ox, y: oy }
+    const stamp = (list: ModuleDef["entities"]): void => {
+      const placed = stampModule(surface, force, { ...def, entities: list }, origin)
+      for (let i = 0; i < list.length; i++) assert(placed[i] !== undefined, `not placed: ${list[i].name}@${list[i].x},${list[i].y}`)
+    }
+    stamp(base.entities)
+    const drains: { item: string; pipe: LuaEntity }[] = []
+    for (const port of def.ports) {
+      if (port.kind === "pipe-in") {
+        const src = surface.create_entity({ name: "infinity-pipe", position: worldPos(origin, portOutsideTile(port)), force })
+        assert(src !== undefined, `no room for the ${port.item} source`)
+        src!.set_infinity_pipe_filter({ name: port.item!, percentage: 1, mode: "at-least" })
+      } else if (port.kind === "pipe-out") {
+        assert(port.dir === 12, `${port.id} faces west`)
+        const y = oy + math.floor(port.pos.y) + 0.5
+        assert(surface.create_entity({ name: "pump", position: { x: ox - 1, y }, direction: defines.direction.west, force }) !== undefined, `pump for ${port.item}`)
+        drains.push({ item: port.item!, pipe: surface.create_entity({ name: "pipe", position: { x: ox - 2.5, y }, force })! })
+      }
+    }
+    // One pole west of the power port reaches it and both pumps.
+    const power = def.ports.find((p) => p.kind === "power")!
+    surface.create_entity({ name: "small-electric-pole", position: { x: ox - 0.5, y: oy + power.pos.y }, force })
+    const e = surface.create_entity({ name: "electric-energy-interface", position: { x: ox - 2, y: oy + power.pos.y + 0.5 }, force })!
+    e.electric_buffer_size = 1e8
+    e.power_production = 1e7
+    const growAt = more > 0 ? 60 * 60 : 0
+    const from = growAt + 60 * 60 * 2
+    const measure = 60 * 60 * 2
+    const start = game.tick
+    const got: Record<string, number> = {}
+    on_tick(() => {
+      const t = game.tick - start
+      if (more > 0 && t === growAt) {
+        const had: Record<string, boolean> = {}
+        for (const b of base.entities) had[`${b.name}@${b.x},${b.y}`] = true
+        stamp(def.entities.filter((b) => had[`${b.name}@${b.x},${b.y}`] !== true))
+      }
+      for (const d of drains) {
+        if (t > from) got[d.item] = (got[d.item] ?? 0) + (d.pipe.get_fluid_contents()[d.item] ?? 0)
+        d.pipe.clear_fluid_inside()
+      }
+      if (t < from + measure) return true
+      const parts: string[] = []
+      const short: string[] = []
+      for (const r of def.rates.outputs) {
+        const rate = (got[r.item] ?? 0) / (measure / 60)
+        parts.push(`${r.item} ${string.format("%.2f", rate)}/${string.format("%.2f", r.perSecond)}`)
+        if (rate < PASS_RATIO * r.perSecond) short.push(r.item)
+      }
+      log(`[P143] oil plant ${def.id}: ${parts.join(", ")}`)
+      assert(short.length === 0, `short of ${short.join(", ")}: ${parts.join(", ")}`)
+      done()
+      return false
+    })
+  })
+}
+
 describe("oil complex validation", () => {
+  oilPlantLab(2, 0)
+  oilPlantLab(1, 1)
+  oilPlantLab(6, 0)
   oilComplexLab(2, 1)
   oilComplexLab(4, 0)
   oilComplexLab(1, 0)
