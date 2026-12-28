@@ -2620,13 +2620,23 @@ One game each, and a small change can send a game another way, so neither is dec
 
 Reviewed (DeepSeek, two rounds): B577-B580, then P131 with the last B580 fixes. Not acted on: a pump that finds its near shores built out plans again on a wider region before it counts as dry; any pump that finds water lets the next power be steam again.
 
-**Night of 2026-12-28, bugs found in the full games:** B583-B585, B587, B588 and B590 (`docs/BUGS.md`); B589, B591 and B592 are open. An oil
+**Night of 2026-12-28, bugs found in the full games:** B583-B585, B587, B588 and B590 (`docs/BUGS.md`); B589 and B591-B594 are open. An oil
 complex's switch-over is checked with the hand-over the switch does (B584); a goal whose failed connections end at a held port waits for it
 (B585); a walled-in crew member gives every piece its turn (B587); a starved consumer whose own belts are held by another input is emptied even
 while a trickle still goes in (B588: a copper smelter gave a third of its rate for six game-hours, 7.47/s ten minutes after the repair); a splitter left inside a line by a retired mine no longer pours into another item's
 line (B590: coal in a circuit line, emptied 32 times, two advanced-circuit rows idle for six game-hours).
 
 No new number (B587 also waits the existing 10 s, `UNBOX_RETRY_TICKS`, once every piece had its turn).
+
+**Games of that night.** Fixed seeds on ed0331f (before B584-B590): one belt tier 10 of 10, 517-804 min; belt tier per line (P101) 8 of 10
+(3333 stopped by B585, 98765 missed at 24.5/min with 43 of 1,743 belt lines booked over their limit). P101 stays off. Random seeds on 1c6433c,
+one tier, first eight: 7 passed, 3891760 missed at 27.8/min. Trials on branches of their own, none merged and none approved: belts joined and
+tapped only where they have room (B586, `proto/trunk-room`), poles at 95 instead of 150 (D61), what a waiting goal waits for (B592, B593),
+robots-only priority, build order of crafts (P132). Results and what speaks against each: the night report of 2026-12-28 (`out/night/report.md`,
+not in the repository).
+
+**Reviewed (DeepSeek), night of 2026-12-28:** B588 and B590 in three rounds (all points acted on except two: a claimed false alarm on malls, which the module validations disprove, and duplicate
+ids in old saves); the B592 and B593 trials one round each.
 
 **Reviewed (DeepSeek V4.1 Flash; Codex is out of quota):** the P101/B558-B560 diff; B561, P130 and B562; then B563-B566, before their
 commit; B567-B570; B571; B572-B574; B575. Acted on: the build's name limit, B564, P130's preemption filter (own priority on both sides), coal as an ingredient (B563), ports of
