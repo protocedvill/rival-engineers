@@ -292,7 +292,7 @@ export function factoryReport(name: string) {
     waiting: f.waiting,
     verify: f.verify,
     reconciler: reconcilerReport(f),
-    logistics: { undergrounds: f.needUndergrounds, splitters: f.needSplitters, taps: f.taps, compares: f.compares },
+    logistics: { undergrounds: f.needUndergrounds, splitters: f.needSplitters, compares: f.compares },
     science: f.science,
     // B65: providers whose consumers asked for more than their plan delivers (fictional capacity). The number the
     // over-subscription bug hid for 270 game-min; a non-zero list is the first thing to read in a slow seed.

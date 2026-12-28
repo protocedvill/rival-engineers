@@ -822,7 +822,7 @@ describe("M4b routing", () => {
       const route = e.job!.layout.routes["route:c"]
       assert(route.undergrounds === 0, "the plan has no undergrounds")
       const r = (e.job!.compare?.results ?? [])[0]
-      assert(r !== undefined && r.kind === "undergrounds" && r.status === "done", `comparison: ${serpent.line(r)}`)
+      assert(r !== undefined && r.status === "done", `comparison: ${serpent.line(r)}`)
       log(`[d36] in game: without undergrounds ${r.base} tiles, with ${r.alt} (saving ${r.saving}); comparison work ${r.work}, plan routing work ${e.job!.stats.routeWork}`)
       // The router's window (24 tiles past the endpoints) bounds the detour this lab can force: ~46 tiles. The ≥ 50 cases
       // and the decision are pinned by T1 (planner-batch, plan-replay); this checks the in-game runtime path.

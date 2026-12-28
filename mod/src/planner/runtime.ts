@@ -177,7 +177,6 @@ function basePolicy(entry: PlannerEntry, c: Config): LayoutPolicy {
     placementGrowthBlocked: c.plannerPlacementGrowthBlocked,
     poleEvict: c.plannerPoleEvictCost,
     placementNewField: c.plannerPlacementNewField,
-    placementMineMinHours: c.mineMinHours,
     placementCrowding: c.plannerPlacementCrowding,
     organicMin: c.layoutOrganicMinModules,
     spacingPer: c.layoutSpacingPerModules,
@@ -506,7 +505,6 @@ export function claimView(name: string | undefined, surface: string, base: Terra
         ? (resource, rect) => (fields.length > 0 ? base.oreTiles!(resource, rect).filter((k) => !claimed(fields, k)) : base.oreTiles!(resource, rect))
         : undefined,
     stamp: base.stamp,
-    oreLeft: base.oreLeft,
   }
 }
 

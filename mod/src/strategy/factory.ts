@@ -158,7 +158,7 @@ export interface FactoryGoal {
   growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; poleWait?: RT.PoleWait; breakAfter?: LuaEntity[]; priority?: number; /** B596: what its module counted for before a growth raised it. */ before?: LogicalNode["capacity"]; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
   /** Conflict repairs (M5a.2): reroutes and relocations so far, and a reroute waiting for its pick-ups. */
   repairs?: number
-  /** D36 / B2: given up because undergrounds or splitters were worth researching first (planned again after it). */
+  /** D36: given up because undergrounds were worth researching first (planned again after it). */
   deferred?: boolean
   rework?: { clearJobs: IDS.JobId[]; add: EntitySpec[]; obstacles?: boolean }
   /** B330 / D92: started to restore a lost or running-out supply (`GH.restoringEdges`); one at a time is urgent. */
@@ -246,9 +246,8 @@ export interface FactoryState extends LatePoleState {
    * tiles shorter, or (no plan at all without them) a goal failed every attempt without them.
    */
   needUndergrounds?: string
-  /** B2 (D36): the same for splitters (`logistics-splitter-min-saving`); `taps` = which consumers then share a producer. */
+  /** B19: the technology that unlocks splitters, once sharing providers is worth researching it first. */
   needSplitters?: string
-  taps?: Record<string, string[]>
   /** m7-b222: items the bootstrap found no source for, with the largest demand seen (each gets a stock row). */
   unsourced?: Record<string, number>
   /**
@@ -258,7 +257,7 @@ export interface FactoryState extends LatePoleState {
   handMade?: Record<string, number>
   /** P112: the most of each item the open jobs have asked for at once (`mall-stock.ts`). */
   itemPeaks?: Record<string, number>
-  /** D36 / B2 comparisons so far (telemetry): goal, attempt, decision and one line per alternative. */
+  /** D36 comparisons so far (telemetry): goal, attempt, decision and one line per alternative. */
   compares?: { goal: string; tick: number; research: boolean; why: string[] }[]
   /** D38: temporary factory cells built so far per product (never rebuilt once retired), and retired cells. */
   temp?: { built: Record<string, number>; retired: number }
@@ -666,7 +665,6 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     tiers: RT.tiers(),
     policy: policyFor(ctx.config),
     lines: ctx.config.beltPerLine && factory !== undefined ? LO.lineKinds(factory.layout) : undefined,
-    taps: getFactory(ctx.faction.name)?.taps,
     curated: ST.curatedProducers(),
     sharing: ST.sharing(ctx, getFactory(ctx.faction.name), stage, forceSharing),
     retiring: ST.retiringRoles(factory),
@@ -730,8 +728,6 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   ST.markSealedShort(ctx.faction.name, f)
   let researchedCount = 0
   for (const [, t] of pairs(ctx.force.technologies)) if (t.researched) researchedCount++
-  let taps = 0
-  for (const [, list] of pairs(f.taps ?? {})) taps += (list as string[]).length
   const c = f.constraints
   let blocked = ""
   for (const role of CS.keys(c, "growFails")) if ((CS.value(c, "growFails", role) ?? 0) >= ST.GROW_MAX_FAILS) blocked += `${role};`
@@ -741,7 +737,7 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   let retiring = ""
   for (const [role, rec] of pairs(f.retiring ?? {})) retiring += `${role as string}${rec.depleting === true ? "!" : ""};`
   const flagKey = ["fallback", "noTap", "providerSplit", "providerNoTap", "noMerge", "noFeed", "ownSite", "inlandPower", "solarPower", "noUpgrade"].map((k) => CS.keys(c, k as CS.ConstraintKind).join(";")).join("|")
-  const key = `${flagKey}|${blocked}|${short}|${retiring}|${ST.designSignals(f)}|${f.needUndergrounds ?? ""}|${f.needSplitters ?? ""}|${taps}|${ctx.faction.brain!.milestones["automated-science"] !== undefined}|${f.stage}|${targetKey}|${researchedCount}|${LG.designGraphKey(f.graph)}|${f.goals.length}|${ctx.faction.brain!.patches.length}|${ctx.config.factoryUpgrades}|${ctx.config.moduleBufferSlots}`
+  const key = `${flagKey}|${blocked}|${short}|${retiring}|${ST.designSignals(f)}|${f.needUndergrounds ?? ""}|${f.needSplitters ?? ""}|${ctx.faction.brain!.milestones["automated-science"] !== undefined}|${f.stage}|${targetKey}|${researchedCount}|${LG.designGraphKey(f.graph)}|${f.goals.length}|${ctx.faction.brain!.patches.length}|${ctx.config.factoryUpgrades}|${ctx.config.moduleBufferSlots}`
   // m7-b222 (user, 2026-11-14): storage chests and the items the crew has no source for (plastic) are stocked too.
   DS.noteUnsourced((f.unsourced ??= {}), ctx.faction.brain!.shortfalls, ctx.config.factoryMaterialRows ? ctx.faction.brain!.catalog.materialSmelts : undefined)
   const madeBy = (item: string): boolean => ctx.force.recipes[prototypeFacts.recipeForItem(item) ?? item]?.enabled === true
@@ -1895,7 +1891,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
     const from = fromNode !== undefined ? LG.connectModule(f.graph, fromNode, inLayout) ?? fromNode : undefined
     const to = toNode !== undefined ? LG.connectModule(f.graph, toNode, inLayout) ?? toNode : undefined
     if (from === undefined || to === undefined) continue
-    connections.push({ id: IDS.connectionId(e.role), from: { module: from, port: e.fromPort }, to: { module: to, port: e.toPort }, rate: e.rate, belt: e.belt, upgrade: e.upgrade, merge: e.merge === true, beside: string.find(`,${string.gsub(ctx.config.factoryBesideItems, "%s", "")[0]},`, `,${e.item},`, 1, true)[0] !== undefined || undefined, fluid: OIL.fluidConnection(e.item, ctx.entities.pole ?? "small-electric-pole") })
+    connections.push({ id: IDS.connectionId(e.role), from: { module: from, port: e.fromPort }, to: { module: to, port: e.toPort }, rate: e.rate, belt: e.belt, upgrade: e.upgrade, merge: e.merge === true, fluid: OIL.fluidConnection(e.item, ctx.entities.pole ?? "small-electric-pole") })
   }
   // D62: plan regions stay in the home zone, plus the ground explored past it: an outpost's arm strip, or for a goal
   // with a mine every outpost's radar reach and strip.
@@ -2031,7 +2027,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
   request.compare = compareOptions(ctx, g, maxUnderground)
   // P44 (b): whole-patch mines join several drill rows only with splitters.
   request.splitters = unresearchedTech(ctx, "splitter") === undefined
-  // Splitter taps: recorded B2 taps, or a shared fuel producer (M6) feeding several consumers.
+  // Splitter taps: a shared fuel producer (M6) feeding several consumers.
   let sharedProducer = false
   const fromCount: Record<string, number> = {}
   for (const e of g.edges) fromCount[e.from] = (fromCount[e.from] ?? 0) + 1
@@ -2046,7 +2042,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
   // another role was folded into, B78): point-to-point cannot start a second route there (vps-b77/eecca19 2229258:
   // 8 failures "port n6.out already feeds a route").
   if (!sharedProducer) for (const c of connections) if (c.from !== undefined && LO.portFeedsRoute(f.layout, c.from)) sharedProducer = true
-  const topology = (f.taps !== undefined && next(f.taps)[0] !== undefined) || sharedProducer ? "splitter-tap" : undefined
+  const topology = sharedProducer ? "splitter-tap" : undefined
   RT.startPlan({ id, surface: ctx.faction.surface, force: ctx.faction.force, faction: ctx.faction.name, request, terrain: f.terrain, baseFaction: ctx.faction.name, maxUnderground, topology, known: EX.knownGround(ctx, g) })
   g.plan = id
   transitionGoal(g, "planning")
@@ -2062,32 +2058,14 @@ function unresearchedTech(ctx: Ctx, what: "underground" | "splitter"): string | 
 }
 
 /**
- * D36 / B2: what to compare a production or mall plan against while the technology that unlocks undergrounds
- * (splitters) is not researched and not already decided: the same placement routed with undergrounds; and, for items
- * this goal makes in several point-to-point producers (and no earlier goal makes, except the power node's fuel), one
- * producer feeding the others' consumers through splitter taps.
+ * D36: what to compare a production or mall plan against while the technology that unlocks undergrounds is not
+ * researched and not already decided: the same placement routed with undergrounds.
  */
 function compareOptions(ctx: Ctx, g: FactoryGoal, maxUnderground: number | undefined): CompareOptions | undefined {
-  const f = ctx.f
   const c = ctx.config
   if (g.kind !== "production" && g.kind !== "mall") return undefined
-  const opts: CompareOptions = { workFactor: c.plannerCompareWorkFactor, minWork: c.plannerCompareMinWork }
-  if (c.logisticsUndergroundMinSaving > 0 && maxUnderground !== undefined && f.needUndergrounds === undefined && unresearchedTech(ctx, "underground") !== undefined) {
-    opts.undergrounds = { tiers: RT.tiers() }
-  }
-  if (c.logisticsSplitterCompare && c.logisticsSplitterMinSaving > 0 && f.needSplitters === undefined && policyFor(c).topology !== "splitter-tap" && unresearchedTech(ctx, "splitter") !== undefined) {
-    const count: Record<string, number> = {}
-    for (const n of g.nodes) count[n.item] = (count[n.item] ?? 0) + 1
-    const items: string[] = []
-    for (const n of g.nodes) {
-      if (count[n.item] < 2 || items.indexOf(n.item) >= 0) continue
-      let earlier = false
-      for (const other of LG.nodesOf(f.graph)) if (other.item === n.item && NF.nodeServes(other) !== "power") earlier = true
-      if (!earlier) items.push(n.item)
-    }
-    if (items.length > 0) opts.splitters = { items }
-  }
-  return opts.undergrounds !== undefined || opts.splitters !== undefined ? opts : undefined
+  if (c.logisticsUndergroundMinSaving <= 0 || maxUnderground === undefined || ctx.f.needUndergrounds !== undefined || unresearchedTech(ctx, "underground") === undefined) return undefined
+  return { workFactor: c.plannerCompareWorkFactor, minWork: c.plannerCompareMinWork, undergrounds: { tiers: RT.tiers() } }
 }
 
 /** Undergrounds only once they can be crafted (`logistics`): 1 (none) before. */
@@ -2503,44 +2481,28 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
 }
 
 /**
- * D36 / B2: a finished plan that compared itself with undergrounds / splitter taps. When an alternative is shorter by
- * at least the setting, the goal is given up (deferred, not a failure) and the technology becomes a prerequisite of
- * production and mall goals; the next design plans the same goal again once it is researched (with splitter taps for
- * the recorded consumers). Returns true when deferred.
+ * D36: a finished plan that compared itself with undergrounds. When the alternative is shorter by at least the setting,
+ * the goal is given up (deferred, not a failure) and the technology becomes a prerequisite of production and mall goals;
+ * the next design plans the same goal again once it is researched. Returns true when deferred.
  */
 function deferForLogistics(ctx: Ctx, g: FactoryGoal, entry: NonNullable<ReturnType<typeof RT.getPlannerEntry>>): boolean {
   const results: CompareResult[] = entry.job?.compare?.results ?? []
   if (results.length === 0) return false
   const f = ctx.f
-  const d = logisticsFirst(results, ctx.config.logisticsUndergroundMinSaving, ctx.config.logisticsSplitterMinSaving)
-  const research = d.undergrounds || d.splitters
+  const d = logisticsFirst(results, ctx.config.logisticsUndergroundMinSaving)
+  const research = d.undergrounds
   f.compares ??= []
   f.compares.push({ goal: `${g.id}-a${g.attempts}`, tick: ctx.tick, research, why: d.why })
   if (f.compares.length > 20) f.compares.shift()
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} logistics comparison: ${d.why.join("; ")}${research ? "" : ": build the plan as it is"}`)
   if (!research) return false
   const ugTech = d.undergrounds ? unresearchedTech(ctx, "underground") : undefined
-  const spTech = d.splitters ? unresearchedTech(ctx, "splitter") : undefined
   if (ugTech !== undefined) f.needUndergrounds = ugTech
-  if (spTech !== undefined) {
-    f.needSplitters = spTech
-    const roles: Record<string, string> = {}
-    for (const n of g.nodes) roles[n.id] = n.role
-    f.taps ??= {}
-    for (const [item, consumers] of pairs(d.taps)) {
-      const list = f.taps[item as string] ?? []
-      for (const id of consumers as string[]) {
-        const role = roles[id]
-        if (role !== undefined && list.indexOf(role) < 0) list.push(role)
-      }
-      f.taps[item as string] = list
-    }
-  }
   if (ctx.config.frameDumpIntervalTicks > 0) RT.exportPlanInput(entry, `rival-engineers/plans/${ctx.faction.name}/${g.id}-a${g.attempts}-t${ctx.tick}-deferred.input.lua`)
   RT.removePlan(entry.id)
   transitionGoal(g, "failed")
   g.deferred = true
-  g.reason = `research first: ${present(ugTech, spTech).join(", ")} (${d.why.join("; ")})`
+  g.reason = `research first: ${ugTech ?? "undergrounds"} (${d.why.join("; ")})`
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} deferred: ${g.reason}`)
   return true
 }
@@ -2594,7 +2556,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   const intent = AR.begin(ctx.faction, f, g, entry.id, ctx.tick)
   EX.exploreDone(ctx, g)
   // With frame dumps on (soaks), every adopted plan's input too (before its layout becomes the base): plan-replay
-  // fixtures for planner changes (D36 / B2).
+  // fixtures for planner changes (D36).
   if (ctx.config.frameDumpIntervalTicks > 0) RT.exportPlanInput(entry, `rival-engineers/plans/${ctx.faction.name}/${g.id}-a${g.attempts}-t${ctx.tick}.input.lua`, 3000)
   job.layout = layout
   f.layout = layout

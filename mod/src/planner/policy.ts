@@ -154,8 +154,6 @@ export interface PlacementWeights {
    * field) counts this many tiles farther.
    */
   newField?: number
-  /** P100: hours the ore under a new mine's drills must last at its full rate, where the region has such ground (0: off). */
-  mineMinHours?: number
   /**
    * D90 / P67 step 1: per unit of crowding (the share of module, route and built tiles in a `crowdRing`-tile ring
    * around the footprint) once the base is organic (`organicMin` built modules). 0: off.
@@ -373,8 +371,6 @@ export interface PolicyOverrides {
   poleEvict?: number
   /** D57: extra tiles a new mine pays for a fresh field (negative = keep). */
   placementNewField?: number
-  /** P100 (`placement.mineMinHours`). */
-  placementMineMinHours?: number
   /** D90: crowding weight, organic threshold, spacing step and cap (negative = keep). */
   placementCrowding?: number
   organicMin?: number
@@ -414,7 +410,6 @@ export function selectPolicy(id: string | undefined, ctx: LayoutContext, overrid
   if (overrides.placementGrowthBandUnits !== undefined && overrides.placementGrowthBandUnits >= 0) p.placement = { ...p.placement, growthBandUnits: overrides.placementGrowthBandUnits }
   if (overrides.placementGrowthBlocked !== undefined && overrides.placementGrowthBlocked >= 0) p.placement = { ...p.placement, growthBlocked: overrides.placementGrowthBlocked }
   if (overrides.placementNewField !== undefined && overrides.placementNewField >= 0) p.placement = { ...p.placement, newField: overrides.placementNewField }
-  if ((overrides.placementMineMinHours ?? 0) > 0) p.placement = { ...p.placement, mineMinHours: overrides.placementMineMinHours }
   if (overrides.poleEvict !== undefined && overrides.poleEvict >= 0) p.obstacles = { ...p.obstacles, poleEvict: overrides.poleEvict }
   if (overrides.placementCrowding !== undefined && overrides.placementCrowding >= 0) p.placement = { ...p.placement, crowding: overrides.placementCrowding }
   if (overrides.organicMin !== undefined && overrides.organicMin >= 0) p.placement = { ...p.placement, organicMin: overrides.organicMin }

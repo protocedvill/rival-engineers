@@ -176,9 +176,7 @@ export interface Config {
    * undergrounds is at least this many tiles shorter (0 = off; a plan that fails without them always researches it).
    */
   logisticsUndergroundMinSaving: number
-  /** B2 (D36): the same for splitters: one producer feeding several consumers through splitter taps vs separate belts. */
-  logisticsSplitterMinSaving: number
-  /** D36 / B2: each comparison may use at most this many times the plan's own routing work (bounded extra work). */
+  /** D36: each comparison may use at most this many times the plan's own routing work (bounded extra work). */
   plannerCompareWorkFactor: number
   /** D50 / B9: placement cost per footprint tile on another module's growth area (policy placement.softClaim). */
   plannerPlacementSoftClaim: number
@@ -194,8 +192,6 @@ export interface Config {
   plannerPlacementGrowthBlocked: number
   /** D57: extra distance (tiles) a new mine pays to open a field the faction does not mine yet (policy placement.newField). */
   plannerPlacementNewField: number
-  /** P100: hours the ore under a new mine must last at its full rate, where such ground is in reach (0: off). */
-  mineMinHours: number
   planForFinal: boolean
   mallSpareOre: number
   /** D90 / P67: organic growth (crowding weight, organic threshold, spacing step and cap). */
@@ -217,10 +213,8 @@ export interface Config {
   plannerLandfillCost: number
   /** D50 / B7: cost factor of a route tile next to another route's belt (policy router.bundleFactor). */
   plannerRouterBundleFactor: number
-  /** D36 / B2: least planner work a comparison may use (tiny plans have tiny routing work). */
+  /** D36: least planner work a comparison may use (tiny plans have tiny routing work). */
   plannerCompareMinWork: number
-  /** D50 / B2: run the splitter-tap comparison at all (default off). */
-  logisticsSplitterCompare: boolean
   /** D42 / B5: chest entity of module buffer depots (smelter columns); "" = none. */
   moduleBuffer: string
   /** D42 / B5: usable slots of a buffer chest (the rest are barred). */
@@ -229,8 +223,6 @@ export interface Config {
   moduleBufferMinutes: number
   /** P85: a worn-out mine's move to the next part of its patch obeys `factoryGrowMaxPickup`; over it, a new mine replaces it. */
   mineMovesCapped: boolean
-  /** P83: items whose maker is placed right beside the row it feeds, so the belt between them stays short (comma-separated; empty = none). */
-  factoryBesideItems: string
   /** P90: a goal's belt swaps rank just below its new pieces, and the parts for new pieces are crafted first. */
   newPiecesFirst: boolean
   /** P91: belt tiers the crew keeps hand-crafting get a stock row also when only the route planner chose them. */

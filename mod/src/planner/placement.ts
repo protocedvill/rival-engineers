@@ -70,8 +70,6 @@ export interface SitePatch {
   /** Distance from the request centre to its nearest free ore tile, plus `newField` for a fresh field. */
   rank: number
   fresh: boolean
-  /** P100: searched for sites whose ore lasts `mineMinHours`; every patch is searched again without that rule after. */
-  rich?: boolean
 }
 
 interface TDef {
@@ -104,8 +102,6 @@ export interface PlacementSearch {
   patchIdx?: number
   patch?: SitePatch & { r: number }
   deadFound?: Record<string, string>
-  /** P100: the ore a tile must hold to count in full (`fullTile`). */
-  fullTile?: number
   /** D57: patches tried (searched or skipped as remembered dead). */
   patchesTried?: number
   /** B393: the request's `fallbacks` already switched to (0: still the requested def). */
@@ -322,35 +318,6 @@ export function deadKey(patch: string, def: ModuleDef): string {
 const PATCH_JOIN = 2
 
 /**
- * P100 (user, in-session 2026-12-24; B495: 61 of 350 mines stood on ground an earlier mine had emptied, 56% of them worked
- * out within 2 h): the ore a tile must hold to count in full towards a mine's coverage, so that a site which reaches
- * `minOreCoverage` holds enough for `mineMinHours` at the mine's full rate. Tiles several drills reach count once.
- * Undefined with the rule off.
- */
-function fullTile(def: ModuleDef, resource: string, policy: LayoutPolicy): number | undefined {
-  const hours = policy.placement.mineMinHours ?? 0
-  let rate = 0
-  for (const r of def.rates.outputs) if (r.item === resource) rate += r.perSecond
-  if (hours <= 0 || rate <= 0) return undefined
-  const under: Record<number, boolean> = {}
-  let tiles = 0
-  for (const a of def.anchor?.miningAreas ?? []) {
-    for (let x = a.x; x < a.x + a.w; x++) for (let y = a.y; y < a.y + a.h; y++) {
-      if (under[tkey(x, y)] === true) continue
-      under[tkey(x, y)] = true
-      tiles++
-    }
-  }
-  return tiles > 0 ? (rate * hours * 3600) / (tiles * policy.minOreCoverage) : undefined
-}
-
-/** P100: how much of a full tile (`fullTile`) an ore tile is, at most 1; a tile whose ore is not known counts in full. */
-function tileShare(terrain: TerrainView, x: number, y: number, full: number): number {
-  const left = terrain.oreLeft?.(x, y)
-  return left === undefined ? 1 : math.min(1, left / full)
-}
-
-/**
  * D57 (a, b): the connected patches of free ore of the mine's resource in the region: ore not under a structure, route,
  * reservation or another mine's claim (trees and rocks as the policy clears them). Patches with too little free ore
  * for the template's drill areas at `minOreCoverage` are left out. Ranked by distance to the request centre, a fresh
@@ -369,7 +336,6 @@ function buildPatches(s: PlacementSearch, state: LayoutState, terrain: TerrainVi
   const newField = policy.placement.newField ?? 0
   const c = s.req.center
   const found = freeOrePatches(state, terrain, policy, resource, s.req.region, s.req.id)
-  s.fullTile = terrain.oreLeft !== undefined ? fullTile(s.req.def, resource, policy) : undefined
   for (const p of found.patches) {
     if (p.keys.length < need) continue
     let near = math.huge
@@ -382,14 +348,9 @@ function buildPatches(s: PlacementSearch, state: LayoutState, terrain: TerrainVi
     const box = { x: x1, y: y1, w: x2 - x1 + 1, h: y2 - y1 + 1 }
     let fresh = true
     for (const r of mines) if (r.x < box.x + box.w && box.x < r.x + r.w && r.y < box.y + box.h && box.y < r.y + r.h) fresh = false
-    const patch: SitePatch = { key: patchKey(resource, { x1, y1, x2, y2 }), tiles: p.keys.length, x1, y1, x2, y2, rank: near + (fresh ? newField : 0), fresh }
-    s.patches.push(patch)
-    if (s.fullTile === undefined) continue
-    let holds = 0
-    for (const k of p.keys) holds += tileShare(terrain, keyX(k), keyY(k), s.fullTile)
-    if (holds >= need) s.patches.push({ ...patch, key: `${patch.key}|rich`, rich: true })
+    s.patches.push({ key: patchKey(resource, { x1, y1, x2, y2 }), tiles: p.keys.length, x1, y1, x2, y2, rank: near + (fresh ? newField : 0), fresh })
   }
-  s.patches.sort((a, b) => (a.rich !== b.rich ? (a.rich === true ? -1 : 1) : a.rank !== b.rank ? a.rank - b.rank : a.x1 !== b.x1 ? a.x1 - b.x1 : a.y1 - b.y1))
+  s.patches.sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.x1 !== b.x1 ? a.x1 - b.x1 : a.y1 - b.y1))
   return 1 + found.tiles / 8
 }
 
@@ -1169,7 +1130,6 @@ function startWindow(s: PlacementSearch, state: LayoutState, policy: LayoutPolic
   const layers: string[] = ["hard", "clear", "mods", "soft"]
   if (mining || policy.protectOre) layers.push("ore")
   if (mining) layers.push("res")
-  if (s.patch?.rich === true) layers.push("left")
   if (def.site === "shore" || def.anchor?.wet !== undefined) layers.push("water")
   if (s.band !== undefined) layers.push("band")
   if (!mining && def.expand !== undefined && def.expand.maxUnits > 0 && (policy.placement.growthBlocked ?? 0) > 0) layers.push("gblock")
@@ -1225,8 +1185,6 @@ function satRow(s: PlacementSearch, state: LayoutState, terrain: TerrainView, po
   const aBand = s.sat.band
   const aGblock = s.sat.gblock
   const aBusy = s.sat.busy
-  const aLeft = s.sat.left
-  let left = 0
   const band = s.band ?? {}
   // B26: tiles where this module's own growth would be refused (`tryExpand`'s checks), for expandable non-mining modules.
   const ownGrowth = ownGrowthLength(s.req.def) > 0
@@ -1263,7 +1221,6 @@ function satRow(s: PlacementSearch, state: LayoutState, terrain: TerrainView, po
   if (aBand !== undefined) aBand[base] = 0
   if (aGblock !== undefined) aGblock[base] = 0
   if (aBusy !== undefined) aBusy[base] = 0
-  if (aLeft !== undefined) aLeft[base] = 0
   for (let i = 0; i < s.ww; i++) {
     const x = s.wx + i
     const k = tkey(x, y)
@@ -1276,7 +1233,6 @@ function satRow(s: PlacementSearch, state: LayoutState, terrain: TerrainView, po
     if (ore !== undefined) {
       if (aOre !== undefined) ores++
       if (aRes !== undefined && ore === resource) res++
-      if (aLeft !== undefined && ore === resource) left += tileShare(terrain, x, y, s.fullTile!)
     }
     if (b === TREE) clear += clearTree
     else if (b === ROCK) clear += clearRock + (terrain.clearCost?.(x, y) ?? 0)
@@ -1311,7 +1267,6 @@ function satRow(s: PlacementSearch, state: LayoutState, terrain: TerrainView, po
     if (aBand !== undefined) aBand[j] = aBand[p] + nearBand
     if (aGblock !== undefined) aGblock[j] = aGblock[p] + gblock
     if (aBusy !== undefined) aBusy[j] = aBusy[p] + busy
-    if (aLeft !== undefined) aLeft[j] = aLeft[p] + left
   }
   s.row++
 }
@@ -1412,8 +1367,6 @@ function evaluate(s: PlacementSearch, policy: LayoutPolicy, td: TDef, ox: number
       if (sum(s, "ore", area)! !== n) {
         return reject(s, "foreign-ore", ox, oy)
       }
-      // P100: enough ore under the drill, not only enough tiles (rounding of the summed shares aside).
-      if (s.patch?.rich === true && sum(s, "left", area)! < policy.minOreCoverage * a.w * a.h - 1e-6) return reject(s, "poor-ore", ox, oy)
       have += n
       all += a.w * a.h
     }

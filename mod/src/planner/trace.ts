@@ -48,7 +48,7 @@ export interface PlacementTrace {
 
 export interface RouteFailureTrace {
   conn: string
-  /** "plan", or "compare" for a D36 / B2 comparison branch. */
+  /** "plan", or "compare" for a D36 comparison branch. */
   branch: string
   reason: string
   rip?: boolean

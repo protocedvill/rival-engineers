@@ -713,15 +713,6 @@ data.extend([
     order: "l-a",
   },
   {
-    type: "int-setting",
-    name: Settings.logisticsSplitterMinSaving,
-    setting_type: "runtime-global",
-    default_value: 50,
-    minimum_value: 0,
-    maximum_value: 100000,
-    order: "l-b",
-  },
-  {
     type: "double-setting",
     name: Settings.plannerCompareWorkFactor,
     setting_type: "runtime-global",
@@ -777,13 +768,6 @@ data.extend([
     order: "l-g",
   },
   {
-    type: "bool-setting",
-    name: Settings.logisticsSplitterCompare,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-h",
-  },
-  {
     type: "double-setting",
     name: Settings.plannerPlacementGrowthBand,
     setting_type: "runtime-global",
@@ -818,16 +802,6 @@ data.extend([
     minimum_value: 0,
     maximum_value: 10000,
     order: "l-kb",
-  },
-  {
-    // P100 (user, in-session 2026-12-24): 0 while it is compared with the present behaviour.
-    type: "double-setting",
-    name: Settings.mineMinHours,
-    setting_type: "runtime-global",
-    default_value: 0,
-    minimum_value: 0,
-    maximum_value: 100,
-    order: "l-kq",
   },
   {
     // P110 (user, in-session 2026-12-24): off while it is compared with the present behaviour.
@@ -926,15 +900,6 @@ data.extend([
     setting_type: "runtime-global",
     default_value: false,
     order: "l-ke",
-  },
-  {
-    // P83 (user, 2026-12-22): empty while it is compared with the present behaviour ("steel-chest" in the comparison).
-    type: "string-setting",
-    name: Settings.factoryBesideItems,
-    setting_type: "runtime-global",
-    default_value: "",
-    allow_blank: true,
-    order: "l-kf",
   },
   {
     // P90 (user, 2026-12-23): off while it is compared with the present behaviour.

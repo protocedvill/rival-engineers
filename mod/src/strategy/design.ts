@@ -184,11 +184,6 @@ export interface DesignContext {
   lines?: Record<string, "trunk" | "branch">
   policy: LayoutPolicy
   /**
-   * B2 (D36): items whose producer feeds these consumer roles through splitter taps (one producer, role `item`), decided
-   * when splitters were worth researching. Other demands for the item stay point-to-point.
-   */
-  taps?: Record<string, string[]>
-  /**
    * Curated modules by the item they make (M6: the green science line). Generators come first (D34); a curated module
    * is used for an item no generator rule can make with a producible input chain.
    */
@@ -950,7 +945,7 @@ export function finalTotals(ctx: DesignContext, target: DesignTarget, recipes: R
   // Tables spread in Lua keep a key set to undefined: copy, then clear what the map and the built factory add.
   const c: DesignContext = { ...ctx, enabled: recipes, sharing: ctx.sharing !== undefined ? { keep: {}, spare: {} } : undefined }
   for (const k of ["horizon", "providerShort", "untappable", "retiring", "runningOut", "rebuilds", "trackOilRebuilds", "providerCaps", "providerOverdraw", "labCounts", "labPacks", "installedSteam",
-    "providerFeeds", "noMerge", "ownSite", "oilLube", "oilCaps", "oilBooked", "depotDraw", "builtGenerators", "taps", "cluster1Max", "inlandPower", "solarPower",
+    "providerFeeds", "noMerge", "ownSite", "oilLube", "oilCaps", "oilBooked", "depotDraw", "builtGenerators", "cluster1Max", "inlandPower", "solarPower",
     "coalDistance", "feedAsks", "noFeed", "chests"]) (c as unknown as Record<string, undefined>)[k] = undefined
   const d = design(c, target)
   if (d.errors.length > 0) return undefined
@@ -2291,18 +2286,7 @@ function expandItem(w: Walk, item: string): void {
     expandShared(w, item, mine, shared)
     return
   }
-  // B2: the consumers recorded for splitter taps share one producer (the power node's fuel stays its own, so the
-  // power goal never waits for production).
-  const tapped = w.ctx.taps?.[item]
-  const group: Demand[] = []
-  const single: Demand[] = []
-  for (const d of mine) (tapped !== undefined && tapped.indexOf(d.to) >= 0 && !isPowerRole(d.to) ? group : single).push(d)
-  if (group.length >= 2) {
-    let total = 0
-    for (const d of group) total += d.rate
-    addProducer(w, item, total, group, true)
-  } else for (const d of group) single.push(d)
-  for (const d of single) addProducer(w, item, d.rate, [d])
+  for (const d of mine) addProducer(w, item, d.rate, [d])
 }
 
 /** Every pack of a target with its rate (packs/s). */
