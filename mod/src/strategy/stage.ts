@@ -1,3 +1,4 @@
+import { CREW, CREW_PORT } from "./crew-stock"
 import { LuaForce, LuaSurface, MapPosition } from "factorio:runtime"
 import { Config } from "../config"
 import { FactionState } from "../jobs/types"
@@ -288,6 +289,11 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
       totalDraw[key] = (totalDraw[key] ?? 0) + used
       if (used > e.plannedRate) draw[key] = used
     }
+    // P136: the crew's stock stays with the producer that has it.
+    for (const id of f.graph.nodeOrder) {
+      const n = f.graph.nodes[id]
+      if (n.item !== undefined && (n.crew ?? 0) > 0) keep[`${n.item}@${CREW}@${CREW_PORT}`] = n.role
+    }
     for (const [key] of pairs(draw)) draw[key] = totalDraw[key]
     const booked = bookings(f)
     for (const id of f.graph.nodeOrder) {
@@ -350,10 +356,23 @@ function chainDraws(g: LogicalGraph): Record<string, number> {
   }
   // What the crew takes from a module's chests is one more consumer (review), as in the design (B337).
   for (const n of nodes) {
-    const crew = nodeByRole(g, n.role)?.measured?.depotDraw
-    if (crew !== undefined && crew > 0) edges.push({ from: n.role, to: "<crew>", item: n.item, rate: crew })
+    const node = nodeByRole(g, n.role)
+    // P136: what is planned for the crew's chest is booked, or what it takes when that is more.
+    const crew = math.max(node?.measured?.depotDraw ?? 0, node?.crew ?? 0)
+    if (crew > 0) edges.push({ from: n.role, to: "<crew>", item: n.item, rate: crew })
   }
   return requiredRates(nodes, edges)
+}
+
+/** P136: the producers placed with a chest the crew takes from, by role. */
+export function chestRoles(f: FactoryState | undefined): Record<string, boolean> {
+  const out: Record<string, boolean> = {}
+  if (f === undefined) return out
+  for (const id of f.graph.nodeOrder) {
+    const n = f.graph.nodes[id]
+    if (n.kind === "module" && findModule(f.layout, id)?.def.entities.some((e) => e.buffer === true) === true) out[n.role] = true
+  }
+  return out
 }
 
 /** B552: the middle of every placed module, by role. */

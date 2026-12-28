@@ -6,7 +6,7 @@ import { beltTiers } from "../src/planner/capacity"
 import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, elasticFed, newGraph, sharersOf, spareCapacity } from "../src/planner/logical"
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
-import { solarBuildable, stockMakeable, shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor, finalTotals, isMaker } from "../src/strategy/design"
+import { StockItem, solarBuildable, stockMakeable, shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor, finalTotals, isMaker } from "../src/strategy/design"
 import { freeOutput, horizon, openSplits, fallbackProducers, parseStages, providerOverdraw, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
 import { add as markConstraint } from "../src/strategy/constraints"
 import type { FactoryState } from "../src/strategy/factory"
@@ -74,9 +74,8 @@ test("10 red/min to labs: 4 labs, a red line, two smelters fed by ore and coal o
   const red = byRole(d.nodes, `${RED}>labs`)!
   eq(red.generator, "red-line", "red line")
   eq(red.params.units, 1, "one unit (0.2 red/s)")
-  eq(red.params.buffer, undefined, "no chest unless named")
-  const named = design({ ...ctx(), bufferRows: [RED], buffer: "iron-chest" }, { item: RED, perSecond: 10 / 60 })
-  eq(byRole(named.nodes, `${RED}>labs`)!.params.buffer, "iron-chest", "B434: a line named in bufferRows gets the chest")
+  const chests = design({ ...ctx(), buffer: "iron-chest" }, { item: RED, perSecond: 10 / 60 })
+  eq(byRole(chests.nodes, `${RED}>labs`)!.params.buffer, undefined, "P136: a science pack's row has no chest")
   eq(byRole(d.nodes, SMELT_FE)!.params.furnaces, 4, "iron smelter 4 furnaces")
   eq(byRole(d.nodes, SMELT_CU)!.params.furnaces, 4, "copper smelter 4 furnaces")
   const ironOre = byRole(d.nodes, `iron-ore>${SMELT_FE}`)!
@@ -100,20 +99,19 @@ test("10 red/min to labs: 4 labs, a red line, two smelters fed by ore and coal o
   ok(d.techs.indexOf("automation") >= 0, "needs automation")
 })
 
-test("D51: of the assembler rows only gear rows carry a buffer (M7c.8: a pack row's buffer swallowed its packs)", () => {
+test("P136: every assembler row carries a chest", () => {
   for (const item of ["iron-gear-wheel", "pipe"]) {
     const d = design(ctx({ buffer: "iron-chest", enabled: { ...ELECTRIC, pipe: true } }), { item, perSecond: 1 })
     eq(d.errors.length, 0, d.errors.join("; "))
     const row = byRole(d.nodes, `${item}>labs`)
     ok(row !== undefined && row.generator === "assembler-row", `${item}: ${d.nodes.map((n) => `${n.role}:${n.generator}`).join(" | ")}`)
-    eq(row!.params.buffer, item === "iron-gear-wheel" ? "iron-chest" : "", `${item} row buffer`)
+    eq(row!.params.buffer, "iron-chest", `${item} row buffer`)
   }
 })
 
-test("M7c.8 (user, 2026-11-02): rows of the listed products get a buffer depot: engine units for pumps", () => {
+test("M7c.8, P136: engines, plastic and sulfur pass a chest, science packs do not", () => {
   const blue = ctx({
     buffer: "iron-chest",
-    bufferRows: ["iron-gear-wheel", "engine-unit"],
     enabled: { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true },
     resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"],
     assemblers: ["assembling-machine-1", "assembling-machine-2"],
@@ -123,6 +121,7 @@ test("M7c.8 (user, 2026-11-02): rows of the listed products get a buffer depot: 
   const d = design(blue, { item: "chemical-science-pack", perSecond: 10 / 60 })
   const engine = d.nodes.find((n) => n.item === "engine-unit")!
   eq(engine.params.buffer, "iron-chest", "the engine row has a buffer")
+  for (const n of d.nodes) if (n.generator === "chem-row") eq(n.params.buffer, "iron-chest", `${n.role} has one`)
   const pack = d.nodes.find((n) => n.item === "chemical-science-pack")!
   eq(pack.params.buffer, "", "the pack row has none")
 })
@@ -2917,11 +2916,10 @@ test("round 3: reservation includes the planned portion of a retained feed", () 
   near(providerOverdraw(state).old["iron-plate@offline@in"], 2, 1e-6)
 })
 
-test("P108: steel and engines are stocked by a chest on a shared producer's line, which is larger by what the stock row made", () => {
+test("P136: the crew's stock is a demand on a producer with a chest, and its row feeds whoever comes later", () => {
   const blue = ctx({
     buffer: "iron-chest",
-    bufferRows: ["iron-gear-wheel", "engine-unit"],
-    enabled: { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true },
+    enabled: { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true, lab: true, "electronic-circuit": true, "copper-cable": true, "iron-gear-wheel": true, "transport-belt": true },
     resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"],
     assemblers: ["assembling-machine-1", "assembling-machine-2"],
     rowInputs: 3,
@@ -2929,48 +2927,45 @@ test("P108: steel and engines are stocked by a chest on a shared producer's line
     sharing: { keep: {}, spare: {} },
   })
   const items = ["steel-plate", "engine-unit"]
-  const stock = items.map((item) => ({ item, perSecond: 0.01 }))
+  const stock: StockItem[] = [...items.map((item) => ({ item, perSecond: 0.01 })), { item: "lab", perSecond: 0.001, generated: true }]
   const early = { item: RED, perSecond: 0.5, stock }
-  const sources = (d: { edges: { item: string; from: string }[] }, item: string): string => {
-    const seen: string[] = []
-    for (const e of d.edges) if (e.item === item && seen.indexOf(e.from) < 0) seen.push(e.from)
-    return seen.join(" + ")
-  }
-  // The crew's stock comes first: the producer serves the chest alone.
-  const old = design(blue, early)
-  const now = design({ ...blue, sharedStock: items }, early)
+  const makers = (d: Design, item: string): string => d.nodes.filter((n) => n.item === item && n.generator !== "buffer-sink").map((n) => n.role).join(" + ")
+  // Alone, each gets a row under its old name: an ordinary producer with a chest.
+  const now = design(blue, early)
   eq(now.errors.join("; "), "", "no design error")
-  const x: Record<string, number> = {}
-  for (const item of items) {
-    const row = old.nodes.find((n) => n.role === `stock:${item}`)!
-    let made = 0
-    for (const o of row.def.rates.outputs) if (o.item === item) made += o.perSecond
-    ok(made > 0 && row.generator !== "buffer-sink", `${item}: a row of its own without the setting (${row.generator})`)
-    x[item] = made
-    eq(now.nodes.find((n) => n.role === `stock:${item}`)?.generator, "buffer-sink", `${item}: a chest`)
-    const feed = now.edges.find((e) => e.to === `stock:${item}`)!
-    ok(math.abs(feed.rate - made) < 1e-6, `${item}: the producer is larger by what the row makes (${feed.rate} of ${made}/s)`)
-    ok(now.nodes.find((n) => n.role === feed.from)?.def.expand !== undefined, `${feed.from} can grow`)
+  for (const item of [...items, "lab"]) {
+    eq(makers(now, item), `stock:${item}`, `${item}: one row`)
+    const n = byRole(now.nodes, `stock:${item}`)!
+    eq(`${n.kind} ${n.params.buffer}`, "module iron-chest", `${item}: a producer with a chest`)
+    ok((n.crew ?? 0) > 0 && n.crew! <= n.capacity + 1e-9, `${item}: ${n.crew} of ${n.capacity}/s is the crew's`)
+    ok(now.edges.some((e) => e.to === n.role), `${item}: it is fed`)
   }
-  eq(sources(now, "steel-plate").indexOf(" + "), -1, `one steel producer: ${sources(now, "steel-plate")}`)
-  // Then blue science: with room to grow, the producers that stand take its demand too.
+  eq(byRole(now.nodes, "stock:engine-unit")!.generator, "engine-cell", "made the way science's engines are")
+  ok(now.edges.some((e) => e.item === "steel-plate" && e.from === "stock:steel-plate" && e.to === "stock:engine-unit"), "the steel row feeds the engines")
+  ok(now.edges.every((e) => e.to !== "<crew>"), "no belt to the crew")
+  eq(byRole(now.nodes, "stock:lab")!.generatedStock, true, "a generated row stays one")
+  // Then blue science: with room to grow, the rows that stand take its demand too.
   const keep: Record<string, string> = {}
   for (const e of now.edges) keep[`${e.item}@${e.to}@${e.toPort}`] = e.from
+  for (const n of now.nodes) if (n.crew !== undefined) keep[`${n.item}@<crew>@chest`] = n.role
   const generators: Record<string, string> = {}
+  const chests: Record<string, boolean> = {}
   for (const n of now.nodes) generators[n.role] = n.generator
-  const spare: Record<string, Record<string, number>> = {}
-  for (const item of items) spare[item] = { [sources(now, item)]: 5 }
+  for (const item of items) chests[`stock:${item}`] = true
   const both = { ...early, also: [{ item: "chemical-science-pack", perSecond: 0.5 }] }
-  const later = design({ ...blue, sharedStock: items, builtGenerators: generators, sharing: { keep, spare } }, both)
+  const later = design({ ...blue, builtGenerators: generators, chests, sharing: { keep, spare: { "steel-plate": { "stock:steel-plate": 5 }, "engine-unit": { "stock:engine-unit": 5 } } } }, both)
   eq(later.errors.join("; "), "", "no design error with blue")
   for (const item of items) {
-    eq(sources(later, item), sources(now, item), `${item}: still one producer`)
-    const n = later.nodes.find((m) => m.role === sources(now, item))!
-    ok(n.capacity > now.nodes.find((m) => m.role === n.role)!.capacity, `${n.role} is planned larger: ${n.capacity}/s`)
+    eq(makers(later, item), `stock:${item}`, `${item}: still one producer`)
+    ok(byRole(later.nodes, `stock:${item}`)!.capacity > byRole(now.nodes, `stock:${item}`)!.capacity, `${item}: planned larger`)
   }
-  const kept = design({ ...blue, sharedStock: items, builtGenerators: { "stock:steel-plate": "smelter-column" } }, early)
-  eq(kept.nodes.find((n) => n.role === "stock:steel-plate")?.generator, "smelter-column", "a row that stands stays")
-  eq(design({ ...blue, sharedStock: [] }, early).nodes.map((n) => n.role).join(","), old.nodes.map((n) => n.role).join(","), "an empty setting changes nothing")
+  // The other way round: science's producer stands, with a chest and room: the crew takes from it, no row is built.
+  const theirs = (chest: boolean): string => makers(design({
+    ...blue, builtGenerators: { "steel-plate>x": "smelter-column" }, chests: chest ? { "steel-plate>x": true } : {}, providerCaps: { "steel-plate>x": 0.5 },
+    sharing: { keep: {}, spare: { "steel-plate": { "steel-plate>x": 0.5 } } },
+  }, { item: RED, perSecond: 0.5, stock: [{ item: "steel-plate", perSecond: 0.01 }] }), "steel-plate")
+  eq(theirs(true), "steel-plate>x", "the crew's steel comes from the chest that is there")
+  eq(theirs(false), "stock:steel-plate", "a producer without a chest cannot serve it")
 })
 
 test("P110: a new producer's feeds are planned for the final total, so a later demand finds room in it", () => {

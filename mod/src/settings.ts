@@ -830,15 +830,6 @@ data.extend([
     order: "l-kq",
   },
   {
-    // P108 (user, in-session 2026-12-24): off while it is compared with the present behaviour.
-    type: "string-setting",
-    name: Settings.sharedStockItems,
-    setting_type: "runtime-global",
-    default_value: "",
-    allow_blank: true,
-    order: "l-kt",
-  },
-  {
     // P110 (user, in-session 2026-12-24): off while it is compared with the present behaviour.
     type: "bool-setting",
     name: Settings.planForFinal,
@@ -927,15 +918,6 @@ data.extend([
     default_value: "iron-chest",
     allow_blank: true,
     order: "m-a",
-  },
-  {
-    // D51: gear rows feed the crew's crafts; M7c.8 (user, 2026-11-02): engine units for pumps (not hand-craftable).
-    type: "string-setting",
-    name: Settings.moduleBufferRows,
-    setting_type: "runtime-global",
-    default_value: "iron-gear-wheel,engine-unit",
-    allow_blank: true,
-    order: "m-a-b",
   },
   {
     // P85 (user, 2026-12-22): off while it is compared with the present behaviour.
