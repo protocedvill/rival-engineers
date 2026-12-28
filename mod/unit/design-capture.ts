@@ -30,7 +30,30 @@ export function captureContext(c: Capture): DesignContext {
     c.target.mall = undefined
   }
   const make: MakeModule = (gen, params) => (gen === "curated" ? c.curated[params.id as string] : (generate(F, gen as GeneratorName, params) as ModuleDef))
-  return { ...(c.ctx as DesignContext), facts: F, make }
+  const ctx: DesignContext = { ...(c.ctx as DesignContext), facts: F, make }
+  steamRecord(ctx)
+  return ctx
+}
+
+/** B583: captures from before the one steam record: `installedSteam` from the four lists they hold. */
+function steamRecord(ctx: DesignContext): void {
+  type Caps = { role: string; capacity: number }[]
+  const old = ctx as unknown as { powerCaps?: Caps; steamCaps?: Caps; blockedSteam?: Record<string, number> }
+  const sizes: Record<string, number> = { ...(old.blockedSteam ?? {}) }
+  for (const c of old.steamCaps ?? []) sizes[c.role] ??= c.capacity
+  // In solar mode `powerCaps` listed every built block, at what its fuel gave; else those that cannot grow.
+  const held: Record<string, boolean> = {}
+  for (const role of Object.keys(sizes)) held[role] = true
+  for (const c of old.powerCaps ?? []) {
+    sizes[c.role] ??= c.capacity
+    if (ctx.solarPower !== true) held[c.role] = true
+  }
+  const known = ctx.installedSteam ?? Object.keys(sizes).sort().map((role) => {
+    const fuelled = ctx.solarPower === true ? old.powerCaps?.find((c) => c.role === role)?.capacity : undefined
+    return { role, capacity: sizes[role], usable: fuelled ?? sizes[role], grows: held[role] !== true }
+  })
+  ctx.installedSteam = known.map((b) => ({ ...b, grows: b.grows ?? held[b.role] !== true }))
+  for (const k of ["powerCaps", "steamCaps", "blockedSteam"]) (ctx as unknown as Record<string, undefined>)[k] = undefined
 }
 
 export function freshContext(c: Capture): DesignContext {

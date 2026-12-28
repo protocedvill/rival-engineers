@@ -330,13 +330,16 @@ test("B60 provider groups: a short parallel provider gets its own next role with
   ok(byRole(d.nodes, "coal>power~3") !== undefined, `third provider: ${d.nodes.map((n) => `${n.role}=${n.need}`).join(",")}`)
 })
 
+/** Built steam blocks that cannot grow, their fuel enough for all of it. */
+const held = (caps: { role: string; capacity: number }[]): NonNullable<DesignContext["installedSteam"]> => caps.map((c) => ({ ...c, usable: c.capacity, grows: false }))
+
 test("B66: steam blocks that cannot grow keep their capacity and the excess goes to the next steam block", () => {
-  const one = design(ctx({ enabled: ELECTRIC, powerCaps: [{ role: "power", capacity: 1e5 }] }), { item: RED, perSecond: 1 })
+  const one = design(ctx({ enabled: ELECTRIC, installedSteam: held([{ role: "power", capacity: 1e5 }]) }), { item: RED, perSecond: 1 })
   const second = byRole(one.nodes, "power#2")!
   ok(second !== undefined && second.need > 0, `power#2 takes the excess: ${one.nodes.map((n) => `${n.role}=${n.need}`).join(",")}`)
   eq(byRole(one.nodes, "power#3"), undefined, "no third block while power#2 can still grow")
 
-  const two = design(ctx({ enabled: ELECTRIC, powerCaps: [{ role: "power", capacity: 1e5 }, { role: "power#2", capacity: 1e5 }] }), { item: RED, perSecond: 1 })
+  const two = design(ctx({ enabled: ELECTRIC, installedSteam: held([{ role: "power", capacity: 1e5 }, { role: "power#2", capacity: 1e5 }]) }), { item: RED, perSecond: 1 })
   const capped = byRole(two.nodes, "power#2")!
   const third = byRole(two.nodes, "power#3")!
   ok(third !== undefined, `power#3 once power#2 cannot grow either: ${two.nodes.map((n) => `${n.role}=${n.need}`).join(",")}`)
@@ -380,7 +383,7 @@ test("B286: per-cluster steam blocks that cannot grow keep their capacity and a 
     ok(n.need > n.capacity, `per-cluster blocks short of their need (the deadlock's shape): ${show(base)}`)
     blocked[n.role] = n.capacity
   }
-  const d = design(ctx({ enabled: ELECTRIC, make: small, blockedSteam: blocked }), { item: RED, perSecond: 5 })
+  const d = design(ctx({ enabled: ELECTRIC, make: small, installedSteam: held(Object.keys(blocked).sort().map((role) => ({ role, capacity: blocked[role] }))) }), { item: RED, perSecond: 5 })
   let pooled = 0
   let extra = 0
   for (const n of d.nodes) {
@@ -398,7 +401,7 @@ test("B286: per-cluster steam blocks that cannot grow keep their capacity and a 
 })
 
 test("B200: a capped steam block is not asked for the excess the next block carries (steam mode)", () => {
-  const d = design(ctx({ enabled: ELECTRIC, powerCaps: [{ role: "power", capacity: 1e5 }] }), { item: RED, perSecond: 1 })
+  const d = design(ctx({ enabled: ELECTRIC, installedSteam: held([{ role: "power", capacity: 1e5 }]) }), { item: RED, perSecond: 1 })
   const main = byRole(d.nodes, "power")!
   const second = byRole(d.nodes, "power#2")!
   ok(main.need <= 1e5 + 1e-6, `power stays at its real capacity: ${main.need}`)
@@ -409,7 +412,7 @@ test("B200: a capped steam block is not asked for the excess the next block carr
 
 test("B184 (user, 2026-11-11): a steam block that found no shore is planned inland, its water from a water pump", () => {
   const caps = [{ role: "power", capacity: 1e5 }]
-  const d = design(ctx({ enabled: ELECTRIC, powerCaps: caps, inlandPower: { "power#2": true } }), { item: RED, perSecond: 1 })
+  const d = design(ctx({ enabled: ELECTRIC, installedSteam: held(caps), inlandPower: { "power#2": true } }), { item: RED, perSecond: 1 })
   const inland = byRole(d.nodes, "power#2")!
   eq(inland.params.water, "pipe", "power#2 is the inland variant")
   eq(inland.def.site, undefined, "it needs no shore")
@@ -450,7 +453,7 @@ const OIL_CHAIN: Partial<DesignContext> = {
 
 test("B185 (user, 2026-11-11): in solar mode built steam blocks keep their capacity and the rest of the power is solar", () => {
   const caps = [{ role: "power", capacity: 1e5 }]
-  const d = design(ctx({ ...OIL_CHAIN, powerCaps: caps, solarPower: true }), { item: RED, perSecond: 1 })
+  const d = design(ctx({ ...OIL_CHAIN, installedSteam: held(caps), solarPower: true }), { item: RED, perSecond: 1 })
   const steam = byRole(d.nodes, "power")!
   ok(steam.need <= 1e5 + 1e-6, `the built block is not asked to grow: ${steam.need}`)
   const solar = d.nodes.filter((n) => n.generator === "solar-field")
@@ -476,7 +479,7 @@ test("B185 (user, 2026-11-11) / B194: the factory makes and stocks every solar-f
 })
 
 test("B194: forced solar that machines can't build yet (no battery chain) stays steam, at the steam-mode caps", () => {
-  const d = design(ctx({ enabled: SOLAR, powerCaps: [{ role: "power", capacity: 1e4 }], steamCaps: [{ role: "power", capacity: 1e5 }], solarPower: true }), { item: RED, perSecond: 1 })
+  const d = design(ctx({ enabled: SOLAR, installedSteam: [{ role: "power", capacity: 1e5, usable: 1e4, grows: false }], solarPower: true }), { item: RED, perSecond: 1 })
   eq(d.nodes.some((n) => n.generator === "solar-field"), false, `no solar field: ${d.nodes.map((n) => `${n.role}:${n.generator}`).join(",")}`)
   eq(d.nodes.some((n) => string.sub(n.role, 1, 6) === "stock:"), false, "no stock rows")
   eq(byRole(d.nodes, "power#2")?.generator, "steam-block", "a steam block for the rest")
@@ -485,7 +488,7 @@ test("B194: forced solar that machines can't build yet (no battery chain) stays 
 })
 
 test("B185 (user, 2026-11-11): a design with a solar field adds machine-made stock rows for its buildings", () => {
-  const d = design(ctx({ ...OIL_CHAIN, powerCaps: [{ role: "power", capacity: 1e5 }], solarPower: true }), { item: RED, perSecond: 1 })
+  const d = design(ctx({ ...OIL_CHAIN, installedSteam: held([{ role: "power", capacity: 1e5 }]), solarPower: true }), { item: RED, perSecond: 1 })
   const rows = d.nodes.filter((n) => string.sub(n.role, 1, 6) === "stock:").map((n) => n.role)
   rows.sort()
   eq(rows.join(","), "stock:accumulator,stock:medium-electric-pole,stock:solar-panel", "one stock row per building of a field")
@@ -496,14 +499,14 @@ test("B185 (user, 2026-11-11): a design with a solar field adds machine-made sto
 test("B185 (user, 2026-11-11): new power is solar only when it builds faster than a coal mine and a belt back", () => {
   const caps = [{ role: "power", capacity: 1e5 }]
   const gen = (c: Partial<DesignContext>): string => {
-    const d = design(ctx({ ...OIL_CHAIN, powerCaps: caps, ...c }), { item: RED, perSecond: 1 })
+    const d = design(ctx({ ...OIL_CHAIN, installedSteam: held(caps), ...c }), { item: RED, perSecond: 1 })
     return byRole(d.nodes, "power#2")?.generator ?? "none"
   }
   eq(gen({ coalDistance: 30 }), "steam-block", "a coal patch 30 tiles away: steam")
   eq(gen({ coalDistance: 5000 }), "solar-field", "the nearest free coal 5000 tiles away: solar")
   eq(gen({ coalDistance: math.huge }), "solar-field", "no free coal known: solar")
   eq(gen({}), "steam-block", "not compared without a coal distance")
-  const locked = design(ctx({ enabled: ELECTRIC, powerCaps: caps, coalDistance: 5000 }), { item: RED, perSecond: 1 })
+  const locked = design(ctx({ enabled: ELECTRIC, installedSteam: held(caps), coalDistance: 5000 }), { item: RED, perSecond: 1 })
   eq(byRole(locked.nodes, "power#2")?.generator, "steam-block", "solar recipes not enabled: steam")
 })
 
@@ -1075,7 +1078,7 @@ test("M6: a steam block that can't grow gets a second one (power#2) for the exce
   const d0 = design(greenCtx(), STAGE2)
   const cap = 1.8e6
   ok(byRole(d0.nodes, "power")!.need > cap, "the design needs more than one boiler")
-  const d = design(greenCtx({ powerCaps: [{ role: "power", capacity: cap }] }), STAGE2)
+  const d = design(greenCtx({ installedSteam: held([{ role: "power", capacity: cap }]) }), STAGE2)
   eq(d.errors.length, 0, d.errors.join("; "))
   const p2 = byRole(d.nodes, "power#2")
   ok(p2 !== undefined, "second steam block")
@@ -1111,7 +1114,7 @@ test("B68: a parallel fuel provider of power never shares a role with the coal s
   // Seeds 5387208/8646103/7718665: parallelRole("coal>power") was "coal>power#2", the point-to-point role of power#2's
   // coal. The design merged the two into one node feeding both blocks, so the built parallel mine (which feeds power)
   // read as power#2's coal: "coal>power#2 short (2/3.33): cannot grow", and power#2 never got a coal belt of its own.
-  const d = design(greenCtx({ powerCaps: [{ role: "power", capacity: 1.8e6 }], providerShort: { "coal>power": true }, providerCaps: { "coal>power": 0.05 } }), STAGE2)
+  const d = design(greenCtx({ installedSteam: held([{ role: "power", capacity: 1.8e6 }]), providerShort: { "coal>power": true }, providerCaps: { "coal>power": 0.05 } }), STAGE2)
   eq(d.errors.length, 0, d.errors.join("; "))
   ok(byRole(d.nodes, "power#2") !== undefined, "second steam block")
   const into: Record<string, string[]> = {}
@@ -2791,8 +2794,8 @@ test("only lab arrays with the required pack ports can take the research load", 
 
 test("a fuelled standby steam block covers load before the pool adds capacity", () => {
   const installedSteam = [
-    { role: "power", capacity: 1.8e6, usable: 1.8e6 },
-    { role: "power#4", capacity: 18e6, usable: 18e6 },
+    { role: "power", capacity: 1.8e6, usable: 1.8e6, grows: true },
+    { role: "power#4", capacity: 18e6, usable: 18e6, grows: true },
   ]
   const d = design(greenCtx({ installedSteam, sharing: { keep: {}, spare: {} } }), STAGE2)
   const power = d.nodes.filter((n) => n.kind === "power")
@@ -2882,7 +2885,7 @@ test("round 3: a sealed fuel feed limits installed steam assignment", () => {
   const d = design(ctx({
     enabled: ELECTRIC, researched: { splitter: true, logistics: true },
     sharing: { keep: { "coal@power": fuel }, spare: {} },
-    installedSteam: [{ role: "power", capacity: 18e6, usable: 0.5e6 }],
+    installedSteam: [{ role: "power", capacity: 18e6, usable: 0.5e6, grows: true }],
     providerCaps: { [fuel]: 0.125 }, providerShort: { [fuel]: true },
     providerFeeds: { [fuel]: { "power.in-fuel": true } }, noMerge: { "power.in-fuel": true },
   }), { item: RED, perSecond: 1 })

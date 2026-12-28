@@ -79,7 +79,7 @@ export interface DesignContext {
   /** Pack ports of installed arrays, in generator order. */
   labPacks?: Record<string, string[]>
   /** Built steam nameplate and the portion supported by its existing fuel feeds. */
-  installedSteam?: { role: string; capacity: number; usable: number }[]
+  installedSteam?: { role: string; capacity: number; usable: number; grows: boolean }[]
   /**
    * B97: the consumer ports (`role.port`) each built provider role feeds now (its belt edges). A built provider the design
    * has left out keeps them first ("Built first", user decision 2026-10-29).
@@ -212,12 +212,6 @@ export interface DesignContext {
    */
   sharing?: { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; draw?: Record<string, number>; at?: Record<string, { x: number; y: number }>; next?: Record<string, { role: string; rate: number; built: boolean }>; center?: { x: number; y: number } }
   /**
-   * M6/B66: built steam blocks that can't grow any more (their expansion keeps failing, e.g. the shore is taken), in
-   * role order from `power` (`power`, `power#2`, ...), with what each can supply. Each keeps that capacity and the
-   * excess goes to the next steam block, a new one after the last. Absent: the steam block grows.
-   */
-  powerCaps?: { role: string; capacity: number }[]
-  /**
    * M6: the largest share of the stage target production cluster 1 may take (0..1): some of its modules (the previous
    * stage's) can't grow far enough, so the other clusters make the rest. Absent: equal shares.
    */
@@ -228,18 +222,10 @@ export interface DesignContext {
    */
   inlandPower?: Record<string, boolean>
   /**
-   * B185 (user, 2026-11-11; trigger proposed): the steam blocks' fuel can't be found. Built steam blocks keep their
-   * capacity (`powerCaps` lists them all) and the rest of the power comes from solar fields.
+   * B185 (user, 2026-11-11; trigger proposed): the steam blocks' fuel can't be found. Built steam blocks give
+   * what their fuel supply can burn (`installedSteam`) and the rest of the power comes from solar fields.
    */
   solarPower?: boolean
-  /** B194: `powerCaps` as in steam mode, for a forced-solar design whose solar fields can't be built yet. */
-  steamCaps?: { role: string; capacity: number }[]
-  /**
-   * B286: every built steam block whose growth keeps failing, by role, with its real capacity. In a design where each
-   * cluster has its own steam block (`power#c`) these keep that capacity and new blocks take the rest (`powerCaps` only
-   * covers the shared block and the chain after it).
-   */
-  blockedSteam?: Record<string, number>
   /**
    * B185 (user, 2026-11-11): tiles from the base to the nearest known coal patch no mine uses (`math.huge`: none). A new
    * power role is a solar field when that builds faster than a steam block with a mine there and a belt back
@@ -941,7 +927,7 @@ export function finalTotals(ctx: DesignContext, target: DesignTarget, recipes: R
   // Tables spread in Lua keep a key set to undefined: copy, then clear what the map and the built factory add.
   const c: DesignContext = { ...ctx, enabled: recipes, sharing: ctx.sharing !== undefined ? { keep: {}, spare: {} } : undefined }
   for (const k of ["horizon", "providerShort", "untappable", "retiring", "runningOut", "rebuilds", "trackOilRebuilds", "providerCaps", "providerOverdraw", "labCounts", "labPacks", "installedSteam",
-    "providerFeeds", "noMerge", "ownSite", "oilLube", "oilCaps", "oilBooked", "depotDraw", "builtGenerators", "taps", "powerCaps", "cluster1Max", "inlandPower", "solarPower", "steamCaps", "blockedSteam",
+    "providerFeeds", "noMerge", "ownSite", "oilLube", "oilCaps", "oilBooked", "depotDraw", "builtGenerators", "taps", "cluster1Max", "inlandPower", "solarPower",
     "coalDistance", "feedAsks", "noFeed"]) (c as unknown as Record<string, undefined>)[k] = undefined
   const d = design(c, target)
   if (d.errors.length > 0) return undefined
@@ -2574,18 +2560,18 @@ function designPower(ctx: DesignContext, w: Walk, extraW = 0, report?: { short: 
       return 0
     }
     let legacySteam: DesignNode | undefined
-    if (pooled && ctx.installedSteam !== undefined) allocatePowerPool(ctx, w, estimate, feedLimits)
+    if (pooled) allocatePowerPool(ctx, w, estimate, feedLimits)
     else {
-      // B185: in solar mode the built steam block stays at its capacity (and its fuel); solar fields make the rest.
+      // B185: in solar mode the built steam block stays at what its fuel gives; solar fields make the rest.
       const role = `power${w.suffix}`
-      const cap = (pooled || ctx.solarPower === true) ? ctx.powerCaps?.[0]?.capacity ?? (pooled ? ctx.blockedSteam?.[role] : undefined) : undefined
+      const cap = ctx.solarPower === true ? steamCap(ctx, role) : undefined
       const capped = cap !== undefined ? math.min(estimate, cap) : estimate
       const s = sizeModule(ctx, "steam-block", "electricity", capped, steamExtra(ctx, role))
       if (s === undefined) {
         w.errors.push("steam-block: no valid size")
         return estimate
       }
-      if (s.short && !pooled) {
+      if (s.short) {
         if (report !== undefined) report.short = true
         else w.short = true
       }
@@ -2598,16 +2584,13 @@ function designPower(ctx: DesignContext, w: Walk, extraW = 0, report?: { short: 
         def: s.def,
         item: "electricity",
         need: estimate,
-        capacity: pooled ? cap ?? s.capacity : s.capacity,
+        capacity: s.capacity,
         inputs: inputPorts(s.def, util),
         powerW: s.capacity,
         cluster: w.cluster,
       }
       w.nodes.push(steam)
-      steamDemands(ctx, w, steam.role, steam.inputs, pooled)
-      if (pooled && estimate > steam.capacity + EPS) {
-        extraSteam(ctx, w, estimate, ctx.powerCaps ?? [{ role, capacity: steam.capacity }], true)
-      }
+      steamDemands(ctx, w, steam.role, steam.inputs)
       legacySteam = steam
     }
     if (pooled) {
@@ -2618,7 +2601,7 @@ function designPower(ctx: DesignContext, w: Walk, extraW = 0, report?: { short: 
     let total = extraW
     for (const n of w.nodes) if (n.kind !== "power") total += n.powerW
     let fuelShort = false
-    if (pooled && ctx.installedSteam !== undefined && electricDrillsNow(ctx)) {
+    if (pooled && electricDrillsNow(ctx)) {
       const supplied: Record<string, number> = {}
       for (const e of w.edges) {
         if (e.item === ctx.fuel) supplied[e.to] = (supplied[e.to] ?? 0) + e.rate
@@ -2669,8 +2652,7 @@ function allocatePowerPool(ctx: DesignContext, w: Walk, electric: number, feedLi
   for (const b of installed) {
     const take = assigned[b.role]
     if (take <= EPS && (rest <= EPS || feedLimits[b.role] !== undefined)) continue
-    const cap = ctx.powerCaps?.find((p) => p.role === b.role)?.capacity ?? ctx.blockedSteam?.[b.role]
-    if (rest <= EPS || cap !== undefined || feedLimits[b.role] !== undefined || ctx.solarPower === true) addSteam(ctx, w, b.role, take, b.capacity, true)
+    if (rest <= EPS || !b.grows || feedLimits[b.role] !== undefined || ctx.solarPower === true) addSteam(ctx, w, b.role, take, b.capacity, true)
     else {
       const allocated = addSteam(ctx, w, b.role, take + rest, undefined, true)
       rest -= math.max(0, allocated - take)
@@ -2692,27 +2674,31 @@ function allocatePowerPool(ctx: DesignContext, w: Walk, electric: number, feedLi
   }
 }
 
+/** What steam block `role` is held to (`installedSteam`): in solar mode what its fuel gives, else its size once it cannot grow. */
+function steamCap(ctx: DesignContext, role: string): number | undefined {
+  const b = ctx.installedSteam?.find((x) => x.role === role)
+  if (b === undefined) return undefined
+  return ctx.solarPower === true ? b.usable : b.grows ? undefined : b.capacity
+}
+
 /**
- * M6/B66: the steam blocks after `power` for what it can't supply. Each capped block (`powerCaps`) carries at most its
- * real capacity, so the diff never asks it to grow; the rest goes to the next role, a new block after the last capped
- * one. Before B66 the excess always went to `power#2`, so once it could not grow either nothing planned a third.
+ * M6/B66: before power is one pool (no splitters yet), the steam blocks after `power` for what it can't supply (`cap`).
+ * Each one held to a capacity (`steamCap`) carries at most that, so the diff never asks it to grow; the rest goes to the
+ * next role. Before B66 the excess always went to `power#2`, so once it could not grow either nothing planned a third.
  */
-function extraSteam(ctx: DesignContext, w: Walk, electric: number, caps: { role: string; capacity: number }[], deferInputs = false): void {
-  let rest = electric - caps[0].capacity
-  // B185: a built steam block is not asked to grow past what it makes (its fuel is what is missing).
-  // B200 (`m7-b199` seed 3333, min 117-194): in steam mode too. The capped block kept the whole need while the next
-  // block carried the excess as well; the diff pools power (M7d.5), so 22.3 MW were asked of 18 MW built and the capped
-  // block was grown forever (3 failed expansions, no other goal).
-  for (const n of w.nodes) if (n.role === caps[0].role) n.need = math.min(n.need, caps[0].capacity)
-  for (let i = 1; rest > EPS; i++) {
-    const cap = caps[i]
-    const role = cap?.role ?? `power#${i + 1}`
-    const limit = cap?.capacity ?? ctx.blockedSteam?.[role]
+function extraSteam(ctx: DesignContext, w: Walk, electric: number, cap: number): void {
+  let rest = electric - cap
+  // B185, B200 (`m7-b199` seed 3333, min 117-194): the held block is not asked to grow past it: it kept the whole need
+  // while the next block carried the excess as well, and was grown forever (3 failed expansions, no other goal).
+  for (const n of w.nodes) if (n.role === "power") n.need = math.min(n.need, cap)
+  for (let i = 2; rest > EPS; i++) {
+    const role = `power#${i}`
+    const limit = steamCap(ctx, role)
     if (limit === undefined && (ctx.solarPower === true || solarFaster(ctx, w, role, rest))) {
-      addSolar(ctx, w, i + 1, rest)
+      addSolar(ctx, w, i, rest)
       return
     }
-    const take = addSteam(ctx, w, role, rest, limit, deferInputs)
+    const take = addSteam(ctx, w, role, rest, limit)
     if (take <= EPS && limit === undefined) return
     rest -= take
   }
@@ -2723,17 +2709,15 @@ const MAX_EXTRA_STEAM = 8
 
 /**
  * B286 (`acc9` seed 44444, 12 h): per-cluster steam blocks (`power`, `power#2`, ... when no single block is big enough)
- * that cannot grow (`blockedSteam`) keep their real capacity; the rest goes to new blocks in cluster 1 after the last
+ * that cannot grow keep their real capacity (`steamCap`); the rest goes to new blocks in cluster 1 after the last
  * cluster's role (`power#<clusters+1>`, ...), each as big as one block can be. Before, the three blocks were asked to
  * grow forever (3 failed expansions each) and no other block was planned: power stayed 14 MW short.
  */
 function extraClusterSteam(ctx: DesignContext, walks: Walk[]): void {
-  const blocked = ctx.blockedSteam
-  if (blocked === undefined) return
   let rest = 0
   for (const w of walks) {
     for (const n of w.nodes) {
-      const cap = blocked[n.role]
+      const cap = steamCap(ctx, n.role)
       if (n.kind !== "power" || cap === undefined || n.need <= cap + EPS) continue
       rest += n.need - cap
       n.need = cap
@@ -2741,7 +2725,8 @@ function extraClusterSteam(ctx: DesignContext, walks: Walk[]): void {
   }
   for (let i = walks.length + 1; rest > EPS && i <= walks.length + MAX_EXTRA_STEAM; i++) {
     const role = `power#${i}`
-    const cap = blocked[role]
+    const cap = steamCap(ctx, role)
+    if (cap === undefined && ctx.solarPower === true) return addSolar(ctx, walks[0], i, rest)
     let take = rest
     if (cap !== undefined) take = math.min(rest, cap)
     else {
@@ -3153,9 +3138,7 @@ export function design(ctx: DesignContext, target: DesignTarget): Design {
   familyIndex = undefined
   // B194: forced solar whose buildings machines can't make yet (no batteries without crude oil) stays steam for now.
   if (ctx.solarPower === true && !solarBuildable(ctx)) {
-    const steam = { ...ctx, solarPower: false }
-    steam.powerCaps = ctx.steamCaps
-    ctx = steam
+    ctx = { ...ctx, solarPower: false }
   }
   // B401 (`fx10` seed 555555 from 8.5 h, `rx10` seed 7718665 from 7 h): the crew's "no source" battery got a stock row
   // (m7-b222) after the labs researched battery but before advanced oil processing, when no generator makes sulfuric
@@ -3269,7 +3252,8 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
     }
     const probe = { short: false }
     electric = designPower(ctx, walks[0], others, clusters > 1 ? probe : undefined, pooled)
-    if (!pooled && ctx.powerCaps !== undefined && electric > ctx.powerCaps[0].capacity + EPS) extraSteam(ctx, walks[0], electric, ctx.powerCaps)
+    const cap = pooled ? undefined : steamCap(ctx, "power")
+    if (cap !== undefined && electric > cap + EPS) extraSteam(ctx, walks[0], electric, cap)
     let shared = pooled || clusters > 1
     if (probe.short) {
       shared = false

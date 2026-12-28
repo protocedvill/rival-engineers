@@ -566,82 +566,10 @@ export function cluster1Max(f: FactoryState | undefined): number | undefined {
 }
 
 /**
- * M6/B66: the built steam blocks whose own growth keeps failing, `power` first and then `power#2`, `power#3`... while
- * each of them is capped too, with their capacity (the design's `powerCaps`). Undefined while `power` can still grow.
+ * B583 (user, in-session 2026-12-27: "Yes on 14, 15, 22"): every built steam block, the one record of what steam can give: its size, what
+ * its built coal supply can burn (shared among all it feeds; B191: not from a mine that is retiring or running out), and
+ * whether it can still grow (B66, B286: not after `GROW_MAX_FAILS` failed growths). Before, four lists held parts of this.
  */
-export function powerCaps(f: FactoryState | undefined): { role: string; capacity: number }[] | undefined {
-  if (f === undefined) return undefined
-  // M6/B29: this is only for a steam block whose own growth keeps failing. A short fuel producer is a provider-group
-  // shortfall (B60): it keeps feeding the existing block and the design adds a parallel coal provider, not a second
-  // power block with its own mine.
-  const out: { role: string; capacity: number }[] = []
-  for (let i = 1; ; i++) {
-    const role = i === 1 ? "power" : `power#${i}`
-    const n = nodeByRole(f.graph, role)
-    if (n === undefined || (CS.value(f.constraints, "growFails", role) ?? 0) < GROW_MAX_FAILS) break
-    out.push({ role, capacity: rateIn(n.capacity.outputs, "electricity") })
-  }
-  return out.length > 0 ? out : undefined
-}
-
-/** B286: every built steam block whose own growth keeps failing, by role, with its capacity. Undefined: none. */
-export function blockedSteam(f: FactoryState | undefined): Record<string, number> | undefined {
-  if (f === undefined) return undefined
-  let out: Record<string, number> | undefined
-  for (const id of f.graph.nodeOrder) {
-    const n = f.graph.nodes[id]
-    if (n === undefined || n.kind !== "power" || n.generator !== "steam-block" || (CS.value(f.constraints, "growFails", n.role) ?? 0) < GROW_MAX_FAILS) continue
-    ;(out ??= {})[n.role] = rateIn(n.capacity.outputs, "electricity")
-  }
-  return out
-}
-
-/**
- * B185: in solar mode every built steam block (`power`, `power#2`... up to the first that is not a built steam block)
- * keeps its capacity; the rest of the power is solar. Undefined without a built `power` steam block.
- */
-export function builtSteamCaps(f: FactoryState | undefined): { role: string; capacity: number }[] | undefined {
-  if (f === undefined) return undefined
-  const out: { role: string; capacity: number }[] = []
-  for (let i = 1; ; i++) {
-    const role = i === 1 ? "power" : `power#${i}`
-    const n = nodeByRole(f.graph, role)
-    if (n === undefined || n.lifecycle !== "built" || n.generator !== "steam-block") break
-    out.push({ role, capacity: rateIn(n.capacity.outputs, "electricity") })
-  }
-  return out.length > 0 ? out : undefined
-}
-
-/**
- * B191 (`m7-b186` seed 3333, min ~300): in solar mode a built steam block counts only for what its built fuel supply
- * can burn: the planned rate of its fuel edges from built providers that are not retiring and whose ore is not running
- * out, at the fuel's energy (2.0 boilers turn all of it into steam). At its full built capacity the design kept asking
- * for coal the home patches no longer had, and placed the replacement mine thousands of tiles out (a 5760-tile plan
- * region, "no path" for its belt home, 8 failed plans).
- */
-export function fuelledSteamCaps(f: FactoryState | undefined, fuel: string): { role: string; capacity: number }[] | undefined {
-  const built = builtSteamCaps(f)
-  if (f === undefined || built === undefined) return built
-  const fuelJ = prototypeFacts.fuelValue(fuel)
-  if (fuelJ <= 0) return built
-  const retiring = retiringRoles(f)
-  const out: { role: string; capacity: number }[] = []
-  for (const b of built) {
-    const n = nodeByRole(f.graph, b.role)!
-    let supply = 0
-    for (const id of f.graph.edgeOrder) {
-      const e = f.graph.edges[id]
-      if (e === undefined || e.to !== n.id || e.item !== fuel || e.from === undefined) continue
-      const from = f.graph.nodes[e.from]
-      if (from === undefined || from.lifecycle !== "built" || retiring?.[from.role] === true || oreRunsOut(f, from.role)) continue
-      supply += e.plannedRate
-    }
-    out.push({ role: b.role, capacity: math.min(b.capacity, supply * fuelJ) })
-  }
-  return out
-}
-
-/** Installed steam that can draw fuel without a new production chain. */
 export function installedSteam(f: FactoryState | undefined, fuel: string, automaticFuel: boolean): NonNullable<import("./design").DesignContext["installedSteam"]> {
   const out: NonNullable<import("./design").DesignContext["installedSteam"]> = []
   if (f === undefined) return out
@@ -670,7 +598,7 @@ export function installedSteam(f: FactoryState | undefined, fuel: string, automa
       }
       usable = math.min(capacity, supplied * fuelJ)
     }
-    out.push({ role: n.role, capacity, usable })
+    out.push({ role: n.role, capacity, usable, grows: (CS.value(f.constraints, "growFails", n.role) ?? 0) < GROW_MAX_FAILS })
   }
   out.sort((a, b) => (a.role === "power" ? 1 : tonumber(string.sub(a.role, 7)) ?? math.huge) -
     (b.role === "power" ? 1 : tonumber(string.sub(b.role, 7)) ?? math.huge) || (a.role < b.role ? -1 : a.role > b.role ? 1 : 0))

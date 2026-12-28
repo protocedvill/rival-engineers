@@ -690,12 +690,8 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     depotDraw,
     builtGenerators: ST.builtGenerators(getFactory(ctx.faction.name)),
     providerFeeds: ST.providerFeeds(getFactory(ctx.faction.name)),
-    // B185: in solar mode every built steam block keeps its capacity; the rest of the power is solar.
-    powerCaps: ST.noCoal(getFactory(ctx.faction.name), brain.patches) ? ST.fuelledSteamCaps(getFactory(ctx.faction.name), brain.catalog.fuel) ?? ST.powerCaps(getFactory(ctx.faction.name)) : ST.powerCaps(getFactory(ctx.faction.name)),
     solarPower: ST.noCoal(getFactory(ctx.faction.name), brain.patches),
     feedAsks: ST.feedAsks(factory, brain.catalog.fuel),
-    steamCaps: ST.powerCaps(getFactory(ctx.faction.name)),
-    blockedSteam: ST.blockedSteam(getFactory(ctx.faction.name)),
     coalDistance: ST.coalDistance(getFactory(ctx.faction.name), brain.patches, brain.hub ?? brain.base, brain.catalog.fuel),
     cluster1Max: ST.cluster1Max(getFactory(ctx.faction.name)),
     noFeed: CS.flags(getFactory(ctx.faction.name)?.constraints, "noFeed"),

@@ -156,7 +156,7 @@ export function simulate(base: DesignContext, mall: DesignTarget["mall"], plan: 
           return sum + e.rate * math.min(1, (caps[e.from] ?? 0) / total)
         }, 0)
         const fuelled = base.enabled[base.facts.recipeForItem(base.electricDrill) ?? base.electricDrill] === true
-        installedSteam.push({ role, capacity: b.capacity, usable: fuelled ? math.min(b.capacity, delivered * base.facts.fuelValue(base.fuel)) : b.capacity })
+        installedSteam.push({ role, capacity: b.capacity, usable: fuelled ? math.min(b.capacity, delivered * base.facts.fuelValue(base.fuel)) : b.capacity, grows: true })
       }
     }
     const ctx: DesignContext = {

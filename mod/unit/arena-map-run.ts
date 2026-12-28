@@ -120,6 +120,7 @@ function context(base: DesignContext, stage: number): DesignContext {
   const labCounts: Record<string, number> = {}
   const oilCaps: Record<string, Record<string, number>> = {}
   const oilLube: Record<string, boolean> = {}
+  const installedSteam: NonNullable<DesignContext["installedSteam"]> = []
   const keep: Record<string, string> = {}
   const spare: Record<string, Record<string, number>> = {}
   const used: Record<string, number> = {}
@@ -143,6 +144,10 @@ function context(base: DesignContext, stage: number): DesignContext {
       labCounts[n.role] = m?.def.entities.filter((e) => e.name === base.lab).length ?? 0
       labPacks[n.role] = m?.def.ports.filter((p) => p.kind === "belt-in" && p.item !== undefined).map((p) => p.item!) ?? []
     }
+    if (n.kind === "power" && n.generator === "steam-block") {
+      const capacity = graph.rateIn(n.capacity.outputs, "electricity")
+      installedSteam.push({ role: n.role, capacity, usable: capacity, grows: blockedSteam[n.role] === undefined })
+    }
     if (n.generator === "oil-complex") {
       const outputs: Record<string, number> = {}
       for (const rate of n.capacity.outputs) outputs[rate.item] = rate.perSecond
@@ -160,7 +165,7 @@ function context(base: DesignContext, stage: number): DesignContext {
     }
   }
   const sharing = base.sharing !== undefined || stage >= 1 ? { keep, spare, blocked: blockedFeeds } : undefined
-  return { ...base, builtGenerators, providerCaps, providerShort, providerFeeds, labCounts, labPacks, oilCaps, oilLube, sharing, blockedSteam }
+  return { ...base, builtGenerators, providerCaps, providerShort, providerFeeds, labCounts, labPacks, oilCaps, oilLube, sharing, installedSteam }
 }
 
 function fieldRequest(n: DesignNode, id: string, ctx: DesignContext, taken: Record<string, boolean>): ModuleRequest | undefined {

@@ -24,6 +24,7 @@ were good to go or not, in little batches." Nothing below is built before the us
 | 18 | fixed as B577 (user, in-session 2026-12-27): "18 yes" |
 | 19 | closed, the wait stays for solar only; required solar's supply chain is priority, pinned as B578 (user, in-session 2026-12-27) |
 | 20 | fixed as B579 (user, in-session 2026-12-27): "20 Sounds good"; machines are the last resort, finished smelters included |
+| 14 | fixed as B583 (user, in-session 2026-12-27): "Yes on 14, 15, 22"; plans on saved games unchanged |
 | 15 | fixed as B581 (user, in-session 2026-12-27): "Yes on 14, 15, 22"; the sharing part had gone with B571 |
 | 22 | fixed as B582 (user, in-session 2026-12-27): "Yes on 14, 15, 22" |
 | the rest | not started |
