@@ -149,7 +149,7 @@ export function newMeter(): MeterState {
  */
 const DEPOT_DRAW_TICKS = 10 * 3600
 
-const MACHINE_TYPES = ["assembling-machine", "furnace", "mining-drill", "lab", "boiler", "generator"]
+export const MACHINE_TYPES = ["assembling-machine", "furnace", "mining-drill", "lab", "boiler", "generator"]
 /** Items per belt tile on both lanes when full (4 per lane). */
 const TILE_ITEMS = 8
 /** A port tile holding at least this many items counts as full (one gap allowed). */

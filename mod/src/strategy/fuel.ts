@@ -14,6 +14,8 @@ import type { LogicalGraph, LogicalNode } from "../planner/logical"
 import { sealedInputs } from "../planner/placement"
 import { decodeWells } from "../modules/generators"
 import * as RT from "../planner/runtime"
+import * as HELD from "../jobs/held"
+import { getJob } from "../jobs/board"
 import { cloneLayout } from "../planner/plan"
 import * as DS from "./design"
 import { markDirty, terrainView } from "../planner/terrain"
@@ -293,7 +295,7 @@ const LANE_ESCAPE = 32
  * can move a module use this view, or one would set a mark another drops.
  */
 export function laneView(faction: FactionState, base: TerrainView): TerrainView {
-  return RT.claimView(faction.name, faction.surface, base, true, true)
+  return RT.claimView(faction.name, faction.surface, base, true, true, HELD.heldPorts(faction))
 }
 
 /** The input ports (`node.port`) a belt or pipe of the graph feeds from a node that has stood: not one still being built. */
@@ -568,10 +570,45 @@ function rebuildCutoverProblem(ctx: FuelCtx, old: LogicalNode, heir: LogicalNode
 }
 
 /**
+ * B591: an old mine that was kept for its consumers' sake (`relocate` with `ports`) is let go by the build that feeds them
+ * (`runtime.ts` `laidAhead` says when), or once it brings nothing any more, once none of those ports is left without another
+ * feed, or when a build that does not feed them waits for its ground (no plan should take it; the build would never go on).
+ */
+function serviceHeld(ctx: FuelCtx): void {
+  const f = ctx.f
+  if (ctx.faction.handovers === undefined) return
+  const pending = pendingPorts(f)
+  // The new lines stand but for what is in their way, and nobody else is building one: at once, the crew waits for it.
+  for (const h of [...ctx.faction.handovers]) {
+    // A build that was given up leaves its port waiting again.
+    h.ready = h.ready.filter((p) => pending[p] === true)
+    if (h.ready.length > 0 && h.ports.every((p) => h.ready.indexOf(p) >= 0 || pending[p] !== true)) HELD.release(ctx.faction, h, "the line that takes over stands but for what is in its way")
+  }
+  if (ctx.faction.handovers === undefined || ctx.tick % FUEL_CHECK_TICKS >= ctx.config.brainIntervalTicks) return
+  for (const h of [...ctx.faction.handovers]) {
+    const open = h.ports.filter((p) => f.graph.nodeOrder.some((id) => string.sub(p, 1, id.length + 1) === `${id}.`) &&
+      (pending[p] === true || !f.graph.edgeOrder.some((id) => `${f.graph.edges[id].to}.${f.graph.edges[id].toPort}` === p)))
+    const held: Record<number, boolean> = {}
+    for (const id of h.jobs) if (getJob(ctx.faction.board, id)?.held === true) held[id] = true
+    let waits: string | undefined
+    for (const g of f.goals) {
+      if (g.status !== "building") continue
+      const b = g.plan !== undefined ? storage.planner?.entries[g.plan]?.build : undefined
+      if (b?.ahead !== undefined) continue
+      for (const id of [...(b?.clearJobs ?? []), ...(g.growBuild?.clearJobs ?? [])]) if (held[id]) waits = waits ?? g.id
+    }
+    const why = !HELD.produces(ctx.faction, h) ? "it brings nothing any more" : open.length === 0 ? "nobody waits for its replacement" : waits !== undefined ? `goal ${waits} needs its ground` : undefined
+    if (why === undefined) continue
+    HELD.release(ctx.faction, h, why)
+  }
+}
+
+/**
  * D76: deconstructs retiring providers whose drills ran dry or whose replacement feeds every consumer port they fed
  * (checked once a minute, like the ore). One whose replacement can never be built keeps producing.
  */
 export function serviceRetiring(ctx: FuelCtx): void {
+  serviceHeld(ctx)
   const f = ctx.f
   if (f.retiring === undefined || ctx.tick % FUEL_CHECK_TICKS >= ctx.config.brainIntervalTicks) return
   const roles: string[] = []
@@ -626,8 +663,10 @@ export function serviceRetiring(ctx: FuelCtx): void {
       for (const t of cover) if (!next.some((x) => x.role === t.role && x.port === t.port)) f.takeovers.push(t)
     }
     delete f.retiring[role as string]
+    // B591: those ports have no new belt yet: it goes on for them while it brings anything.
+    const keepFor = heir === "" && !mineDry(ctx, n) ? feeds.filter((x) => x.role === rec.role && noMerge?.[x.port] === true).map((x) => x.port) : []
     const sealed = heir === "" && RE.replacement(rec, feeds) !== "" ? ": the ports it feeds take no merge, so their new feed waits for it to go (B259)" : ""
-    relocate(ctx, n, `retire ${n.role}`, heir !== undefined ? `replaced${heir !== "" ? ` by ${heir}` : sealed} (${rec.why})` : `drills dry (${rec.why})`, 0, rec.rebuild !== undefined ? LG.nodeByRole(f.graph, rec.rebuild.role)?.id : undefined)
+    relocate(ctx, n, `retire ${n.role}`, heir !== undefined ? `replaced${heir !== "" ? ` by ${heir}` : sealed} (${rec.why})` : `drills dry (${rec.why})`, 0, rec.rebuild !== undefined ? LG.nodeByRole(f.graph, rec.rebuild.role)?.id : undefined, keepFor)
   }
 }
 
@@ -649,7 +688,11 @@ export function solarForWater(ctx: FuelCtx, goal: Pick<FactoryGoal, "id" | "node
   return !goal.nodes.some((n) => n.role === "power") && DS.solarBuildable(design)
 }
 
-export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string, depth = 0, heir?: string): void {
+/**
+ * `keepFor` (B591): the consumer ports (`node.port`) that get their new belt only once this one is gone from the layout: it
+ * goes on producing for them until that belt stands (`jobs/held.ts`).
+ */
+export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string, depth = 0, heir?: string, keepFor: string[] = []): void {
   const f = ctx.f
   const m = findModule(f.layout, n.id)!
   const had = fedPorts(f.graph)
@@ -698,7 +741,7 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
   const r = abandonParts(ctx.surface, ctx.faction, f.layout, { modules: [n.id], routes: rr.dangling, poles: [] }, ctx.config.factoryBuildPriority)
   for (const id of tailJobs) r.clearJobs.push(id)
   // D55/P36: the replacement goal waits for these clear jobs; until then the old footprint is still `OWN` on the map.
-  if (r.clearJobs.length > 0) {
+  if (r.clearJobs.length > 0 && keepFor.length === 0) {
     f.relocation ??= {}
     f.relocation[n.role] = r.clearJobs
   }
@@ -747,6 +790,10 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
     if (f.rebuildFailedNeed !== undefined) delete f.rebuildFailedNeed[d.id]
     CS.dropRole(f.constraints, d.role)
     GH.dropHolds(f, d.role)
+  }
+  if (keepFor.length > 0) {
+    HELD.hold(ctx.faction, n.role, keepFor, r.clearJobs)
+    log(`[rival-engineers] faction ${ctx.faction.name}: ${n.role} (${n.id}) goes on producing for ${keepFor.join(", ")} until the line that takes over stands (B591)`)
   }
   // B507: the belts handed to another producer (`rerootOutputs`) keep their connections, from it.
   const adopted = adoptFeeds(f.graph, f.layout, fedBy, ctx.tick)

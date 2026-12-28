@@ -7,7 +7,8 @@ import { rectContains, tkey } from "../planner/grid"
 import { tapTree } from "../planner/layout"
 import * as LG from "../planner/logical"
 import type { GoalId } from "../shared/ids"
-import { limitPriority } from "./bottleneck"
+import type { Config } from "../config"
+import { limitOf, limitPriority } from "./bottleneck"
 import type { GoalSpec } from "./design"
 import type { FactoryGoal, FactoryState } from "./factory"
 import { servesPower } from "./node-facts"
@@ -165,16 +166,6 @@ export function restoringEdges(f: FactoryState, spec: GoalSpec, chain: { labs?: 
     else if (!lostOnly && relievesBottleneck(f, spec, e, to, chain)) out.push(e)
   }
   return out
-}
-
-/**
- * P111 (user, in-session 2026-12-24; B524): what a goal that feeds a cut-off port again plans: its belts without the
- * upgrades of built ones, all of them ordinary (`FactoryGoal.plainBelts`). The design asks for the faster tier again once
- * they stand. Undefined when `spec` restores no lost supply (D94's relief of a bottleneck is none).
- */
-export function plainEdges(f: FactoryState, spec: GoalSpec, isFluid: (this: void, item: string) => boolean): GoalSpec["edges"] | undefined {
-  if (!restoringEdges(f, spec, {}, true).some((e) => e.upgrade !== true && !isFluid(e.item))) return undefined
-  return spec.edges.filter((e) => e.upgrade !== true)
 }
 
 /** The nodes that feed a lab array, directly or through other nodes (the science chain): one walk back from the labs. */
@@ -541,9 +532,10 @@ function givesNow(f: FactoryState, n: LG.LogicalNode): number {
   return full * share
 }
 
-/** P122: what the belts out of node `id` are planned to carry of `item`. */
+/** P122: what the belts out of node `id` are planned to carry of `item`, and what the crew takes of it (P136). */
 function booked(f: FactoryState, id: string, item: string): number {
-  let sum = 0
+  const n = f.graph.nodes[id]
+  let sum = n !== undefined && n.item === item ? LG.crewTakes(n) : 0
   for (const eid of f.graph.edgeOrder) {
     const e = f.graph.edges[eid]
     if (e !== undefined && e.kind === "belt" && e.from === id && e.item === item) sum += e.plannedRate
@@ -839,17 +831,6 @@ export function hurryFeeders(f: Pick<FactoryState, "goals" | "graph">, jobs: Rec
   }
 }
 
-/**
- * P107 (user, in-session 2026-12-24; B521, `gn24fix` seed 3333, 7.28-10.58 h): whether goal `spec` holds the new source the
- * search (D62) looks for, once an outpost has opened ground with it (`retry`). Such a goal is planned next, once per
- * outpost (`foundTried`): if its plan fails for another reason, it waits for its turn like the rest.
- */
-export function foundSource(f: Pick<FactoryState, "graph" | "explore">, spec: Pick<GoalSpec, "kind" | "nodes">): boolean {
-  const ex = f.explore
-  if (ex === undefined || ex.ahead === true || ex.phase !== "retry" || ex.outposts < 1 || ex.foundTried === ex.outposts || spec.kind !== ex.kind) return false
-  return spec.nodes.some((n) => n.item === ex.resource && (n.generator === "mining-outpost" || n.generator === "pumpjack-field") && LG.nodeByRole(f.graph, n.role) === undefined)
-}
-
 /** What a build counts its jobs by: those `hurryGoal` raises, what its poles wait for, and the swaps under its taps. */
 type CountedBuild = HurriedBuild & { poleWait?: { blockers: number[] }; tapSwaps?: Record<number, number> }
 
@@ -875,18 +856,6 @@ export function goalJobs(g: Pick<FactoryGoal, "growBuild" | "rework">, build: Co
   all(g.growBuild)
   add(g.rework?.clearJobs)
   return out
-}
-
-/**
- * P102 (user, in-session 2026-12-24; B502, `ch10fix` seed 46464, 6-7.4 h): a growth that has begun to take up a standing belt
- * finishes first: its remaining jobs, and those it still makes, get `priority` (that of a goal that restores a supply).
- * Before the first belt is up nothing changes, so it does not decide which build starts first. Returns how many jobs were
- * raised, once; undefined while it has cut nothing, or after.
- */
-export function finishCut(b: HurriedBuild & { cutJobs?: number[] }, jobs: Record<number, { status: string; priority: number } | undefined>, priority: number): number | undefined {
-  if (b.cutJobs === undefined || !b.cutJobs.some((id) => jobs[id]?.status === "done")) return undefined
-  b.cutJobs = undefined
-  return hurryGoal(jobs, {}, priority, undefined, b)
 }
 
 /** P93: what `selectGoals` needs to start an upgrade beside other builds. */
@@ -940,6 +909,17 @@ export function powerPriority(f: { graph: FactoryState["graph"] }, share: number
  */
 export function servingPriority(f: { graph: FactoryState["graph"] }, n: LG.LogicalNode | undefined, role: string, share: number, power: number, other: number): number {
   return servesPower(n, role) ? math.max(other, powerPriority(f, share, other, power)) : other
+}
+
+/**
+ * The priority of the jobs that make built node `n` bigger, by units or by an in-place upgrade alike (B598): how far it
+ * limits science (P95), or P78's when it is small and `n` runs flat out while a consumer lacks its item; power's for power
+ * and its fuel. `pieces`: how many jobs it takes. Asked before `n` counts for its new size.
+ */
+export function growJobPriority(f: FactoryState, n: LG.LogicalNode, pieces: number, c: Pick<Config, "factoryBuildPriority" | "partsFollowRank" | "powerFirstShare">): number {
+  const build = c.factoryBuildPriority
+  const other = math.max(growthPriority(f, n.id, pieces, build, POWER_JOB_PRIORITY), limitPriority(build, c.partsFollowRank ? limitOf(f, n.role) : 0))
+  return servingPriority(f, n, n.role, c.powerFirstShare, POWER_JOB_PRIORITY, other)
 }
 
 /**

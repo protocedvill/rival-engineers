@@ -196,12 +196,7 @@ export interface Config {
   plannerPlacementNewField: number
   /** P100: hours the ore under a new mine must last at its full rate, where such ground is in reach (0: off). */
   mineMinHours: number
-  /** P102: a growth that has begun to take up a standing belt gets the priority of a restored supply. */
-  finishCutGrowths: boolean
-  foundSourceNext: boolean
-  sharedStockItems: string
   planForFinal: boolean
-  plainRestoreBelts: boolean
   mallSpareOre: number
   /** D90 / P67: organic growth (crowding weight, organic threshold, spacing step and cap). */
   plannerPlacementCrowding: number
@@ -232,10 +227,6 @@ export interface Config {
   moduleBufferSlots: number
   /** D51 (user, 2026-11-26): a buffer chest holds at most this many minutes of its module's planned output (whole stacks, at least one). */
   moduleBufferMinutes: number
-  /** D51 / M7c.8: the products whose assembler rows get a buffer depot (comma-separated items). */
-  moduleBufferRows: string
-  /** P84: belt lines that only change tier do not hold their goal up; the crew swaps them from spare belts. */
-  beltSwapsBackground: boolean
   /** P85: a worn-out mine's move to the next part of its patch obeys `factoryGrowMaxPickup`; over it, a new mine replaces it. */
   mineMovesCapped: boolean
   /** P83: items whose maker is placed right beside the row it feeds, so the belt between them stays short (comma-separated; empty = none). */
@@ -250,8 +241,6 @@ export interface Config {
   beltPerLine: boolean
   /** P93: an in-place upgrade starts beside other builds while no more than this many goals run, itself included (0: it waits for all). */
   upgradeGoalsAtOnce: number
-  /** P98: a route that cannot be found rules out that feed, not its whole provider. */
-  banFailedFeedOnly: boolean
   /** P105: power builds go before all others only while at least this share of the built power is in use (0: always). */
   powerFirstShare: number
   /** P117: a pending growth of a power plant or its fuel holds other goals only while at least this share of the built power is in use (0: always). */

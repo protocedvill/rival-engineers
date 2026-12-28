@@ -1428,11 +1428,11 @@ export function spanConflicts(state: LayoutState, line: string, a: number, b: nu
  * M7b: a fluid route connects from its `pipe-out` port's outside tile to its `pipe-in` port's: each entity joins the
  * next along the flow (a pipe-to-ground pair within reach, a pump two tiles long), and the last connects into the port.
  */
-function checkPipeRoute(state: LayoutState, r: Route, to: PlacedModule, toPort: Port, claim: (this: void, route: Route, x: number, y: number, what: string) => void, problems: string[]): void {
+function checkPipeRoute(state: LayoutState, r: Route, to: PlacedModule, toPort: Port, claim: (this: void, route: Route, x: number, y: number, what: string) => void, rule: BrokenRule): void {
   const fm = r.from !== undefined ? findModule(state, r.from.module) : undefined
   const fp = fm !== undefined && r.from !== undefined ? findPort(fm, r.from.port) : undefined
   if (fm === undefined || fp === undefined) {
-    problems.push(`${r.id}: unknown source`)
+    rule(r.id, `unknown source`)
     return
   }
   let at = portOutside(fm, fp)
@@ -1441,17 +1441,17 @@ function checkPipeRoute(state: LayoutState, r: Route, to: PlacedModule, toPort: 
   if (r.tapOf !== undefined) {
     const s0 = r.steps[0]
     const beside = trunk !== undefined && s0 !== undefined && trunk.steps.some((t) => t.kind === "pipe" && math.abs(t.x - s0.x) + math.abs(t.y - s0.y) === 1)
-    if (!beside) problems.push(`${r.id}: tap does not start beside a pipe of ${r.tapOf}`)
+    if (!beside) rule(r.id, `tap does not start beside a pipe of ${r.tapOf}`)
     else at = { x: s0.x, y: s0.y }
   }
   for (let i = 0; i < r.steps.length; i++) {
     const s = r.steps[i]
-    if (s.x !== at.x || s.y !== at.y) problems.push(`${r.id}: step ${i} (${s.kind}) at ${s.x},${s.y}, expected ${at.x},${at.y}`)
+    if (s.x !== at.x || s.y !== at.y) rule(r.id, `step ${i} (${s.kind}) at ${s.x},${s.y}, expected ${at.x},${at.y}`)
     claim(r, s.x, s.y, s.kind)
     if (s.kind === "pipe-ug-in") {
       const out = r.steps[i + 1]
       if (out === undefined || out.kind !== "pipe-ug-out" || out.dir !== s.dir || out.x !== s.x + DX[s.dir] * (math.abs(out.x - s.x) + math.abs(out.y - s.y)) || out.y !== s.y + DY[s.dir] * (math.abs(out.x - s.x) + math.abs(out.y - s.y))) {
-        problems.push(`${r.id}: pipe-to-ground at ${s.x},${s.y} has no exit on its line`)
+        rule(r.id, `pipe-to-ground at ${s.x},${s.y} has no exit on its line`)
         return
       }
       claim(r, out.x, out.y, out.kind)
@@ -1466,19 +1466,23 @@ function checkPipeRoute(state: LayoutState, r: Route, to: PlacedModule, toPort: 
   if (r.joins !== undefined) {
     const line = state.routes[r.joins]
     const beside = line !== undefined && fluidJoinIndex(line, r) >= 0
-    if (line === undefined || line.fluid?.name !== r.fluid?.name || line.to.module !== r.to.module || line.to.port !== r.to.port) problems.push(`${r.id}: joins ${r.joins}, not a line of its fluid to ${r.to.module}.${r.to.port}`)
-    else if (!beside) problems.push(`${r.id}: does not end beside a pipe of ${r.joins}`)
+    if (line === undefined || line.fluid?.name !== r.fluid?.name || line.to.module !== r.to.module || line.to.port !== r.to.port) rule(r.id, `joins ${r.joins}, not a line of its fluid to ${r.to.module}.${r.to.port}`)
+    else if (!beside) rule(r.id, `does not end beside a pipe of ${r.joins}`)
     return
   }
   const end = portOutside(to, toPort)
   const inner = portTile(to, toPort)
   const ok = last !== undefined && fluidEndsAt(last, end, inner)
-  if (!ok) problems.push(`${r.id}: does not end on ${r.to.module}.${r.to.port}'s outside tile connecting into it`)
+  if (!ok) rule(r.id, `does not end on ${r.to.module}.${r.to.port}'s outside tile connecting into it`)
 }
 
 export interface LayoutCheck {
   problems: string[]
+  /** B597: of `problems`, the routes that break a connection rule (B354), not those on ground something else holds. */
+  broken: { route: string; what: string }[]
 }
+
+type BrokenRule = (this: void, route: string, what: string) => void
 
 function hardTerrain(b: number): boolean {
   return b === WATER || b === CLIFF || b === UNKNOWN || b === OWN || b === FOREIGN
@@ -1492,6 +1496,11 @@ function hardTerrain(b: number): boolean {
  */
 export function checkLayout(state: LayoutState, terrain: TerrainView, maxUnderground: (this: void, ug: string) => number): LayoutCheck {
   const problems: string[] = []
+  const broken: LayoutCheck["broken"] = []
+  const rule: BrokenRule = (route, what) => {
+    problems.push(`${route}: ${what}`)
+    broken.push({ route, what })
+  }
   const foot: Record<number, string> = {}
   for (const m of state.modules) {
     for (const k of moduleTiles(m)) {
@@ -1507,7 +1516,7 @@ export function checkLayout(state: LayoutState, terrain: TerrainView, maxUndergr
     const cuts = tunnelCuts(ends, m.origin, tunnels)
     for (const rid of state.routeOrder) {
       const at = cuts[rid]
-      if (at !== undefined) problems.push(`${rid}: its tunnel is cut by an underground of module ${m.id} at ${at.x},${at.y}`)
+      if (at !== undefined) rule(rid, `its tunnel is cut by an underground of module ${m.id} at ${at.x},${at.y}`)
     }
   }
   const used: Record<number, string> = {}
@@ -1524,11 +1533,11 @@ export function checkLayout(state: LayoutState, terrain: TerrainView, maxUndergr
     const to = findModule(state, r.to.module)
     const toPort = to ? findPort(to, r.to.port) : undefined
     if (!to || !toPort) {
-      problems.push(`${id}: unknown target ${r.to.module}.${r.to.port}`)
+      rule(id, `unknown target ${r.to.module}.${r.to.port}`)
       continue
     }
     if (r.fluid !== undefined) {
-      checkPipeRoute(state, r, to, toPort, claim, problems)
+      checkPipeRoute(state, r, to, toPort, claim, rule)
       continue
     }
     const target = portTile(to, toPort)
@@ -1540,7 +1549,7 @@ export function checkLayout(state: LayoutState, terrain: TerrainView, maxUndergr
     if (r.from !== undefined && r.tapOf === undefined) {
       const fm = findModule(state, r.from.module)
       const fp = fm ? findPort(fm, r.from.port) : undefined
-      if (!fm || !fp) problems.push(`${id}: unknown source`)
+      if (!fm || !fp) rule(id, `unknown source`)
       else {
         expect = portOutside(fm, fp)
         heading = math.floor(fp.dir / 4)
@@ -1561,7 +1570,7 @@ export function checkLayout(state: LayoutState, terrain: TerrainView, maxUndergr
         }
         const other = owner !== undefined ? state.routes[owner] : undefined
         if (other === undefined || other.id === r.id || !routeFeedsPort(state, other.id, r.to)) {
-          problems.push(`${id}: merge splitter ${s.x},${s.y} is not a route to ${r.to.module}.${r.to.port}`)
+          rule(id, `merge splitter ${s.x},${s.y} is not a route to ${r.to.module}.${r.to.port}`)
         }
         expect = undefined
         merged = true
@@ -1576,13 +1585,13 @@ export function checkLayout(state: LayoutState, terrain: TerrainView, maxUndergr
         heading = s.dir
         continue
       }
-      if (expect !== undefined && (s.x !== expect.x || s.y !== expect.y)) problems.push(`${id}: step ${i} (${s.kind}) at ${s.x},${s.y}, expected ${expect.x},${expect.y}`)
+      if (expect !== undefined && (s.x !== expect.x || s.y !== expect.y)) rule(id, `step ${i} (${s.kind}) at ${s.x},${s.y}, expected ${expect.x},${expect.y}`)
       if (s.kind === "splitter") {
         // B172: a tap's splitter replaces a straight belt of its trunk, in the same direction. On an underground end
         // it replaces that end and cuts the trunk (a tap's tunnel under its own trunk put the entrance there).
         if (i === 0 && r.tapOf !== undefined) {
           const on = state.routes[r.tapOf]?.steps.find((t) => t.kind !== "splitter" && t.x === s.x && t.y === s.y)
-          if (on !== undefined && (on.kind !== "belt" || on.dir !== s.dir)) problems.push(`${id}: tap splitter at ${s.x},${s.y} stands on ${on.kind}/${on.dir} of ${r.tapOf}`)
+          if (on !== undefined && (on.kind !== "belt" || on.dir !== s.dir)) rule(id, `tap splitter at ${s.x},${s.y} stands on ${on.kind}/${on.dir} of ${r.tapOf}`)
         }
         claim(r, s.x2!, s.y2!, "splitter")
         expect = { x: s.x2! + DX[s.dir], y: s.y2! + DY[s.dir] }
@@ -1590,24 +1599,24 @@ export function checkLayout(state: LayoutState, terrain: TerrainView, maxUndergr
         continue
       }
       claim(r, s.x, s.y, s.kind)
-      if (heading >= 0 && s.kind !== "belt" && s.dir !== heading) problems.push(`${id}: ${s.kind} at ${s.x},${s.y} not entered straight`)
-      if (heading >= 0 && s.kind === "belt" && s.dir === (heading + 2) % 4) problems.push(`${id}: belt at ${s.x},${s.y} turns back`)
+      if (heading >= 0 && s.kind !== "belt" && s.dir !== heading) rule(id, `${s.kind} at ${s.x},${s.y} not entered straight`)
+      if (heading >= 0 && s.kind === "belt" && s.dir === (heading + 2) % 4) rule(id, `belt at ${s.x},${s.y} turns back`)
       if (s.kind === "ug-in") {
         const out = r.steps[i + 1]
         if (out === undefined || out.kind !== "ug-out" || out.dir !== s.dir) {
-          problems.push(`${id}: underground entrance at ${s.x},${s.y} has no exit`)
+          rule(id, `underground entrance at ${s.x},${s.y} has no exit`)
           continue
         }
         const dist = math.abs(out.x - s.x) + math.abs(out.y - s.y)
-        if (out.x !== s.x + DX[s.dir] * dist || out.y !== s.y + DY[s.dir] * dist) problems.push(`${id}: underground exit off line at ${out.x},${out.y}`)
+        if (out.x !== s.x + DX[s.dir] * dist || out.y !== s.y + DY[s.dir] * dist) rule(id, `underground exit off line at ${out.x},${out.y}`)
         // P101: a stretch taken over from a faster line reaches as far as its own pieces do.
         const reach = maxUnderground(stepTier(r, s).underground)
-        if (dist > reach) problems.push(`${id}: underground ${dist} > max ${reach}`)
+        if (dist > reach) rule(id, `underground ${dist} > max ${reach}`)
         const line = lineKey(s.x, s.y, s.dir)
         const a = s.dir % 2 === 1 ? math.min(s.x, out.x) : math.min(s.y, out.y)
         const b = s.dir % 2 === 1 ? math.max(s.x, out.x) : math.max(s.y, out.y)
         lines[line] ??= []
-        for (const o of lines[line]) if (o.a <= b && a <= o.b) problems.push(`${id}: underground span ${line} ${a}..${b} interleaves with ${o.route}`)
+        for (const o of lines[line]) if (o.a <= b && a <= o.b) rule(id, `underground span ${line} ${a}..${b} interleaves with ${o.route}`)
         lines[line].push({ a, b, route: id })
         expect = { x: out.x, y: out.y }
         heading = s.dir
@@ -1626,12 +1635,12 @@ export function checkLayout(state: LayoutState, terrain: TerrainView, maxUndergr
       const owner = state.routeOcc[tkey(r.merge.x, r.merge.y)]
       const other = owner !== undefined ? state.routes[owner] : undefined
       if (other === undefined || other.id === r.id || !routeFeedsPort(state, other.id, r.to)) {
-        problems.push(`${id}: merge target ${r.merge.x},${r.merge.y} is not a route to ${r.to.module}.${r.to.port}`)
+        rule(id, `merge target ${r.merge.x},${r.merge.y} is not a route to ${r.to.module}.${r.to.port}`)
       }
     }
     if (merged) continue
-    if (expect === undefined || expect.x !== end.x || expect.y !== end.y) problems.push(`${id}: does not end at ${to.id}.${toPort.id} (${target.x},${target.y})`)
-    else if (heading !== want) problems.push(`${id}: arrives at ${to.id}.${toPort.id} heading ${heading}, needs ${want}`)
+    if (expect === undefined || expect.x !== end.x || expect.y !== end.y) rule(id, `does not end at ${to.id}.${toPort.id} (${target.x},${target.y})`)
+    else if (heading !== want) rule(id, `arrives at ${to.id}.${toPort.id} heading ${heading}, needs ${want}`)
   }
   // B174: a trunk tile takes one join. Two splitters (taps or merges) on it overlap, and a side-load into a splitter
   // has no belt to land on.
@@ -1641,11 +1650,11 @@ export function checkLayout(state: LayoutState, terrain: TerrainView, maxUndergr
     const s0 = r.steps[0]
     for (const j of present<{ x: number; y: number }>(r.merge ?? r.mergeSplitter, r.tapOf !== undefined && s0?.kind === "splitter" ? s0 : undefined)) {
       const k = tkey(j.x, j.y)
-      if (joined[k] !== undefined && joined[k] !== id) problems.push(`${id}: joins the trunk at ${j.x},${j.y} where ${joined[k]} already joins`)
+      if (joined[k] !== undefined && joined[k] !== id) rule(id, `joins the trunk at ${j.x},${j.y} where ${joined[k]} already joins`)
       joined[k] = id
     }
   }
-  return { problems }
+  return { problems, broken }
 }
 
 /**

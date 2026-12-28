@@ -33,6 +33,8 @@ import { openJobStocked } from "../strategy/upgrade-wait"
 import { goalId } from "../shared/ids"
 import { addClearJob, addPlaceJob, addStockpile, addUpgradeJob } from "../jobs/faction"
 import { failJob, getJob } from "../jobs/board"
+import * as CS from "../strategy/constraints"
+import { exploreStep, recountBuilt } from "../strategy/explore"
 
 // M5a.2: factions sharing ground. A faction never plans on another faction's claim (its reserved tiles) or ghosts; a
 // route blocked by something the faction doesn't own is rerouted (old pieces picked up); a module whose ground was
@@ -460,6 +462,142 @@ describe("faction conflicts", () => {
     for (const id of b.placeJobs) assert(a.board.jobs[id].priority >= want, `place job at ${a.board.jobs[id].priority}`)
   })
 
+  test("B598: an in-place upgrade of a module running flat out goes ahead of other builds, as a small growth does", () => {
+    const lab = createLab(64)
+    const a = faction(lab, "b598", 40, 0)
+    const f = startFactory(a)
+    const m = place(f.layout, "iron", "smelter-column", { recipe: "iron-plate", furnaces: 4 }, { x: math.floor(lab.origin.x) - 5, y: math.floor(lab.origin.y) - 12 })
+    const stamp = stampParts(lab.surface, a.force, f.layout, allParts(f.layout), false)
+    assert(stamp.failed.length === 0, stamp.failed.join("; "))
+    game.forces[a.force].recipes["steel-furnace"].enabled = true
+    const capacity = m.canonical.rates
+    const shares = { starved: 0, blocked: 0, unpowered: 0, unfuelled: 0, idle: 0 }
+    const node = { kind: "module", capacity, planned: capacity, powerW: 0, lifecycle: "built", status: "ok", createdTick: game.tick }
+    // Its machines pause between two plates, but it makes its full rate.
+    addNode(f.graph, { ...node, id: m.id, role: "iron", item: "iron-plate", measured: { states: { ...shares, working: 0.7, idle: 0.3 }, outputs: capacity.outputs, missing: {} } } as never)
+    addNode(f.graph, { ...node, id: moduleId("starved"), role: "starved", measured: { states: { ...shares, working: 0.4, starved: 0.6 }, outputs: [], missing: { "iron-plate": 0.6 } } } as never)
+    addEdge(f.graph, { id: "relief", role: connectionId("relief"), kind: "belt", from: m.id, fromPort: "out", to: moduleId("starved"), toPort: "in", item: "iron-plate", plannedRate: 1, physical: [] })
+    assert(growNow(a, f, { node: m.id, role: "iron", units: 0, have: 1, need: 2, upgrade: true }) === true, f.waiting.join("; "))
+    const want = getConfig().factoryBuildPriority + 5
+    const b = f.goals[0].growBuild!
+    assert(b.upgrade !== undefined && b.clearJobs.length > 0, "an upgrade with jobs")
+    assert(b.priority === want, `its jobs go first (${b.priority}; want ${want})`)
+    for (const id of b.clearJobs) assert(a.board.jobs[id]!.priority === want, `job at ${a.board.jobs[id]!.priority}`)
+  })
+
+  /** B596: a built smelter column of 4 furnaces as graph node "iron", and what drives its growth goals without a crew. */
+  function growingColumn(tag: string) {
+    const lab = createLab(64)
+    const a = faction(lab, tag, 40, 0)
+    const f = startFactory(a)
+    const m = place(f.layout, "iron", "smelter-column", { recipe: "iron-plate", furnaces: 4, headFed: 1 }, { x: math.floor(lab.origin.x) - 5, y: math.floor(lab.origin.y) - 12 })
+    const stamp = stampParts(lab.surface, a.force, f.layout, allParts(f.layout), false)
+    assert(stamp.failed.length === 0, stamp.failed.join("; "))
+    scan(lab, f.terrain, a.force)
+    const node = addNode(f.graph, { id: m.id, role: "iron", kind: "module", item: "iron-plate", capacity: m.canonical.rates, planned: m.canonical.rates, powerW: 0, lifecycle: "built", status: "ok", createdTick: game.tick })
+    const made = (): number => node.capacity.outputs[0].perSecond
+    const grow = (): FactoryGoal => {
+      assert(growNow(a, f, { node: m.id, role: "iron", units: 1, have: 1, need: 2 }) === true, f.waiting.join("; "))
+      return f.goals[f.goals.length - 1]
+    }
+    let tick = game.tick
+    const look = (g: FactoryGoal): void => {
+      tick += 3600
+      updateGrowing({ faction: a, f, force: game.forces[a.force], config: getConfig(), surface: lab.surface, tick, entities: {}, waiting: [] } as never, g)
+    }
+    /** The crew's work: everything to pick up goes, every ghost but `skip` is built. */
+    const work = (g: FactoryGoal, skip?: (this: void, gh: LuaEntity) => boolean): void => {
+      const b = g.growBuild!
+      for (const id of [...b.clearJobs, ...b.placeJobs, ...(b.poleJobs ?? [])]) {
+        const job = a.board.jobs[id]
+        if (job?.payload.kind === "clear" && job.payload.target.valid) job.payload.target.destroy()
+        if (job !== undefined && job.status !== "failed" && job.status !== "done") failJob(a.board, id, "test", tick)
+      }
+      for (const gh of lab.surface.find_entities_filtered({ type: "entity-ghost", force: a.force })) if (skip === undefined || !skip(gh)) gh.revive()
+    }
+    const lacks = (): number => checkBuild(lab.surface, a.force, f.layout, { modules: [m.id], routes: [], poles: [] }).missing.length
+    return { lab, a, f, m, node, made, grow, look, work, lacks }
+  }
+
+  test("B596: a growth given up at a blocked tile no longer counts, and the next growth builds what it left out", () => {
+    // B512, ch10fix seed 6666666, 11.1 h: the advanced-circuit row kept 15 machines, the graph counted 20 for good.
+    const c = growingColumn("b596a")
+    const before = c.made()
+    const g = c.grow()
+    assert(c.made() > before, "while it is built the growth counts")
+    const spot = g.growBuild!.add.find((e) => prototypes.entity[e.name].type === "furnace")!
+    const wall = c.lab.surface.create_entity({ name: "stone-wall", position: { x: spot.x + 0.5, y: spot.y + 0.5 }, force: FOREIGN_FORCE })!
+    for (let i = 0; i < 4 && g.status === "building"; i++) {
+      c.work(g)
+      c.look(g)
+    }
+    assert(g.status === "failed", `given up (${g.status}, ${g.growBuild!.phase}: ${g.reason})`)
+    assert(c.node.lifecycle === "built", "the module counts as built")
+    assert(c.made() <= before + 1e-6, `it counts ${c.made()}/s, not the new unit's (${before}/s before)`)
+    assert(c.lacks() > 0, "the new unit was never built")
+    // The rest goes to a parallel provider, as after any growth that failed for good (D64).
+    assert(CS.has(c.f.constraints, "providerShort", "iron"), "marked a short provider")
+    // The next stage lets it grow again: the unit left out is built with the new one, and both count.
+    wall.destroy()
+    CS.newStage(c.f.constraints)
+    scan(c.lab, c.f.terrain, c.a.force)
+    const whole = findModule(c.f.layout, c.m.id)!.canonical.rates.outputs[0].perSecond
+    const next = c.grow()
+    assert(math.abs(next.growBuild!.before!.outputs[0].perSecond - whole) < 1e-6, `given up again, it could count up to the whole module (${whole}/s), not what was left of it (review)`)
+    for (let i = 0; i < 8 && next.status === "building"; i++) {
+      c.look(next)
+      c.work(next)
+    }
+    assert(next.status === "done", `the second growth is built (${next.status}, ${next.growBuild!.phase}: ${next.reason})`)
+    assert(c.lacks() === 0, `every piece stands (${c.lacks()} missing)`)
+    const full = findModule(c.f.layout, c.m.id)!.canonical.rates.outputs[0].perSecond
+    assert(math.abs(c.made() - full) < 1e-6 && full > before, `and all of it counts (${c.made()} of ${full})`)
+  })
+
+  test("B596: a growth given up with one ghost left no longer counts", () => {
+    const c = growingColumn("b596b")
+    const before = c.made()
+    const g = c.grow()
+    const spot = g.growBuild!.add.find((e) => prototypes.entity[e.name].type === "furnace")!
+    for (let i = 0; i < 40 && g.status === "building"; i++) {
+      c.look(g)
+      c.work(g, (gh) => gh.position.x === spot.x && gh.position.y === spot.y)
+    }
+    assert(g.status === "failed", `given up (${g.status}, ${g.growBuild!.phase}: ${g.reason})`)
+    assert(c.lacks() === 1, `one piece missing (${c.lacks()})`)
+    assert(c.made() <= before + 1e-6, `it counts ${c.made()}/s (${before}/s before)`)
+    // Review: a repair brings the piece back.
+    const ctx = { faction: c.a, f: c.f, surface: c.lab.surface, tick: game.tick }
+    recountBuilt(ctx, { [c.m.id]: true })
+    assert(c.made() <= before + 1e-6, `still missing: it counts no more (${c.made()})`)
+    c.lab.surface.create_entity({ name: spot.name, position: { x: spot.x, y: spot.y }, direction: spot.dir, force: c.a.force })
+    assert(c.lacks() === 0, `every piece stands (${c.lacks()} missing)`)
+    recountBuilt(ctx, { other: true })
+    assert(c.made() <= before + 1e-6, "another module's build says nothing about it")
+    recountBuilt(ctx, { [c.m.id]: true })
+    const full = findModule(c.f.layout, c.m.id)!.canonical.rates.outputs[0].perSecond
+    assert(math.abs(c.made() - full) < 1e-6 && c.node.builtShare === undefined, `all of it counts again (${c.made()} of ${full})`)
+  })
+
+  test("B597: an outpost goal says by a code why it ended, whatever its text says", () => {
+    const lab = createLab(16)
+    const a = faction(lab, "b597", 6, 0)
+    const f = startFactory(a)
+    const step = (cause: FactoryGoal["cause"]): void => {
+      f.explore = { resource: "iron-ore", kind: "production", since: 0, phase: "outpost", goal: "g900", outposts: 1 }
+      f.arms = { next: 2, steps: [0, 3, 0, 0], strips: [], outposts: [] }
+      f.goals = [{ id: goalId("g900"), kind: "radar", status: "failed", nodes: [], edges: [], techs: [], attempts: 1, radius: 0, createdTick: 0, placed: 0, rounds: 0, reason: "worded anew", cause, site: { x: 0, y: 0, arm: 1, step: 2, strip: { x: 0, y: 0, w: 1, h: 1 } } } as unknown as FactoryGoal]
+      exploreStep({ faction: a, f, force: game.forces[a.force], config: getConfig(), surface: lab.surface, tick: game.tick, entities: {}, waiting: [] } as never, {} as never)
+      assert(f.explore?.goal === undefined, "the failed goal is let go")
+    }
+    step("no-pole-path")
+    assert(f.arms!.cut?.[1] === true && f.arms!.cut?.[2] === false, "its poles found no way: the arm is skipped from now on")
+    step("late-pole")
+    assert(f.arms!.cut === undefined && f.arms!.steps[1] === 2 && f.arms!.next === 1, "given up for the other pole: planned again at the same place")
+    step(undefined)
+    assert(f.arms!.cut === undefined && f.arms!.steps[1] === 3 && f.arms!.next === 2, "any other end changes neither")
+  })
+
   test("B365: a mine whose growth area is blocked (ore left) counts failed growths and gets a parallel provider", () => {
     // b363full seed 3333, 8-11 h: the 2-drill coal mine n30 fed 16 consumers; its growth area was blocked by other ground,
     // so `growNode` said "cannot grow" and returned 20 times without counting a failure, and no parallel mine came.
@@ -544,8 +682,14 @@ describe("faction conflicts", () => {
     assert(jobs.length === 3 && jobs.every((x) => x === `${swaps[0].to}>${swaps[0].from}`), `the 3 swapped furnaces get jobs back (${jobs.join(", ")})`)
     for (let k = 0; k < 3; k++) swap(k, swaps[k].to, swaps[k].from)
     for (const id of g.growBuild!.clearJobs) failJob(a.board, id, "test", game.tick)
+    // B596: an upgrade picks up what it no longer needs (a faster inserter does the work of two); a rollback does not put
+    // it back, so the module counts for less until its next growth does.
+    const inserters = s.find_entities_filtered({ type: "inserter", force: a.force })
+    inserters[0].destroy()
     upgradeUnfinished(ctx, g)
     assert(g.status === "failed" && g.growBuild!.upgrade === undefined, `the restore ends and the goal fails (${g.status})`)
+    const share = (node as { builtShare?: number }).builtShare
+    assert(share !== undefined && share < 1 && share >= 0.5, `an inserter short, it counts for less (${share})`)
     assert((node as { lifecycle: string }).lifecycle === "built", "the module is built again")
   })
 

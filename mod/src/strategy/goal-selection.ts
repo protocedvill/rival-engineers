@@ -36,8 +36,6 @@ export interface GoalSelectionSpec {
   priority?: boolean
   /** P94: how far it holds science back, 0-1 (`limitScores`). */
   limits?: number
-  /** P107: it holds the new source the search (D62) has just found ground for (`foundSource`): after urgent and robot goals, before the rest. */
-  foundSource?: boolean
 }
 
 export interface GoalSelectionState {
@@ -122,10 +120,10 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
   // B330 / D92: a goal restoring supply is urgent while no other restoring goal is active (one at a time, so a failing
   // one cannot fill the queue with concurrent builds). Urgent goals go first, then (B271) the robot hub's; stable.
   const urgent = (sp: GoalSelectionSpec): boolean => sp.restoresSupply === true && state.restoring !== true
-  const rank = (sp: GoalSelectionSpec): number => (urgent(sp) ? 0 : sp.priority === true ? 1 : sp.foundSource === true ? 2 : 3)
-  const rest = pending.filter((p) => rank(p.spec) === 3)
+  const rank = (sp: GoalSelectionSpec): number => (urgent(sp) ? 0 : sp.priority === true ? 1 : 2)
+  const rest = pending.filter((p) => rank(p.spec) === 2)
   const ranked = state.rankByLimit !== true ? rest : byLimit(rest, (p) => (p.spec.kind === "production" || p.spec.kind === "mall" || p.spec.kind === "grow") && p.spec.growth?.power !== true, (p) => p.spec.limits ?? 0)
-  const ordered = [...pending.filter((p) => rank(p.spec) === 0), ...pending.filter((p) => rank(p.spec) === 1), ...pending.filter((p) => rank(p.spec) === 2), ...ranked]
+  const ordered = [...pending.filter((p) => rank(p.spec) === 0), ...pending.filter((p) => rank(p.spec) === 1), ...ranked]
   pending.length = 0
   for (const p of ordered) pending.push(p)
 

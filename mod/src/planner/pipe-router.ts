@@ -129,7 +129,8 @@ export interface PipeSearch {
   ox?: number
   oy?: number
   status: "running" | "found" | "failed"
-  reason?: string
+  /** Decided by (a code, not free text). */
+  reason?: "search exhausted" | "budget exhausted" | `goal segment full (${string})`
   result?: PipeResult
   /** Work so far (counts against `p.budget`). */
   work: number

@@ -25,6 +25,7 @@ export { hardGhostFailure, lazyPlanned, specTiles } from "../planner/conflicts"
 // M7d.5/B67: planned pole ghosts whose place jobs were lost, through the same namespace for the factory local budget.
 export { adoptPlannedPoles, dropEvictedPoleGhosts, dropPolesFromBuilding } from "./ghost-adopt"
 export { handOverStalled } from "./hand-over"
+export { giveUpGrowth, recountBuilt, unbuiltPieces } from "./give-up"
 import { exploreNeed, ExploreNeed, needsNewSource, Producer, SourceNode } from "../shared/explore-need"
 
 /** D56: radar goals that may fail before the faction stops trying. */
@@ -739,13 +740,13 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
       // M7c.8: no pole path from the base (seed 11: lakes 90-300 tiles wide across arms E and S). Every later outpost on
       // that arm needs a line through the same water, so the arm is skipped from then on.
       const arm = g?.site?.arm
-      if (arm !== undefined && f.arms !== undefined && string.find(g?.reason ?? "", "no pole path", 1, true)[0] !== undefined) {
+      if (arm !== undefined && f.arms !== undefined && g?.cause === "no-pole-path") {
         f.arms.cut ??= [false, false, false, false]
         f.arms.cut[arm] = true
         log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62): arm ${Arms.ARM_NAMES[arm]} is cut off (no pole path from the base); skipped from now on`)
       }
       // B325 (Codex review): an outpost given up for a pole change is rebuilt at the same arm target, not skipped.
-      if (arm !== undefined && f.arms !== undefined && g?.site?.step !== undefined && string.find(g?.reason ?? "", "B325:", 1, true)[0] !== undefined) {
+      if (arm !== undefined && f.arms !== undefined && g?.site?.step !== undefined && g?.cause === "late-pole") {
         f.arms.steps[arm] = g.site.step
         f.arms.next = arm
         ex.outposts--

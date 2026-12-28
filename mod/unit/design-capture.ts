@@ -61,13 +61,13 @@ export function freshContext(c: Capture): DesignContext {
   // state (a blocklist leaked the capture's lab counts into "fresh" designs).
   const {
     facts, make, researched, enabled, plannable, policy, tiers, packs, researchUnitTime, pole, fluidParts,
-    buffer, bufferRows, robotHub, fuel, assembler, assemblers, furnace, electricDrill, burnerDrill, lab, boiler,
+    buffer, robotHub, fuel, assembler, assemblers, furnace, electricDrill, burnerDrill, lab, boiler,
     engine, rowInputs, fluidSource, refinery, chemPlant, pumpjack, pumpedFluid, advancedOil, oilComplexOutputs,
     curated, maxSmelters, minTopUp, sharing,
   } = captureContext(c)
   return {
     facts, make, researched, enabled, plannable, policy, tiers, packs, researchUnitTime, pole, fluidParts,
-    buffer, bufferRows, robotHub, fuel, assembler, assemblers, furnace, electricDrill, burnerDrill, lab, boiler,
+    buffer, robotHub, fuel, assembler, assemblers, furnace, electricDrill, burnerDrill, lab, boiler,
     engine, rowInputs, fluidSource, refinery, chemPlant, pumpjack, pumpedFluid, advancedOil, oilComplexOutputs,
     curated, maxSmelters, minTopUp, resources: vanillaResources,
     sharing: sharing !== undefined ? { keep: {}, spare: {} } : undefined,

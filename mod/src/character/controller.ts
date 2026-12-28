@@ -679,7 +679,7 @@ function stepUpgrade(character: LuaEntity, action: ActionRecord, spec: Extract<A
   action.placed = made
   action.stats.items = 1
   if (pair !== undefined) {
-    // P84: the underground's other end right after, so the line is cut only for the walk between them.
+    // B500: the underground's other end right after, so the line is cut only for the walk between them.
     spec.target = pair
     spec.pair = undefined
     action.phase = "start"

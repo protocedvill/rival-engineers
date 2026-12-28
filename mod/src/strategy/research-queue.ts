@@ -87,6 +87,8 @@ function cheapest(names: string[]): string | undefined {
 export interface ResearchPick {
   tech: string
   reason: string
+  /** It opens a technology the factory's goals wait for (hand-fed packs serve only these). */
+  unblocks?: boolean
 }
 
 /**
@@ -100,7 +102,7 @@ export function pickResearch(force: LuaForce, wanted: string[], packs: Record<st
     closure(force, w, need, {})
     const ready = need.filter((n) => researchable(force, n, packs))
     const pick = cheapest(ready)
-    if (pick !== undefined) return { tech: pick, reason: `unblocks ${w}` }
+    if (pick !== undefined) return { tech: pick, reason: `unblocks ${w}`, unblocks: true }
   }
   // B273: `first` (the robot network's technologies) and their prerequisites go before the rest of the research goal,
   // with automated packs only. Cheapest first, the goal's optional technologies held construction robotics back until

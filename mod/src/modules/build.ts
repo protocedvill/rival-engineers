@@ -30,6 +30,33 @@ export interface ModuleDraft {
    * the oil, which the generic model cannot balance). The module's electric demand still comes from `computeRates`.
    */
   rates?: ModuleRates
+  /** B589: what the module's own belt brings of an input (items/s): its machines are not rated, nor added, beyond it. */
+  limits?: Record<string, number>
+}
+
+/** B589: `rates` with its items (not its electricity) scaled down until every input is within `limits`. */
+function withinLimits(rates: ModuleRates, limits: Record<string, number> | undefined): ModuleRates {
+  let share = 1
+  for (const r of rates.inputs) {
+    const most = limits?.[r.item]
+    if (most !== undefined && r.perSecond > most + 1e-9) share = math.min(share, most / r.perSecond)
+  }
+  if (share >= 1) return rates
+  const scale = (rs: Rate[]): Rate[] => rs.map((r) => (r.item === "electricity" ? r : { ...r, perSecond: r.perSecond * share }))
+  return { inputs: scale(rates.inputs), outputs: scale(rates.outputs) }
+}
+
+/** B589: how many more units of `perUnit` the limits leave room for, at most `most`. */
+function unitsWithin(most: number, now: ModuleRates, perUnit: ModuleRates, limits: Record<string, number> | undefined): number {
+  let n = most
+  for (const r of perUnit.inputs) {
+    const limit = limits?.[r.item]
+    if (limit === undefined || r.perSecond <= 1e-9) continue
+    let used = 0
+    for (const x of now.inputs) if (x.item === r.item) used += x.perSecond
+    n = math.min(n, math.floor((limit - used) / r.perSecond + 1e-9))
+  }
+  return math.max(0, n)
 }
 
 /** Rate options a module carries in its params: `resource`, `unitTime`, `packs` (comma-separated). */
@@ -177,13 +204,14 @@ export function finalizeModule(draft: ModuleDraft, facts: ProtoFacts, checkBelts
     recipe: draft.recipe,
     recipes: recipeList,
     machines: report.machines,
-    rates: draft.rates !== undefined ? withElectricity(draft.rates, report.rates) : report.rates,
+    rates: draft.rates !== undefined ? withElectricity(draft.rates, report.rates) : withinLimits(report.rates, draft.limits),
     requiresTech: requiredTech(draft.entities, facts, draft.ports),
     rotatable: draft.rotatable,
     mirrorable: draft.mirrorable,
     site: draft.site,
     anchor: draft.anchor,
     params: draft.params,
+    limits: draft.limits,
     notes: draft.notes,
   }
   const areas = miningAreas(draft.entities, facts)
@@ -197,7 +225,7 @@ export function finalizeModule(draft: ModuleDraft, facts: ProtoFacts, checkBelts
       rates: { inputs: diffRates(grownReport.rates.inputs, report.rates.inputs), outputs: diffRates(grownReport.rates.outputs, report.rates.outputs) },
       machines: diffMachines(grownReport.machines, report.machines),
     }
-    def.expand = { unit: draft.expand.unit, axis: draft.expand.axis, insertAt: draft.expand.insertAt, maxUnits: draft.expand.maxUnits, perUnit, ports: "shift" }
+    def.expand = { unit: draft.expand.unit, axis: draft.expand.axis, insertAt: draft.expand.insertAt, maxUnits: unitsWithin(draft.expand.maxUnits, report.rates, perUnit.rates, draft.limits), perUnit, ports: "shift" }
   }
   return def
 }
@@ -243,6 +271,7 @@ export function expandHeadModule(def: ModuleDef, k: number, facts: ProtoFacts): 
       site: def.site,
       anchor: def.anchor,
       params,
+      limits: def.limits,
       notes: def.notes?.filter((n) => !n.startsWith("rates:")),
       expand: { unit: spec.unit, axis: spec.axis, insertAt: spec.insertAt + d, maxUnits: spec.maxUnits - k },
     },
@@ -253,12 +282,13 @@ export function expandHeadModule(def: ModuleDef, k: number, facts: ProtoFacts): 
 /**
  * The module grown by `k` units (0 ≤ k ≤ maxUnits), as a complete ModuleDef with recomputed rates. The result's
  * `expand` allows maxUnits − k more. Entities at or beyond `insertAt` (the "tail") move: when growing a module that
- * is already built, the planner removes and re-places exactly those (see `expandTail`).
+ * is already built, the planner removes and re-places exactly those (see `expandTail`). `standing`: the units are there
+ * already (an upgrade of a grown module), so its belts limit what it is rated for, not whether it may be that long.
  */
-export function expandModule(def: ModuleDef, k: number, facts: ProtoFacts): ModuleDef {
+export function expandModule(def: ModuleDef, k: number, facts: ProtoFacts, standing = false): ModuleDef {
   const spec = def.expand
   if (!spec) error(`module ${def.id} has no expand`)
-  if (k < 0 || k > spec.maxUnits) error(`module ${def.id}: can grow by 0..${spec.maxUnits} units, not ${k}`)
+  if (k < 0 || (k > spec.maxUnits && !standing)) error(`module ${def.id}: can grow by 0..${spec.maxUnits} units, not ${k}`)
   if (k === 0) return def
   const grown = expandLayout(def, spec, k)
   const size = spec.axis === "x" ? spec.unit.footprint.w : spec.unit.footprint.h
@@ -279,8 +309,9 @@ export function expandModule(def: ModuleDef, k: number, facts: ProtoFacts): Modu
       site: def.site,
       anchor: def.anchor,
       params,
+      limits: def.limits,
       notes: def.notes?.filter((n) => !n.startsWith("rates:")),
-      expand: { unit: spec.unit, axis: spec.axis, insertAt: spec.insertAt + k * size, maxUnits: spec.maxUnits - k },
+      expand: { unit: spec.unit, axis: spec.axis, insertAt: spec.insertAt + k * size, maxUnits: math.max(0, spec.maxUnits - k) },
     },
     facts,
     beltLeaks(def, facts).length === 0,

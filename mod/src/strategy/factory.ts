@@ -107,6 +107,7 @@ export interface GoalNode {
   serves?: NF.Serves
   /** M7d.6: a generated-mall stock row (`design.ts` `buildStock`). */
   generatedStock?: boolean
+  crew?: number
 }
 
 export interface FactoryGoal {
@@ -117,6 +118,11 @@ export interface FactoryGoal {
   id: IDS.GoalId
   kind: GoalKind
   status: GoalStatus
+  /**
+   * B597: what ended its last plan or build, where the exploration decides by it: a module's poles found no way to the base's
+   * (`no-pole-path`), or it gave up its place because the crew can no longer make the better pole (`late-pole`, B325).
+   */
+  cause?: "no-pole-path" | "late-pole"
   nodes: GoalNode[]
   edges: DesignEdge[]
   techs: string[]
@@ -149,7 +155,7 @@ export interface FactoryGoal {
   /** Growth goals: the node and units, and their own build (pick up moved entities, then build the new ones). */
   growth?: { node: string; units: number }
   /** A growth or repair build: `poles` (D71 b) stages compatible replacements before the entities in `breakAfter` are picked up. */
-  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; poleWait?: RT.PoleWait; breakAfter?: LuaEntity[]; priority?: number; /** P102: its pick-ups of standing belts, until the first is done (`finishCut`). */ cutJobs?: IDS.JobId[]; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
+  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; poleWait?: RT.PoleWait; breakAfter?: LuaEntity[]; priority?: number; /** B596: what its module counted for before a growth raised it. */ before?: LogicalNode["capacity"]; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
   /** Conflict repairs (M5a.2): reroutes and relocations so far, and a reroute waiting for its pick-ups. */
   repairs?: number
   /** D36 / B2: given up because undergrounds or splitters were worth researching first (planned again after it). */
@@ -157,8 +163,6 @@ export interface FactoryGoal {
   rework?: { clearJobs: IDS.JobId[]; add: EntitySpec[]; obstacles?: boolean }
   /** B330 / D92: started to restore a lost or running-out supply (`GH.restoringEdges`); one at a time is urgent. */
   restores?: boolean
-  /** P111: it feeds a cut-off port again: its new belts are of the first tier, and upgrades wait for a later goal. */
-  plainBelts?: boolean
   /** P95: how far it held science back when it started, 0-1. */
   limits?: number
   /** P80: a restoring goal waits for a route of this one: its jobs go ahead of other builds. */
@@ -172,8 +176,8 @@ export interface FactoryGoal {
   lastLeft?: number
   /** D62: a radar outpost goal: where its radar goes, on which arm, and the strip the crew explores to get there. */
   site?: { x: number; y: number; arm: number; step: number; strip: Rect; /** D89: a diagonal arm's squares (`strip` bounds them). */ strips?: Rect[] }
-  /** M7d.5: a roboport goal plans near this point, within `window` tiles of it. */
-  anchor?: { x: number; y: number; window: number }
+  /** M7d.5: a roboport goal plans within `window` tiles of this point, as near `aim` as it can (default: the point; P134). */
+  anchor?: { x: number; y: number; window: number; aim?: { x: number; y: number } }
 }
 
 export interface FactoryState extends LatePoleState {
@@ -221,7 +225,7 @@ export interface FactoryState extends LatePoleState {
   jobKeys: Record<string, number>
   /** B82: keys whose job failed, with the tick (jobs/keys.ts). */
   failedKeys?: Record<string, number>
-  research: { current?: string; reason?: string; started: Record<string, string>; stuck?: { tech: string; progress: number; tick: number } }
+  research: { current?: string; reason?: string; /** B597: it unblocks a goal of the factory, not only the research goal. */ unblocks?: boolean; started: Record<string, string>; stuck?: { tech: string; progress: number; tick: number } }
   /** Automated science check: research units done since hand-feeding stopped, and what was left in the labs then. */
   verify?: { tick: number; leftover: number; units: number; tech?: string; progress: number; made: number }
   progressSteps: number
@@ -318,7 +322,7 @@ export interface FactoryState extends LatePoleState {
    * D62: a search for ore past the home zone. `kind` goals wait while an outpost is built (`outpost`) and its radar's
    * nearby square is charted (`scan`), then plan again (`retry`); a plan of that kind ends the search.
    */
-  explore?: { resource: string; kind: GoalKind; since: number; phase: "outpost" | "scan" | "retry"; goal?: string; /** P107: `outposts` when its goal had its turn ahead of the others. */ foundTried?: number; radar?: Vec; scanUntil?: number; outposts: number; /** B465: the last modules logged as waiting for the resource. */ unsourced?: string; /** B521: whether the design still asks for a new source of it. */ wanted?: boolean; need?: "required" | "extra capacity"; generating?: boolean; generatingRadius?: number; ahead?: boolean; prep?: EX.OutpostPrep }
+  explore?: { resource: string; kind: GoalKind; since: number; phase: "outpost" | "scan" | "retry"; goal?: string; radar?: Vec; scanUntil?: number; outposts: number; /** B465: the last modules logged as waiting for the resource. */ unsourced?: string; /** B521: whether the design still asks for a new source of it. */ wanted?: boolean; need?: "required" | "extra capacity"; generating?: boolean; generatingRadius?: number; ahead?: boolean; prep?: EX.OutpostPrep }
   /** P110: every item's whole demand at the last stage, and what it was computed for (`ST.horizon`). */
   finalTotals?: { key: string; rates?: Record<string, number> }
   /** P71 (a): the tick of the next explore-ahead check. */
@@ -521,11 +525,11 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
   EX.baseRadar(ctx, hooks)
   EX.robotsStep(ctx, {
     busy: hooks.busy,
-    start: (role, anchor, window, chests) => {
+    start: (role, anchor, window, chests, aim) => {
       const params = { roboport: ctx.entities.roboport ?? "roboport", chests, pole: ctx.entities["researched-pole"] }
       const def = makeModule("roboport", params)
       const node: DesignNode = { role, kind: "sink", generator: "roboport", params, def, item: params.roboport, need: 0, capacity: 0, inputs: [], powerW: LG.rateIn(def.rates.inputs, "electricity"), cluster: 1 }
-      return startGoal(ctx, { kind: "robots", nodes: [node], edges: [], techs: [] }, undefined, { x: anchor.x, y: anchor.y, window })
+      return startGoal(ctx, { kind: "robots", nodes: [node], edges: [], techs: [] }, undefined, { x: anchor.x, y: anchor.y, window, aim })
     },
     footprint: () => makeModule("roboport", { roboport: ctx.entities.roboport ?? "roboport", chests: 0 }).footprint,
   })
@@ -549,7 +553,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
           const j = getJob(ctx.faction.board, id)
           return j?.status === "open" && j.payload.kind === "place" && j.payload.ghost.valid && j.payload.ghost.ghost_name === latePole
         })
-        if (waits) relocateGoal(ctx, g, entry, `B325: its ${latePole} jobs wait for materials the crew can no longer take`)
+        if (waits) relocateGoal(ctx, g, entry, `B325: its ${latePole} jobs wait for materials the crew can no longer take`, "late-pole")
       }
     }
     upkeep(ctx)
@@ -609,10 +613,6 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
   resources.sort()
   const packs: string[] = []
   for (const [p] of string.gmatch(ctx.config.researchSciencePacks, "[^,%s]+")) packs.push(p)
-  const bufferRows: string[] = []
-  for (const [p] of string.gmatch(ctx.config.moduleBufferRows, "[^,%s]+")) bufferRows.push(p)
-  const sharedStock: string[] = []
-  for (const [p] of string.gmatch(ctx.config.sharedStockItems, "[^,%s]+")) sharedStock.push(p)
   const e = ctx.entities
   const factory = getFactory(ctx.faction.name)
   const oilLube: Record<string, boolean> = {}
@@ -646,8 +646,7 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     // M7d.5: passive providers once researched (robots build from them).
     buffer: EX.bufferChest(ctx),
     robotHub: EX.robotHub(ctx, getFactory(ctx.faction.name)?.graph),
-    bufferRows,
-    sharedStock,
+    chests: ST.chestRoles(factory),
     // B396: a stock row is sized to fill its buffer chests (D87: they keep these slots).
     stockSlots: ctx.config.moduleBufferSlots,
     fuel: brain.catalog.fuel,
@@ -761,11 +760,6 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
     const rate = n / math.max(60, game.tick / 60)
     if (handMade[r] === undefined ? n >= DS.BUILD_STOCK_HAND_MIN : rate >= 2 * handMade[r]) handMade[r] = rate
   }
-  // P84: belts the background swaps wait for: nobody hand-crafts them, so the waiting swaps ask for the row.
-  for (const [item, n] of pairs(JF.backgroundItems(ctx.faction))) {
-    const r = prototypeFacts.recipeForItem(item) ?? item
-    if (handMade[r] === undefined && n >= DS.BUILD_STOCK_HAND_MIN) handMade[r] = DS.BUILD_STOCK / DS.STOCK_FILL_SECONDS
-  }
   const handKeys: string[] = []
   for (const [r, v] of pairs(handMade)) handKeys.push(`${r}=${string.format("%.3g", v)}`)
   handKeys.sort()
@@ -803,7 +797,11 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   for (const dn of d.nodes) {
     const gn = LG.nodeByRole(f.graph, dn.role)
     if (gn !== undefined && gn.family !== undefined && gn.serves !== dn.serves) gn.serves = dn.serves
+    // P136: a stock row of an older save is an ordinary producer now.
+    if (gn !== undefined && gn.kind === "sink" && dn.crew !== undefined) gn.kind = dn.kind
   }
+  // P136: what each producer keeps for the crew; one the design no longer uses keeps nothing.
+  for (const gn of LG.nodesOf(f.graph)) gn.crew = d.nodes.find((dn) => dn.role === gn.role)?.crew
   const canMake = canMakeEntity(ctx)
   const diff = DS.diffDesign(d, f.graph, (node) => { const m = LO.findModule(f.layout, node); return m !== undefined ? LO.growthDef(m) : undefined }, ctx.config.factoryUpgrades ? (node) => (CS.value(f.constraints, "noUpgrade", node) === undefined ? GROW.upgradeFor(f.layout, node, prototypeFacts, canMake) : undefined) : undefined)
   for (const e of DS.newDangling(ctx.faction.name, diff)) log(`[rival-engineers] faction ${ctx.faction.name}: DANGLING DESIGN EDGE (B422): ${e.role} (${e.from} -> ${e.to}): an end is neither built nor designed; left out`)
@@ -921,7 +919,7 @@ function lastOf(f: FactoryState, kind: GoalKind): FactoryGoal | undefined {
 function goalNodes(g: GoalSpec, f: FactoryState): GoalNode[] {
   const out: GoalNode[] = []
   for (const n of g.nodes) {
-    out.push({ role: n.role, id: IDS.moduleId(`n${f.graph.nextId++}`), kind: n.kind, generator: n.generator, params: n.params, item: n.item, need: n.need, capacity: n.capacity, inputs: n.inputs, powerW: n.powerW, newSite: n.newSite, feedsNext: n.feedsNext, homeCluster: n.homeCluster, family: n.family, serves: n.serves, generatedStock: n.generatedStock })
+    out.push({ role: n.role, id: IDS.moduleId(`n${f.graph.nextId++}`), kind: n.kind, generator: n.generator, params: n.params, item: n.item, need: n.need, capacity: n.capacity, inputs: n.inputs, powerW: n.powerW, newSite: n.newSite, feedsNext: n.feedsNext, homeCluster: n.homeCluster, family: n.family, serves: n.serves, generatedStock: n.generatedStock, crew: n.crew })
   }
   return out
 }
@@ -983,7 +981,6 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       restoresSupply: restoring[i] || (spec.kind === "grow" && first.restoring[i]) ? true : undefined,
       priority: first.priority[i] ? true : undefined,
       limits: first.limits?.[i],
-      foundSource: getConfig().foundSourceNext && GH.foundSource(f, spec) ? true : undefined,
       heldBy: GH.heldBy(spec, sealHeld) ?? first.why[i],
       waitsFor: spec.kind === "power" ? GH.stockWaits(f, specs, spec, (e) => prototypeFacts.itemToPlace(e) ?? e, (item) => (prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item) ?? "") !== "" && researched[prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item)!] !== true) : undefined,
       growth: spec.growth === undefined ? undefined : {
@@ -1238,10 +1235,6 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
       continue
     }
     if (startGoal(ctx, spec)) {
-      if (snapshot.specs[decision.index].foundSource === true && f.explore !== undefined) {
-        f.explore.foundTried = f.explore.outposts
-        log(`[rival-engineers] faction ${ctx.faction.name}: goal ${f.goals[f.goals.length - 1].id} is planned next: the search found ${f.explore.resource} for it (P107)`)
-      }
       // B300: remember a priority build (its jobs go first).
       if (snapshot.specs[decision.index].priority === true) f.goals[f.goals.length - 1].priority = true
       if (ctx.config.partsFollowRank) f.goals[f.goals.length - 1].limits = snapshot.specs[decision.index].limits
@@ -1274,13 +1267,12 @@ function startGoal(ctx: Ctx, spec: GoalSpec, site?: FactoryGoal["site"], anchor?
     ctx.waiting.push(`${spec.kind} waits for the reconciler's deferred reroute (${rw}; B253)`)
     return false
   }
-  const plain = ctx.config.plainRestoreBelts ? GH.plainEdges(f, spec, (item) => prototypeFacts.isFluid?.(item) === true) : undefined
   const g: FactoryGoal = {
     id: IDS.goalId(`g${f.nextGoal++}`),
     kind: spec.kind,
     status: "planning",
     nodes: goalNodes(spec, f),
-    edges: plain ?? spec.edges,
+    edges: spec.edges,
     techs: spec.techs,
     attempts: 0,
     radius: ctx.config.factoryRegionRadius,
@@ -1290,9 +1282,7 @@ function startGoal(ctx: Ctx, spec: GoalSpec, site?: FactoryGoal["site"], anchor?
     site,
     anchor,
     restores: GH.restoringEdges(f, spec).length > 0 || undefined,
-    plainBelts: plain !== undefined || undefined,
   }
-  if (plain !== undefined) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} restores a lost supply: ordinary belts, ${spec.edges.length - plain.length} belt upgrades left for later (P111)`)
   f.goals.push(g)
   planGoal(ctx, g)
   if (g.status === "failed") FU.failGoalRebuilds(ctx, g)
@@ -1353,13 +1343,14 @@ function startUpgrade(ctx: Ctx, gr: NonNullable<GoalSpec["growth"]>): boolean {
     rounds: 0,
     growth: { node: gr.node, units: 0 },
   }
+  // Before the node counts for its new size: whether it runs flat out is measured against what stands. A swap is one job.
+  const priority = GH.growJobPriority(f, node, plan.swaps.length + plan.remove.length, ctx.config)
   f.goals.push(g)
   f.layout = plan.layout
   const m = LO.findModule(f.layout, gr.node)!
-  setNodeDef(node, m.canonical)
+  LG.setNodeDef(node, m.canonical)
   node.lifecycle = "building"
   node.goal = g.id
-  const priority = GH.servingPriority(f, node, gr.role, ctx.config.powerFirstShare, GH.POWER_JOB_PRIORITY, GH.limitPriority(ctx.config.factoryBuildPriority, ctx.config.partsFollowRank ? GH.limitOf(f, gr.role) : 0))
   const jobs: IDS.JobId[] = []
   for (let k = 0; k < plan.swaps.length; k++) {
     const id = JF.addUpgradeJob(ctx.faction, olds[k], plan.swaps[k].to, priority)
@@ -1370,15 +1361,8 @@ function startUpgrade(ctx: Ctx, gr: NonNullable<GoalSpec["growth"]>): boolean {
     if (found !== undefined) jobs.push(JF.addClearJob(ctx.faction, found, priority))
   }
   g.growBuild = { phase: "clear", clearJobs: jobs, add: [], ghosts: [], placeJobs: [], poleJobs: [], priority, upgrade: { prev: plan.prev, swaps: plan.swaps } }
-  log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} upgrades ${gr.role} in place (D82 a): ${plan.swaps.length} entities swapped, ${plan.remove.length} picked up (short: ${string.format("%.3g", gr.have)}/${string.format("%.3g", gr.need)})`)
+  log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} upgrades ${gr.role} in place (D82 a)${priority > ctx.config.factoryBuildPriority ? " ahead of other builds (P78)" : ""}: ${plan.swaps.length} entities swapped, ${plan.remove.length} picked up (short: ${string.format("%.3g", gr.have)}/${string.format("%.3g", gr.need)})`)
   return true
-}
-
-/** D82 a: the graph node's capacity and module follow its (upgraded or rolled-back) definition. */
-function setNodeDef(node: LG.LogicalNode, def: ModuleDef): void {
-  node.capacity = { inputs: def.rates.inputs, outputs: def.rates.outputs }
-  if (node.kind === "power") node.powerW = LG.rateIn(node.capacity.outputs, "electricity")
-  node.module = def.id
 }
 
 /**
@@ -1433,7 +1417,7 @@ export function upgradeUnfinished(ctx: Ctx, g: FactoryGoal, stalled = false): bo
     const node = ctx.f.graph.nodes[g.growth?.node ?? ""]
     GROW.setModuleDef(ctx.f.layout, g.growth?.node ?? "", up.prev, prototypeFacts, policyFor(ctx.config).corridor.preferred)
     if (node !== undefined) {
-      setNodeDef(node, up.prev)
+      LG.setNodeDef(node, up.prev)
       CS.setValue((ctx.f.constraints ??= {}), "noUpgrade", node.id, 1)
     }
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} upgrade rolled back: ${g.reason}`)
@@ -1459,15 +1443,9 @@ export function upgradeUnfinished(ctx: Ctx, g: FactoryGoal, stalled = false): bo
 /** B338: a rolled-back upgrade's restore is over: the module is built again (old definition) and the goal fails. */
 function endRestore(ctx: Ctx, g: FactoryGoal, how: string): void {
   const b = g.growBuild!
-  const node = ctx.f.graph.nodes[g.growth?.node ?? ""]
-  if (node !== undefined) {
-    node.lifecycle = "built"
-    node.builtTick = ctx.tick
-  }
   b.upgrade = undefined
   b.retryAt = undefined
-  b.phase = "done"
-  transitionGoal(g, "failed")
+  EX.giveUpGrowth(ctx, g, (x) => transitionGoal(x, "failed"), "upgrade")
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} upgrade rollback ${how} (B338)`)
 }
 
@@ -1572,6 +1550,8 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role} cannot grow by ${gr.units} units (failure ${fails}): ${plan.reason}`)
     return false
   }
+  // B596: what an earlier growth of it left out is built now, so all of it counts again.
+  if (node.builtShare !== undefined) for (const e of EX.unbuiltPieces(ctx, plan.layout, gr.node, plan.add)) plan.add.push(e)
   // B293: a planned growth starts the repeat check afresh.
   if (f.growthDiagnostics !== undefined) delete f.growthDiagnostics[gr.node]
   // B52 (seed 3333): a growth that reroutes a connection still being built (its producer or consumer under
@@ -1631,7 +1611,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role} growth by ${gr.units} units would pick up ${plan.remove.length} entities, ${interrupts} of other flows (cap ${maxPickup}); planning a parallel provider instead (B242, B342)`)
     return false
   }
-  const priority = GH.servingPriority(f, node, gr.role, ctx.config.powerFirstShare, GH.POWER_JOB_PRIORITY, math.max(GH.growthPriority(f, gr.node, plan.remove.length + plan.add.length, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY), GH.limitPriority(ctx.config.factoryBuildPriority, ctx.config.partsFollowRank ? GH.limitOf(f, gr.role) : 0)))
+  const priority = GH.growJobPriority(f, node, plan.remove.length + plan.add.length, ctx.config)
   const g: FactoryGoal = {
     id: IDS.goalId(`g${f.nextGoal++}`),
     kind: "grow",
@@ -1650,16 +1630,16 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   EX.handOverStalled(ctx, changed, (o) => transitionGoal(o, "failed"))
   f.goals.push(g)
   const replacesRoutes = plan.remove.some((e) => f.layout.routes[e.owner] !== undefined)
+  // B596 (review): what the whole module made, not what an earlier growth given up left of it: this one builds that too.
+  const before = LO.findModule(f.layout, gr.node)?.canonical.rates ?? node.capacity
   f.layout = plan.layout
   // B37: the evicted poles are in `plan.remove`; the new lines join the power edges.
   EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, f.layout, RT.getPlannerEntry)
   f.layout.evictedPoles = undefined
   powerEdges(f)
   const m = LO.findModule(f.layout, gr.node)!
-  node.capacity = { inputs: m.canonical.rates.inputs, outputs: m.canonical.rates.outputs }
-  // B52: a power node's supply grows with it (graph power balance, measured load).
-  if (node.kind === "power") node.powerW = LG.rateIn(node.capacity.outputs, "electricity")
-  node.module = m.canonical.id
+  node.builtShare = undefined
+  LG.setNodeDef(node, m.canonical)
   node.lifecycle = "building"
   node.goal = g.id
   // Their new routes (a splitter tap: its root's too; B503: a covered merge, those of the connection it rides on).
@@ -1680,11 +1660,9 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   // Delay route pickups until compatible replacements stand (B360). For pole-only work, keep D71's pole handover.
   const breakAfter = replacesRoutes ? old : old.filter((e) => e.type === "electric-pole" && !plan.add.some((spec) =>
     prototypes.entity[spec.name]?.type === "electric-pole" && spec.x === e.position.x && spec.y === e.position.y))
-  const cutJobs: IDS.JobId[] = []
   const pickUp = (e: LuaEntity): void => {
     const id = JF.addClearJob(ctx.faction, e, priority)
     clearJobs.push(id)
-    if (RT.isLine(e.type)) cutJobs.push(id)
   }
   if (!replacesRoutes) for (const e of old) if (breakAfter.indexOf(e) < 0) pickUp(e)
   const reserved = ctx.faction.brain!.reserved
@@ -1700,7 +1678,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     : RT.placeReplacementPoles(ctx.surface, ctx.faction, plan.add, clearJobs, buildOpts, poleWait)
   const staged = poleJobs.length > 0 || poleWait.specs.length > 0
   if (!staged) for (const e of breakAfter) pickUp(e)
-  g.growBuild = { phase: staged ? "poles" : "clear", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs, poleWait, breakAfter: staged ? breakAfter : undefined, priority, cutJobs }
+  g.growBuild = { phase: staged ? "poles" : "clear", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs, poleWait, breakAfter: staged ? breakAfter : undefined, priority, before }
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} grows ${gr.role} by ${gr.units} units${priority > ctx.config.factoryBuildPriority ? " ahead of other builds (P78)" : ""}: ${plan.remove.length} entities to pick up, ${plan.add.length} to build, rerouted ${plan.rerouted.join(", ")}${plan.keptWhy !== undefined ? ` (routes not kept: ${plan.keptWhy})` : ""}`)
   return true
 }
@@ -1727,10 +1705,6 @@ function clearObstacles(ctx: Ctx, w: { clearJobs: IDS.JobId[]; add: EntitySpec[]
 export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
   const b = g.growBuild!
   const board = ctx.faction.board
-  if (ctx.config.finishCutGrowths) {
-    const n = GH.finishCut(b, board.jobs, GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY))
-    if (n !== undefined) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} has cut a standing belt: its ${n} open jobs go first (P102)`)
-  }
   if (b.phase === "poles") {
     // B375 (`b374s33` seed 3333, 10.7 h): pieces placed before the pick-up (D71 b, B360) are progress, as clear jobs are
     // (D82 a). Repair g145 placed 968 of them and still read as stalled, so B180 held nothing for it and another repair
@@ -1744,7 +1718,6 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
       if (!e.valid) continue
       const id = JF.claimClearJob(ctx.faction, e, b.priority ?? ctx.config.factoryBuildPriority)
       b.clearJobs.push(id)
-      if (b.cutJobs !== undefined && RT.isLine(e.type)) b.cutJobs.push(id)
     }
     b.breakAfter = undefined
     b.poleWait = undefined
@@ -1802,18 +1775,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
       if (hard?.unnamed === true) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} retries: ${hard.reason}`)
       if (hard !== undefined && !hard.unnamed) {
         EX.recordBadBuild(ctx.faction, g.nodes.map((n) => n.role), hard.tiles, ctx.tick, `grow: ${hard.reason}`)
-        for (const gh of b.ghosts) if (gh.valid) destroyEntity(gh)
-        b.phase = "done"
-        transitionGoal(g, "failed")
-        const node = ctx.f.graph.nodes[g.growth?.node ?? ""]
-        if (node !== undefined) {
-          node.lifecycle = "built"
-          node.builtTick = ctx.tick
-        }
-        // A repair goal reuses `growBuild` without `growth` (rerouteInPlace): only a real growth has a node to cap.
-        // B512: keyed by role, as every reader looks it up. Under the node's id nothing saw it, and the next growth was
-        // built past the unit this one never placed: its machines got no inputs for the rest of the run.
-        if (node !== undefined) CS.setValue((ctx.f.constraints ??= {}), "growFails", node.role, ST.GROW_MAX_FAILS)
+        EX.giveUpGrowth(ctx, g, (x) => transitionGoal(x, "failed"))
         log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} growth blocked: ${hard.reason}`)
         return
       }
@@ -1831,17 +1793,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
       const under: Record<number, boolean> = {}
       for (const e of d.failedSpecs ?? []) for (const k of EX.specTiles(e)) under[k] = true
       for (const e of evictSites(ctx.faction, ctx.surface, under, `goal ${g.id}'s unplaced pieces`)) b.clearJobs.push(JF.claimClearJob(ctx.faction, e, b.priority ?? ctx.config.factoryBuildPriority))
-      if (stuckRound(ctx, g, d.failed.length)) {
-        for (const gh of b.ghosts) if (gh.valid) destroyEntity(gh)
-        b.phase = "done"
-        transitionGoal(g, "failed")
-        const node = ctx.f.graph.nodes[g.growth?.node ?? ""]
-        if (node !== undefined) {
-          node.lifecycle = "built"
-          node.builtTick = ctx.tick
-          CS.setValue((ctx.f.constraints ??= {}), "growFails", node.role, ST.GROW_MAX_FAILS)
-        }
-      }
+      if (stuckRound(ctx, g, d.failed.length)) EX.giveUpGrowth(ctx, g, (x) => transitionGoal(x, "failed"))
       return
     }
     b.retryAt = undefined
@@ -1872,15 +1824,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     if (stuckRound(ctx, g, left.length)) {
       // B20: a growth that keeps failing to place is abandoned: its leftover ghosts go, the module counts as built with
       // what stands, and it is not grown again this stage.
-      for (const gh of left) if (gh.valid) destroyEntity(gh)
-      b.phase = "done"
-      transitionGoal(g, "failed")
-      const node = ctx.f.graph.nodes[g.growth?.node ?? ""]
-      if (node !== undefined) {
-        node.lifecycle = "built"
-        node.builtTick = ctx.tick
-        CS.setValue((ctx.f.constraints ??= {}), "growFails", node.role, ST.GROW_MAX_FAILS)
-      }
+      EX.giveUpGrowth(ctx, g, (x) => transitionGoal(x, "failed"))
       return
     }
     const fake = { placeJobs: [] as IDS.JobId[], fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority ?? ctx.config.factoryBuildPriority, phase: "place" }
@@ -1895,6 +1839,8 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
   const rebuilt: Record<string, boolean> = {}
   for (const s of b.add) rebuilt[s.owner] = true
   LG.markEdgesBuilt(ctx.f.graph, rebuilt, ctx.tick)
+  if (g.growth !== undefined) rebuilt[g.growth.node] = true
+  EX.recountBuilt(ctx, rebuilt)
   if (g.growth === undefined) {
     // A reconciler repair: its pieces are back.
     mark(ctx.faction, `${g.kind}-built`)
@@ -1950,7 +1896,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
     const from = fromNode !== undefined ? LG.connectModule(f.graph, fromNode, inLayout) ?? fromNode : undefined
     const to = toNode !== undefined ? LG.connectModule(f.graph, toNode, inLayout) ?? toNode : undefined
     if (from === undefined || to === undefined) continue
-    connections.push({ id: IDS.connectionId(e.role), from: { module: from, port: e.fromPort }, to: { module: to, port: e.toPort }, rate: e.rate, belt: g.plainBelts === true ? RT.tiers()[0].belt : e.belt, upgrade: e.upgrade, merge: e.merge === true, beside: string.find(`,${string.gsub(ctx.config.factoryBesideItems, "%s", "")[0]},`, `,${e.item},`, 1, true)[0] !== undefined || undefined, fluid: OIL.fluidConnection(e.item, ctx.entities.pole ?? "small-electric-pole") })
+    connections.push({ id: IDS.connectionId(e.role), from: { module: from, port: e.fromPort }, to: { module: to, port: e.toPort }, rate: e.rate, belt: e.belt, upgrade: e.upgrade, merge: e.merge === true, beside: string.find(`,${string.gsub(ctx.config.factoryBesideItems, "%s", "")[0]},`, `,${e.item},`, 1, true)[0] !== undefined || undefined, fluid: OIL.fluidConnection(e.item, ctx.entities.pole ?? "small-electric-pole") })
   }
   // D62: plan regions stay in the home zone, plus the ground explored past it: an outpost's arm strip, or for a goal
   // with a mine every outpost's radar reach and strip.
@@ -1995,7 +1941,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
   const offsets = [[0, 0], [24, 0], [0, 24], [-24, 0], [0, -24], [24, 24], [-24, -24], [24, -24], [-24, 24]]
   const off = offsets[tries % offsets.length]
   // D62: an outpost's radar goes at its arm target, a little off it on a retry (a cliff or water there).
-  const center = g.anchor !== undefined ? { x: math.floor(g.anchor.x), y: math.floor(g.anchor.y) } : g.site !== undefined ? { x: g.site.x + off[0] / 2, y: g.site.y + off[1] / 2 } : { x: f.center.x + off[0], y: f.center.y + off[1] }
+  const center = g.anchor !== undefined ? { x: math.floor((g.anchor.aim ?? g.anchor).x), y: math.floor((g.anchor.aim ?? g.anchor).y) } : g.site !== undefined ? { x: g.site.x + off[0] / 2, y: g.site.y + off[1] / 2 } : { x: f.center.x + off[0], y: f.center.y + off[1] }
   // M7c: a pumpjack field is generated from a real field and placed on it; with none known, the goal explores for one.
   // M7c.8: wells of the layout's fields (planned too) and of this goal's earlier fields are taken.
   const takenWells = OIL.moduleWells(f.layout.modules.map((x) => x.canonical))
@@ -2213,7 +2159,6 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
       aliasOf: (id) => entry.job?.alias[id],
       fallbackFor: (item) => ctx.config.factoryFuelFallback && (ST.fallbackProducers(f, [item])?.[item]?.length ?? 0) > 0,
       untappable: (role) => CS.has(f.constraints, "noTap", role),
-      failedFeeds: ctx.config.banFailedFeedOnly ? (role) => CS.feedsFrom(f.constraints, "providerNoTap", role) : undefined,
       connected: (role) => {
         const n = nodeByRoleIn(f, role)
         if (n === undefined) return false
@@ -2297,6 +2242,7 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
     }
     if (contest !== undefined) why.push(contest)
     g.reason = why.join("; ")
+    g.cause = failures.some((x) => x.failure.cause === "no-pole-path") ? "no-pole-path" : undefined
     // eff2 seed 3333 (13-14 h): before a replan at once too; six of those into one port left nothing to replay.
     // With frame dumps on (soaks), keep the failed layout for tools/render (--graph over the nearest frame).
     // The plan's input too (for a T1 replay: mod/unit/fixtures).
@@ -2681,6 +2627,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
       family: n.family,
       serves: n.serves,
       generatedStock: n.generatedStock,
+      crew: n.crew,
       feedsNext: n.feedsNext,
     }
     LG.addNode(f.graph, node)
@@ -2795,7 +2742,6 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   // mine-completion way. Its old belts there are picked up first (the clear phase), then its underground ends are
   // ghosted with the plan's own parts (`extraAdd`), so the crossing belt and the pair go up together.
   const removed: LuaEntity[] = []
-  const tapped: LuaEntity[] = []
   for (const rw of delta.reworked) {
     let cleared = 0
     // eff1 seed 11: a tier upgrade swaps each piece in place (fast-replace) so the line keeps running; only what is not
@@ -2803,12 +2749,6 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     // stamping picks up (`stepBuild`), as before.
     const t = BL.tierSwaps(rw.remove, rw.add, (name) => prototypes.entity[name]?.type)
     let swapped = 0
-    if (ctx.config.beltSwapsBackground && RT.onlySwaps(layout, b.parts, t)) {
-      swapped = JF.addBackgroundSwaps(ctx.faction, ctx.surface, t.swaps, ctx.config.factoryBuildPriority)
-      for (const s of t.remove) for (const e of WK.findEntities(ctx.surface, { name: s.name, position: { x: s.x, y: s.y }, force: ctx.faction.force, limit: 1 })) tapped.push(e)
-      log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} reworks ${rw.route}: ${swapped} pieces swapped in the background (P84)`)
-      continue
-    }
     for (const sw of t.swaps) {
       // Pre-soak review: a resumed adoption queued its swaps already (their new pieces are in `extraAdd`).
       if (alreadyAdded[`${sw.to.name}@${sw.to.x},${sw.to.y}`]) continue
@@ -2843,8 +2783,6 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     b.extraAdd = [...(b.extraAdd ?? []), ...add]
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} reworks ${rw.route}: ${swapped} pieces swapped in place, ${cleared} to pick up, ${add.length - swapped} to build`)
   }
-  // P84: a pick-up `startBuild` queued for a belt under a new tap is withdrawn, as for a waiting rework (B441).
-  if (tapped.length > 0) RT.deferUntilSwapped(ctx.faction, b, tapped, ctx.tick, layout)
   if (b.upgradeJobs !== undefined) {
     // Pre-soak review D1: startBuild cleared a reworked route's own belt under a new tap's splitter (B19) before this
     // loop; that clear waits for the swaps too.
@@ -3061,7 +2999,10 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} ${g.reason}`)
     const t = storage.terrains?.[ctx.f.terrain]
     const wet = t !== undefined && RT.onUnfillable(terrainView(t), left)
-    const cutOff = wet || (t !== undefined && RT.cutOff(terrainView(t), left, g.reason))
+    const cutOff = wet || (t !== undefined && RT.cutOff(terrainView(t), left, b.placeJobs.some((id) => {
+      const j = getJob(ctx.faction.board, id)
+      return j?.status === "failed" && j.failure === "no-path"
+    })))
     const again = (stuckRound(ctx, g, left.length) || cutOff) && (g.repairs ?? 0) < ctx.config.conflictMaxRepairs
     // B545: a try that meets a plan in progress is made at the next round, not `build-stuck-rounds` rounds later.
     if (again && planning(ctx.f) !== undefined) g.stuck = ctx.config.buildStuckRounds
@@ -3250,7 +3191,7 @@ export function rework(ctx: Ctx, g: FactoryGoal, b: NonNullable<Entry["build"]>)
 }
 
 /** Gives up a goal's location: deconstructs what it built, drops its parts and nodes; the design starts it again. */
-function relocateGoal(ctx: Ctx, g: FactoryGoal, entry: Entry, what: string): void {
+function relocateGoal(ctx: Ctx, g: FactoryGoal, entry: Entry, what: string, cause?: FactoryGoal["cause"]): void {
   const f = ctx.f
   const b = entry.build!
   const r = abandonParts(ctx.surface, ctx.faction, f.layout, b.parts!, b.priority)
@@ -3309,6 +3250,7 @@ function relocateGoal(ctx: Ctx, g: FactoryGoal, entry: Entry, what: string): voi
   if (g.edges.length > 0) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} gives up ${g.edges.length} connection(s): ${keptEdges} keep their earlier routes, ${leftover.length} leftover route(s) picked up (${r.clearJobs.length - before} entities)`)
   transitionGoal(g, "failed")
   g.reason = `relocating: ${what}`
+  g.cause = cause
   RT.removePlan(entry.id)
   const kept = r.keptPoles > 0 ? `, ${r.keptPoles} pole(s) kept as a power bridge` : ""
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} (${g.kind}) gives up its location: ${r.clearJobs.length} built entities to deconstruct, ${r.routes.length} routes dropped${kept}; the design plans it again elsewhere`)
@@ -4170,12 +4112,10 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         for (const rid of LO.dependentRoutes(f.layout, e.physical.map((x) => IDS.routeId(x)))) mine[rid] = true
         const broken: IDS.RouteId[] = []
         const first: string[] = []
-        for (const prob of LO.checkLayout(f.layout, { block: () => 0 } as never, (ug) => prototypes.entity[ug]?.max_underground_distance ?? 5).problems) {
-          const cut = prob.indexOf(": ")
-          const rid = cut > 0 ? prob.substring(0, cut) : ""
-          if (mine[rid] !== true || prob.indexOf("blocked terrain") >= 0 || prob.indexOf("shares a tile") >= 0 || prob.indexOf("inside module") >= 0) continue
-          if (broken.indexOf(rid as IDS.RouteId) < 0) broken.push(rid as IDS.RouteId)
-          if (first.length < 2) first.push(prob)
+        for (const prob of LO.checkLayout(f.layout, { block: () => 0 } as never, (ug) => prototypes.entity[ug]?.max_underground_distance ?? 5).broken) {
+          if (mine[prob.route] !== true) continue
+          if (broken.indexOf(prob.route as IDS.RouteId) < 0) broken.push(prob.route as IDS.RouteId)
+          if (first.length < 2) first.push(`${prob.route}: ${prob.what}`)
         }
         if (broken.length > 0) {
           if (planning(f) !== undefined) {

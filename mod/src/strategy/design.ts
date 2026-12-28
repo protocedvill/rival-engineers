@@ -17,12 +17,13 @@
 //    clusters (parallel routes need parallel port pairs, i.e. module copies). A short producer gets parallel copies
 //    for its own item where the layout can merge feeds.
 
+import { CREW, CREW_PORT } from "./crew-stock"
 import { ProtoFacts, RecipeFacts } from "../modules/facts"
 import { encodeWells } from "../modules/generators"
 import { CHEM_ROW_MAX_PLANTS, ENGINE_CELL_MAX_COUNT, GeneratorName, SOLAR_MAX_UNITS, smelterMaxFurnaces } from "../modules/generators"
 import { ModuleDef, Rate } from "../modules/types"
 import { availableTiers, BeltTier, decideOverflow, OverflowDecision, tierByBelt } from "../planner/capacity"
-import { edgeByRole, FeedNext, LogicalGraph, nodeByRole, NodeKind, rateIn } from "../planner/logical"
+import { edgeByRole, FeedNext, labsStanding, LogicalGraph, nodeByRole, NodeKind, rateIn } from "../planner/logical"
 import { requiredRates, SupplyEdge, SupplyNode } from "./growth-plan"
 import { LayoutPolicy } from "../planner/policy"
 import { familyOfRole as roleFamily, nodeServes, rolePower, stampNodeFacts } from "./node-facts"
@@ -107,19 +108,14 @@ export interface DesignContext {
    * crew's supply. Absent: robots are collected from the buffer chest only.
    */
   robotHub?: { robot: string; roboport: string; storageChest: string; storage: number }
-  /** D51 / M7c.8: the products whose assembler rows get that buffer (absent: gear rows only). */
-  bufferRows?: string[]
+  /** P136: the placed producers with a chest the crew takes from, by role. */
+  chests?: Record<string, boolean>
   /**
    * B396: the usable slots of each buffer chest of a stock row (`module-buffer-slots`; D87: stock rows keep their full
    * slots). A stock row is sized to fill what its buffer chests hold in `STOCK_FILL_SECONDS` (`stockFillRate`). Absent:
    * the stock target's own rate only.
    */
   stockSlots?: number
-  /**
-   * P108 (`shared-stock-items`; user, in-session 2026-12-24): items stocked by a chest on their producer's line, not by a
-   * row of their own: one producer serves the crew and the factory, sized for what the row would have made on top.
-   */
-  sharedStock?: string[]
   /**
    * P110 (`plan-for-final`; user, in-session 2026-12-24): the final target's whole demand per item (items/s, `finalTotals`),
    * the planned rate of each maker already in the graph (by role) and their sum per item. A new maker's feeds are then
@@ -489,23 +485,51 @@ export function latePoleSourced(ingredients: string[], handCraftable: (this: voi
 
 /**
  * B236 (`b235b-222`, min 245-470): the items the crew has a built source for, for `latePoleSourced`: a built stock row
- * (`stock:<item>`), whose buffer chest is a supply point. A production module making the item is not one: its output
- * goes to its consumer's belt (the steel column fed every plate to its engine row, 0.03-0.08/s, then starved), so a
+ * (`stock:<item>`) or a producer that keeps the crew's stock (P136, `crew`), whose chest is a supply point. Another
+ * production module making the item is not one: its output goes to its consumer's belt (the steel column fed every plate to its engine row, 0.03-0.08/s, then starved), so a
  * power goal planned with medium poles waited 220 game-min on 12 steel while every production goal waited on power.
  */
-export function crewSourced(nodes: { role: string; lifecycle: string }[]): Record<string, boolean> {
+export function crewSourced(nodes: { role: string; lifecycle: string; item?: string; crew?: number }[]): Record<string, boolean> {
   const out: Record<string, boolean> = {}
   for (const n of nodes) {
-    if (n.lifecycle !== "built" || string.sub(n.role, 1, 6) !== "stock:") continue
-    const [item] = string.match(string.sub(n.role, 7), "^([^~]+)")
+    if (n.lifecycle !== "built") continue
+    if ((n.crew ?? 0) > 0 && n.item !== undefined) out[n.item] = true
+    const [item] = string.match(n.role, "^stock:([^~]+)")
     if (item !== undefined) out[item] = true
   }
   return out
 }
 
-/** M7d.5: the graph role of a stock sink for `item`. */
+/** M7d.5: the graph role of the row built for the crew's stock of `item`. */
 export function stockRole(item: string): string {
   return `stock:${item}`
+}
+
+/**
+ * P136: whether `d` is the crew's stock (`crew-stock.ts`). It goes to a producer with a chest: the one that has it already,
+ * else one with output free, else a new one (`stock:<item>`), which later consumers may join.
+ */
+function isCrew(d: { to: string }): boolean {
+  return d.to === CREW
+}
+
+/** The generators that assemble the same item from different inputs: a built one keeps its kind (`addProducer`). */
+const ASSEMBLED: Record<string, boolean> = { "assembler-row": true, "red-line": true, "circuit-block": true, "engine-cell": true, "robot-cell": true }
+
+/** The generators whose solid product passes a chest the crew takes from (`chestFor`). */
+const CHESTED: Record<string, boolean> = { "smelter-column": true, "red-line": true, "circuit-block": true, "engine-cell": true, "assembler-row": true, "chem-row": true }
+
+/**
+ * P136: the chest a new row of `item` gets: every one but a science pack's. The crew needs no packs, and the two slots took
+ * 400 of a starved row's packs before the labs saw one (M7c.8, seed 11).
+ */
+function chestFor(ctx: DesignContext, item: string): string {
+  return ctx.packs.indexOf(item) >= 0 ? "" : ctx.buffer ?? ""
+}
+
+/** The role of a new producer of `item` for `first` alone, or for a group it leads (`*`). */
+function newRole(item: string, first: { to: string }, group = false): string {
+  return isCrew(first) ? stockRole(item) : `${item}${group ? "*" : ""}>${first.to}`
 }
 
 export interface DesignPort {
@@ -535,6 +559,8 @@ export interface DesignNode {
   newSite?: boolean
   /** M7d.6: a generated-mall stock row (`buildStock`): planned in the last production layer. */
   generatedStock?: boolean
+  /** P136: what of its output is planned for the crew's chest (items/s). */
+  crew?: number
   /** B575: the ports this mine is for once the one it replaces is gone. */
   feedsNext?: FeedNext[]
   /** D69: facts minted with the role (`node-facts.ts`), set once the design is complete. */
@@ -784,8 +810,7 @@ function sizes(ctx: DesignContext, gen: GeneratorName, item: string, need: numbe
     const first = ctx.maxSmelters === true && fromOre ? max : 4
     for (let n = first; n <= max; n += 4) out.push({ recipe, furnaces: n, furnace: ctx.furnace, belt, fuel: ctx.fuel, buffer: ctx.buffer ?? "" })
   } else if (gen === "red-line") {
-    // B434: a belt line named in `bufferRows` gets a chest the crew takes from (its belts otherwise all go to science).
-    const buffer = (ctx.bufferRows ?? []).indexOf(item) >= 0 ? ctx.buffer ?? "" : ""
+    const buffer = chestFor(ctx, item)
     for (let u = 1; u <= 12; u++) out.push({ recipe: ctx.facts.recipeForItem(item), units: u, machine: ctx.assembler, ...(buffer !== "" ? { buffer } : {}) })
   } else if (gen === "circuit-block") {
     for (let u = 1; u <= 8; u++) out.push({ recipe: ctx.facts.recipeForItem(item), units: u, machine: ctx.assembler, buffer: ctx.buffer ?? "" })
@@ -800,10 +825,7 @@ function sizes(ctx: DesignContext, gen: GeneratorName, item: string, need: numbe
   } else if (gen === "assembler-row") {
     const recipe = ctx.facts.recipeForItem(item)!
     const machine = machineFor(ctx, ctx.facts.recipe(recipe)?.category ?? "crafting") ?? ctx.assembler
-    // D51: of the assembler rows only those of `bufferRows` get a buffer (gears; M7c.8, the user: engine units, which
-    // pumps need and only an assembler makes). M7c.8 (seed 11): a chemical science pack row had one; its 2 slots hold
-    // 400 packs, so the starved row's every pack went into the chest and none reached the labs.
-    const buffer = (ctx.bufferRows ?? ["iron-gear-wheel"]).indexOf(item) >= 0 ? ctx.buffer ?? "" : ""
+    const buffer = chestFor(ctx, item)
     for (let n = 2; n <= 24; n += 2) out.push({ recipe, count: n, machine, buffer })
   } else if (gen === "fluid-chain") {
     // Fewest machines first: plants, then refineries for them.
@@ -811,7 +833,8 @@ function sizes(ctx: DesignContext, gen: GeneratorName, item: string, need: numbe
     for (let c = 1; c <= 8; c++) for (let r = 1; r <= 2 * c + 1; r++) out.push({ recipe, chemPlants: c, refineries: r, source: ctx.fluidSource ?? "basic-oil-processing", refinery: ctx.refinery ?? "oil-refinery", chemPlant: ctx.chemPlant ?? "chemical-plant" })
   } else if (gen === "chem-row") {
     const recipe = ctx.facts.recipeForItem(item)!
-    for (let c = 1; c <= CHEM_ROW_MAX_PLANTS; c++) out.push({ recipe, chemPlants: c, chemPlant: ctx.chemPlant ?? "chemical-plant" })
+    const buffer = ctx.facts.isFluid?.(item) === true ? "" : chestFor(ctx, item)
+    for (let c = 1; c <= CHEM_ROW_MAX_PLANTS; c++) out.push({ recipe, chemPlants: c, chemPlant: ctx.chemPlant ?? "chemical-plant", ...(buffer !== "" ? { buffer } : {}) })
   } else if (gen === "oil-complex") {
     // Petroleum is largest with no lubricant plants. The largest lubricant layout uses both catalogue limits.
     const lube = item === (ctx.oilComplexOutputs ?? OIL_COMPLEX_OUTPUTS)[1]
@@ -931,11 +954,12 @@ export function finalTotals(ctx: DesignContext, target: DesignTarget, recipes: R
   const c: DesignContext = { ...ctx, enabled: recipes, sharing: ctx.sharing !== undefined ? { keep: {}, spare: {} } : undefined }
   for (const k of ["horizon", "providerShort", "untappable", "retiring", "runningOut", "rebuilds", "trackOilRebuilds", "providerCaps", "providerOverdraw", "labCounts", "labPacks", "installedSteam",
     "providerFeeds", "noMerge", "ownSite", "oilLube", "oilCaps", "oilBooked", "depotDraw", "builtGenerators", "taps", "cluster1Max", "inlandPower", "solarPower",
-    "coalDistance", "feedAsks", "noFeed"]) (c as unknown as Record<string, undefined>)[k] = undefined
+    "coalDistance", "feedAsks", "noFeed", "chests"]) (c as unknown as Record<string, undefined>)[k] = undefined
   const d = design(c, target)
   if (d.errors.length > 0) return undefined
   const rates: Record<string, number> = {}
   for (const e of d.edges) rates[e.item] = (rates[e.item] ?? 0) + e.rate
+  for (const n of d.nodes) if (n.crew !== undefined && n.item !== undefined) rates[n.item] = (rates[n.item] ?? 0) + n.crew
   return rates
 }
 
@@ -973,20 +997,10 @@ function aheadKey(item: string): string {
   return `ahead:${item}`
 }
 
-/** P108: what the smallest stock row of `item` (the one `addStock` would place) makes at full speed; 0: none can. */
-function stockRowRate(ctx: DesignContext, item: string, category: string, buffer: string): number {
-  const recipe = ctx.facts.recipeForItem(item)
-  const smelt = producerFor(ctx, item) === "smelter-column"
-  const machine = machineFor(ctx, category)
-  if (!smelt && machine === undefined) return 0
-  const [ok, def] = pcall(ctx.make, smelt ? "smelter-column" : "assembler-row", smelt ? { recipe, furnaces: 4, furnace: ctx.furnace, fuel: ctx.fuel, buffer } : { recipe, count: 2, machine, buffer })
-  return ok ? outputRate(def as ModuleDef, item) : 0
-}
-
 /** Input ports of a module with their planned rates at `utilization` of full speed. */
 /**
- * M7d.5: a stock sink: the smallest assembler row (two machines) with a buffer head; the crew collects from its buffer
- * chest. Planned at the share of its full rate that `st.perSecond` needs, like the mall (its inputs are demands).
+ * M7d.5: what keeps `st.item` in stock for the crew: a share of a producer with a chest (P136), but for the robots, whose
+ * cell fills its own roboport, and an item whose producer has no chest (`buffer-sink`).
  */
 function addStock(ctx: DesignContext, w: Walk, st: StockItem, cluster: number): void {
   const recipe = ctx.facts.recipeForItem(st.item)
@@ -1002,20 +1016,21 @@ function addStock(ctx: DesignContext, w: Walk, st: StockItem, cluster: number): 
   const builtStock = ctx.builtGenerators?.[stockRoleName]
   const cell = producerFor(ctx, st.item) === "robot-cell" && (builtStock === undefined || builtStock === "robot-cell")
   const buffer = ctx.buffer !== undefined && ctx.buffer !== "" ? ctx.buffer : "iron-chest"
-  // m7-b222: a pipe-fed product (plastic) is stocked from a chemical plant row with the same buffer head.
-  const chem = !cell && producerFor(ctx, st.item) === "chem-row"
-  // B228 (`b227-fresh` seed 222, min 181-959): a smelted product (steel, for medium poles) is stocked from a furnace
-  // column with the same buffer head. It went to an assembler row, whose assembling machine cannot smelt: the row stood
-  // idle for 13 game-hours, and every goal waited on medium poles the crew had no steel for.
-  const smelt = !cell && !chem && producerFor(ctx, st.item) === "smelter-column"
   const machine = machineFor(ctx, r.category)
-  // B334 (user, 2026-12-05: "stock from the oil chain"): an item no stock row can make (plastic from the basic-oil
-  // fluid chain before advanced oil processing) is stocked by a buffer sink fed from its producer like any consumer.
-  // Codex review: a built buffer sink stays one once a stock row could make the item (after advanced oil processing the
-  // design would ask its built module for a chemistry row's ports).
-  // P108: a row built before the setting was on stays.
-  const joined = !cell && !chem && (ctx.sharedStock ?? []).indexOf(st.item) >= 0 && producerFor(ctx, st.item) !== undefined
-  if (builtStock === "buffer-sink" || (joined && builtStock === undefined) || (!cell && !chem && !smelt && machine === undefined)) {
+  const gen = producerFor(ctx, st.item) ?? (machine !== undefined ? "assembler-row" : undefined)
+  // P136: a producer's chest holds it. The least that is asked: what fills the chest (B396), up to the smallest row's rate.
+  if (!cell && builtStock !== "buffer-sink" && gen !== undefined && CHESTED[gen] === true) {
+    const least = sizeModule(ctx, gen, st.item, EPS, { buffer })
+    if (least !== undefined && least.capacity > EPS) {
+      const fill = stockFillRate(least.def, st.item, ctx.stockSlots === undefined ? undefined : stockChestSlots(st.item, ctx.stockSlots), ctx.facts.stackSize?.(st.item))
+      w.demands.push({ item: st.item, rate: math.min(least.capacity, math.max(st.perSecond, fill)), to: CREW, toPort: CREW_PORT })
+      return
+    }
+  }
+  // B334 (user, 2026-12-05: "stock from the oil chain"): an item whose producer has no chest (plastic from the basic-oil
+  // fluid chain before advanced oil processing) is stocked by a buffer sink fed from it like any consumer. Codex review: a
+  // built buffer sink stays one.
+  if (!cell) {
     if (builtStock !== "buffer-sink" && producerFor(ctx, st.item) === undefined) {
       w.errors.push(`stock ${st.item}: no machine for ${r.category}`)
       return
@@ -1029,7 +1044,7 @@ function addStock(ctx: DesignContext, w: Walk, st: StockItem, cluster: number): 
     const sd = sdef as ModuleDef
     const srole = stockRole(st.item)
     // B396: its chest fills from its producer's belt like a stock row's.
-    const srate = math.max(st.perSecond, stockFillRate(sd, st.item, ctx.stockSlots === undefined ? undefined : stockChestSlots(st.item, ctx.stockSlots), ctx.facts.stackSize?.(st.item)), joined ? stockRowRate(ctx, st.item, r.category, buffer) : 0)
+    const srate = math.max(st.perSecond, stockFillRate(sd, st.item, ctx.stockSlots === undefined ? undefined : stockChestSlots(st.item, ctx.stockSlots), ctx.facts.stackSize?.(st.item)))
     const sinputs: DesignPort[] = [{ port: `in-${st.item}`, item: st.item, rate: srate }]
     const snode: DesignNode = { role: srole, kind: "sink", generator: "buffer-sink", params: sinkParams, def: sd, item: st.item, need: 1, capacity: 1, inputs: sinputs, powerW: powerOf(sd.rates.inputs), cluster }
     if (st.generated === true) snode.generatedStock = true
@@ -1037,14 +1052,8 @@ function addStock(ctx: DesignContext, w: Walk, st: StockItem, cluster: number): 
     w.demands.push({ item: st.item, rate: srate, to: srole, toPort: `in-${st.item}` })
     return
   }
-  const generator = cell ? "robot-cell" : chem ? "chem-row" : smelt ? "smelter-column" : "assembler-row"
-  const params: Record<string, unknown> = cell
-    ? { count: 2, machine: machine ?? ctx.assembler, buffer, roboport: hub?.roboport ?? "roboport" }
-    : chem
-      ? { recipe, chemPlants: 2, buffer }
-      : smelt
-        ? { recipe, furnaces: 4, furnace: ctx.furnace, fuel: ctx.fuel, buffer }
-        : { recipe, count: 2, machine, buffer }
+  const generator = "robot-cell"
+  const params: Record<string, unknown> = { count: 2, machine: machine ?? ctx.assembler, buffer, roboport: hub?.roboport ?? "roboport" }
   // P53: the hub's storage chests go with its roboport, in the row's head or the robot cell (D84 had dropped them from
   // the cell: m7-b219 seed 222's network had no storage, so robots had nothing to build from).
   if (hub !== undefined) {
@@ -1173,23 +1182,32 @@ function builtLeft(w: Walk, role: string): number | undefined {
  * marked `merge`, so the router side-loads it into the existing route instead of competing for the input port.
  */
 /**
- * B60/B301: how a short provider's demand divides, or undefined when it needs no parallel provider. It keeps the
- * consumers it already feeds (`feeds`), up to its capacity; every other consumer, and what is over its capacity, goes to
- * the parallel provider. A provider feeding none of them keeps the old capacity-only split (its own consumers are not in
- * this list; B97 keeps a built provider in the design).
- * B475: unless its port is taken by a belt that is not tapped again (`untappable`: `noTap`): then it can serve no one new.
+ * B60: how the demand on a built provider that cannot grow divides, or undefined when it needs no parallel provider: the
+ * consumers it feeds already (`feeds`) come first, then the new ones that fit whole in what is left of its capacity; the rest
+ * goes to the parallel provider. B599: before (B301), every new consumer went there, however much the provider had free.
+ * `untappable` (`noTap`: its port is walled in, B475) with a belt on that port: it can serve no one new.
  */
 export function shortSplit(consumers: Demand[], capacity: number, feeds: Record<string, boolean> | undefined, untappable = false): { keep: Demand[]; rest: Demand[] } | undefined {
   let rate = 0
   for (const c of consumers) rate += c.rate
-  const unfed = feeds !== undefined ? consumers.filter((c) => feeds[`${c.to}.${c.toPort}`] !== true) : []
+  const isNew = (c: Demand): boolean => feeds !== undefined && feeds[`${c.to}.${c.toPort}`] !== true
+  const fresh = consumers.filter((c) => isNew(c))
   // `fa60` seed 11 (3.6 h): the plastic row fed only its stock chest, which is no consumer in this list, over a belt with
   // no room for a splitter; the circuit row was given to it again after every "no start" (8 in a row, fail fast).
-  if (untappable && feeds !== undefined && unfed.length === consumers.length && next(feeds)[0] !== undefined) return { keep: [], rest: [...consumers] }
-  const moved = unfed.length > 0 && unfed.length < consumers.length
-  if (rate <= capacity + EPS && !moved) return undefined
-  const split = splitDemand(moved ? consumers.filter((c) => unfed.indexOf(c) < 0) : consumers, capacity)
-  if (moved) for (const c of unfed) split.rest.push(c)
+  const closed = untappable && feeds !== undefined && next(feeds)[0] !== undefined
+  if (rate <= capacity + EPS && !(closed && fresh.length > 0)) return undefined
+  if (fresh.length === consumers.length && !closed) return splitDemand(consumers, capacity)
+  const split = splitDemand(consumers.filter((c) => !isNew(c)), capacity)
+  let left = closed ? 0 : capacity
+  for (const c of split.keep) left -= c.rate
+  for (const c of fresh) {
+    if (c.rate > left + EPS) {
+      split.rest.push(c)
+      continue
+    }
+    split.keep.push(c)
+    left -= c.rate
+  }
   return split
 }
 
@@ -1208,7 +1226,8 @@ function splitDemand(consumers: Demand[], capacity: number): { keep: Demand[]; r
       continue
     }
     keep.push({ ...c, rate: room })
-    rest.push({ ...c, rate: c.rate - room })
+    // P136: the crew's chest is never filled from two rows: with less it only fills slower.
+    if (!isCrew(c)) rest.push({ ...c, rate: c.rate - room })
     room = 0
   }
   return { keep, rest }
@@ -1285,9 +1304,11 @@ function canMergeFeeds(ctx: DesignContext): boolean {
  */
 function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], shared = false, sharedRole?: string, fixedCapacity?: number, mergePorts?: Record<string, boolean>, newSite = false, plannedParallel = false): void {
   const ctx = w.ctx
-  let gen = producerFor(ctx, item)
+  const crew = consumers.some((c) => isCrew(c))
+  // P136: a stock item no production rule covers (three ingredients while rows take two) is made by a row of its own.
+  let gen = producerFor(ctx, item) ?? (crew ? "assembler-row" : undefined)
   // M7d.4: a fluid chain already in the factory stays one under its role after the switch to pipe-fed rows.
-  const builtRole = sharedRole ?? (ctx.policy.topology === "splitter-tap" || shared ? `${item}${w.suffix}` : `${item}>${consumers[0].to}`)
+  const builtRole = sharedRole ?? (ctx.policy.topology === "splitter-tap" || shared ? `${item}${w.suffix}` : newRole(item, consumers[0]))
   if (gen === "chem-row" && ctx.builtGenerators?.[builtRole] === "fluid-chain") {
     const r = recipeOf(ctx, item)
     if (r !== undefined && fluidSourceFor(ctx, r) !== undefined) gen = "fluid-chain"
@@ -1296,15 +1317,14 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   // input, circuit-block split copper, robot-cell frame inputs) do not exist on an assembler row built before the
   // change; planning to them failed "no belt-in port". New roles still get the cell.
   const builtGen = ctx.builtGenerators?.[builtRole]
-  if (builtGen !== undefined && builtGen !== gen && (builtGen === "assembler-row" || builtGen === "circuit-block" || builtGen === "engine-cell" || builtGen === "robot-cell")) {
-    if (gen === "engine-cell" || gen === "robot-cell" || gen === "circuit-block" || gen === "assembler-row") gen = builtGen
-  }
+  // B604: the red line too (since P136 boilers and fast belts are stocked from one; older saves have assembler rows).
+  if (builtGen !== undefined && gen !== undefined && ASSEMBLED[builtGen] === true && ASSEMBLED[gen] === true) gen = builtGen as GeneratorName
   if (gen === undefined) {
     w.errors.push(`no module makes ${item}`)
     return
   }
   // D54: a steam block only asks for coal once electric drills are enabled, so no producer here needs burner drills.
-  let role = sharedRole ?? (ctx.policy.topology === "splitter-tap" || shared ? `${item}${w.suffix}` : `${item}>${consumers[0].to}`)
+  let role = sharedRole ?? (ctx.policy.topology === "splitter-tap" || shared ? `${item}${w.suffix}` : newRole(item, consumers[0]))
   if (role === undefined || role === "") role = `${item}${w.suffix}`
   // D76: the retiring provider's role is still in the graph, so reusing it would make the diff think its replacement
   // already exists. Plan the replacement under a fresh parallel role, merging into the belt the old provider still feeds.
@@ -1357,11 +1377,10 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   }
   // M7 (C, user request in-session 2026-11-03): a top-up into a belt that still feeds its consumer (a merge edge) below
   // `factory-min-top-up` items/s gets no provider: seed 11 g111 planned a coal mine and a 550-tile belt for 0.004/s.
-  // A lab feed is the stage target itself. A residual there must survive even when an existing belt carries most of it.
+  // Labs as well (audit 27; user, in-session 2026-12-28: "1, 2, are good").
   const minTopUp = ctx.minTopUp ?? 0
   if (fixedCapacity === undefined && !plannedParallel && minTopUp > 0 && mergePorts !== undefined) {
-    const kept = consumers.filter((c) => mergePorts![`${c.to}.${c.toPort}`] !== true || c.rate >= minTopUp - EPS ||
-      w.nodes.some((n) => n.role === c.to && n.kind === "labs"))
+    const kept = consumers.filter((c) => mergePorts![`${c.to}.${c.toPort}`] !== true || c.rate >= minTopUp - EPS)
     if (kept.length < consumers.length) {
       for (const c of consumers) if (kept.indexOf(c) < 0) rate -= c.rate
       consumers = kept
@@ -1377,10 +1396,7 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   // distinct parallel role, rather than one oversized node that can never be satisfied.
   // B199: another cluster's walk may have used all of it; then everything goes to the parallel role, merging into the
   // belts the provider feeds.
-  // B301 (`v299` seed 3333, 7.4-11 h): B299 marked the walled-in oil complex `providerShort` ("cannot be tapped and its
-  // port is taken"), but it had petroleum to spare, so `rate > capacity` never held: three more plans drew the battery
-  // chain from the same port and failed, and the output-seal remedy finally relocated the whole complex (397 entities).
-  // A short provider serves only the consumers it already feeds; every new one goes to the parallel provider.
+  // B599: a new consumer goes to the parallel one only when it does not fit, or when nothing can start at this one's port.
   const feeds = ctx.providerFeeds?.[role]
   const short = fixedCapacity === undefined && capacity !== undefined && ctx.providerCaps?.[role] !== undefined && ctx.providerShort?.[role] === true
   const split = short ? shortSplit(consumers, capacity!, feeds, ctx.untappable?.[role] === true) : undefined
@@ -1406,7 +1422,7 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
     if (split.rest.length > 0) addProducer(w, item, restRate, split.rest, shared, parallelRole(w, role, false, true), undefined, mergePorts)
     return
   }
-  const s = sizeModule(ctx, gen, item, rate + booked)
+  const s = sizeModule(ctx, gen, item, rate + booked, crew && (ctx.buffer ?? "") === "" && CHESTED[gen] === true ? { buffer: "iron-chest" } : undefined)
   if (s === undefined) {
     w.errors.push(`${gen} for ${item}: no valid size`)
     return
@@ -1502,13 +1518,13 @@ function shortToSpare(w: Walk, byProducer: Record<string, Demand[]>, producers: 
     for (const d of group) over += d.rate
     for (const q of group.length > 0 ? nearestFirst(w, group[group.length - 1], assign) : assign) {
       if (over <= EPS) break
-      if (q === p || w.ctx.providerShort?.[q] === true || w.ctx.retiring?.[q] === true) continue
+      if (q === p || w.ctx.retiring?.[q] === true) continue
       let room = left[q] ?? 0
       // The group's last demands move first: the first ones are what the short provider keeps (`splitDemand` order).
       for (let i = group.length - 1; i >= 0 && over > EPS && room > EPS; i--) {
         const d = group[i]
         const port = `${d.to}.${d.toPort}`
-        if (shared.blocked?.[`${q}=>${port}`] === true || w.ctx.noMerge?.[port] === true) continue
+        if (isCrew(d) || shared.blocked?.[`${q}=>${port}`] === true || w.ctx.noMerge?.[port] === true) continue
         const take = math.min(d.rate, room, over)
         if (take <= EPS) continue
         if (byProducer[q] === undefined) {
@@ -1549,6 +1565,11 @@ function nearestFirst(w: Walk, d: Demand, providers: string[]): string[] {
   if (goal === undefined) return providers
   const away = (p: string): number => (at[p] === undefined ? math.huge : math.abs(at[p].x - goal.x) + math.abs(at[p].y - goal.y))
   return [...providers].sort((a, b) => (away(a) !== away(b) ? away(a) - away(b) : a < b ? -1 : 1))
+}
+
+/** P136: whether provider `p` can take demand `d`: the crew's only with a chest. */
+function servesCrew(w: Walk, p: string, d: Demand): boolean {
+  return !isCrew(d) || w.ctx.chests?.[p] === true
 }
 
 /** `bookedRates` key of what this design already tapped of provider `p`'s spare `item` (prefixed: never a role). */
@@ -1636,7 +1657,7 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
       // B235: a feed a failed plan blocked (`providerNoTap`) is not offered again as a tap of the same provider's spare.
       // Only kept consumers were checked, so a new consumer was handed straight back to the provider whose route had
       // failed, and every replan repeated it (b233 seed 222, g17-g20: labs~2 from the mall's boxed-in iron smelter).
-      if (left[p] <= EPS || d.rate > left[p] + EPS || shared.blocked?.[`${p}=>${d.to}.${d.toPort}`] === true) continue
+      if (left[p] <= EPS || d.rate > left[p] + EPS || !servesCrew(w, p, d) || shared.blocked?.[`${p}=>${d.to}.${d.toPort}`] === true) continue
       left[p] -= d.rate
       byProducer[p].push(d)
       taken = true
@@ -1671,7 +1692,9 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
   // rest (returned) stays a demand for a new producer, whose belt merges into the tap's (B60). Before, a built producer
   // with spare below the demand was skipped and its capacity idled. A port that takes no merge is never split.
   const fallbackTake = (d: Demand): Demand | undefined => {
-    for (const p of fallbacks) {
+    // B601: not one whose feed to this port failed (`providerNoTap`): it was handed straight back and failed again.
+    const open = fallbacks.filter((p) => shared.blocked?.[`${p}=>${d.to}.${d.toPort}`] !== true && servesCrew(w, p, d))
+    for (const p of open) {
       const cap = shared.fallbackRoom?.[p]
       const booked = w.bookedRates[spareKey(item, p)] ?? 0
       if (cap !== undefined && d.rate > cap - booked + EPS) continue
@@ -1679,10 +1702,10 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
       if (cap !== undefined) w.bookedRates[spareKey(item, p)] = booked + d.rate
       return undefined
     }
-    if (w.ctx.noMerge?.[`${d.to}.${d.toPort}`] === true) return d
+    if (isCrew(d) || w.ctx.noMerge?.[`${d.to}.${d.toPort}`] === true) return d
     const minPart = math.max(w.ctx.minTopUp ?? 0, EPS)
     let rest = d
-    for (const p of fallbacks) {
+    for (const p of open) {
       const cap = shared.fallbackRoom?.[p]
       if (cap === undefined) continue
       const booked = w.bookedRates[spareKey(item, p)] ?? 0
@@ -1733,7 +1756,7 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
     fresh.splice(i, 1)
   }
   if (power.length > 1) {
-    const role = `${item}*>${power[0].to}`
+    const role = newRole(item, power[0], true)
     if (shared.split?.[role] === true || power.some((d) => shared.blocked?.[`${role}=>${d.to}.${d.toPort}`] === true)) {
       for (const d of power) alone.push(d)
     } else addProducer(w, item, power.reduce((sum, d) => sum + d.rate, 0), power, true, role)
@@ -1788,7 +1811,7 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
   // The rest keep the group's name even alone: it is the provider already built for them.
   let splitOff = false
   if (fresh.length >= 2) {
-    const named = `${item}*>${fresh[0].to}`
+    const named = newRole(item, fresh[0], true)
     for (let i = fresh.length - 1; i >= 1; i--) {
       if (shared.blocked?.[`${named}=>${fresh[i].to}.${fresh[i].toPort}`] !== true) continue
       alone.push(fresh[i])
@@ -1797,7 +1820,7 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
     }
   }
   if (fresh.length >= 2 || (splitOff && fresh.length === 1)) {
-    const role = `${item}*>${fresh[0].to}`
+    const role = newRole(item, fresh[0], true)
     if (shared.split?.[role] === true) {
       // The previous plan could not reach every consumer from one site. One parallel provider per consumer.
       // M7 (seed 11 g78): each still side-loads into the belt a retiring provider feeds (D76). Without `mergePorts` the
@@ -1918,7 +1941,7 @@ function expandOilComplex(w: Walk): void {
       if (ctx.trackOilRebuilds === true && ctx.providerShort?.[kept] === true) {
         const key = `oil-short:${kept}:${d.item}`
         const used = w.bookedRates[key] ?? 0
-        const room = math.max(0, (ctx.oilCaps?.[kept]?.[d.item] ?? 0) - oilOutside(w, kept, d.item, mine) - used)
+        const room = math.max(0, (oilMakes(ctx, kept, d.item) ?? 0) - oilOutside(w, kept, d.item, mine) - used)
         keptRate = math.min(d.rate, room)
         w.bookedRates[key] = used + keptRate
         if (d.rate > keptRate + EPS && ctx.noMerge?.[`${d.to}.${d.toPort}`] !== true) fresh.push({ ...d, rate: d.rate - keptRate, merge: true })
@@ -2009,15 +2032,25 @@ function oilOutside(w: Walk, role: string, item: string, mine: Demand[]): number
   return sum
 }
 
+/** B601: what built complex `role` makes of `item`; one capped by a sealed crude input (B262) makes that share of each fluid. */
+function oilMakes(ctx: DesignContext, role: string, item: string): number | undefined {
+  const caps = ctx.oilCaps?.[role]
+  const makes = caps?.[item]
+  if (caps === undefined || makes === undefined) return undefined
+  const full = caps[(ctx.oilComplexOutputs ?? OIL_COMPLEX_OUTPUTS)[0]] ?? 0
+  const cap = ctx.providerCaps?.[role]
+  return full > EPS && cap !== undefined && cap < full ? (makes * cap) / full : makes
+}
+
 /**
  * B576: whether built complex `role` can take `d`: what it makes of the fluid less all that is asked of it. Never one that is
- * making way or cannot take more (`providerShort`, `noTap`). A complex cannot grow: more than this is a rebuild (D103).
+ * making way or whose port is walled in (`noTap`). A complex cannot grow: more than this is a rebuild (D103).
  */
 function oilFits(w: Walk, role: string, d: Demand): boolean {
   const ctx = w.ctx
-  if (ctx.retiring?.[role] === true || ctx.providerShort?.[role] === true || ctx.untappable?.[role] === true) return false
+  if (ctx.retiring?.[role] === true || ctx.untappable?.[role] === true) return false
   const main = (ctx.oilComplexOutputs ?? OIL_COMPLEX_OUTPUTS)[0]
-  const makes = ctx.oilCaps?.[role]?.[d.item] ?? (d.item === main ? ctx.providerCaps?.[role] ?? 0 : ctx.oilLube?.[role] === true ? math.huge : 0)
+  const makes = oilMakes(ctx, role, d.item) ?? (d.item === main ? ctx.providerCaps?.[role] ?? 0 : ctx.oilLube?.[role] === true ? math.huge : 0)
   const asked = w.bookedRates[`oil-port:${role}:${d.item}:${d.to}.${d.toPort}`] ?? 0
   const more = math.max(0, asked + d.rate - oilAsked(w, role, d))
   return makes - oilUsed(ctx, w.bookedRates, role, d.item) >= more - EPS
@@ -2412,6 +2445,8 @@ function designCluster(ctx: DesignContext, target: DesignTarget, order: string[]
   const speed = ctx.facts.entity(ctx.lab)?.researchSpeed ?? 1
   const neededPacks = items.map((t) => t.item)
   const packs = neededPacks.every((pack) => ctx.packs.indexOf(pack) >= 0) ? ctx.packs : neededPacks
+  // The rows go by the same list: a pack's row has no chest (`chestFor`).
+  if (packs !== ctx.packs) w.ctx = { ...ctx, packs }
   // B247 (bench7 seed 44444): a built lab array that cannot grow (its expansions failed: `providerShort`) capped research
   // at 6 of 18 labs, and every science line backed up behind it. Like a short provider (B60), it keeps its built labs
   // and a parallel lab array takes the rest of the packs: `labs/2`, then `labs/3` if that one is short too. Codex
@@ -2514,7 +2549,11 @@ function supplyPass(ctx: DesignContext, all: DesignNode[], allEdges: DesignEdge[
   if (ctx.depotDraw !== undefined) {
     for (const n of all) {
       const d = ctx.depotDraw[n.role]
-      if (d !== undefined && d > EPS && n.kind !== "sink") edges.push({ from: n.role, to: "<crew>", item: n.item, rate: d })
+      if (d === undefined || n.kind === "sink") continue
+      // P136: what is planned for the crew's chest counts already (`CREW` edges).
+      let planned = 0
+      for (const e of allEdges) if (e.from === n.role && isCrew(e)) planned += e.rate
+      if (d > planned + EPS) edges.push({ from: n.role, to: CREW, item: n.item, rate: d - planned })
     }
   }
   const req = requiredRates(nodes, edges)
@@ -2887,11 +2926,13 @@ export function checkEdges(ctx: DesignContext, w: Walk, overflow: Record<string,
   const faster: Record<string, boolean> = {}
   for (const n of w.nodes ?? []) if (typeof n.params.belt === "string" && n.params.belt !== ctx.tiers[0]?.belt) faster[n.role] = true
   // P101: a line answers for its own load; a port's whole load raises its trunk (`checkSharedLoads`).
-  if (ctx.policy.overflow.perLine !== true) for (const e of w.edges) if (faster[e.from] === true) {
+  if (ctx.policy.overflow.perLine !== true) for (const e of w.edges) if (faster[e.from] === true && !isCrew(e)) {
     const key = `${e.from}.${e.fromPort}`
     outputsAsked[key] = (outputsAsked[key] ?? 0) + askedRate(ctx, e, asked)
   }
   for (const e of w.edges) {
+    // P136: the crew's share leaves by the chest, before the port: no belt carries it.
+    if (isCrew(e)) continue
     const demand = outputsAsked[`${e.from}.${e.fromPort}`] ?? askedRate(ctx, e, asked)
     // M7c.9: a fluid edge is a pipe, not a belt (a pipe carries ~1000/s within the pipeline extent, M7b finding): belt
     // capacity never limits it. Seed 11 split a 54/s crude edge into ×4 clusters per attempt (2 → 1250 clusters).
@@ -2940,6 +2981,7 @@ export function checkEdges(ctx: DesignContext, w: Walk, overflow: Record<string,
 export function checkMergeLoads(ctx: DesignContext, edges: DesignEdge[], overflow: Record<string, string>, splitRates: Record<string, number>, prevRates: Record<string, number>, asked?: Record<string, number>): number {
   const tier = ctx.tiers[0]
   if (tier === undefined) return 1
+  edges = edges.filter((e) => !isCrew(e))
   const groups: Record<string, DesignEdge[]> = {}
   for (const e of edges) {
     if (ctx.facts.isFluid?.(e.item) === true) continue
@@ -3009,6 +3051,7 @@ function promoteEdge(ctx: DesignContext, e: DesignEdge, belt: string): void {
 function checkSharedLoads(ctx: DesignContext, edges: DesignEdge[], overflow: Record<string, string>, prevRates: Record<string, number>, splitRates: Record<string, number>, asked?: Record<string, number>): number {
   const tier = ctx.tiers[0]
   if (tier === undefined) return 1
+  edges = edges.filter((e) => !isCrew(e))
   const outputs: Record<string, DesignEdge[]> = {}
   const inputs: Record<string, DesignEdge[]> = {}
   for (const e of edges) {
@@ -3205,6 +3248,28 @@ function designWithReservations(ctx: DesignContext, target: DesignTarget): Desig
   return reserved ? designOnce({ ...ctx, providerCaps: caps }, target) : probe
 }
 
+/** P136: the crew's share is no belt: it moves from the edges to its producer's node (`crew`). */
+function takeCrewEdges(target: DesignTarget, nodes: DesignNode[], edges: DesignEdge[]): void {
+  const crew: Record<string, number> = {}
+  const others: Record<string, boolean> = {}
+  for (let i = edges.length - 1; i >= 0; i--) {
+    const e = edges[i]
+    if (!isCrew(e)) {
+      others[e.from] = true
+      continue
+    }
+    crew[e.from] = (crew[e.from] ?? 0) + e.rate
+    edges.splice(i, 1)
+  }
+  const generated: Record<string, boolean> = {}
+  for (const st of target.stock ?? []) if (st.generated === true) generated[stockRole(st.item)] = true
+  for (const n of nodes) {
+    n.crew = crew[n.role]
+    // M7d.6: a generated row is planned in the last layer; not once something waits for its product.
+    if (n.crew !== undefined && generated[n.role] === true && others[n.role] !== true) n.generatedStock = true
+  }
+}
+
 function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Record<string, boolean>): Design {
   const solveJob = solveNow(
     {
@@ -3313,6 +3378,7 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
     }
   }
   supplyPass(ctx, nodes, edges)
+  takeCrewEdges(target, nodes, edges)
   for (const n of nodes) stampNodeFacts(n)
   servesByFeeds(nodes, edges)
   const techs: string[] = []
@@ -3445,8 +3511,10 @@ export function diffDesign(d: Design, g: LogicalGraph, canonical: (this: void, n
       // Labs by count (their declared rate depends on the unit time they were sized for): grow by pairs (expand units).
       const want = (n.params.labs as number | undefined) ?? 0
       const lab = (n.params.lab as string | undefined) ?? "lab"
-      const got = labCount(def, lab)
-      if (got === undefined || got >= want) continue
+      const planned = labCount(def, lab)
+      if (planned === undefined) continue
+      const got = labsStanding(have, planned)
+      if (got >= want) continue
       const per = def?.expand !== undefined ? labCount({ ...def, entities: def.expand.unit.entities } as ModuleDef, lab) ?? 0 : 0
       const k = per > 0 ? math.ceil((want - got) / per - EPS) : -1
       grow.push({ role: n.role, node: have.id, units: def?.expand !== undefined && k >= 1 && k <= def.expand.maxUnits ? k : -1, need: want, have: got })

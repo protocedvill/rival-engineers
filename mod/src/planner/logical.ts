@@ -97,6 +97,11 @@ export interface LogicalNode {
   capacity: { inputs: Rate[]; outputs: Rate[] }
   /** Rates the plan asks of it (≤ capacity). */
   planned: { inputs: Rate[]; outputs: Rate[] }
+  /**
+   * B596: the share of its module that counts after a growth or upgrade of it was given up with pieces missing (`capacity`
+   * is that share of the module's rates). Absent when all of it was built. The next growth builds what is missing.
+   */
+  builtShare?: number
   /** Electric demand at full speed (W); generators: supply (W). */
   powerW: number
   lifecycle: NodeLifecycle
@@ -120,6 +125,8 @@ export interface LogicalNode {
   serves?: "power" | "mall"
   /** M7d.6: a generated-mall stock row; absent on older saves and every other node. */
   generatedStock?: boolean
+  /** P136: what of its output the design plans for the crew's chest (items/s). */
+  crew?: number
   feedsNext?: FeedNext[]
 }
 
@@ -255,6 +262,39 @@ export function rateIn(list: Rate[], item: string): number {
   let v = 0
   for (const r of list) if (r.item === item) v += r.perSecond
   return v
+}
+
+/**
+ * The node's capacity and module follow definition `def` (built, grown, upgraded or rolled back), as far as it stands
+ * (`builtShare`). B52: a power node's supply with it (graph power balance, measured load).
+ */
+export function setNodeDef(n: LogicalNode, def: { id: string; rates: { inputs: Rate[]; outputs: Rate[] } }): void {
+  const share = n.builtShare ?? 1
+  const part = (rates: Rate[]): Rate[] => (share >= 1 ? rates : rates.map((r) => ({ ...r, perSecond: r.perSecond * share })))
+  n.capacity = { inputs: part(def.rates.inputs), outputs: part(def.rates.outputs) }
+  if (n.kind === "power") n.powerW = rateIn(n.capacity.outputs, "electricity")
+  n.module = def.id
+}
+
+/**
+ * B596: the share of a module's rates `full` that counts when its growth is given up. All of it when no piece is `missing`.
+ * Else no more than it made `before` the growth (a unit with a hole in it can be cut off: B512's advanced-circuit row made
+ * what 15 machines make with 20 standing), and no more than the machines still there make (a growth or a mine's move picks
+ * up pieces first): of each kind of machine, `missing` of `planned`.
+ */
+export function standingShare(full: LogicalNode["capacity"], before: LogicalNode["capacity"] | undefined, planned: Record<string, number>, missing: Record<string, number>, complete: boolean): number {
+  if (complete) return 1
+  let share = 1
+  for (const [name, count] of pairs(planned)) if (count > 0) share = math.min(share, 1 - (missing[name] ?? 0) / count)
+  if (before !== undefined) {
+    for (const r of full.outputs) if (r.perSecond > 0) share = math.min(share, rateIn(before.outputs, r.item) / rateIn(full.outputs, r.item))
+  }
+  return math.max(0, share)
+}
+
+/** B596: how many of a module's `planned` labs count (`builtShare`). */
+export function labsStanding(n: LogicalNode, planned: number): number {
+  return math.floor(planned * (n.builtShare ?? 1) + 1e-6)
 }
 
 /** Total power supply (generators) and planned demand (consumers) of the graph's nodes, in W, by lifecycle filter. */
@@ -502,4 +542,9 @@ export function markEdgesBuilt(g: LogicalGraph, routes: Record<string, boolean>,
     if (e === undefined) continue
     if (e.physical.some((rid) => routes[rid] === true)) e.builtTick = tick
   }
+}
+
+/** P136: what of a producer's output is the crew's (items/s): what the design plans for its chest, or what they take when that is more. */
+export function crewTakes(n: LogicalNode | undefined): number {
+  return math.max(n?.measured?.depotDraw ?? 0, n?.crew ?? 0)
 }

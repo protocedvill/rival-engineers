@@ -10,6 +10,8 @@ export interface RouteFailure {
   kind: RouteFailureKind
   /** The search's own reason, for the failure message and diagnostics. */
   reason: string
+  /** The search found no way there is (B597); not set when it never started, or a found route was thrown away. */
+  exhausted?: boolean
   /** Work spent (expansions). */
   work: number
   /** A proved seal, when the flood could prove one (with `edge` set when it was not a proof). */

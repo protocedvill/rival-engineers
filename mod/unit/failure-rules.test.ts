@@ -37,7 +37,7 @@ test("B60/B61: a new shared provider that can't reach every consumer splits", ()
   const f = facts({ failures: [{ key: A.role, failure: planFailure("other", "no path") }], edges: [A, B], nodes: [{ id: "n1", role: "coal*>a" }] })
   eq(kinds(f), "providerSplit:coal*>a")
   // Built already: it is a provider with taps, not a new shared one.
-  eq(kinds({ ...f, provider: () => "built" }), "providerNoTap:coal*>a=>a.in noTap:coal*>a")
+  eq(kinds({ ...f, provider: () => "built" }), "providerNoTap:coal*>a=>a.in")
 })
 
 test("review fix (Layers14): a failed route from an idle built provider forks nothing; a connected one still does", () => {
@@ -46,18 +46,18 @@ test("review fix (Layers14): a failed route from an idle built provider forks no
   const idleFacts = facts({ failures, edges: [A], provider: builtBoth, connected: () => false })
   eq(kinds(idleFacts), "", "no noTap/providerNoTap for an idle provider")
   eq(idleProviderMoves(idleFacts).join(","), "coal*>a", "after the attempts, the idle provider moves toward its built consumer")
-  eq(kinds({ ...idleFacts, connected: () => true }), "providerNoTap:coal*>a=>a.in noTap:coal*>a", "a provider with routes keeps the B19/B61 rules")
+  eq(kinds({ ...idleFacts, connected: () => true }), "providerNoTap:coal*>a=>a.in", "a provider with routes keeps the B19/B61 rules")
   eq(idleProviderMoves({ ...idleFacts, connected: () => true }).join(","), "", "a connected provider is not moved")
   const consumerNew = facts({ failures, edges: [A], provider: (role) => (role === "coal*>a" ? "built" : role === "a" ? "planned" : undefined), connected: () => false })
   eq(idleProviderMoves(consumerNew).join(","), "", "a consumer still being planned is the plan's to re-place")
   // TSTL: `{ ...x, connected: undefined }` would keep the old value (CLAUDE.md); clear it on a copy.
   const legacy = { ...idleFacts }
   legacy.connected = undefined
-  eq(kinds(legacy), "providerNoTap:coal*>a=>a.in noTap:coal*>a", "without the fact: the old rules")
+  eq(kinds(legacy), "providerNoTap:coal*>a=>a.in", "without the fact: the old rules")
 })
 
 test("B246: a built provider already not tapped whose route still finds no start gets a parallel provider", () => {
-  const f = facts({ failures: [{ key: A.role, failure: planFailure("other", "no start") }], edges: [A], provider: (role) => (role === "coal*>a" ? "built" : undefined) })
+  const f = facts({ failures: [{ key: A.role, failure: planFailure("other", "its start is closed", undefined, undefined, "no-start") }], edges: [A], provider: (role) => (role === "coal*>a" ? "built" : undefined) })
   eq(kinds(f), "providerNoTap:coal*>a=>a.in noTap:coal*>a", "first failure: taps off")
   eq(kinds({ ...f, untappable: () => true }), "providerNoTap:coal*>a=>a.in noTap:coal*>a providerShort:coal*>a", "again with taps off: parallel provider")
   const noPath = facts({ failures: [{ key: A.role, failure: planFailure("other", "no path") }], edges: [A], provider: () => "built", untappable: () => true })
@@ -174,13 +174,13 @@ test("B387: a built port that failed for good in rip mode without a seal proof i
   const built = { module: moduleId("labs"), port: "in-blue" }
   const fresh = { module: moduleId("n78"), port: "in-sulfur" }
   const ev = [
-    { kind: "route", subject: "blue>labs", rip: false, reason: "no path", goal: built },
-    { kind: "route", subject: "blue>labs", rip: true, reason: "no path", goal: built },
-    { kind: "route", subject: "blue>labs", rip: true, reason: "no path", goal: built },
-    { kind: "route", subject: "sulfur>n78", rip: true, reason: "no path", goal: fresh },
-    { kind: "route", subject: "red>labs", rip: true, reason: "no path", goal: { module: moduleId("labs"), port: "in-red" } },
-    { kind: "route", subject: "proved>labs", rip: true, reason: "no path", goal: built, sealed: { side: "goal", port: built } },
-    { kind: "route", subject: "pipe>labs", mode: "pipe", rip: true, reason: "no path", goal: built },
+    { kind: "route", subject: "blue>labs", rip: false, exhausted: true, goal: built },
+    { kind: "route", subject: "blue>labs", rip: true, exhausted: true, goal: built },
+    { kind: "route", subject: "blue>labs", rip: true, exhausted: true, goal: built },
+    { kind: "route", subject: "sulfur>n78", rip: true, exhausted: true, goal: fresh },
+    { kind: "route", subject: "red>labs", rip: true, exhausted: true, goal: { module: moduleId("labs"), port: "in-red" } },
+    { kind: "route", subject: "proved>labs", rip: true, exhausted: true, goal: built, sealed: { side: "goal", port: built } },
+    { kind: "route", subject: "pipe>labs", mode: "pipe", rip: true, exhausted: true, goal: built },
   ]
   const keys = (failed: Record<string, boolean>): string => unprovenWalledGoals(state, ev, failed).map((p) => `${p.module}.${p.port}`).join(",")
   eq(keys({ "blue>labs": true }), "labs.in-blue", "once, for the finally failed rip-mode subject into a built module")
@@ -205,16 +205,16 @@ test("B316: a route waiting on another goal's unbuilt route teaches nothing", ()
   eq(kinds(f), "", "no noTap, providerNoTap or noMerge from a busy tap")
   eq(kinds({ ...f, failures: [merge] }), "", "no noMerge from a busy merge")
   // The same edge failing for another reason still teaches the B19/B61 rules.
-  eq(kinds({ ...f, portFed: () => false, failures: [{ key: A.role, failure: planFailure("other", "no path") }] }), "providerNoTap:coal*>a=>a.in noTap:coal*>a")
+  eq(kinds({ ...f, portFed: () => false, failures: [{ key: A.role, failure: planFailure("other", "no path") }] }), "providerNoTap:coal*>a=>a.in")
 })
 
 test("B315: a pinned crude field whose own pipe found no path is marked; other failures are not", () => {
-  const pipe = { reason: "no pipe path (search exhausted, 36526 expansions; start 831,763 ...)" }
+  const pipe = planFailure("other", "the pipe search found nothing", undefined, undefined, "no-pipe-path")
   const failures = [
     { key: "crude-oil>oil-complex#4=>oil-complex#4.in-crude-oil", failure: pipe },
-    { key: "crude-oil#2>oil-complex#2=>oil-complex#2.in-crude-oil", failure: { reason: "blocked by x (ripped 3 times already)" } },
+    { key: "crude-oil#2>oil-complex#2=>oil-complex#2.in-crude-oil", failure: planFailure("other", "blocked by x (ripped 3 times already)") },
     { key: "oil-complex#4=>plastic-bar>labs.in-petroleum-gas", failure: pipe },
-    { key: "power:n113", failure: { reason: "no pole path" } },
+    { key: "power:n113", failure: planFailure("other", "no pole path", undefined, undefined, "no-pole-path") },
   ]
   // Roles are named by the chain they feed: the field feeding oil complex #4 is `crude-oil>oil-complex#4`.
   eq(unroutableFields(failures, ["crude-oil>oil-complex#4", "crude-oil#2>oil-complex#2"]).join(","), "crude-oil>oil-complex#4", "only the field whose own pipe has no path")
@@ -243,15 +243,12 @@ test("B481: a plan that failed the same way on the same layout and region is a r
   eq(sameFailure({ reason: a.reason, region }, { reason: a.reason, region }), false, "layout unknown")
 })
 
-test("P98 (jj71 seed 6666666): one failed route rules out that feed; the provider only when it is walled in or fails again", () => {
+test("B600 (P98, jj71 seed 6666666): a failed route rules out that feed; the provider only when its port is walled in", () => {
   const f: FailedPlanFacts = facts({ edges: [A], provider: () => "built", failures: [{ key: A.role, failure: planFailure("other", "no pipe path (budget exhausted)") }] })
   const feed = "providerNoTap:coal*>a=>a.in"
-  eq(kinds(f), `${feed} noTap:coal*>a`, "off: the first failure bans the provider")
-  eq(kinds({ ...f, failedFeeds: () => [] }), feed, "on: only the feed")
-  eq(kinds({ ...f, failedFeeds: () => ["a.in"] }), `${feed} noTap:coal*>a`, "the same feed again")
-  eq(kinds({ ...f, failedFeeds: () => ["a.in-2"] }), feed, "another port of the same consumer is no second consumer")
-  eq(kinds({ ...f, failedFeeds: () => ["b.in"] }), `${feed} noTap:coal*>a`, "a second consumer")
-  eq(kinds({ ...f, failedFeeds: () => [], failures: [{ key: A.role, failure: planFailure("other", "no start") }] }), `${feed} noTap:coal*>a`, "its port is walled in")
+  eq(kinds(f), feed, "only the feed")
+  eq(kinds({ ...f, edges: [A, B], failures: [A, B].map((x) => ({ key: x.role, failure: planFailure("other", "no path") })) }), `${feed} providerNoTap:coal*>a=>b.in`, "two feeds failed: those two")
+  eq(kinds({ ...f, failures: [{ key: A.role, failure: planFailure("other", "its start is closed", undefined, undefined, "no-start") }] }), `${feed} noTap:coal*>a`, "its port is walled in")
 })
 
 test("B580: a power plan is short of water when its pump found no shore, not when its steam block or mine found no place", () => {

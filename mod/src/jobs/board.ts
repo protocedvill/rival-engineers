@@ -52,8 +52,12 @@ export interface Job<P = unknown> {
   deferrals?: number
   /** Not claimable before this tick (back-off after a failed attempt). */
   retryAt: number
+  /** B591: not to be done yet, whoever asks (a pick-up of an old mine that still feeds someone; `jobs/held.ts`). */
+  held?: boolean
   /** Why the last attempt failed, or why the job failed. */
   reason?: string
+  /** B597: the crew action failure behind `reason` (`FailureReason`), for decisions; absent when none is. */
+  failure?: string
   /** Who finished it. */
   doneBy?: number
   createdTick: number
@@ -162,7 +166,7 @@ export function depsDone(board: Board<unknown>, job: Job<unknown>): boolean {
 
 /** Open, past its back-off, and every dependency done. */
 export function isReady(board: Board<unknown>, job: Job<unknown>, tick: number): boolean {
-  return job.status === "open" && job.retryAt <= tick && depsDone(board, job)
+  return job.status === "open" && job.held !== true && job.retryAt <= tick && depsDone(board, job)
 }
 
 export function distance(a: Pos, b: Pos): number {
@@ -290,12 +294,13 @@ export function completeOpen(board: Board<unknown>, id: number, tick: number, by
 }
 
 /** Fails a job for good, and every active job that depends on it (transitively). */
-export function failJob(board: Board<unknown>, id: number, reason: string, tick: number, member = 0): void {
+export function failJob(board: Board<unknown>, id: number, reason: string, tick: number, member = 0, failure?: string): void {
   const job: Job<unknown> | undefined = board.jobs[id]
   if (job === undefined || job.status === "done" || job.status === "failed") return
   job.status = "failed"
   job.claimedBy = undefined
   job.reason = reason
+  job.failure = failure
   job.finishedTick = tick
   board.counters.failures++
   removeActive(board, id)
@@ -308,6 +313,8 @@ export function failJob(board: Board<unknown>, id: number, reason: string, tick:
 
 export interface ReleaseOptions {
   reason?: string
+  /** The crew action failure behind it (`Job.failure`). */
+  failure?: string
   /** Counts as a failed attempt: back-off, and fail after maxAttempts. False for e.g. crew death. */
   penalize: boolean
   maxAttempts: number
@@ -328,7 +335,10 @@ export function release(board: Board<unknown>, id: number, member: number, tick:
   logEvent(board, { tick, job: id, member, event: "release", reason: options.reason })
   job.status = "open"
   job.claimedBy = undefined
-  if (options.reason !== undefined) job.reason = options.reason
+  if (options.reason !== undefined) {
+    job.reason = options.reason
+    job.failure = options.failure
+  }
   if (!options.penalize) {
     job.deferrals = (job.deferrals ?? 0) + 1
     job.retryAt = tick + (options.delay ?? 0)
@@ -336,7 +346,7 @@ export function release(board: Board<unknown>, id: number, member: number, tick:
   }
   job.attempts++
   if (job.attempts >= options.maxAttempts) {
-    failJob(board, id, options.reason ?? "failed", tick, member)
+    failJob(board, id, options.reason ?? "failed", tick, member, options.failure)
     return true
   }
   job.retryAt = tick + options.retryTicks * 2 ** (job.attempts - 1)

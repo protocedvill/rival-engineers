@@ -146,7 +146,8 @@ export interface Search {
   expansions: number
   status: "running" | "found" | "failed"
   found?: number
-  reason?: string
+  /** Decided by (a code, not free text). */
+  reason?: "no path" | "no start"
   /** Splitter tap starts (computed once; the tile search seeds them). */
   tapStarts: { tap: TapStart; cost: number }[]
   /** Two-level routing: the cell search still running, then the corridor of cells (`cellOf`) the tile search keeps to. */

@@ -46,6 +46,19 @@ function field(w: number, h: number): string[] {
 
 const policy = selectPolicy("early-compact", {})
 
+test("B597: a pipe that finds no way says so by a code", () => {
+  // Water across the whole region, wider than a pipe-to-ground reaches.
+  const terrain = asciiTerrain(field(80, 30).map((r) => `${string.sub(r, 1, 20)}${string.rep("~", 30)}${string.sub(r, 51)}`))
+  const state = newLayout()
+  const well = box("well", 3, 3, [{ id: "out", kind: "pipe-out", pos: { x: 2.5, y: 1.5 }, dir: EAST as 0, item: "crude-oil" }])
+  const refinery = box("ref", 5, 5, [{ id: "in", kind: "pipe-in", pos: { x: 0.5, y: 2.5 }, dir: EAST as 0, item: "crude-oil" }])
+  place(state, well, 2, 10)
+  place(state, refinery, 60, 9)
+  const c: ConnectionRequest = { id: connectionId("crude"), from: { module: "well", port: "out" }, to: { module: "ref", port: "in" }, fluid: FLUID }
+  const job = runJob(newRoutingJob(request([well, refinery], [c], 80, 30), YELLOW, state), terrain, F, policy)
+  eq(job.failed?.["crude"]?.cause, "no-pipe-path", Object.values(job.failures).join("; "))
+})
+
 test("fluid route: a pipe-out → pipe-in connection is piped and passes the layout check", () => {
   const terrain = asciiTerrain(field(80, 30))
   const state = newLayout()

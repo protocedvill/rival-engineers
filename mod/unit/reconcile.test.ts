@@ -117,6 +117,10 @@ test("B329 (D91): a sink starved for an input it is fed by belt grows the provid
   eq(r.remedies.filter((x) => x.kind === "grow" && x.node === "smelt").length, 1, "grow the iron smelter")
   const full = node(g, "mall2", "sink", "mall", 0, st({ working: 0.05, starved: 0.2, blocked: 0.75 }), 0)
   eq(classify(full, P).status, "ok", "a sink whose chests are full is ok")
+  // P136: a producer that fills the crew's chest and feeds nobody yet.
+  const row = node(g, "row", "module", "steel-plate", 0.1, st({ working: 0, blocked: 1 }), 0, { crew: 0.1 })
+  eq(classify(row, P).status, "ok", "its chest is full")
+  eq(classify(row, P, 0.05).status, "backed-up", "with a consumer on its belt it is read like any producer")
 })
 
 test("edge verdict: stale, full (at its belt's capacity), intake-limited, broken, sparse", () => {

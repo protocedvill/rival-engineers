@@ -92,18 +92,21 @@ export function supplyChests(factionName: string): { entity: LuaEntity; temp: bo
   if (f === undefined) return out
   const faction = storage.factions[factionName]
   const surface = game.surfaces[faction.surface]
-  for (const n of nodesOf(f.graph, "sink")) {
+  for (const n of nodesOf(f.graph)) {
+    // P136: a producer that keeps the crew's stock serves it like a stock row.
+    const keeps = (n.crew ?? 0) > 0
+    if (n.kind !== "sink" && !keeps) continue
     // M7d.5: a stock row's (roboports, robots) buffer chest is supply that is taken from in any amount (one roboport
     // is all a goal may need), so it registers here, before the buffers. It counts once the chest is in the world, not
     // when its node is built: the robot row's roboport head is in the same goal as the roboport row, so the goal
     // waited for its own roboport (soak m7d5-robots5: 2 roboports in the chest, the ghost unfilled for 86 game-min
     // until 5 had piled up).
-    const stock = string.sub(n.role, 1, 6) === "stock:"
+    const stock = keeps || string.sub(n.role, 1, 6) === "stock:"
     if (n.lifecycle !== "built" && !stock) continue
     const m = findModule(f.layout, n.id)
     if (m === undefined) continue
     const at: { pos: { x: number; y: number }; mall?: string }[] = []
-    for (const p of m.def.ports) if (p.kind === "chest-out") at.push({ pos: p.pos, mall: n.role === "mall" ? p.item : undefined })
+    if (n.kind === "sink") for (const p of m.def.ports) if (p.kind === "chest-out") at.push({ pos: p.pos, mall: n.role === "mall" ? p.item : undefined })
     if (stock) for (const e of m.def.entities) if (e.buffer === true) at.push({ pos: e })
     for (const { pos, mall } of at) {
       // M7d.5: output chests may be passive providers.
@@ -149,12 +152,14 @@ export function repairBuffers(factionName: string): void {
       const stack = prototypes.item[item]?.stack_size ?? 0
       const planned = rateIn(n.planned.outputs, item)
       slots = bufferSlotsFor(planned > 0 ? planned : rateIn(n.capacity.outputs, item), stack, cfg.moduleBufferMinutes, cfg.moduleBufferSlots)
+      if ((n.crew ?? 0) > 0) slots = math.max(slots, stockChestSlots(item, cfg.moduleBufferSlots))
     }
     for (const e of m.def.entities) {
       if (!e.buffer) continue
       const pos = { x: m.origin.x + e.x, y: m.origin.y + e.y }
       const known = bufferAt(surface.name, pos)
-      const production = !servesMall(n.role)
+      // P136: a row planned to keep the crew's stock is sized for what it takes (D98).
+      const production = !servesMall(n.role) && (n.crew ?? 0) <= 0
       if (known !== undefined) {
         setBufferSlots(known, slots)
         setBufferProduction(known, production)
@@ -220,13 +225,14 @@ export function stockRowWaits(factionName: string, item: string, short: number):
   const f = getFactory(factionName)
   if (f === undefined) return false
   let row: LogicalNode | undefined
-  for (const n of nodesOf(f.graph)) if (n.role === `stock:${item}` && n.lifecycle === "built") row = n
+  for (const n of nodesOf(f.graph)) if ((n.role === `stock:${item}` || (n.item === item && (n.crew ?? 0) > 0)) && n.lifecycle === "built") row = n
   if (row === undefined) return false
   // M7d.6: every building has a generated row now, at a few items a game-minute: the crew waits for one only while it
   // makes the shortfall sooner than a hand-craft (`stock-wait.ts`). Solar and robot rows are always waited for (B185).
   // A sink's planned output is its utilization (`factory.ts`), so the row makes capacity × utilization a second.
   if (row.generatedStock === true) {
-    const rate = rateIn(row.capacity.outputs, item) * math.min(1, row.planned.outputs[0]?.perSecond ?? 0)
+    const planned = row.planned.outputs[0]?.perSecond ?? 0
+    const rate = row.kind === "sink" ? rateIn(row.capacity.outputs, item) * math.min(1, planned) : planned
     if (!SW.waitForStockRow(SW.handCraftSeconds(prototypeFacts, item, short), short, rate, row.status)) return false
   }
   // B216 (m7-b215 seed 44444, min 288-434): the medium-pole row made nothing for 2.4 game-hours, its steel smelter out
@@ -240,7 +246,7 @@ export function stockRowWaits(factionName: string, item: string, short: number):
   // A row that has made none of its item for `stallTicks` since it was built holds the crew no longer either.
   const since = row.madeTick ?? row.builtTick
   if (since !== undefined && game.tick - since >= stall) return false
-  const suffix = `>stock:${item}`
+  const suffix = `>${row.role}`
   for (const n of nodesOf(f.graph)) {
     if (n.lifecycle !== "built" || (n.role !== row.role && string.sub(n.role, -suffix.length) !== suffix)) continue
     if ((n.status === "starved" || n.status === "unfuelled" || n.status === "unpowered") && game.tick - (n.statusTick ?? game.tick) >= stall) return false

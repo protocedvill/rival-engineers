@@ -55,14 +55,6 @@ test("constraints: a pre-D69 save's maps move into the store", () => {
   eq(CS.adoptLegacy({}, undefined), undefined, "nothing to move")
 })
 
-test("P98: the feeds of one provider, by consumer port", () => {
-  const s: CS.ConstraintStore = {}
-  CS.add(s, "providerNoTap", CS.feedKey("coal>power", "power", "in-fuel"))
-  CS.add(s, "providerNoTap", CS.feedKey("coal>power~2", "mall", "in-coal"))
-  eq(CS.feedsFrom(s, "providerNoTap", "coal>power").join(","), "power.in-fuel", "not those of coal>power~2")
-  eq(CS.feedsFrom(undefined, "providerNoTap", "coal>power").length, 0)
-})
-
 test("B531: a new stage tries a port that took no merge again, and forgets no lasting finding", () => {
   const s: CS.ConstraintStore = {}
   CS.add(s, "noMerge", "labs/2.in-automation-science-pack")

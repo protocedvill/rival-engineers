@@ -3,7 +3,7 @@ import { ModuleDef } from "../src/modules/types"
 import { connectionId } from "../src/shared/ids"
 import { moduleId, poleId, poleLineId } from "../src/shared/ids"
 import { beltTiers } from "../src/planner/capacity"
-import { CLIFF, FREE, rectContains, TerrainView, tkey, UNKNOWN } from "../src/planner/grid"
+import { CLIFF, FREE, rectContains, TerrainView, tkey, UNKNOWN, WATER } from "../src/planner/grid"
 import { planGrowth } from "../src/planner/grow"
 import { commitModule, growthArea, LayoutState, newLayout, PlacedModule } from "../src/planner/layout"
 import { cloneLayout, ConnectionRequest, newRoutingJob, runJob } from "../src/planner/plan"
@@ -47,6 +47,17 @@ function lineTiles(l: LayoutState, line: string): number[] {
   for (const p of l.poles ?? []) if (p.line === line) out.push(tkey(p.x, p.y))
   return out
 }
+
+test("B597: a pole line that finds no way says so by a code", () => {
+  const l = newLayout()
+  place(l, "steam", steamBlock(F, { boilers: 1 }), 2, 20)
+  place(l, "labs", labArray(F, { labs: 2, packs: ["automation-science-pack"] }), 70, 20)
+  const open = free(100, 80)
+  const lake: TerrainView = { block: (x, y) => (x >= 40 && x < 60 ? WATER : open.block(x, y)), ore: () => undefined }
+  const j = polesNow(l, lake, F, POLICY, "poles:a:")
+  ok(j.failures.labs !== undefined, "the labs are not joined")
+  eq(j.noPath?.labs, true, j.failures.labs)
+})
 
 test("B37: a smelter grows over a pole line: the line is evicted, its poles picked up, a new line joins the labs", () => {
   const l = powered()

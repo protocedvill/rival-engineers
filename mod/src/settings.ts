@@ -830,31 +830,6 @@ data.extend([
     order: "l-kq",
   },
   {
-    // P102 (user, in-session 2026-12-24): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.finishCutGrowths,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-kr",
-  },
-  {
-    // P107 (user, in-session 2026-12-24): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.foundSourceNext,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-ks",
-  },
-  {
-    // P108 (user, in-session 2026-12-24): off while it is compared with the present behaviour.
-    type: "string-setting",
-    name: Settings.sharedStockItems,
-    setting_type: "runtime-global",
-    default_value: "",
-    allow_blank: true,
-    order: "l-kt",
-  },
-  {
     // P110 (user, in-session 2026-12-24): off while it is compared with the present behaviour.
     type: "bool-setting",
     name: Settings.planForFinal,
@@ -863,15 +838,7 @@ data.extend([
     order: "l-ku",
   },
   {
-    // P111 (user, in-session 2026-12-24): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.plainRestoreBelts,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-kv",
-  },
-  {
-    // P112 (user, in-session 2026-12-24), for every mall chest since P135 (0 = no spare).
+    // P112 (user, in-session 2026-12-24), for every mall chest (user, in-session 2026-12-28); 0 = no spare.
     type: "int-setting",
     name: Settings.mallSpareOre,
     setting_type: "runtime-global",
@@ -953,23 +920,6 @@ data.extend([
     order: "m-a",
   },
   {
-    // D51: gear rows feed the crew's crafts; M7c.8 (user, 2026-11-02): engine units for pumps (not hand-craftable).
-    type: "string-setting",
-    name: Settings.moduleBufferRows,
-    setting_type: "runtime-global",
-    default_value: "iron-gear-wheel,engine-unit",
-    allow_blank: true,
-    order: "m-a-b",
-  },
-  {
-    // P84 (user, 2026-12-22): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.beltSwapsBackground,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-kd",
-  },
-  {
     // P85 (user, 2026-12-22): off while it is compared with the present behaviour.
     type: "bool-setting",
     name: Settings.mineMovesCapped,
@@ -1027,14 +977,6 @@ data.extend([
     minimum_value: 0,
     maximum_value: 10,
     order: "l-km",
-  },
-  {
-    // P98 (user, 2026-12-23): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.banFailedFeedOnly,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-ko",
   },
   {
     // P105: on for good, no off value (user, in-session 2026-12-27).
