@@ -1,4 +1,4 @@
-import { dropHolds, goalJobs, feederGoals, hurryFeeders, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, plainEdges, foundSource, finishCut, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, priorityGoals, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { dropHolds, goalJobs, feederGoals, hurryFeeders, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, priorityGoals, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { tkey } from "../src/planner/grid"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
@@ -611,64 +611,6 @@ test("P105: power builds go first only while power is short (ch10fixb seed 11: 1
   eq(jobs[3].priority, 150, "a pole keeps its place")
   eq(build.priority, 100, "and the jobs still to be made")
   eq(g.hurried, undefined, "the goal is not marked as hurried")
-})
-
-test("P102: a growth's jobs go first once it has taken up its first standing belt, not before", () => {
-  // 1: a tree, 2 and 3: old belts, 4: a power pole already above them.
-  const jobs: Record<number, { status: string; priority: number }> = { 1: { status: "done", priority: 90 }, 2: { status: "open", priority: 90 }, 3: { status: "open", priority: 90 }, 4: { status: "open", priority: 150 } }
-  const b: Parameters<typeof finishCut>[0] = { clearJobs: [1, 2, 3, 4], placeJobs: [], cutJobs: [2, 3], priority: 90 }
-  eq(finishCut(b, jobs, 95) ?? -1, -1, "only a tree is gone")
-  eq(jobs[2].priority, 90, "nothing changes yet")
-  jobs[2].status = "done"
-  eq(finishCut(b, jobs, 95) ?? -1, 1, "the other belt goes up")
-  eq(jobs[3].priority, 95, "ahead of plain builds")
-  eq(jobs[4].priority, 150, "a higher job keeps its place")
-  eq(b.priority, 95, "so do the pieces it places next")
-  eq(finishCut(b, jobs, 95) ?? -1, -1, "once")
-})
-
-test("P107: the goal with the new source goes next once the search has found ground for it, once per outpost", () => {
-  const graph = newGraph()
-  const nodes = [{ role: "field-b", item: "crude-oil", generator: "pumpjack-field" }, { role: "oil", item: "petroleum-gas", generator: "oil-complex" }]
-  const g = { kind: "production", nodes } as unknown as GoalSpec
-  const at = (over: object): FactoryState => ({ graph, explore: { resource: "crude-oil", kind: "production", since: 0, phase: "retry", outposts: 1, ...over } }) as unknown as FactoryState
-  eq(foundSource(at({}), g), true, "found")
-  eq(foundSource(at({ phase: "scan" }), g), false, "still looking")
-  eq(foundSource(at({ outposts: 0 }), g), false, "no outpost yet")
-  eq(foundSource(at({ ahead: true }), g), false, "a search started ahead")
-  eq(foundSource(at({ kind: "power" }), g), false, "another kind's search")
-  eq(foundSource(at({ resource: "coal" }), g), false, "another resource")
-  eq(foundSource(at({ foundTried: 1 }), g), false, "it had its turn")
-  eq(foundSource(at({ foundTried: 1, outposts: 2 }), g), true, "a new turn with the next outpost")
-  eq(foundSource({ graph } as unknown as FactoryState, g), false, "no search")
-  addNode(graph, { id: "n1", role: "field-b", kind: "outpost", generator: "pumpjack-field", params: {}, item: "crude-oil", capacity: { inputs: [], outputs: [] }, lifecycle: "building" } as never)
-  eq(foundSource(at({}), g), false, "the field is there already")
-})
-
-test("P111 (B524): a goal that feeds a cut-off port again plans its new belts only; upgrades of built ones are left out", () => {
-  const g = newGraph()
-  addNode(g, { id: "n47", role: "copper", kind: "module", lifecycle: "built" } as never)
-  addNode(g, { id: "n18", role: "ore", kind: "outpost", lifecycle: "built" } as never)
-  addNode(g, { id: "n41", role: "circuits", kind: "module", lifecycle: "built" } as never)
-  addEdge(g, { id: "e1", role: "copper=>circuits.in-copper", kind: "belt", item: "copper-plate", from: "n47", to: "n41", toPort: "in-copper" } as never)
-  const f = { graph: g, goals: [], lostFeeds: {} } as unknown as FactoryState
-  const feed = { role: "ore~2=>copper.in-ore", item: "ore", from: "ore~2", to: "copper", toPort: "in-ore" }
-  const faster = { role: "copper=>circuits.in-copper", item: "copper-plate", from: "copper", to: "circuits", toPort: "in-copper", upgrade: true }
-  const spec = { kind: "production", nodes: [{ role: "ore~2" }], edges: [feed, faster], techs: [] } as unknown as GoalSpec
-  const roles = (): string => plainEdges(f, spec, (i) => i === "water")?.map((e) => e.role).join(",") ?? "as designed"
-  eq(roles(), "as designed", "the smelter never had a feed: no lost supply")
-  ;(f as unknown as { lostFeeds: Record<string, number> }).lostFeeds = { "copper.in-ore": 100 }
-  eq(roles(), feed.role, "its mine went: the new belt, without the upgrade")
-  eq(spec.edges.length, 2, "the design's own list stays whole")
-  const pipe = { kind: "production", nodes: [], edges: [{ ...feed, item: "water" }, faster], techs: [] } as unknown as GoalSpec
-  eq(plainEdges(f, pipe, (i) => i === "water") === undefined, true, "a cut-off pipe is no belt")
-  addEdge(g, { id: "e2", role: "ore=>copper.in-ore", kind: "belt", item: "ore", from: "n18", to: "n47", toPort: "in-ore" } as never)
-  eq(roles(), "as designed", "another live feed")
-  // The circuits' feed is cut off, and the goal only makes a built belt faster: nothing new to build plainly.
-  const only = { kind: "production", nodes: [], edges: [faster], techs: [] } as unknown as GoalSpec
-  const cut = newGraph()
-  addNode(cut, { id: "n41", role: "circuits", kind: "module", lifecycle: "built" } as never)
-  eq(plainEdges({ graph: cut, goals: [], lostFeeds: { "circuits.in-copper": 1 } } as unknown as FactoryState, only, () => false) === undefined, true, "an upgrade alone stays as designed")
 })
 
 run("goal-holds")

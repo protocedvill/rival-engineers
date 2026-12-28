@@ -35,9 +35,9 @@ export const HUB_WINDOW = 24
 export interface RobotsHooks {
   /** What keeps a new goal from starting now (another plan, no power), if anything. */
   busy: (this: void) => string | undefined
-  /** Starts a roboport goal: graph role, the point it goes near, the region's half-size, storage chests beside it. */
+  /** Starts a roboport goal: graph role, the region's middle and half-size, storage chests beside it, the spot to aim at (default: the middle). */
   /** Whether the goal started (a held start, e.g. behind a deferred reroute, is not logged: B255 log spam). */
-  start: (this: void, role: string, anchor: Vec, window: number, chests: number) => boolean
+  start: (this: void, role: string, anchor: Vec, window: number, chests: number, aim?: Vec) => boolean
   /** A grid roboport module's footprint (no chests), for the B192 room check. */
   footprint: (this: void) => { w: number; h: number }
 }
@@ -290,13 +290,15 @@ function robotsStepInner(ctx: ExploreCtx, hooks: RobotsHooks): void {
   }
   const logisticRadius = prototypeFacts.entity(roboport)?.logisticRadius ?? 0
   const spacing = ctx.config.factoryRoboportSpacing
-  const pointOf = (c: RG.GridCell): Vec => {
+  const footprint = hooks.footprint()
+  // `aim`: the spot its plan aims at (P134); else the centre of its plan window.
+  const pointAt = (c: RG.GridCell, aim: boolean): Vec => {
     const have = placed[RG.cellKey(c)]
     if (have !== undefined) return have
     // A candidate: one step from a built neighbour (the first in a fixed order, so the choice is deterministic).
     for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const from = placed[RG.cellKey({ i: c.i - di, j: c.j - dj })]
-      if (from !== undefined) return RG.stepAnchor(from, di, dj, logisticRadius, CELL_WINDOW, LINK_MARGIN)
+      if (from !== undefined) return aim ? RG.farPoint(from, di, dj, logisticRadius, footprint, LINK_MARGIN) : RG.stepAnchor(from, di, dj, logisticRadius, CELL_WINDOW, LINK_MARGIN)
     }
     return RG.cellPoint(origin, spacing, c)
   }
@@ -315,9 +317,10 @@ function robotsStepInner(ctx: ExploreCtx, hooks: RobotsHooks): void {
     constructionRadius: prototypeFacts.entity(roboport)?.constructionRadius ?? 0,
     logisticRadius,
     supplies,
-    pointOf,
+    pointOf: (c) => pointAt(c, true),
+    windowOf: (c) => pointAt(c, false),
     max: ctx.config.factoryRoboportsMax,
-    room: cells.length > 0 ? { ...hooks.footprint(), window: CELL_WINDOW } : undefined,
+    room: cells.length > 0 ? { ...footprint, window: CELL_WINDOW } : undefined,
   })
   if (next === undefined) {
     ctx.waiting.push(`robots: no next cell (${cells.length} roboports)`)
@@ -326,8 +329,10 @@ function robotsStepInner(ctx: ExploreCtx, hooks: RobotsHooks): void {
   const hubCell = cells.length === 0
   // Whole tiles: a cell stepped from a roboport still building takes its module's centre (x.5 for an odd width), and a
   // plan window at x.5 indexed the placement search's tile sums off the grid (B226 soak: nil arithmetic, crash).
-  const at = hubCell ? f.center : pointOf(next)
+  const at = hubCell ? f.center : pointAt(next, false)
   const anchor = { x: math.floor(at.x), y: math.floor(at.y) }
-  if (!hooks.start(RG.cellRole(next), anchor, hubCell ? HUB_WINDOW : CELL_WINDOW, hubCell ? HUB_CHESTS : 0)) return
+  const far = pointAt(next, true)
+  const aim = hubCell ? undefined : { x: math.floor(far.x), y: math.floor(far.y) }
+  if (!hooks.start(RG.cellRole(next), anchor, hubCell ? HUB_WINDOW : CELL_WINDOW, hubCell ? HUB_CHESTS : 0, aim)) return
   log(`[rival-engineers] faction ${ctx.faction.name}: M7d.5 roboport goal: cell ${RG.cellKey(next)} near (${anchor.x}, ${anchor.y})${hubCell ? `, the hub with ${HUB_CHESTS} storage chests` : ""}; ${cells.length} roboports so far`)
 }

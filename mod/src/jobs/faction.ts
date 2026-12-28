@@ -2,14 +2,12 @@ import { BoundingBox, LuaEntity, LuaEntityPrototype, LuaForce, LuaSurface, MapPo
 import { createController, destroyController } from "../character/controller"
 import type { JobId } from "../shared/ids"
 import { getConfig, Config } from "../config"
-import { activeOfKind, addJob, failJob, getJob, Job, newBoard, Rect } from "./board"
+import { addJob, getJob, newBoard, Rect } from "./board"
 import { EntitySpec, swapMatches } from "../planner/build-list"
-import { positionKey } from "../modules/geometry"
 import { CrewMember, FactionState, JobPayload } from "./types"
 import { findEntities } from "../work"
 import { hasNetwork, orderRemoval } from "./robot-orders"
 import { blastItemFor } from "../character/cliffs"
-import { present } from "../shared/present"
 
 // Factions (SPEC §2 D4, §5.7): each AI faction is its own LuaForce with its own crew, stockpiles and Job
 // Board. Nothing here is shared between factions, so they cannot take each other's jobs or materials.
@@ -293,85 +291,6 @@ export function swapsLast(faction: FactionState, b: { upgradeJobs?: JobId[]; swa
     j.priority = priority - 1
     j.payload.late = true
   }
-}
-
-/** P84: the unfinished background swaps (open, or in a member's hands), in board order. */
-function openBackground(faction: FactionState): { id: JobId; job: Job<JobPayload>; p: Extract<JobPayload, { kind: "upgrade" }> }[] {
-  const out: { id: JobId; job: Job<JobPayload>; p: Extract<JobPayload, { kind: "upgrade" }> }[] = []
-  for (const id of activeOfKind(faction.board, "upgrade")) {
-    const job = faction.board.jobs[id]
-    if (job !== undefined && (job.status === "open" || job.status === "claimed") && job.payload.kind === "upgrade" && job.payload.background === true) out.push({ id: id as JobId, job, p: job.payload })
-  }
-  return out
-}
-
-/**
- * P84 (user, in-session 2026-12-22: "sure you can test belt swaps"): queues the tier swaps of one built line as background
- * jobs: no build waits for them and they ask for no hand-crafts (`scanJobs`); the crew makes them from belts no open build
- * needs. Both ends of an underground go in one job. A piece that is still waiting for an earlier swap (the layout already
- * says its better tier) gets that swap replaced. Returns how many pieces wait for a swap now.
- */
-export function addBackgroundSwaps(faction: FactionState, surface: LuaSurface, swaps: { from: EntitySpec; to: EntitySpec }[], priority: number): number {
-  const at: Record<string, LuaEntity> = {}
-  const waiting: Record<number, JobId> = {}
-  for (const w of openBackground(faction)) {
-    for (const e of present(w.p.target, w.p.pair)) {
-      if (!e.valid || e.unit_number === undefined) continue
-      waiting[e.unit_number] = w.id
-      at[`${w.p.name}@${positionKey(e.position.x, e.position.y)}`] = e
-    }
-  }
-  const todo: { e: LuaEntity; to: string }[] = []
-  const to: Record<number, string> = {}
-  for (const sw of swaps) {
-    const e = findEntities(surface, { name: sw.from.name, position: { x: sw.from.x, y: sw.from.y }, force: faction.force, limit: 1 })[0] ?? at[`${sw.from.name}@${positionKey(sw.from.x, sw.from.y)}`]
-    if (e === undefined || e.unit_number === undefined || !swapMatches(e, sw.from)) continue
-    todo.push({ e, to: sw.to.name })
-    to[e.unit_number] = sw.to.name
-  }
-  let n = 0
-  const queued: Record<number, boolean> = {}
-  for (const t of todo) {
-    const unit = t.e.unit_number!
-    if (queued[unit]) continue
-    const old = waiting[unit] as JobId | undefined
-    if (old !== undefined) {
-      const p = faction.board.jobs[old]?.payload
-      if (p?.kind === "upgrade" && p.name === t.to) {
-        n++
-        continue
-      }
-      if (faction.board.jobs[old]?.status === "open") failJob(faction.board, old, "replaced by a better tier", game.tick)
-    }
-    const other = t.e.type === "underground-belt" ? (t.e.neighbours as LuaEntity | undefined) : undefined
-    const pair = other !== undefined && other.unit_number !== undefined && to[other.unit_number] === t.to ? other : undefined
-    const id = addUpgradeJob(faction, t.e, t.to, priority)
-    if (id === undefined) continue
-    const job = faction.board.jobs[id]
-    const p = job.payload as Extract<JobPayload, { kind: "upgrade" }>
-    p.background = true
-    queued[unit] = true
-    n++
-    if (pair !== undefined) {
-      p.pair = pair
-      job.materials = [{ item: p.item, count: 2 }]
-      queued[pair.unit_number!] = true
-      n++
-    }
-  }
-  return n
-}
-
-/** P84: the items the unfinished background swaps wait for (the design plans stock rows for them). */
-export function backgroundItems(faction: FactionState): Record<string, number> {
-  const out: Record<string, number> = {}
-  for (const w of openBackground(faction)) for (const m of w.job.materials) out[m.item] = (out[m.item] ?? 0) + m.count
-  return out
-}
-
-/** P84: a background swap of `e` is dropped (a tap's splitter takes the piece's place). */
-export function dropBackgroundSwap(faction: FactionState, e: LuaEntity): void {
-  for (const w of openBackground(faction)) if (w.job.status === "open" && (w.p.target === e || w.p.pair === e)) failJob(faction.board, w.id, "its piece is replaced by a tap", game.tick)
 }
 
 /**

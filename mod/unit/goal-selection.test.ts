@@ -226,13 +226,4 @@ test("P93 (rr68 seed 4819313): an upgrade starts beside other builds, up to the 
   eq(act(spec("production", { cluster: 2 }), { active: { grow: true }, running: 1, upgradeGoalsAtOnce: 2, growMovesNothing: true }), "start")
 })
 
-test("P107: the goal whose ore or oil the search found goes after urgent and robot goals, before the rest", () => {
-  const specs = [spec("production", { limits: 0.9 }), spec("power"), spec("production", { limits: 0.1, foundSource: true }), spec("production", { priority: true }), spec("production", { restoresSupply: true })]
-  const order = (rankByLimit: boolean): string => selectGoals(specs, state({ rankByLimit })).decisions.map((d) => d.index).join(",")
-  eq(order(true), "4,3,2,0,1", "whatever holds science back most")
-  eq(order(false), "4,3,2,0,1", "in the design's order too")
-  const busy = selectGoals(specs.slice(0, 3), state({ active: { production: true } }))
-  eq(busy.decisions.filter((d) => d.action === "start").map((d) => d.index).join(","), "1", "it waits for the running production goal")
-})
-
 run("goal-selection")

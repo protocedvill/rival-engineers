@@ -830,22 +830,6 @@ data.extend([
     order: "l-kq",
   },
   {
-    // P102 (user, in-session 2026-12-24): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.finishCutGrowths,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-kr",
-  },
-  {
-    // P107 (user, in-session 2026-12-24): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.foundSourceNext,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-ks",
-  },
-  {
     // P108 (user, in-session 2026-12-24): off while it is compared with the present behaviour.
     type: "string-setting",
     name: Settings.sharedStockItems,
@@ -861,14 +845,6 @@ data.extend([
     setting_type: "runtime-global",
     default_value: false,
     order: "l-ku",
-  },
-  {
-    // P111 (user, in-session 2026-12-24): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.plainRestoreBelts,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-kv",
   },
   {
     // P112 (user, in-session 2026-12-24): off (0) while it is compared with the present behaviour.
@@ -962,14 +938,6 @@ data.extend([
     order: "m-a-b",
   },
   {
-    // P84 (user, 2026-12-22): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.beltSwapsBackground,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-kd",
-  },
-  {
     // P85 (user, 2026-12-22): off while it is compared with the present behaviour.
     type: "bool-setting",
     name: Settings.mineMovesCapped,
@@ -1043,14 +1011,6 @@ data.extend([
     minimum_value: 0,
     maximum_value: 10,
     order: "l-km",
-  },
-  {
-    // P98 (user, 2026-12-23): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.banFailedFeedOnly,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-ko",
   },
   {
     // P105: on for good, no off value (user, in-session 2026-12-27).

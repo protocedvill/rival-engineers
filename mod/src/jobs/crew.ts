@@ -991,22 +991,6 @@ function hasMaterials(job: CrewJob, avail: Record<string, number>): boolean {
   return true
 }
 
-function isBackground(job: CrewJob): boolean {
-  return job.payload.kind === "upgrade" && job.payload.background === true
-}
-
-/** P84: what is left of `avail` once every open build job has its materials: background swaps use only that. */
-function spareItems(faction: FactionState, avail: Record<string, number>): Record<string, number> {
-  const out: Record<string, number> = { ...avail }
-  const board = faction.board
-  for (const id of board.active) {
-    const job = board.jobs[id]
-    if (job.status !== "open" || isBackground(job)) continue
-    for (const m of job.materials) if (out[m.item] !== undefined) out[m.item] -= m.count
-  }
-  return out
-}
-
 function unreserve(faction: FactionState, item: (ItemCount & { from?: number }) | undefined): void {
   if (!item) return
   if (item.from !== undefined) {
@@ -1144,7 +1128,7 @@ function dropDeadJobs(faction: FactionState, tick: number): void {
       // spot (replaced by another job or a robot), else it fails; claimed into a batch it cost a leg per attempt.
       const surface = game.surfaces[faction.surface]
       if (surface !== undefined && findEntities(surface, { name: payload.name, position: payload.at ?? job.pos, force: faction.force, limit: 1 }).length > 0) {
-        // P84: the member was stopped between the two ends of an underground: the other end is still to do.
+        // B500: the member was stopped between the two ends of an underground: the other end is still to do.
         const other = payload.pair
         if (other !== undefined && other.valid) {
           payload.target = other
@@ -1315,9 +1299,7 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
   if (!carry && forced === undefined && (faction.brain || faction.depositBetweenJobs) && deposit(faction, member, held, tick, coveredItems(board, held, tick, member.id))) return
   const rejected: Record<number, string> = {}
   const robots = robotWork(faction, tick, config)
-  let spare: Record<string, number> | undefined
   const accept = (job: CrewJob): boolean => {
-    if (isBackground(job) && !hasMaterials(job, (spare ??= spareItems(faction, avail)))) { rejected[job.id] = "spare"; return false }
     if (carry && (job.kind === "craft" || job.priority <= craftPriority)) { rejected[job.id] = "crafts-carried"; return false }
     if (isSelfJob(job)) { rejected[job.id] = "self-job"; return false }
     if (job.payload.kind === "equip" && job.payload.member !== member.id) { rejected[job.id] = "other-member"; return false }
@@ -1381,9 +1363,6 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
     }
   }
 
-  // P84: background swaps batch among themselves, from spare items only.
-  const swaps = isBackground(anchor)
-  const mate = (job: CrewJob): boolean => isBackground(job) === swaps && accept(job)
   let jobs: CrewJob[] = [anchor]
   let spot: Pos | undefined
   // Further standing spots of a tour (their jobs follow the first spot's in `jobs`).
@@ -1410,7 +1389,7 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
     const legs = planTour(board, anchor, from, tick, {
       reach,
       maxJobs: config.batchMaxJobs,
-      accept: mate,
+      accept,
       // B176: and not in a pocket the pathfinder cannot enter (a steam block's corridor between two poles).
       isFree: (p) => surface.can_place_entity({ name: "character", position: p }) && !spotInPocket(surface, p),
       extraAvoid: otherSpots(faction, member),
@@ -1439,7 +1418,7 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
     jobs = []
     for (const id of trip) jobs.push(board.jobs[id])
   }
-  jobs = fitMaterials(jobs, swaps ? spareItems(faction, avail) : avail)
+  jobs = fitMaterials(jobs, avail)
   if (background > crafts.length && anchor.kind !== "craft" && missingMaterials(jobs, held).length > 0) {
     let rest = avail
     for (const job of jobs) rest = withoutMaterials(rest, job.materials)
@@ -1481,21 +1460,21 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
   let missing = missingMaterials([...jobs, ...crafts], held)
   // D66: a place batch whose source is far also brings what the ready place jobs nearer than that source need, so the
   // next batches there start from the member's inventory instead of another round trip (8646103: 10 belts a 500-tile walk).
-  if ((anchor.kind === "place" || anchor.kind === "upgrade") && !swaps && missing.length > 0) {
+  if ((anchor.kind === "place" || anchor.kind === "upgrade") && missing.length > 0) {
     const source = nearestSource(faction, pos, missing[0].item, config)
     const to = spot ?? anchor.pos
     // A near source is no long round trip, and prefetched items are kept from the other members (M2 two-crew build:
     // a 24-job batch plus prefetch carried the whole bill; the other member idled 40% on "materials").
     if (source !== undefined && distance(source.position, to) >= config.prefetchMinDistance) {
       const slots = character.get_main_inventory()!.count_empty_stacks() * config.tripInventoryFill
-      const extra = prefetchJobs(board, jobs, to, distance(source.position, to), tick, held, slots, stacksFor, mate)
+      const extra = prefetchJobs(board, jobs, to, distance(source.position, to), tick, held, slots, stacksFor, accept)
       if (extra.length > 0) missing = missingMaterials([...jobs, ...extra, ...crafts], held)
     } else if (source !== undefined) {
       // B302 (build arena, long/stocked: 1,555 tiles walked against 776 with the items carried): from a near source the
       // member took only this batch, and nothing for the far end of a line: there one member stood idle a minute while
       // the other walked 230 tiles back. A member at a source anyway also takes its share (1 / living members) of what
       // every ready place job still needs, per item (items are interchangeable), scaled down to fit its inventory.
-      missing = withShare(faction, board, member, [...jobs, ...crafts], held, tick, mate, character.get_main_inventory()!.count_empty_stacks() * config.tripInventoryFill)
+      missing = withShare(faction, board, member, [...jobs, ...crafts], held, tick, accept, character.get_main_inventory()!.count_empty_stacks() * config.tripInventoryFill)
     }
   }
   recordCrewPlan(faction, member, tick, "batch", rejected, { forced: forced?.id, turn: member.turn?.goal, anchor: anchor.id, jobs: [...ids], missing })
