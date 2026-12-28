@@ -268,6 +268,7 @@ export function smelterColumn(facts: ProtoFacts, p: SmelterParams): ModuleDef {
     recipe: p.recipe,
     rotatable: true,
     mirrorable: true,
+    limits: rowLimits(facts, L.belt, [ore.name, fuel]),
     params: { furnaces: p.furnaces, recipe: p.recipe, belt: L.belt, inserter: L.inserter, fuel, buffer: buffer ?? "", headFed: headFed ? 1 : 0 },
     expand: {
       unit: { footprint: { w: 11, h: 4 }, entities: sliceUnit(L.entities, "y", 2, 6) },
@@ -489,6 +490,19 @@ export function steamBlock(facts: ProtoFacts, p: SteamParams): ModuleDef {
 
 // ---------------------------------------------------------------------------------------------------------
 // Row helpers
+
+/**
+ * B589: what a row's belts bring of each solid input: one input has a belt to itself, two share one, a lane each; a third
+ * has the second belt, which a fourth shares.
+ */
+function rowLimits(facts: ProtoFacts, belt: string, inputs: string[]): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (let i = 0; i < inputs.length; i++) {
+    const alone = inputs.length === 1 || (i === 2 && inputs.length === 3)
+    out[inputs[i]] = (alone ? 2 : 1) * laneCapacity(facts, belt)
+  }
+  return out
+}
 
 /** Tail for a row module with one or two inputs: returns ports; `xt` is the tail's first column. */
 function rowTail(L: Layout, xt: number, inputs: string[], inRow: number, top = 0, eastFirst = false): Port[] {
@@ -859,6 +873,7 @@ export function assemblerRow(facts: ProtoFacts, p: AssemblerRowParams): ModuleDe
     recipe: p.recipe,
     rotatable: true,
     mirrorable: true,
+    limits: rowLimits(facts, L.belt, three ? sorted.map((i) => i.name) : inputs),
     params: { recipe: p.recipe, count: p.count, machine, belt: L.belt, inserter: L.inserter, buffer: buffered ? p.buffer! : "", headFed: headFed ? 1 : 0, ...(roboHead ? { roboport: p.roboport!, storageChest: p.storageChest ?? "storage-chest", storage: p.storage ?? 0 } : {}) },
     expand: {
       unit: { footprint: { w: 6, h: H }, entities: sliceUnit(L.entities, "x", head, head + 6) },
@@ -956,6 +971,7 @@ export function redLine(facts: ProtoFacts, p: RedLineParams): ModuleDef {
     recipe: recipeName,
     rotatable: true,
     mirrorable: true,
+    limits: rowLimits(facts, L.belt, inputs),
     params: { recipe: recipeName, units: p.units, machine, belt: L.belt, inserter: L.inserter, headFed: headFed ? 1 : 0, ...(buffered ? { buffer: p.buffer! } : {}) },
     expand: {
       unit: { footprint: { w: 12, h: 8 }, entities: sliceUnit(L.entities, "x", head, head + 12) },
@@ -1121,6 +1137,7 @@ export function circuitBlock(facts: ProtoFacts, p: CircuitBlockParams): ModuleDe
     recipe: recipeName,
     rotatable: true,
     mirrorable: true,
+    limits: { ...rowLimits(facts, L.belt, inputs), ...(splitInputs ? { [midInput]: lane } : {}) },
     params: { recipe: recipeName, intermediate: midName, units: p.units, machine, belt: L.belt, inserter: L.inserter, buffer: buffered ? p.buffer! : "", headFed: headFed ? 1 : 0 },
     expand: {
       unit: { footprint: { w: 20, h: 8 }, entities: sliceUnit(L.entities, "x", head, head + 20) },
@@ -1231,6 +1248,7 @@ export function engineCell(facts: ProtoFacts, p: EngineCellParams): ModuleDef {
     recipe: product.name,
     rotatable: true,
     mirrorable: true,
+    limits: { "steel-plate": 2 * laneCapacity(facts, L.belt), "iron-plate": 2 * laneCapacity(facts, L.belt) },
     params: { count: p.count, machine, belt: L.belt, inserter: L.inserter, pole: L.pole, longInserter: long, buffer: buffered ? p.buffer! : "", headFed: headFed ? 1 : 0 },
     // b377 seed 11: without a unit every engine cell was an "unexpandable provider", and each rise in blue demand planned
     // another small parallel cell. A unit is one period P E G E (16 columns from x = 1, so the head pole at x = 0.5
@@ -1899,6 +1917,7 @@ export function chemRow(facts: ProtoFacts, p: ChemRowParams): ModuleDef {
     ports,
     rotatable: true,
     mirrorable: false,
+    limits: rowLimits(facts, L.belt, solidsIn.map((i) => i.name)),
     params: { recipe: p.recipe, chemPlants: C, chemPlant: chem, pipe, pipeToGround: ptg, longInserter: long, belt: L.belt, inserter: L.inserter, pole: L.pole, headFed: headFed ? 1 : 0, ...(buffered ? { buffer: p.buffer! } : {}) },
     // b377: without a unit a chem row could only get a parallel copy. A unit is one plant's 3 columns, inserted before
     // the tail column (only the legacy layout has ports there).

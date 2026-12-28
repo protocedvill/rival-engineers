@@ -30,6 +30,33 @@ export interface ModuleDraft {
    * the oil, which the generic model cannot balance). The module's electric demand still comes from `computeRates`.
    */
   rates?: ModuleRates
+  /** B589: what the module's own belt brings of an input (items/s): its machines are not rated, nor added, beyond it. */
+  limits?: Record<string, number>
+}
+
+/** B589: `rates` with its items (not its electricity) scaled down until every input is within `limits`. */
+function withinLimits(rates: ModuleRates, limits: Record<string, number> | undefined): ModuleRates {
+  let share = 1
+  for (const r of rates.inputs) {
+    const most = limits?.[r.item]
+    if (most !== undefined && r.perSecond > most + 1e-9) share = math.min(share, most / r.perSecond)
+  }
+  if (share >= 1) return rates
+  const scale = (rs: Rate[]): Rate[] => rs.map((r) => (r.item === "electricity" ? r : { ...r, perSecond: r.perSecond * share }))
+  return { inputs: scale(rates.inputs), outputs: scale(rates.outputs) }
+}
+
+/** B589: how many more units of `perUnit` the limits leave room for, at most `most`. */
+function unitsWithin(most: number, now: ModuleRates, perUnit: ModuleRates, limits: Record<string, number> | undefined): number {
+  let n = most
+  for (const r of perUnit.inputs) {
+    const limit = limits?.[r.item]
+    if (limit === undefined || r.perSecond <= 1e-9) continue
+    let used = 0
+    for (const x of now.inputs) if (x.item === r.item) used += x.perSecond
+    n = math.min(n, math.floor((limit - used) / r.perSecond + 1e-9))
+  }
+  return math.max(0, n)
 }
 
 /** Rate options a module carries in its params: `resource`, `unitTime`, `packs` (comma-separated). */
@@ -167,7 +194,7 @@ export function finalizeModule(draft: ModuleDraft, facts: ProtoFacts, checkBelts
     recipe: draft.recipe,
     recipes: recipeList,
     machines: report.machines,
-    rates: draft.rates !== undefined ? withElectricity(draft.rates, report.rates) : report.rates,
+    rates: draft.rates !== undefined ? withElectricity(draft.rates, report.rates) : withinLimits(report.rates, draft.limits),
     requiresTech: requiredTech(draft.entities, facts),
     rotatable: draft.rotatable,
     mirrorable: draft.mirrorable,
@@ -187,7 +214,7 @@ export function finalizeModule(draft: ModuleDraft, facts: ProtoFacts, checkBelts
       rates: { inputs: diffRates(grownReport.rates.inputs, report.rates.inputs), outputs: diffRates(grownReport.rates.outputs, report.rates.outputs) },
       machines: diffMachines(grownReport.machines, report.machines),
     }
-    def.expand = { unit: draft.expand.unit, axis: draft.expand.axis, insertAt: draft.expand.insertAt, maxUnits: draft.expand.maxUnits, perUnit, ports: "shift" }
+    def.expand = { unit: draft.expand.unit, axis: draft.expand.axis, insertAt: draft.expand.insertAt, maxUnits: unitsWithin(draft.expand.maxUnits, report.rates, perUnit.rates, draft.limits), perUnit, ports: "shift" }
   }
   return def
 }
