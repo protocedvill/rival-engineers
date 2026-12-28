@@ -1288,7 +1288,7 @@ function routeAvoidFor(job: PlanJob, conn: string, avoid: Record<number, boolean
 }
 
 /** Every belt connected by a tap or join must use the same tier where a splitter replaces a trunk tile. */
-function promoteConnectedBelts(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy): BeltTier | PlanFailure {
+function promoteConnectedBelts(job: PlanJob, c: ConnectionRequest): BeltTier | PlanFailure {
   const tiers = job.tiers
   if (tiers === undefined) return job.tier
   let tier = tierByBelt(tiers, c.belt ?? job.tier.belt) ?? job.tier
@@ -1353,7 +1353,7 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
   if (!tm || !tp || tp.kind !== "belt-in") return planFailure("other", `no belt-in port ${to.module}.${to.port}`)
   const goalTile = portTile(tm, tp)
   const own: Record<string, boolean> = { [portTag(tm.id, tp.id)]: true, [laneTag(portTag(tm.id, tp.id))]: true }
-  const tier = promoteConnectedBelts(job, c, policy)
+  const tier = promoteConnectedBelts(job, c)
   if (isPlanFailure(tier)) return tier
   const req: RouteRequest = {
     id: `route:${c.id}`,
@@ -1997,7 +1997,7 @@ function startConnection(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, 
     const own = job.layout.routeOrder.some((rid) => job.layout.routes[rid].conn === c.id)
     const carrier = own ? c.id : coveredBy(job, c)
     if (carrier !== undefined) {
-      const promotion = promoteConnectedBelts(job, c, policy)
+      const promotion = promoteConnectedBelts(job, c)
       if (isPlanFailure(promotion)) fail(job, id, promotion)
       else {
         // Pre-soak review (DeepSeek V4.1 Flash): an upgrade is done only when every installed route of the connection
