@@ -370,8 +370,13 @@ test("B75: growing a consumer fed by a provider-group merge keeps the merge: the
   eq(merged(job.layout), 1, "the second feed merges into the first")
   const g = planGrowth(job.layout, view, F, POLICY, TIER, "smelt", 1)
   ok(g.ok, `grown: ${g.reason}`)
-  eq([...g.rerouted].sort().join(","), "ore,ore~2", "both feeds rerouted")
   eq(merged(g.layout), 1, "the second feed merges again")
+  // P138: only what has to is laid again; the last resort lays both, and keeps the merge too.
+  const whole = planGrowth(job.layout, view, F, POLICY, TIER, "smelt", 1, undefined, undefined, false, false)
+  ok(whole.ok, `grown, every line routed whole: ${whole.reason}`)
+  eq([...whole.rerouted].sort().join(","), "ore,ore~2", "both feeds rerouted")
+  eq(merged(whole.layout), 1, "the second feed merges again after a whole reroute")
+  ok(g.remove.length <= whole.remove.length, `no more picked up than by the whole reroute (${g.remove.length}, ${whole.remove.length})`)
   const problems = checkLayout(g.layout, view, () => 5).problems
   eq(problems.length, 0, problems.join("; "))
 })

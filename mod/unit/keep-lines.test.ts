@@ -16,7 +16,6 @@ import { vanillaFacts as F } from "./vanilla-facts"
 
 const TIER = beltTiers(F)[0]
 const TAP: LayoutPolicy = { ...selectPolicy("early-compact", {}), topology: "splitter-tap" }
-const KEEP: LayoutPolicy = { ...TAP, keepLines: true }
 const REGION = { x: 0, y: 0, w: 200, h: 120 }
 const OPEN: TerrainView = { block: () => FREE, ore: () => undefined }
 
@@ -70,9 +69,9 @@ function wornMine(): { base: LayoutState; done: TerrainView } {
 
 test("P138: a worn-out mine's move keeps its ore lines but for the first stretch (B455)", () => {
   const { base, done } = wornMine()
-  const move = (policy: LayoutPolicy) => planGrowth(base, done, F, policy, TIER, "mine", 1, "small-electric-pole", "poles:t:", true)
-  const all = move(TAP)
-  const kept = move(KEEP)
+  const move = (keep: boolean) => planGrowth(base, done, F, TAP, TIER, "mine", 1, "small-electric-pole", "poles:t:", true, keep)
+  const all = move(false)
+  const kept = move(true)
   ok(all.ok && kept.ok, `both moves are planned (${all.reason}, ${kept.reason})`)
   const a = findModule(base, "mine")!
   const b = findModule(kept.layout, "mine")!
@@ -111,7 +110,7 @@ function moved(id: "a" | "b", dx: number, dy: number, tapped: boolean): { base: 
 
 test("P138: lines the module did not touch go back whole, taps included", () => {
   const { base, layout, ripped } = moved("a", 0, 0, true)
-  const k = keepLines(base, layout, OPEN, KEEP, TIER, "a", ripped)!
+  const k = keepLines(base, layout, OPEN, TAP, TIER, "a", ripped)!
   eq(k.kept.length, 2, "both lines")
   eq(k.relaid.length + k.left.length, 0, "nothing laid again")
   sound(layout)
@@ -120,7 +119,7 @@ test("P138: lines the module did not touch go back whole, taps included", () => 
 for (const [id, dx, dy, what] of [["a", 3, 2, "producer"], ["b", 4, -3, "consumer"]] as ["a" | "b", number, number, string][]) {
   test(`P138: a moved ${what} port takes only its end of the line with it`, () => {
     const { base, layout, ripped } = moved(id, dx, dy, false)
-    const k = keepLines(base, layout, OPEN, KEEP, TIER, id, ripped)!
+    const k = keepLines(base, layout, OPEN, TAP, TIER, id, ripped)!
     eq(k.relaid.length, 1, `laid again in part (left ${k.left.join(",")})`)
     sound(layout)
     const old = base.routes[k.kept[0]]
@@ -147,7 +146,7 @@ test("P138: a line with a piece on the module's new ground goes around it and ke
   c.origin = { x: mid.x - 3, y: mid.y - 3 }
   c.rect = { ...c.rect, x: mid.x - 3, y: mid.y - 3 }
   markModule(layout, c, F, 2)
-  const k = keepLines(base, layout, OPEN, KEEP, TIER, "c", ripped)!
+  const k = keepLines(base, layout, OPEN, TAP, TIER, "c", ripped)!
   eq(k.relaid.length, 1, "laid again in part")
   sound(layout)
   const now = layout.routes[ripped[0]]
@@ -162,7 +161,7 @@ test("P138: a piece another force's entity stands on is laid again, not kept", (
   const old = base.routes[ripped[0]]
   const at = old.steps[math.floor(old.steps.length / 2)]
   const view: TerrainView = { block: (x, y) => (x === at.x && y === at.y ? FOREIGN : FREE), ore: () => undefined }
-  const k = keepLines(base, layout, view, KEEP, TIER, "a", ripped)!
+  const k = keepLines(base, layout, view, TAP, TIER, "a", ripped)!
   eq(k.relaid.length, 1, "laid again in part")
   ok(!layout.routes[ripped[0]].steps.some((s) => s.x === at.x && s.y === at.y), "around the entity")
   sound(layout)

@@ -928,14 +928,6 @@ data.extend([
     order: "l-ke",
   },
   {
-    // P138: off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.growthKeepsLines,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-kea",
-  },
-  {
     // P83 (user, 2026-12-22): empty while it is compared with the present behaviour ("steel-chest" in the comparison).
     type: "string-setting",
     name: Settings.factoryBesideItems,

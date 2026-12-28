@@ -1,7 +1,7 @@
 // P138 / B455: plans recorded worn-out mine moves (D55) and growths again on captured layouts, and prints what each
 // picks up, by whose line. MOVE_REPLAY=<file> names one per line: "<captures> <node> <label>"; captures are `.input.lua`
 // paths, the newest first, separated by commas (older ones fill in ground the newest did not scan); a label
-// "grow=<units>:..." is a growth, any other a mine's move. KEEP=1 plans with P138's `keepLines`. Without MOVE_REPLAY
+// "grow=<units>:..." is a growth, any other a mine's move. Without MOVE_REPLAY
 // only a small self-check runs.
 import { beltTiers, tierByBelt, BeltTier } from "../src/planner/capacity"
 import { moduleId } from "../src/shared/ids"
@@ -88,7 +88,6 @@ function one(paths: string, node: string, label: string): void {
   rekeyRequest(fx.request)
   const view = layered(fx, all.slice(1))
   const base = fx.base
-  if (os.getenv("KEEP") !== undefined) fx.policy = { ...fx.policy, keepLines: true }
   const m = findModule(base, moduleId(node))
   if (m === undefined) { print(`MOVE ${label} nomodule`); return }
   const tier = tierByBelt(fx.tiers, fx.belt) ?? beltTiers(F)[0]

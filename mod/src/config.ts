@@ -229,8 +229,6 @@ export interface Config {
   moduleBufferMinutes: number
   /** P85: a worn-out mine's move to the next part of its patch obeys `factoryGrowMaxPickup`; over it, a new mine replaces it. */
   mineMovesCapped: boolean
-  /** P138: a growth or a mine's move puts the lines it ripped back and lays only the stretch in the way or at a moved port again. */
-  growthKeepsLines: boolean
   /** P83: items whose maker is placed right beside the row it feeds, so the belt between them stays short (comma-separated; empty = none). */
   factoryBesideItems: string
   /** P90: a goal's belt swaps rank just below its new pieces, and the parts for new pieces are crafted first. */

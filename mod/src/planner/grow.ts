@@ -59,7 +59,7 @@ function growthEnds(m: PlacedModule, reclaim: boolean): GrowEnd[] {
   return ["auto", growthEnd(m.canonical) === "head" ? "tail" : "head"]
 }
 
-/** Plans growth against the faction's built terrain, using the required ground of each candidate end. */
+/** Plans growth against the faction's built terrain, using the required ground of each candidate end. `keepRoutes` false: straight to the last resort, every line routed whole (tests of that path). */
 export function planGrowth(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole = "small-electric-pole", polePrefix = "poles:grow:", reclaim = false, keepRoutes = true, maxPickup = 0, riders: Rider[] = []): GrowthPlan {
   const m = findModule(base, id)
   if (m === undefined) return failedGrowth(base, `no module ${id}`)
@@ -88,7 +88,8 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
         if (lastRoots !== undefined && lastRoots.length === roots.length && roots.every((rid, i) => rid === lastRoots![i])) continue
         lastRoots = roots
         const rip = (which: RouteId[]): GrowthPlan => {
-          const back = policy.keepLines === true ? growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, end, which, riders, true) : undefined
+          // P138: lines go back where they stood; routed whole only when that finds no plan.
+          const back = keepRoutes ? growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, end, which, riders, true) : undefined
           return back !== undefined && (back.ok || back.movedRoute !== undefined) ? back : growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, end, which, riders)
         }
         let plan = rip(roots)

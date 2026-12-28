@@ -879,9 +879,7 @@ describe("M5b reconciler", () => {
     }
     for (const e of s.find_entities_filtered({ type: "resource", area: { left_top: { x: placed.rect.x - 2, y: placed.rect.y - 2 }, right_bottom: { x: placed.rect.x + placed.rect.w + 2, y: placed.rect.y + placed.rect.h + 2 } } })) e.destroy()
     const before = partEntities(job.layout, { modules: [], routes: [...job.layout.routeOrder], poles: [] })
-    setConfigOverride("growthKeepsLines", true)
     const said = remedyNow(faction, f, { key: "deplete:mine", kind: "deplete" as const, node: "mine", why: "P138 test" })
-    setConfigOverride("growthKeepsLines", undefined)
     const now = findModule(f.layout, moduleId("mine"))!
     assert(now.origin.x !== from.x || now.origin.y !== from.y, `it moves (${said.join("; ")})`)
     // The world as the goal leaves it: the old mine and the lost stretch go, the new pieces come.
