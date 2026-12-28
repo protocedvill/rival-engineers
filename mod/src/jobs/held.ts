@@ -18,6 +18,8 @@ export interface Handover {
   role: string
   /** The consumer ports (`node.port`) it still feeds. */
   ports: string[]
+  /** Those whose new line stands but for what is in its way. */
+  ready: string[]
   jobs: JobId[]
 }
 
@@ -39,7 +41,7 @@ export function hold(faction: FactionState, role: string, ports: string[], jobs:
   const mine: Record<number, boolean> = {}
   for (const id of held) mine[id] = true
   if (faction.deconOrders !== undefined) faction.deconOrders = faction.deconOrders.filter((o) => mine[o.job] !== true)
-  ;(faction.handovers ??= []).push({ role, ports, jobs: held })
+  ;(faction.handovers ??= []).push({ role, ports, ready: [], jobs: held })
 }
 
 /** Lets the old provider `h` go: its pick-up jobs are ordinary ones from now on. */

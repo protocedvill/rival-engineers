@@ -1,7 +1,8 @@
 import { LuaEntity, LuaForce, LuaSurface } from "factorio:runtime"
 import { clearConfigOverrides, setConfigOverride } from "../config"
 import { moduleId, connectionId } from "../shared/ids"
-import { addStockpile, createFaction, destroyFaction } from "../jobs/faction"
+import { addClearJob, addStockpile, createFaction, destroyFaction } from "../jobs/faction"
+import { hold, release } from "../jobs/held"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { ModuleDef } from "../modules/types"
 import { moduleEntities, routeEntities } from "../planner/build-list"
@@ -605,6 +606,63 @@ describe("M4b routing", () => {
     crossWall("cliff", (s, ox, oy) => {
       for (let y = -160; y <= 160; y += 4) s.create_entity({ name: "cliff", position: { x: ox + 0.5, y: oy + y }, cliff_orientation: "north-to-south" } as never)
     }, "cliff-explosives", "cliff-explosives", "blast")
+  })
+
+  test("B591: the new line is laid up to the old one while that still works; then the old one goes and the last pieces follow", () => {
+    const lab = createLab(40)
+    const s = lab.surface
+    const faction = createFaction(`b591-${game.tick}`, { position: at(lab, -5, 12), crew: 1 })
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const box = (id: string, k: "belt-in" | "belt-out"): ModuleDef => ({
+      id, source: "generated", footprint: { w: 1, h: 1 }, entities: [], recipes: [], machines: [], rates: { inputs: [], outputs: [] }, requiresTech: [], rotatable: false, mirrorable: false,
+      ports: [{ id: k === "belt-out" ? "out" : "in", kind: k, pos: { x: 0.5, y: 0.5 }, dir: 4, item: "iron-ore" }],
+    })
+    const layout = newLayout()
+    for (const [def, x] of [[box("a", "belt-out"), ox - 15], [box("b", "belt-in"), ox + 15]] as [ModuleDef, number][]) {
+      commitModule(layout, { id: moduleId(def.id), canonical: def, def, transform: { rot: 0, mirror: false }, origin: { x, y: oy }, rect: { x, y: oy, w: 1, h: 1 } } as PlacedModule, prototypeFacts, 0)
+    }
+    // The old mine's belt comes from the north and turns into the consumer: the layout has given it up already.
+    const old: LuaEntity[] = []
+    for (let y = -15; y <= 0; y++) old.push(s.create_entity({ name: "transport-belt", position: { x: ox + 14.5, y: oy + y + 0.5 }, direction: y === 0 ? defines.direction.east : defines.direction.south, force: faction.force })!)
+    hold(faction, "old", ["b.in"], old.map((e) => addClearJob(faction, e)))
+    storage.factories ??= {}
+    storage.factories[faction.name] = { layout } as never
+    const connections = [{ id: connectionId("c"), from: { module: moduleId("a"), port: "out" }, to: { module: moduleId("b"), port: "in" } }]
+    startPlan({ id: faction.name, surface: s.name, force: faction.force, faction: faction.name, request: { modules: [], connections, center: { x: ox, y: oy }, region: { x: ox - 38, y: oy - 38, w: 76, h: 76 } }, baseFaction: faction.name })
+    async(60 * 60 * 10)
+    let released = false
+    on_tick(() => {
+      const e = getPlannerEntry(faction.name)!
+      if (e.phase === "scan" || e.phase === "plan") return
+      assert(e.phase === "done", `the plan may use the old line's ground: ${failures(e)}`)
+      const steps = e.job!.layout.routes["route:c"].steps
+      const mine: Record<number, boolean> = {}
+      for (const x of old) if (x.valid) mine[x.unit_number!] = true
+      const standing = steps.filter((st) => s.find_entities_filtered({ position: { x: st.x + 0.5, y: st.y + 0.5 }, force: faction.force, type: ["transport-belt", "underground-belt"] }).some((x) => mine[x.unit_number!] !== true)).length
+      if (e.build === undefined) {
+        const chest = s.create_entity({ name: "iron-chest", position: at(lab, -3, 12), force: faction.force })!
+        for (const [it, n] of pairs(layoutBill(routeEntities(e.job!.layout), {}))) chest.insert({ name: it as string, count: n })
+        addStockpile(faction, chest)
+        startBuild(e, {})
+        return
+      }
+      const h = faction.handovers?.[0]
+      if (!released) {
+        assert(old.every((x) => x.valid && !x.to_be_deconstructed()), "the old line stands until the new one does")
+        if (h === undefined || h.ready.length === 0) return
+        assert(standing >= steps.length - 3 && standing < steps.length, `the new line stands but for what is in its way (${standing} of ${steps.length})`)
+        release(faction, h, "test")
+        released = true
+        return
+      }
+      if (e.build.phase !== "done") return
+      assert(standing === steps.length, `the whole new line stands (${standing} of ${steps.length}); ${e.build.failed.join("; ")}`)
+      destroyFaction(faction.name)
+      delete storage.factories![faction.name]
+      done()
+      return false
+    })
   })
 
   // Bench3 seed 3333: a pole line across a wide lake planned fills 30+ tiles out; each would be an island no member

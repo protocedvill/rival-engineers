@@ -571,13 +571,20 @@ function rebuildCutoverProblem(ctx: FuelCtx, old: LogicalNode, heir: LogicalNode
 
 /**
  * B591: an old mine that was kept for its consumers' sake (`relocate` with `ports`) is let go by the build that feeds them
- * (`runtime.ts` `laidAhead`), or here: once it brings nothing any more, once none of those ports is left without another
+ * (`runtime.ts` `laidAhead` says when), or once it brings nothing any more, once none of those ports is left without another
  * feed, or when a build that does not feed them waits for its ground (no plan should take it; the build would never go on).
  */
 function serviceHeld(ctx: FuelCtx): void {
   const f = ctx.f
-  if (ctx.faction.handovers === undefined || ctx.tick % FUEL_CHECK_TICKS >= ctx.config.brainIntervalTicks) return
+  if (ctx.faction.handovers === undefined) return
   const pending = pendingPorts(f)
+  // The new lines stand but for what is in their way, and nobody else is building one: at once, the crew waits for it.
+  for (const h of [...ctx.faction.handovers]) {
+    // A build that was given up leaves its port waiting again.
+    h.ready = h.ready.filter((p) => pending[p] === true)
+    if (h.ready.length > 0 && h.ports.every((p) => h.ready.indexOf(p) >= 0 || pending[p] !== true)) HELD.release(ctx.faction, h, "the line that takes over stands but for what is in its way")
+  }
+  if (ctx.faction.handovers === undefined || ctx.tick % FUEL_CHECK_TICKS >= ctx.config.brainIntervalTicks) return
   for (const h of [...ctx.faction.handovers]) {
     const open = h.ports.filter((p) => f.graph.nodeOrder.some((id) => string.sub(p, 1, id.length + 1) === `${id}.`) &&
       (pending[p] === true || !f.graph.edgeOrder.some((id) => `${f.graph.edges[id].to}.${f.graph.edges[id].toPort}` === p)))
