@@ -51,6 +51,14 @@ function countStanding(ctx: GiveUpCtx, node: LG.LogicalNode, before: LG.LogicalN
 }
 
 /**
+ * B596 (review): a growth, upgrade or repair that finished may have built what an earlier one left out of a module, or made
+ * it needless. Counts those of `owners` again that count for less than their whole module.
+ */
+export function recountBuilt(ctx: GiveUpCtx, owners: Record<string, boolean>): void {
+  for (const node of LG.nodesOf(ctx.f.graph)) if (node.builtShare !== undefined && owners[node.id]) countStanding(ctx, node, node.capacity)
+}
+
+/**
  * Ends growth, upgrade or repair goal `g` as failed (B20, B144, B338): its leftover ghosts go, and its module is built with
  * what stands and counts for no more than that. A grown module is not grown again this stage: it is a provider of fixed
  * size, and what it cannot make goes to a parallel one (D64). B512: by role, as every reader looks it up.

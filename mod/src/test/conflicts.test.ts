@@ -34,7 +34,7 @@ import { goalId } from "../shared/ids"
 import { addClearJob, addPlaceJob, addStockpile, addUpgradeJob } from "../jobs/faction"
 import { failJob, getJob } from "../jobs/board"
 import * as CS from "../strategy/constraints"
-import { exploreStep } from "../strategy/explore"
+import { exploreStep, recountBuilt } from "../strategy/explore"
 
 // M5a.2: factions sharing ground. A faction never plans on another faction's claim (its reserved tiles) or ghosts; a
 // route blocked by something the faction doesn't own is rerouted (old pieces picked up); a module whose ground was
@@ -541,7 +541,9 @@ describe("faction conflicts", () => {
     wall.destroy()
     CS.newStage(c.f.constraints)
     scan(c.lab, c.f.terrain, c.a.force)
+    const whole = findModule(c.f.layout, c.m.id)!.canonical.rates.outputs[0].perSecond
     const next = c.grow()
+    assert(math.abs(next.growBuild!.before!.outputs[0].perSecond - whole) < 1e-6, `given up again, it could count up to the whole module (${whole}/s), not what was left of it (review)`)
     for (let i = 0; i < 8 && next.status === "building"; i++) {
       c.look(next)
       c.work(next)
@@ -564,6 +566,17 @@ describe("faction conflicts", () => {
     assert(g.status === "failed", `given up (${g.status}, ${g.growBuild!.phase}: ${g.reason})`)
     assert(c.lacks() === 1, `one piece missing (${c.lacks()})`)
     assert(c.made() <= before + 1e-6, `it counts ${c.made()}/s (${before}/s before)`)
+    // Review: a repair brings the piece back.
+    const ctx = { faction: c.a, f: c.f, surface: c.lab.surface, tick: game.tick }
+    recountBuilt(ctx, { [c.m.id]: true })
+    assert(c.made() <= before + 1e-6, `still missing: it counts no more (${c.made()})`)
+    c.lab.surface.create_entity({ name: spot.name, position: { x: spot.x, y: spot.y }, direction: spot.dir, force: c.a.force })
+    assert(c.lacks() === 0, `every piece stands (${c.lacks()} missing)`)
+    recountBuilt(ctx, { other: true })
+    assert(c.made() <= before + 1e-6, "another module's build says nothing about it")
+    recountBuilt(ctx, { [c.m.id]: true })
+    const full = findModule(c.f.layout, c.m.id)!.canonical.rates.outputs[0].perSecond
+    assert(math.abs(c.made() - full) < 1e-6 && c.node.builtShare === undefined, `all of it counts again (${c.made()} of ${full})`)
   })
 
   test("B597: an outpost goal says by a code why it ended, whatever its text says", () => {
