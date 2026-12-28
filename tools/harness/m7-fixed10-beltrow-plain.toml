@@ -33,7 +33,6 @@ factoryRowInputs = 4
 factoryMaterialRows = true
 rankByLimit = true
 partsFollowRank = true
-noOverbooking = true
 # P91 and P111 (user, in-session 2026-12-24: how much is hand-made): compare with the same commit without.
 stockHandMadeBelts = true
 plainRestoreBelts = true

@@ -33,7 +33,6 @@ factoryRowInputs = 4
 factoryMaterialRows = true
 rankByLimit = true
 partsFollowRank = true
-noOverbooking = true
 # P105 (user, in-session 2026-12-24): compare with the same commit without it.
 powerFirstShare = 0.8
 # P102 with P105 (the user approved each to build and test, 2026-12-24): compare with the same commit without them.

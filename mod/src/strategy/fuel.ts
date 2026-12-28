@@ -598,9 +598,9 @@ export function serviceRetiring(ctx: FuelCtx): void {
     // Only a mine that runs out (review): one retired for a better kind (D54) would otherwise stay for good.
     const resource = findModule(f.layout, n.id)?.def.anchor?.resource
     // B489 (`pp76rand` seed 6752307): a mine making 6.5 ore/s went for one making 2, as B486 lets it go for its sealed
-    // ports' sake. That case needs the same check, whatever P92's setting; one with only sealed ports goes at once (B259).
+    // ports' sake. That case needs the same check; one with only sealed ports goes at once (B259).
     const forSealed = heir === "" && RE.hasOpenPort(rec, feeds, noMerge)
-    if (((ctx.config.mineOutputKept && heir !== "") || forSealed) && (rec.early === true || rec.depleting === true) && heir !== undefined && resource !== undefined && !fluidResource(resource) && !mineDry(ctx, n)) {
+    if ((heir !== "" || forSealed) && (rec.early === true || rec.depleting === true) && heir !== undefined && resource !== undefined && !fluidResource(resource) && !mineDry(ctx, n)) {
       const item = n.item ?? resource
       const capacity: Record<string, number> = {}
       // B543: what a replacement already makes for others is not free. Not in B489's case: its old mine is mostly dry and

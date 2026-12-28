@@ -2091,7 +2091,7 @@ test("review fix (Layers14): a built provider with no belt edge is offered as sp
 })
 
 test("P96 (rr68 seed 4819313): a row planned to give more than it makes gets no new consumers until it has grown", () => {
-  const spare = (cap: number, on: boolean): number | undefined => {
+  const spare = (cap: number): number | undefined => {
     const g = newGraph()
     const row = (id: string, item: string, out: number, planned: number) =>
       addNode(g, { id: moduleId(id), role: id, kind: "module", item, capacity: { inputs: [], outputs: [{ item, perSecond: out }] }, planned: { inputs: [], outputs: [{ item, perSecond: planned }] }, powerW: 0, lifecycle: "built" } as never)
@@ -2099,12 +2099,33 @@ test("P96 (rr68 seed 4819313): a row planned to give more than it makes gets no 
     row("smelter", "iron-plate", cap, 4)
     row("gears", "iron-gear-wheel", 1, 1)
     addEdge(g, { id: "e", role: "smelter=>gears.in", kind: "belt", item: "iron-plate", from: moduleId("smelter"), to: moduleId("gears"), toPort: "in", plannedRate: 1.7 } as never)
-    const s = sharing({ config: { factorySharedProviders: 1, noOverbooking: on } as never, force: {} as never }, { faction: "x", graph: g, layout: newLayout() } as never, 0, true)!
+    const s = sharing({ config: { factorySharedProviders: 1 } as never, force: {} as never }, { faction: "x", graph: g, layout: newLayout() } as never, 0, true)!
     return s.spare["iron-plate"]?.smelter
   }
-  eq(spare(1.25, false), undefined, "B552: nor when off: only what its machines make counts, not a plan")
-  eq(spare(1.25, true), undefined, "on: 1.7/s promised of 1.25/s")
-  near(spare(2.5, true) ?? 0, 0.8, 1e-9, "once it has grown it is offered again")
+  eq(spare(1.25), undefined, "1.7/s promised of 1.25/s: only what its machines make counts, not a plan (B552)")
+  near(spare(2.5) ?? 0, 0.8, 1e-9, "once it has grown it is offered again")
+})
+
+test("B571: the last resort offers what sharing does: nothing of a mine or field booked in full, whatever kind", () => {
+  const offers = (generator: string, item: string, dry: number, asked: number): string => {
+    const g = newGraph()
+    addNode(g, { id: moduleId("src"), role: "src", kind: generator === "mining-outpost" ? "outpost" : "module", generator, item, capacity: { inputs: [], outputs: [{ item, perSecond: 15 }] }, planned: { inputs: [], outputs: [] }, measured: { missing: { depleted: dry }, states: {} }, powerW: 0, lifecycle: "built" } as never)
+    addNode(g, { id: moduleId("use"), role: "use", kind: "module", item: "x", capacity: { inputs: [{ item, perSecond: asked }], outputs: [{ item: "x", perSecond: 1 }] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built" } as never)
+    addEdge(g, { id: "e", role: "src=>use.in", kind: "belt", item, from: moduleId("src"), to: moduleId("use"), toPort: "in", plannedRate: asked } as never)
+    const module = { id: "src", rect: { x: 0, y: 0, w: 1, h: 1 }, def: { entities: [], ports: [] }, canonical: { expand: { maxUnits: 4, perUnit: { rates: { outputs: [{ item, perSecond: 1 }] } } } } }
+    const f = { faction: "x", graph: g, layout: { ...newLayout(), modules: [module] }, center: { x: 0, y: 0 }, constraints: { fallback: { [item]: true } }, growRoom: { src: { units: 2, on: "" } } } as never
+    const G = globalThis as Record<string, unknown>
+    const saved = G.storage
+    G.storage = { factions: {} }
+    const s = sharing({ config: { factorySharedProviders: 1 } as never, force: {} as never }, f, 0, true)!
+    G.storage = saved
+    const room = (v: number | undefined): string => (v === undefined ? "-" : string.format("%g", math.floor(v * 100 + 0.5) / 100))
+    return `${room(s.spare[item]?.src)} ${room(s.fallbackRoom?.src)}`
+  }
+  // c3rand 3891760 n36, 9 h: 15 ore/s, 87% of its drills dry, 2/s asked. The last resort counted 13/s and all its room to grow.
+  eq(offers("mining-outpost", "iron-ore", 0.87, 2), "- -", "a mine booked past what is left of it")
+  eq(offers("mining-outpost", "iron-ore", 0, 2), "15 15", "13/s free and 2 units its ground has room for, of the 4 its shape allows")
+  eq(offers("pumpjack-field", "crude-oil", 0, 20), "- -", "an oil field too")
 })
 
 test("B318: a pumpjack field marked short still offers its spare crude; a short belt provider does not", () => {
@@ -2123,7 +2144,10 @@ test("B318: a pumpjack field marked short still offers its spare crude; a short 
   const G = globalThis as Record<string, unknown>
   const saved = G.storage
   G.storage = { factions: {} }
-  const f = { faction: "x", graph: g, layout: newLayout(), constraints } as never
+  // Crude comes out of a pipe, plates off a belt.
+  const module = (id: string, kind: string, item: string) => ({ id, rect: { x: 0, y: 0, w: 1, h: 1 }, def: { entities: [], ports: [{ id: "out", kind, item }] }, canonical: {} })
+  const layout = { ...newLayout(), modules: [module("field", "pipe-out", "crude-oil"), module("smelter", "belt-out", "iron-plate")] }
+  const f = { faction: "x", graph: g, layout, constraints } as never
   const s = sharing({ config: { factorySharedProviders: 1 } as never, force: {} as never }, f, 0, true)!
   near(s.spare["crude-oil"]?.["crude-oil*>plastic"] ?? 0, 50.7 - 24.6, 1e-9, "the short field's unbooked crude is spare")
   eq(s.spare["iron-plate"]?.["iron-plate>labs"], undefined, "a short belt provider with a consumer stays out (B265)")
@@ -2135,7 +2159,7 @@ test("B467: a short mine that already feeds something is no fallback for new con
   const layout = newLayout()
   const node = (id: string, role: string, x: number): void => {
     addNode(g, { id: moduleId(id), role, kind: "outpost", item: "coal", generator: "mining-outpost", capacity: { inputs: [], outputs: [{ item: "coal", perSecond: 4 }] }, planned: { inputs: [], outputs: [{ item: "coal", perSecond: 4 }] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 } as never)
-    layout.modules.push({ id: moduleId(id), def: { params: {} }, canonical: { params: {} }, transform: { rot: 0, mirror: false }, rect: { x, y: 0, w: 4, h: 4 }, fixed: true } as never)
+    layout.modules.push({ id: moduleId(id), def: { params: {}, ports: [] }, canonical: { params: {} }, transform: { rot: 0, mirror: false }, rect: { x, y: 0, w: 4, h: 4 }, fixed: true } as never)
   }
   node("near", "coal>power", 0)
   node("far", "coal>smelter", 100)

@@ -606,7 +606,7 @@ function booked(f: FactoryState, id: string, item: string): number {
   return sum
 }
 
-/** B553: a row of the robot network itself (robots, roboports) or one that only feeds it. */
+/** A row of the robot network itself (robots, roboports) or one that only feeds it (B553). */
 function robotRow(role: string): boolean {
   for (const r of ["stock:construction-robot", "stock:roboport"]) if (role === r || string.sub(role, -(r.length + 1)) === `>${r}`) return true
   return false
@@ -623,7 +623,7 @@ function robotRow(role: string): boolean {
  * another goal's belt into either. A growth that keeps failing (`maxFails`) is not waited for; the next design gives the
  * row another supplier (B227). Two goals never wait for each other.
  */
-export function growthFirst(f: FactoryState, specs: GoalSpec[], exempt: boolean[], failed: (this: void, role: string) => number, maxFails: number, limits?: number[], robots?: boolean[]): { why: (string | undefined)[]; limits?: number[]; robots: boolean[] } {
+export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: void, role: string) => number, maxFails: number, limits?: number[], robots?: boolean[], restoring?: boolean[]): { why: (string | undefined)[]; limits?: number[]; robots: boolean[]; restoring: boolean[] } {
   const growing: Record<string, boolean> = {}
   for (const g of f.goals) if (g.growth !== undefined && (g.status === "planning" || g.status === "building")) growing[g.growth.node] = true
   const why: (string | undefined)[] = []
@@ -632,7 +632,7 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], exempt: boolean[
   for (let i = 0; i < specs.length; i++) {
     const spec = specs[i]
     after.push([])
-    if ((spec.kind !== "production" && spec.kind !== "mall") || exempt[i]) continue
+    if (spec.kind !== "production" && spec.kind !== "mall") continue
     const adds: Record<string, number> = {}
     const roles: string[] = []
     for (const e of spec.edges) {
@@ -664,8 +664,7 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], exempt: boolean[
         pending = true
         after[i].push(j)
       }
-      // B553: a robot row starts all the same; what it needs only takes its place in the queue.
-      if (pending && !robotic[i] && why[i] === undefined) why[i] = `${role} grows first (P122)`
+      if (pending && why[i] === undefined) why[i] = `${role} grows first (P122)`
     }
   }
   const loops = (i: number): boolean => {
@@ -686,10 +685,11 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], exempt: boolean[
   const rank = limits === undefined ? undefined : [...limits]
   // Down the chain: a row may wait for a mine whose goal waits for a growth of its own.
   const first = [...robotic]
+  const urgent = specs.map((_s, i) => restoring?.[i] === true)
   let raised = true
   while (raised) {
     raised = false
-    for (let i = 0; i < specs.length; i++) if (why[i] !== undefined || robotic[i]) for (const j of after[i]) {
+    for (let i = 0; i < specs.length; i++) if (why[i] !== undefined) for (const j of after[i]) {
       if (rank !== undefined && rank[j] < rank[i]) {
         rank[j] = rank[i]
         raised = true
@@ -698,9 +698,13 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], exempt: boolean[
         first[j] = true
         raised = true
       }
+      if (urgent[i] && !urgent[j]) {
+        urgent[j] = true
+        raised = true
+      }
     }
   }
-  return { why, limits: rank, robots: first }
+  return { why, limits: rank, robots: first, restoring: urgent }
 }
 
 /** B442: a goal not started yet leaves the connections from held providers out, where it can go on without them. */
@@ -849,6 +853,11 @@ export interface HurriedBuild {
   poleJobs?: number[]
   upgradeJobs?: number[]
   swapsLast?: boolean
+}
+
+/** Raises the jobs of build `b`, and those it will still make, to `priority`; returns how many. */
+export function raiseBuild(jobs: Record<number, { status: string; priority: number } | undefined>, priority: number, b: HurriedBuild | undefined): number {
+  return hurryGoal(jobs, {}, priority, undefined, b)
 }
 
 /** P80: raises the jobs a building goal has on the board, and those it will still make, to `priority`; returns how many. */
@@ -1024,7 +1033,6 @@ export function piecePriority(f: Pick<FactoryState, "graph" | "layout"> | undefi
 
 /** P105: once power is short, the power builds under way go first too. Returns how many jobs were raised. */
 export function raisePower(f: FactoryState, share: number, jobs: Record<number, { status: string; priority: number } | undefined>, power: number, buildOf: (this: void, plan: NonNullable<FactoryGoal["plan"]>) => HurriedBuild | undefined): number {
-  if (share <= 0) return 0
   const goals = f.goals.filter((g) => g.status === "building" && (g.kind === "power" || (g.growth !== undefined && isPower(f, g.growth.node))))
   if (goals.length === 0 || !powerShort(f, share)) return 0
   let n = 0

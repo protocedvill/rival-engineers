@@ -19,7 +19,10 @@ import { moduleFurnaces } from "../strategy/factory-report"
 import { ModuleDef } from "../modules/types"
 import { tkey } from "../planner/grid"
 import { scanPatches } from "../world/resources"
-import { hasCapacity } from "../strategy/stage"
+import { roomOf } from "../strategy/stage"
+import { updateGrowRoom } from "../strategy/growth-room"
+import { getPolicy, policyIds } from "../planner/policy"
+import { markDirty, newTerrain, requestArea, stepTerrain } from "../planner/terrain"
 import * as CS from "../strategy/constraints"
 
 // B17 (SPEC §5.5 collect-first): material sourcing must take from bootstrap furnaces (and buffers) before it
@@ -690,9 +693,30 @@ describe("B17 material sources", () => {
       capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown",
       createdTick: game.tick, builtTick: game.tick,
     })
-    assert(hasCapacity(f, id, "steel-plate"), "before any growth failed, its expansion units count as capacity")
+    assert(roomOf(f, id) === 0, "B571: nobody looked yet whether it can grow")
+    const t = newTerrain("b571", lab.surface.name, faction.force)
+    requestArea(t, { x: math.floor(lab.origin.x) - 32, y: math.floor(lab.origin.y) - 32, w: 64, h: 64 })
+    while (stepTerrain(t, 100) > 0) {
+      // synchronous scan for the test
+    }
+    ;(storage.terrains ??= {})[f.terrain] = t
+    const policy = getPolicy(policyIds()[0])!
+    updateGrowRoom(f, lab.surface.name, policy)
+    const free = f.growRoom![id].units
+    assert(free > 0 && roomOf(f, id) > 0, `with open ground beside it, its expansion units count as capacity (${free})`)
+    // Walls all around: no growth would fit, whatever the module's shape allows.
+    const r = m.rect
+    for (let x = r.x - 2; x < r.x + r.w + 2; x++) for (const y of [r.y - 2, r.y + r.h + 1]) lab.surface.create_entity({ name: "stone-wall", position: { x: x + 0.5, y: y + 0.5 }, force: "neutral" })
+    for (let y = r.y - 2; y < r.y + r.h + 2; y++) for (const x of [r.x - 2, r.x + r.w + 1]) lab.surface.create_entity({ name: "stone-wall", position: { x: x + 0.5, y: y + 0.5 }, force: "neutral" })
+    markDirty(lab.surface.name, { x: r.x - 3, y: r.y - 3 }, { x: r.x + r.w + 3, y: r.y + r.h + 3 })
+    while (stepTerrain(t, 100) > 0) {
+      // synchronous rescan
+    }
+    updateGrowRoom(f, lab.surface.name, policy)
+    assert(f.growRoom![id].units === 0 && roomOf(f, id) === 0, `walled in, they do not (${f.growRoom![id].units})`)
+    f.growRoom![id].units = free
     CS.setValue((f.constraints ??= {}), "growFails", "steel-plate#1", 1)
-    assert(!hasCapacity(f, id, "steel-plate"), "after a rejected growth they do not")
+    assert(roomOf(f, id) === 0, "after a rejected growth they do not")
   })
 })
 

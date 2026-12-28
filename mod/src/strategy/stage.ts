@@ -3,7 +3,7 @@ import { Config } from "../config"
 import { FactionState } from "../jobs/types"
 import { curatedIds, curatedModule } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
-import { edgeDraw, edgesFrom, edgesInto, elasticConsumer, inputCapacity, nodeByRole, rateIn, spareCapacity } from "../planner/logical"
+import { edgeDraw, edgesFrom, edgesInto, elasticConsumer, inputCapacity, nodeByRole, rateIn } from "../planner/logical"
 import type { LogicalGraph, LogicalNode } from "../planner/logical"
 import { findModule, growthDef } from "../planner/layout"
 import { tiers } from "../planner/runtime"
@@ -71,38 +71,79 @@ export function labUnitTime(config: Config, stage: number): number {
 }
 
 /**
- * B19 (M6): from stage `factory-shared-providers` on (1-based; 0 = never) and once splitters can be built, providers are
- * shared (design.ts `DesignContext.sharing`): consumers already fed keep their producer; a producer's spare capacity
- * (planned output minus what its edges carry) is offered to new consumers of its item.
- */
-/**
- * B65: how much output `node` can add by growing in place: its remaining expansion units at their per-unit rate.
- * Zero when the module has no expansion unit (a fork is then the only way). The chain's own feed is not consulted here;
- * `supplyPass` raises it and `diffDesign` grows or forks it in turn.
+ * How much output node `id` can add by growing in place: the units its ground was found to have room and ore for
+ * (`growth-room.ts`), at their per-unit rate. Zero when it has no expansion unit (a fork is then the only way). The chain's
+ * own feed is not consulted here; `supplyPass` raises it, `diffDesign` grows or forks it in turn, and a new consumer is
+ * connected only once all of it stands (P122, `growthFirst`).
  *
- * B227 (`m7d6-222b` seed 222): zero once a growth of this provider was rejected. The expansion units are what the
- * module's shape allows, not what its ground does: a steel column whose fuel port runs into terrain failed every growth,
- * yet kept offering four more units, and the robot, roboport and storage-chest stock rows were tapped onto it until it
- * carried 46 plates/min for 30/min of furnaces. A rejected growth is evidence; the next design forks a parallel
- * provider instead (B60). The count is kept until the next stage clears it (factory.ts), like `providerShort`.
+ * B227 (`m7d6-222b` seed 222): zero once a growth of this provider was rejected: a steel column whose fuel port runs into
+ * terrain failed every growth, yet kept offering four more units, and the robot, roboport and storage-chest stock rows
+ * were tapped onto it until it carried 46 plates/min for 30/min of furnaces. A rejected growth is evidence; the next
+ * design forks a parallel provider instead (B60). The count is kept until the next stage clears it (factory.ts), like
+ * `providerShort`.
  */
-function growableInPlace(f: FactoryState, id: string, item: string): number {
+function growableInPlace(f: Pick<FactoryState, "graph" | "layout" | "constraints" | "growRoom">, id: string, item: string): number {
   const node = f.graph.nodes[id]
   if (node !== undefined && (CS.value(f.constraints, "growFails", node.role) ?? 0) > 0) return 0
+  const units = f.growRoom?.[id]?.units ?? 0
+  if (units <= 0) return 0
   const m = findModule(f.layout, id as never)
   const e = m !== undefined ? growthDef(m).expand : undefined
   if (e === undefined || e.maxUnits <= 0) return 0
   let per = 0
   for (const r of e.perUnit.rates.outputs) if (r.item === item) per += r.perSecond
-  return per * e.maxUnits
+  return per * math.min(units, e.maxUnits)
+}
+
+/** What is booked of every producer, by node id: what its belts draw, or, where that is more, what is asked of it up the chain (B552). */
+function bookings(f: FactoryState): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const id of f.graph.edgeOrder) {
+    const e = f.graph.edges[id]
+    if (e.kind !== "belt" || e.from === undefined || f.graph.nodes[e.from] === undefined || f.graph.nodes[e.to] === undefined) continue
+    out[e.from] = (out[e.from] ?? 0) + edgeDraw(e, f.graph)
+  }
+  const drawn = chainDraws(f.graph)
+  for (const id of f.graph.nodeOrder) {
+    const asked = drawn[f.graph.nodes[id].role] ?? 0
+    if (asked > (out[id] ?? 0)) out[id] = asked
+  }
+  return out
 }
 
 /**
- * D68 (user, 2026-10-28: "tap first is best as long as there is capacity", for every item): whether built producer `id`
- * can still serve new consumers of `item`: spare full-speed output over its planned draw, or room to grow in place.
+ * B571 (user, in-session 2026-12-27: "A mine is either fully booked or it is undersubscribed and has room for more
+ * connections. [...] I would not let anything oversubscribe to anything."; oil: "Same logic applies"): what producer `id`
+ * can still take on, the one number for every kind of producer and for both ways a consumer finds one (`sharing`'s
+ * spare and the D68 fallback, which counted neither dry drills nor what is asked up the chain). What it makes, less
+ * what is `booked`, plus its proven room to grow. One booked past what it makes offers nothing until it has grown (P96).
  */
-export function hasCapacity(f: FactoryState, id: string, item: string): boolean {
-  return spareCapacity(f.graph, id) > 1e-6 || growableInPlace(f, id, item) > 0
+function roomLeft(f: FactoryState, id: string, booked: Record<string, number>): number {
+  const p = f.graph.nodes[id]
+  if (p === undefined || p.item === undefined || !tappable(f, p.role)) return 0
+  const used = booked[id] ?? 0
+  const m = findModule(f.layout, (p.alias ?? p.id) as never)
+  let potential: number | undefined
+  if (p.generator === "pumpjack-field") {
+    const faction = getFaction(f.faction)
+    if (faction !== undefined && m !== undefined) potential = OIL.fieldPotential(factionSurface(faction), faction.force, m, p.item)
+  }
+  const room = spareForNode(p, used, potential)
+  if (room < -1e-6) return 0
+  // B265 (Codex review): a short provider is offered only while idle (no belt edge out: the Layers14 case), with no
+  // sealed input of its own. A short mark can also mean a full belt (`reconcile.ts`), whose route a tap would join
+  // without more throughput; and a sealed input can cap it without a `sealedShort` mark (another rule marked it first).
+  // B318 (b317r222 seed 222, 10.7 h): not what comes by pipe: a pipe has no full belt to join. A field marked short kept 26 of
+  // 50.7 crude/s unbooked while new sulfur and plastic rows waited. A short one offers what it makes, never growth.
+  const short = CS.has(f.constraints, "providerShort", p.role)
+  if (!short) return math.max(0, room) + growableInPlace(f, id, p.item)
+  const piped = m !== undefined && m.def.ports.some((x) => x.kind === "pipe-out" && x.item === p.item)
+  return piped || !(used > 0 || hasBeltOut(f, id) || sealedInput(f, p.role)) ? math.max(0, room) : 0
+}
+
+/** `roomLeft` of one producer. */
+export function roomOf(f: FactoryState, id: string): number {
+  return roomLeft(f, id, bookings(f))
 }
 
 /**
@@ -139,6 +180,11 @@ export function openSplits(f: Pick<FactoryState, "graph" | "constraints"> | unde
   return out
 }
 
+/**
+ * B19 (M6): from stage `factory-shared-providers` on (1-based; 0 = never) and once splitters can be built, providers are
+ * shared (design.ts `DesignContext.sharing`): consumers already fed keep their producer; a producer's spare capacity
+ * (planned output minus what its edges carry) is offered to new consumers of its item.
+ */
 export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryState | undefined, stage: number, force = false): { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; draw?: Record<string, number>; at?: Record<string, MapPosition>; center?: MapPosition } | undefined {
   const from = ctx.config.factorySharedProviders
   if (from <= 0 || stage + 1 < from || (!force && !splittersEnabled(ctx.force))) return undefined
@@ -146,7 +192,7 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
   const spare: Record<string, Record<string, number>> = {}
   const draw: Record<string, number> = {}
   if (f !== undefined) {
-    const out: Record<string, number> = {}
+    const offers: Record<string, boolean> = {}
     const totalDraw: Record<string, number> = {}
     for (const id of f.graph.edgeOrder) {
       const e = f.graph.edges[id]
@@ -162,54 +208,26 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
       // M7c (user-approved 2026-11-01): a consumer takes what it can, not what was planned: its draw counts at the
       // measured rate when that is higher.
       const used = edgeDraw(e, f.graph)
-      out[p.id] = (out[p.id] ?? 0) + used
+      offers[p.id] = true
       totalDraw[key] = (totalDraw[key] ?? 0) + used
       if (used > e.plannedRate) draw[key] = used
     }
     for (const [key] of pairs(draw)) draw[key] = totalDraw[key]
-    // Review fix (M7d.5 Layers14): a built provider with no belt edge at all is idle capacity, not absent. Since D84's
-    // layer split builds a raw provider one goal before the consumer route it was made for, a consumer goal that fails
-    // leaves it built and unconnected. Leaving it out of `spare` made every later design fork another provider for the
-    // same consumer (`parallelRole` skips built roles): 96 unconnected coal mines for one steel smelter.
+    const booked = bookings(f)
     for (const id of f.graph.nodeOrder) {
       const p = f.graph.nodes[id]
-      if (out[id] !== undefined || p.lifecycle !== "built" || p.item === undefined) continue
-      if (p.kind !== "module" && p.kind !== "outpost") continue
-      out[id] = 0
-    }
-    const drawn = chainDraws(f.graph)
-    for (const [id, direct] of pairs(out)) {
-      const used = math.max(direct as number, drawn[f.graph.nodes[id].role] ?? 0)
-      const p = f.graph.nodes[id as string]
-      if (p.item === undefined || !tappable(f, p.role)) continue
-      let potential: number | undefined
-      if (p.generator === "pumpjack-field" && p.item !== undefined) {
-        const faction = getFaction(f.faction)
-        const m = findModule(f.layout, (p.alias ?? p.id) as never)
-        if (faction !== undefined && m !== undefined) potential = OIL.fieldPotential(factionSurface(faction), faction.force, m, p.item)
-      }
-      const room = spareForNode(p, used as number, potential)
-      // B65: when the plan has no freed capacity, the provider can still take the consumer if it can GROW IN PLACE:
-      // the consumer joins its role, the design node's `need` rises to the total, and `diffDesign` asks the built
-      // module for expansion units (and, through `supplyPass`, its feed chain for the ore). Forking a whole new chain
-      // (mine + smelter + routes) is the fallback for a provider at its expansion ceiling, not the first answer.
-      // B254 (Codex review): spare plus room to grow, also when some spare is left (0.2/s spare hid 1.8/s of growth).
-      // B265 (Codex review): a short provider is offered only while idle (no belt edge out: the Layers14 case), with no
-      // sealed input of its own. A short mark can also mean a full belt (`reconcile.ts`), whose route a tap would join
-      // without more throughput; and a sealed input can cap it without a `sealedShort` mark (another rule marked it first).
-      const short = CS.has(f.constraints, "providerShort", p.role)
-      // B318 (b317r222 seed 222, 10.7 h): not a pumpjack field. Its spare is its wells' potential over the planned draws,
-      // and a pipe tap adds throughput (no full belt to join): a field marked short (it cannot grow to the whole crude
-      // target) kept 26 of 50.7 crude/s unbooked while new sulfur and plastic rows waited for a field the search never
-      // found. It offers that spare, never growth.
-      if (short && p.generator !== "pumpjack-field" && ((used as number) > 0 || hasBeltOut(f, id as string) || sealedInput(f, p.role))) continue
-      // P96 (B487): not when its consumers are already planned to take more than it can make: the growth promised to them
-      // has not happened yet. n53 (1.25/s) was given eight more consumers, 6/s in all, and never grew.
-      if (ctx.config.noOverbooking && p.generator !== "pumpjack-field" && (used as number) > rateIn(p.capacity.outputs, p.item) + 1e-6) continue
-      const grow = short ? 0 : growableInPlace(f, id as string, p.item)
-      if (room + grow <= 0) continue
-      spare[p.item] ??= {}
-      spare[p.item][p.role] = room + grow
+      if (p.item === undefined) continue
+      // Review fix (M7d.5 Layers14): a built provider with no belt edge at all is idle capacity, not absent. Since D84's
+      // layer split builds a raw provider one goal before the consumer route it was made for, a consumer goal that fails
+      // leaves it built and unconnected. Leaving it out of `spare` made every later design fork another provider for the
+      // same consumer (`parallelRole` skips built roles): 96 unconnected coal mines for one steel smelter.
+      if (offers[id] !== true && (p.lifecycle !== "built" || (p.kind !== "module" && p.kind !== "outpost"))) continue
+      // B65: with no capacity free, a provider that can grow in place still takes the consumer: it joins its role, the
+      // design node's `need` rises to the total and `diffDesign` asks for the units (and, through `supplyPass`, its feed
+      // chain for the ore). A whole new chain (mine, smelter, routes) is for a provider at its ceiling.
+      const room = roomLeft(f, id, booked)
+      if (room <= 0) continue
+      ;(spare[p.item] ??= {})[p.role] = room
     }
   }
   const fallback = fallbackProducers(f)
@@ -391,7 +409,13 @@ export function designSignals(f: FactoryState): string {
     const d = f.graph.nodes[id].measured?.depotDraw
     if (d !== undefined && d > 0) depots.push(`${id}:${math.floor(d * DRAW_KEY_STEPS)}`)
   }
-  return `${runningOut.join(";")}|${draws.join(";")}|${depots.join(";")}|${feedAskKey(f)}`
+  // B571: what each provider was found able to grow by, and whether a growth of it was refused since.
+  const rooms: string[] = []
+  for (const id of f.graph.nodeOrder) {
+    const units = f.growRoom?.[id]?.units ?? 0
+    if (units > 0 && (CS.value(f.constraints, "growFails", f.graph.nodes[id].role) ?? 0) === 0) rooms.push(`${id}:${units}`)
+  }
+  return `${runningOut.join(";")}|${rooms.join(";")}|${draws.join(";")}|${depots.join(";")}|${feedAskKey(f)}`
 }
 
 /**
@@ -419,16 +443,14 @@ export function fallbackProducers(f: FactoryState | undefined, extra: string[] =
   if (f === undefined) return undefined
   const items = [...CS.keys(f.constraints, "fallback"), ...extra]
   if (items.length === 0) return undefined
+  const booked = bookings(f)
   let out: Record<string, string[]> | undefined
   for (const item of items) {
     const list: { role: string; key: number }[] = []
     for (const id of f.graph.nodeOrder) {
       const n = f.graph.nodes[id]
-      if (n.item !== item || (n.kind !== "module" && n.kind !== "outpost") || n.lifecycle !== "built" || !tappable(f, n.role)) continue
-      if (!hasCapacity(f, id, item)) continue
-      // B467 (br40 seed 1459426): not a short producer that feeds something already. It sends every new consumer to a
-      // parallel producer (B301), the very one that could not be placed. `sharing` offers those by the same rule (B265).
-      if (n.generator !== "pumpjack-field" && CS.has(f.constraints, "providerShort", n.role) && hasBeltOut(f, id)) continue
+      if (n.item !== item || (n.kind !== "module" && n.kind !== "outpost") || n.lifecycle !== "built") continue
+      if (roomLeft(f, id, booked) <= 1e-6) continue
       const m = findModule(f.layout, id)
       if (m === undefined) continue
       const dx = m.rect.x + m.rect.w / 2 - f.center.x
@@ -444,18 +466,15 @@ export function fallbackProducers(f: FactoryState | undefined, extra: string[] =
   return out
 }
 
-/**
- * B393: what each D68 fallback producer can still take (role → items/s): its spare full-speed output over its draw plus
- * its growth in place, the same capacity `hasCapacity` admits it on. The design taps it only that far.
- */
+/** B393: what each D68 fallback producer can still take (role → items/s, `roomLeft`). The design taps it only that far. */
 export function fallbackRoom(f: FactoryState | undefined, fallback: Record<string, string[]> | undefined): Record<string, number> | undefined {
   if (f === undefined || fallback === undefined) return undefined
+  const booked = bookings(f)
   const out: Record<string, number> = {}
-  for (const [item, roles] of pairs(fallback)) {
+  for (const [, roles] of pairs(fallback)) {
     for (const role of roles) {
       const n = nodeByRole(f.graph, role)
-      if (n === undefined) continue
-      out[role] = math.max(0, spareCapacity(f.graph, n.id)) + growableInPlace(f, n.id, item as string)
+      if (n !== undefined) out[role] = roomLeft(f, n.id, booked)
     }
   }
   return out

@@ -246,18 +246,12 @@ export interface Config {
   stockHandMadeBelts: boolean
   /** P121: underground belts and splitters the crew keeps hand-crafting get a stock row. */
   stockHandMadeBeltParts: boolean
-  /** P92: a retiring mine stays until the mines that replace it can make what it still makes. */
-  mineOutputKept: boolean
   /** P94: production, mall and growth goals start in the order of how far they hold science back. */
   rankByLimit: boolean
   /** P95: that rank also orders the crew's build jobs, and a build's rank the crafts and gathers for its parts. */
   partsFollowRank: boolean
-  /** P96: a module whose consumers are already planned to take more than it can make gets no new ones until it has grown. */
-  noOverbooking: boolean
   /** P101: each belt line gets the tier its own load needs, not that of the fastest line it is joined to. */
   beltPerLine: boolean
-  /** P122: a new row waits until the supplier it is assigned to has grown enough to feed it. */
-  growthBeforeRows: boolean
   /** P93: an in-place upgrade starts beside other builds while no more than this many goals run, itself included (0: it waits for all). */
   upgradeGoalsAtOnce: number
   /** P97: where a belt splits between science and stock rows, science goes first. */

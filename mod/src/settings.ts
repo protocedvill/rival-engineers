@@ -219,12 +219,12 @@ data.extend([
   },
   {
     // M7c: most ingredients an assembler row takes (2: v1; 3: engines, advanced circuits, blue packs; M7d.5, 4: flying
-    // robot frames). At 3 the design would also make inserters in a row instead of v1's curated green line (proposed,
-    // see the M7 report).
+    // robot frames). At 3 the design would also make inserters in a row instead of v1's curated green line (4 by default: user, in-session
+    // 2026-12-27).
     type: "int-setting",
     name: Settings.factoryRowInputs,
     setting_type: "runtime-global",
-    default_value: 2,
+    default_value: 4,
     minimum_value: 1,
     maximum_value: 4,
     order: "j-d2",
@@ -1011,28 +1011,12 @@ data.extend([
     order: "l-kza",
   },
   {
-    // P122 (user, 2026-12-27): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.growthBeforeRows,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-kz",
-  },
-  {
     // P121 (user, 2026-12-27): off while it is compared with the present behaviour.
     type: "bool-setting",
     name: Settings.stockHandMadeBeltParts,
     setting_type: "runtime-global",
     default_value: false,
     order: "l-ky",
-  },
-  {
-    // P92 (user, 2026-12-23): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.mineOutputKept,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-ki",
   },
   {
     // P94: on by default (user, in-session 2026-12-24: "BCD on by default is fine").
@@ -1049,14 +1033,6 @@ data.extend([
     setting_type: "runtime-global",
     default_value: true,
     order: "l-kk",
-  },
-  {
-    // P96: on by default (user, in-session 2026-12-24: "BCD on by default is fine").
-    type: "bool-setting",
-    name: Settings.noOverbooking,
-    setting_type: "runtime-global",
-    default_value: true,
-    order: "l-kl",
   },
   {
     // P93 (user, 2026-12-23): 0 while it is compared with the present behaviour.
@@ -1085,12 +1061,12 @@ data.extend([
     order: "l-ko",
   },
   {
-    // P105 (user, in-session 2026-12-24): 0 while it is compared with the present behaviour.
+    // P105: on for good, no off value (user, in-session 2026-12-27).
     type: "double-setting",
     name: Settings.powerFirstShare,
     setting_type: "runtime-global",
-    default_value: 0,
-    minimum_value: 0,
+    default_value: 0.8,
+    minimum_value: 0.01,
     maximum_value: 1,
     order: "l-kp",
   },
@@ -1265,11 +1241,12 @@ data.extend([
     order: "j-bga",
   },
   {
+    // 240, no off value (user, in-session 2026-12-27).
     type: "int-setting",
     name: Settings.factoryExploreAheadMinutes,
     setting_type: "runtime-global",
-    default_value: 120,
-    minimum_value: 0,
+    default_value: 240,
+    minimum_value: 1,
     maximum_value: 1200,
     order: "j-bgaa",
   },

@@ -33,9 +33,7 @@ factoryRowInputs = 4
 factoryMaterialRows = true
 rankByLimit = true
 partsFollowRank = true
-noOverbooking = true
 # P92: an old mine stays until its replacements can make what it still makes (B542); compare with -powershare.
-mineOutputKept = true
 # Twice the lead time of the search for new ore (120): c1ahead passed seed 7718665, which three versions missed.
 factoryExploreAheadMinutes = 240
 # P105 (user, in-session 2026-12-24): compare with the same commit without it.

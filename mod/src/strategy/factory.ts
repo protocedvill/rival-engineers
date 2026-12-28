@@ -60,6 +60,7 @@ import * as REL from "./relocation"
 import * as AR from "./adoption-runtime"
 import * as EX from "./explore"
 import * as GH from "./goal-holds"
+import * as GR from "./growth-room"
 import type { LatePoleState } from "./late-pole"
 import { cache as registerCache } from "../cache-registry"
 import { present } from "../shared/present"
@@ -207,6 +208,9 @@ export interface FactoryState extends LatePoleState {
   /** B158: version of the one-time planned-pole adoption (2: also repairs saves whose old flag is already set). */
   poleAdoptVersion?: number
   nextGoal: number
+  /** B571: units each built provider was found able to grow by in place, by node (`growth-room.ts`), and whose turn it is to be checked again. */
+  growRoom?: Record<string, GR.GrowRoom>
+  growRoomNext?: number
   /** Last design (summary for telemetry and stall reports). */
   /** `short` (B470): roles the design wants to grow, i.e. it needs more of them than their capacity. */
   design?: { cluster1Share?: number; short?: Record<string, boolean>; stage: number; nodes: number; edges: number; electricW: number; techs: string[]; errors: string[]; overflow: Record<string, string>; clusters: number; missing: number; grow: number }
@@ -501,7 +505,6 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
   }
   updateGoals(ctx)
   FU.serviceRetiring({ faction, f, config, surface: JF.factionSurface(faction), tick: game.tick })
-  GH.hurryFeeders(f, faction.board.jobs, config.factoryBuildPriority, GH.POWER_JOB_PRIORITY, (id) => RT.getPlannerEntry(id)?.build, (text) => log(`[rival-engineers] faction ${faction.name}: ${text}`))
   if (game.tick % 3600 < config.brainIntervalTicks) {
     const raised = GH.raisePower(f, config.powerFirstShare, faction.board.jobs, GH.POWER_JOB_PRIORITY, (id) => RT.getPlannerEntry(id)?.build)
     if (raised > 0) log(`[rival-engineers] faction ${faction.name}: power is short: ${raised} jobs of its power builds go first (P105)`)
@@ -509,6 +512,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
   if (planning(f) === undefined) FU.relocateNoFeed(ctx)
   if (FU.checkMineOre(ctx, planning(f) !== undefined) === undefined) FU.replaceBurnerOutposts({ ...ctx, electricDrill: ctx.entities["electric-drill"] ?? "electric-mining-drill" }, planning(f) !== undefined)
   measureAndReconcile(ctx)
+  GR.updateGrowRoom(f, faction.surface, policyFor(config))
   const d = designNow(ctx)
   tempFactories(ctx)
   const hooks: EX.ExploreHooks = { busy: () => (planning(f) !== undefined ? "the current plan" : !GLC.everDone(f.goals, "power") ? "power" : undefined), startRadar: (role, site) => startRadar(ctx, role, site) }
@@ -526,6 +530,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
   EX.exploreAhead(ctx)
   EX.exploreStep(ctx, hooks)
   advanceGoals(ctx, d)
+  GH.hurryFeeders(f, faction.board.jobs, config.factoryBuildPriority, GH.POWER_JOB_PRIORITY, (id) => RT.getPlannerEntry(id)?.build, (text) => log(`[rival-engineers] faction ${faction.name}: ${text}`))
   LF.research(ctx, d)
   LF.handFeed(ctx)
   if (ctx.tick - f.lastUpkeep >= UPKEEP_INTERVAL) {
@@ -958,7 +963,9 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
   const restoring = GH.restoresSupplyAll(f, specs)
   const limits = getConfig().rankByLimit || getConfig().partsFollowRank ? GH.limitScores(f, specs) : undefined
   const sealHeld = GH.sealHeld(f, game.tick, getConfig().stallTicks)
-  const first = getConfig().growthBeforeRows ? GH.growthFirst(f, specs, specs.map((_s, i) => restoring[i] || feeds[i] || forPower[i]), (r) => CS.value(f.constraints, "growFails", r) ?? 0, ST.GROW_MAX_FAILS, limits, robots) : undefined
+  // P122, no exceptions (user, in-session 2026-12-27: robot builds and supply repairs wait too; "Their upstream requirements
+  // are built first, they also have the priority of the robots").
+  const first = GH.growthFirst(f, specs, (r) => CS.value(f.constraints, "growFails", r) ?? 0, ST.GROW_MAX_FAILS, limits, robots, specs.map((_s, i) => restoring[i] || feeds[i] || forPower[i]))
   return {
     version: 1,
     faction,
@@ -969,11 +976,12 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       techs: spec.techs,
       roles: spec.nodes.length > 0 ? spec.nodes.slice(0, 4).map((n) => n.role) : undefined,
       feedsBuilding: spec.kind === "production" ? feeds[i] || forPower[i] : undefined,
-      restoresSupply: restoring[i] ? true : undefined,
-      buildsRobots: (first?.robots ?? robots)[i] ? true : undefined,
-      limits: (first?.limits ?? limits)?.[i],
+      // A growth such a goal waits for takes its turn; the goal itself keeps its own mark.
+      restoresSupply: restoring[i] || (spec.kind === "grow" && first.restoring[i]) ? true : undefined,
+      buildsRobots: first.robots[i] ? true : undefined,
+      limits: first.limits?.[i],
       foundSource: getConfig().foundSourceNext && GH.foundSource(f, spec) ? true : undefined,
-      heldBy: GH.heldBy(spec, sealHeld) ?? first?.why[i],
+      heldBy: GH.heldBy(spec, sealHeld) ?? first.why[i],
       waitsFor: spec.kind === "power" ? GH.stockWaits(f, specs, spec, (e) => prototypeFacts.itemToPlace(e) ?? e, (item) => (prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item) ?? "") !== "" && researched[prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item)!] !== true) : undefined,
       growth: spec.growth === undefined ? undefined : {
         role: spec.growth.role,
@@ -1212,7 +1220,18 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     }
     if (spec.kind === "grow") {
       f.growWaitSince = ctx.tick
-      if (startGrow(ctx, spec) === true) return
+      if (startGrow(ctx, spec) === true) {
+        // B571: a growth that a robot build or a supply repair waits for has their priority, its jobs too.
+        const g = f.goals[f.goals.length - 1]
+        const as = snapshot.specs[decision.index]
+        if (as.buildsRobots === true) g.robots = true
+        if (as.restoresSupply === true) g.restores = true
+        if (g.robots === true || g.restores === true) {
+          const n = GH.raiseBuild(ctx.faction.board.jobs, GH.goalPriority(g, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY), g.growBuild)
+          log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} has the priority of the ${g.restores === true ? "supply repair" : "robot build"} waiting for it (B571, ${n} jobs raised)`)
+        }
+        return
+      }
       continue
     }
     if (startGoal(ctx, spec)) {

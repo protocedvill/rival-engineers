@@ -457,7 +457,7 @@ test("P122: a row waits until its supplier, and what feeds that, can carry it", 
   const f = { graph: g, goals: [] as unknown[] } as unknown as FactoryState
   const row = (to: string, rate: number, from = "smelt", item = from === "smelt" ? "copper-plate" : "copper-ore") => ({ kind: "production", nodes: [{ role: to }], edges: [{ from, to, rate, item }], techs: [] }) as unknown as GoalSpec
   const grow = (role: string, node: string) => ({ kind: "grow", nodes: [], edges: [], techs: [], growth: { role, node, units: 1, have: 1, need: 9 } }) as unknown as GoalSpec
-  const why = (specs: GoalSpec[], fails = 0, exempt: boolean[] = []) => growthFirst(f, specs, exempt, () => fails, 3).why
+  const why = (specs: GoalSpec[], fails = 0) => growthFirst(f, specs, () => fails, 3).why
   const specs = [row("a", 1), row("b", 2.6), grow("smelt", "n2")]
   eq(why(specs)[0] ?? "-", "-", "2.85/s of the 3/s its ore allows: fits")
   eq(why(specs)[1] ?? "-", "smelt grows first (P122)", "4.45/s: below the smelter's 5/s, but its mine gives 3")
@@ -467,21 +467,22 @@ test("P122: a row waits until its supplier, and what feeds that, can carry it", 
   eq(why([row("b", 2.6), row("smelt", 5, "mine~2")])[0] ?? "-", "smelt grows first (P122)", "so is a new mine's belt into the smelter")
   eq(why([row("b", 2.6)])[0] ?? "-", "-", "nothing pending would help: it does not wait")
   eq(why(specs, 3)[1] ?? "-", "-", "a growth that keeps failing is not waited for")
-  eq(why(specs, 0, [false, true, false])[1] ?? "-", "-", "a goal that restores supply never waits")
-  const ranked = growthFirst(f, specs, [], () => 0, 3, [0.1, 0.8, 0]).limits!
+  const repair = growthFirst(f, specs, () => 0, 3, undefined, undefined, [false, true, false])
+  eq(`${repair.why[1]} ${repair.restoring.join(",")}`, "smelt grows first (P122) false,true,true", "B571: a supply repair waits too, and the growth has its turn")
+  const ranked = growthFirst(f, specs, () => 0, 3, [0.1, 0.8, 0]).limits!
   eq(ranked.join(","), "0.1,0.8,0.8", "the growth takes the waiting row's rank")
   addEdge(g, { id: "e4", role: "smelt=>old.in2", kind: "belt", item: "slag", from: "n2", to: "n3", plannedRate: 9 } as never)
   eq(why(specs)[0] ?? "-", "-", "another product's belt books none of its plates")
   // The row waits for a new belt into the smelter, whose goal waits for the growth of the mine it comes from.
-  const chain = growthFirst(f, [row("b", 2.6), row("smelt", 9, "mine"), grow("mine", "n1")], [], () => 0, 3, [0.7, 0.2, 0])
+  const chain = growthFirst(f, [row("b", 2.6), row("smelt", 9, "mine"), grow("mine", "n1")], () => 0, 3, [0.7, 0.2, 0])
   eq(chain.limits!.join(","), "0.7,0.7,0.7", "the rank passes down the chain")
-  const net = growthFirst(f, [row("b", 2.6), row("smelt", 9, "mine"), grow("mine", "n1"), grow("other", "n3")], [], () => 0, 3, undefined, [true, false, false, false])
+  const net = growthFirst(f, [row("b", 2.6), row("smelt", 9, "mine"), grow("mine", "n1"), grow("other", "n3")], () => 0, 3, undefined, [true, false, false, false])
   eq(net.robots.join(","), "true,true,true,false", "what a robot row waits for takes the robots' place, down the chain, ranked or not")
-  eq(net.why[0] ?? "-", "-", "B553: and does not wait itself")
-  const port = growthFirst(f, [row("copper-cable>stock:roboport", 2.6), grow("smelt", "n2")], [], () => 0, 3)
-  eq(`${port.why[0] ?? "-"} ${port.robots.join(",")}`, "- true,true", "B553: nor does a row that only feeds the roboports, whatever else it lacks")
+  eq(net.why[0] ?? "-", "smelt grows first (P122)", "B571: and it waits itself")
+  const port = growthFirst(f, [row("copper-cable>stock:roboport", 2.6), grow("smelt", "n2")], () => 0, 3)
+  eq(`${port.why[0] ?? "-"} ${port.robots.join(",")}`, "smelt grows first (P122) true,true", "so does a row that only feeds the roboports, whatever else it lacks (B553)")
   eq(why([row("b>stock:pipe", 2.6), grow("smelt", "n2")])[0] ?? "-", "smelt grows first (P122)", "other stock rows wait")
-  eq(growthFirst(f, specs, [], () => 0, 3, undefined, [true, false, false]).robots.join(","), "true,false,false", "a robot row that does not wait passes nothing on")
+  eq(growthFirst(f, specs, () => 0, 3, undefined, [true, false, false]).robots.join(","), "true,false,false", "a robot row that does not wait passes nothing on")
   // Two goals that feed each other's supplier: neither waits.
   const loop = [row("mine", 9), row("smelt", 9, "mine")]
   eq(why(loop)[0] ?? "-", "-", "no deadlock")

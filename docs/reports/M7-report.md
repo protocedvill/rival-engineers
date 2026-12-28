@@ -2084,7 +2084,7 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 | Raw ore's worth of spare stock in a mall chest for a rarely used item (P112) | `rival-engineers-mall-spare-ore` | 0 (off); 1000 in the comparison run | the spare is at most as much again as the most ever needed at once; 1,000 ore cuts it to 37 assemblers or 36 drills, so each fills 2 stacks at the peaks seen (46 and 64) instead of 32. Agent guess; the rule (need and cost) is the user's, 2026-12-24 | yes |
 | The mall items that keep a whole chest (P112) | `strategy/mall-stock.ts` `COMMON` | belts, underground belts, pipes, underground pipes, inserters, gears | placed by the hundred at once (181 or more; the others at most 64), or crafted with. Agent's reading of "used commonly" | no |
 | Share of the one-feed ports' need that the mines inheriting a belt must bring together (B511) | `strategy/retire.ts` `HEIR_MIN_SHARE` | 0.5 | in the traced case the mines could bring at most 13% of the need. Below half, a new feed is worth the gap while it is built. Agent guess | no |
-| Share of power in use from which power builds go first (P105) | `rival-engineers-power-first-share` | 0 (off); 0.8 in the comparison run | the one case built 18 MW of steam and 26.5 MW of solar at 0.58 in use; 0.8 leaves a fifth in hand while a plant goes up. A machine without power counts as short whatever the share. Agent guess, to compare | yes |
+| Share of power in use from which power builds go first (P105) | `rival-engineers-power-first-share` | 0.8 by default, no off value (user, 2026-12-27) | the one case built 18 MW of steam and 26.5 MW of solar at 0.58 in use; 0.8 leaves a fifth in hand while a plant goes up. A machine without power counts as short whatever the share. Agent guess, to compare | yes |
 | Share of power in use from which power growths hold other goals (P117) | `rival-engineers-power-grows-first-share` | 0 (off); 0.8 in the comparison run | P105's number for the growth queue: in 15 games the plants ran at 18-39% on average, never above 70%, while a power growth held the others. Agent guess, to compare | yes |
 | Stacks each chest of the roboport row keeps (P118) | `mall-stock.ts` `ROBOPORT_CHEST_STACKS` | 1 (10 roboports) | the row is planned to stock 10 and made 65 (B536). User, in-session 2026-12-25 | no |
 | Hours a new mine's ore must last (P100) | `rival-engineers-mine-min-hours` | 0 (off); 4 in the comparison run | 56% of the mines put on an earlier mine's ground were short or worked out within 2 h; 4 h is a quarter of the 16 h game. Suggested by the agent, approved with P100 (user, 2026-12-24); not shortened near the end of a game, which the mod cannot know | yes |
@@ -2586,13 +2586,20 @@ the power fix B532 (29dcc1d) is played beside it (`b532fix`, `b532rand`).
 
 **Still open for D75:** the random twenty, and two factions on one map (`tools/harness/m7-two-factions.toml`, new; no M7 run of it
 yet). **The sweeps are not the mod's defaults:** they set `factoryTargets` to the three-science list (default: red and green only),
-`factoryRowInputs` 4 (default 2) and `factoryMaterialRows` on (default off), and the harness's `debugInfiniteResearch`. Whether
+`factoryRowInputs` 4 (the default since 2026-12-27) and `factoryMaterialRows` on (default off), and the harness's `debugInfiniteResearch`. Whether
 the first three become defaults at the end of M7 is the user's decision.
 
 ### The exceptions audit and its first fixes (2026-12-27)
 
 The user asked for a search for special cases nobody validated: 33 entries, worked through one at a time in
 [`exceptions-audit.md`](exceptions-audit.md). First four fixes: B562, B563, B565, B566; B564 came out of the review.
+
+**Second round (user, in-session 2026-12-27, each pair approved):** B567-B570 (entries 6, 16, 17 and the growths that feed urgent builds), then
+B571: nothing is booked past what it makes, with room to grow counted only where the growth planner's checks find it. Checking every size of
+growth in full took up to 19 s on a large base (`out/checks/spare/room_run.sh`); walking outward strip by strip and checking the grown module only
+when that answer changes gives the same units for all 34 modules, 16 ms at worst. P92, P96 and P122 lost their settings; P105 (0.8), rows of four
+inputs and exploring 240 min ahead are the defaults, without off values. The user asked for fewer trials left off: each ends as the default or is
+deleted.
 
 **Reviewed (DeepSeek V4.1 Flash; Codex is out of quota):** the P101/B558-B560 diff; B561, P130 and B562; then B563-B566, before their
 commit. Acted on: the build's name limit, B564, P130's preemption filter (own priority on both sides), coal as an ingredient (B563), ports of

@@ -575,6 +575,10 @@ describe("M5b reconciler", () => {
     f.graph.nodes["poor2"].lifecycle = "built"
     f.graph.nodes["poor2"].builtTick = tick
     edge(f.graph, "poor~2=>power.in-fuel", moduleId("poor2"), "out", moduleId("pw"), "in-fuel", "coal", 1)
+    // P92 (permanent, user 2026-12-27): connected is not enough, it must be able to make the 2/s the old one's drills can.
+    serviceRetiring(ctx)
+    assert(f.retiring?.["poor"] !== undefined, "a replacement half its size does not take it down")
+    f.graph.nodes["poor2"].capacity = { inputs: [], outputs: [{ item: "coal", perSecond: 2 }] }
     serviceRetiring(ctx)
     assert(f.retiring?.["poor"] === undefined, "the retirement is finished")
     assert(f.graph.nodes["poor"] === undefined && f.graph.edges["coal>power=>power.in-fuel"] === undefined, "its node and edge leave the graph")

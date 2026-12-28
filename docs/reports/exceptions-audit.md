@@ -14,7 +14,7 @@ were good to go or not, in little batches." Nothing below is built before the us
 | 11 | fixed as B565 |
 | 4 | approved; after entry 3, whose calculation it will use |
 | new | fixed as B570: growths that feed an urgent goal are hurried too (user, in-session 2026-12-27: "Yes") |
-| 3 | decided by the user (below); next to build |
+| 3 | fixed as B571 (decisions below) |
 | 6 | fixed as B567 with the review's additions (a car left parked is scanned again; the oil field's box check); user, in-session 2026-12-27: yes |
 | 16 | fixed as B568, with the review's addition (claimed items); user, in-session 2026-12-27: yes |
 | 17 | fixed as B569; user, in-session 2026-12-27: yes |
@@ -36,6 +36,10 @@ as available. Growth should still be always prioritized instead of parallel prov
 exemption; room to grow counts only as far as the growth planner's check of the real ground finds it possible, and P122 (the growth stands before
 the new consumer is connected) becomes the only behaviour. That check sees the causes of about 80% of refused growths
 (`out/checks/spare/growths.py`, 172 games); routes and too many pick-ups show only in the real plan, which P122 waits for.
+
+Robot builds and supply repairs (user, in-session 2026-12-27, asked whether they stay first in line but also wait: "Yes that is correct. Their upstream
+requirements are built first, they also have the priority of the robots."). Left as they are: labs and power goals are not held by P122 (labs take only
+what is made; a power goal seldom shares a mine), and a goal is not held when nothing that would add supply is pending.
 
 **The calculation as proposed:** left to give = made now - asked, plus room to grow in place. Made now: the machines' full rate without
 the dry drills; for wells, their present output. Asked: the larger of what its belts draw and the demand counted up the chain. Nothing is offered when

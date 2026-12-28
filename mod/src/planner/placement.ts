@@ -21,7 +21,7 @@ import { rateOf } from "../modules/rates"
 import { EgressGround, EgressJob, newEgress, stepEgress } from "./egress"
 import { defPipeFluids, fluidConflicts, fluidRouteMap, modulePipeRim, pipeFaceKey, routeFluidMaps, routePipeFluids } from "./fluids"
 import { CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, manhattan, OWN, Rect, rectContains, ROCK, isWet, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
-import { commitModule, dependentRoutes, findModule, isPoleTag, Route, growthEnd, growthStrip, LayoutState, layoutMargins, lineKey, markModule, PlacedModule, pipeLine, portApproach, portOutside, portTag, portTile, spanConflicts, unmarkModule } from "./layout"
+import { commitModule, dependentRoutes, findModule, isPoleTag, Route, growthEnd, growthStrip, LayoutState, layoutMargins, lineKey, markModule, PlacedModule, pipeLine, portApproach, portOutside, portTag, portTile, spanConflicts, unmarkModule, growthUnitRects } from "./layout"
 import { CandidateFeatures, LayoutPolicy, packingScorer, placementTerms } from "./policy"
 import { CandidateTrace, describeTile, newPlacementAcc, noteFeasible, noteReject, PlacementAcc, planTrace, RejectTrace, traceEvent } from "./trace"
 import { moduleTunnelEnds, routeTunnelMaps, TunnelEnd, tunnelCut, tunnelCuts, TunnelMaps } from "./tunnel-cuts"
@@ -1995,6 +1995,91 @@ export function stripOreUnits(m: PlacedModule, terrain: TerrainView, facts: Prot
   return n
 }
 
+/** The layout and terrain as if every route made way, as a growth re-lays the routes it meets. Copies no tiles. */
+export function withoutRoutes(state: LayoutState, terrain: TerrainView, m: PlacedModule): { bare: LayoutState; view: TerrainView } {
+  const r = m.rect
+  return {
+    bare: { ...state, routeOcc: {}, spans: {}, routes: {}, routeOrder: [] },
+    view: {
+      ...terrain,
+      block: (x, y) => {
+        if (x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h) return FREE
+        const b = terrain.block(x, y)
+        return b === OWN && state.routeOcc[tkey(x, y)] !== undefined ? FREE : b
+      },
+    },
+  }
+}
+
+/**
+ * B571: how many units module `m` could grow by at its head and at its tail as far as the tiles go: strip by strip outward
+ * until one is blocked, claimed, too close to a neighbour or (a mine) off its ore. Cheap enough to ask all the time (0.5 ms;
+ * `maxExpandable` took up to 19 s on a large base). `confirmUnits` checks the grown module itself.
+ */
+export function groundUnits(state: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, m: PlacedModule): { head: number; tail: number } {
+  const { bare, view } = withoutRoutes(state, terrain, m)
+  if (m.minePlan !== undefined) return { head: 0, tail: m.minePlan.complete || minePlanBlocker(bare, view, facts, m) !== undefined ? 0 : 1 }
+  const c = m.canonical
+  const spec = c.expand
+  if (spec === undefined) return { head: 0, tail: 0 }
+  const mining = isMining(c)
+  const resource = c.anchor?.resource
+  const size = spec.axis === "x" ? spec.unit.footprint.w : spec.unit.footprint.h
+  const W = c.footprint.w
+  const H = c.footprint.h
+  const out = { head: 0, tail: 0 }
+  for (const end of ["head", "tail"] as const) {
+    const strips = growthUnitRects(m, spec.maxUnits, end)
+    let n = 0
+    for (let i = 0; i < strips.length; i++) {
+      if (newGroundBlocker(bare, view, policy, m, strips[i]) !== undefined || growthRingBlocker(bare, m, strips[i], policy.corridor.min) !== undefined) break
+      if (mining) {
+        const off = end === "head" ? -(i + 1) * size : (spec.axis === "x" ? W : H) + i * size
+        let ok = true
+        for (const e of spec.unit.entities) {
+          const f = facts.entity(e.name)
+          if (f?.type !== "mining-drill") continue
+          const er = entityRect(e, facts)
+          const r = transformRect(spec.axis === "x" ? { x: er.x + off, y: er.y, w: er.w, h: er.h } : { x: er.x, y: er.y + off, w: er.w, h: er.h }, W, H, m.transform)
+          let on = false
+          for (let x = m.origin.x + r.x; x < m.origin.x + r.x + r.w; x++) for (let y = m.origin.y + r.y; y < m.origin.y + r.y + r.h; y++) if (terrain.ore(x, y) === resource) on = true
+          if (!on) ok = false
+        }
+        if (!ok) break
+      }
+      n++
+    }
+    out[end] = n
+  }
+  return out
+}
+
+/**
+ * B571: the units of `ground` (`groundUnits`) that hold for the grown module itself: its ports stay reachable, its belts closed,
+ * no second ore in a drill's reach, no foreign pipe beside it. All of them, else the most found by halving.
+ */
+export function confirmUnits(state: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, m: PlacedModule, ground: { head: number; tail: number }): number {
+  if (m.minePlan !== undefined) return ground.tail
+  const { bare, view } = withoutRoutes(state, terrain, m)
+  let best = 0
+  for (const end of ["head", "tail"] as const) {
+    const fits = (k: number): boolean => {
+      const g = grownGeometry(m, k, end, facts)
+      return typeof g !== "string" && grownBlocker(bare, view, facts, policy, m, g, k, end) === undefined
+    }
+    let no = ground[end] + 1
+    let k = ground[end]
+    let yes = 0
+    while (k > math.max(yes, best)) {
+      if (fits(k)) yes = k
+      else no = k
+      k = math.floor((yes + no) / 2)
+    }
+    best = math.max(best, yes)
+  }
+  return best
+}
+
 export function commitPlacement(state: LayoutState, m: PlacedModule, facts: ProtoFacts, policy: LayoutPolicy): void {
   commitModule(state, m, facts, policy.corridor.preferred)
 }
@@ -2163,6 +2248,13 @@ function fromMine(state: LayoutState, rid: string, mine: string): boolean {
   return false
 }
 
+/** Why module `m` cannot take the ground of its grown shape `g` (undefined: it can). Reads only. */
+export function grownBlocker(state: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, m: PlacedModule, g: GrownGeometry, k: number, end: "auto" | "head" | "tail"): string | undefined {
+  return newGroundBlocker(state, terrain, policy, m, g.rect) ?? growthOreBlocker(terrain, facts, m, g, k, end) ??
+    growthRingBlocker(state, m, g.rect, policy.corridor.min) ?? grownPortBlocker(state, terrain, m, g) ?? moduleFluidBlocker(state, g.placed, g.origin, terrain, m.id) ??
+    moduleTunnelBlocker(state, g.placed, g.origin)
+}
+
 /**
  * Grows module `id` in place by `k` units at `end` (or completes a whole-patch mine's plan, or with `reclaim` re-plans
  * its patch). Each check is a `...Blocker` returning why the growth is refused; nothing changes unless all pass.
@@ -2191,9 +2283,7 @@ export function tryExpand(state: LayoutState, terrain: TerrainView, facts: Proto
   if (spec === undefined || k < 1 || k > spec.maxUnits) return refused("cannot expand by that much")
   const g = grownGeometry(m, k, end, facts)
   if (typeof g === "string") return refused(g)
-  const why = newGroundBlocker(state, terrain, policy, m, g.rect) ?? growthOreBlocker(terrain, facts, m, g, k, end) ??
-    growthRingBlocker(state, m, g.rect, policy.corridor.min) ?? grownPortBlocker(state, terrain, m, g) ?? moduleFluidBlocker(state, g.placed, g.origin, terrain, id) ??
-    moduleTunnelBlocker(state, g.placed, g.origin)
+  const why = grownBlocker(state, terrain, facts, policy, m, g, k, end)
   if (why !== undefined) return refused(why)
   const before: Record<string, Vec> = {}
   for (const p of m.def.ports) before[p.id] = portTile(m, p)
@@ -2333,7 +2423,7 @@ function mineTileBlocker(state: LayoutState, terrain: TerrainView, m: PlacedModu
 }
 
 /** A module grown by k units: its canonical and placed defs and where it then stands. */
-interface GrownGeometry {
+export interface GrownGeometry {
   grown: ModuleDef
   placed: ModuleDef
   origin: Vec

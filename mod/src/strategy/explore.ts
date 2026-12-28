@@ -270,7 +270,7 @@ function oreReserves(ctx: ExploreCtx): { amount: Record<string, number>; draw: R
 export function exploreAhead(ctx: ExploreCtx): void {
   const f = ctx.f
   const lead = ctx.config.factoryExploreAheadMinutes
-  if (lead <= 0 || f.explore !== undefined || f.oreLeft === undefined || ctx.tick < (f.aheadNext ?? 0)) return
+  if (f.explore !== undefined || f.oreLeft === undefined || ctx.tick < (f.aheadNext ?? 0)) return
   f.aheadNext = ctx.tick + AHEAD_CHECK_TICKS
   const { amount, draw, ores } = oreReserves(ctx)
   ores.sort()

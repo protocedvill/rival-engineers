@@ -33,9 +33,7 @@ factoryRowInputs = 4
 factoryMaterialRows = true
 rankByLimit = true
 partsFollowRank = true
-noOverbooking = true
 # P92: an old mine stays until its replacements can make what it still makes (B542); compare with -powershare.
-mineOutputKept = true
 # P91 + P121 (user, in-session 2026-12-27): machine rows for hand-made belts, undergrounds and splitters; compare with -cand2.
 stockHandMadeBelts = true
 stockHandMadeBeltParts = true

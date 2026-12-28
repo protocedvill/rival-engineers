@@ -33,7 +33,6 @@ factoryRowInputs = 4
 factoryMaterialRows = true
 rankByLimit = true
 partsFollowRank = true
-noOverbooking = true
 # P110 (user, in-session 2026-12-24): compare with the same commit without it.
 planForFinal = true
 # P91 with P110 (user approved both to build and test, 2026-12-23 and 2026-12-24): B527's hand-made fast belts.

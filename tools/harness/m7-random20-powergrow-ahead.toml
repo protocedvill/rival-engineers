@@ -32,7 +32,6 @@ researchSkipCombat = true
 factoryRowInputs = 4
 rankByLimit = true
 partsFollowRank = true
-noOverbooking = true
 # P117 (user, in-session 2026-12-25): compare with the same commit without it.
 powerGrowsFirstShare = 0.8
 # B530 / P113: twice the lead time of the search for new ore (120), an existing setting; compare with -powergrow.
