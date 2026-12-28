@@ -1900,9 +1900,12 @@ function expandOilComplex(w: Walk): void {
   }
   const port = (d: Demand): string => `${d.to}.${d.toPort}`
   const given: Record<string, Demand[]> = {}
+  // All this design has given of a complex, over its walks.
+  const gave = (role: string, item: string): string => `oil-given:${role}:${item}`
   const give = (role: string, d: Demand): void => {
     ;(given[role] ??= []).push(d)
     takeOil(w, role, d, d.rate)
+    w.bookedRates[gave(role, d.item)] = (w.bookedRates[gave(role, d.item)] ?? 0) + d.rate
   }
   const fresh: Demand[] = []
   for (const d of mine) {
@@ -1920,10 +1923,7 @@ function expandOilComplex(w: Walk): void {
     // One that cannot grow (`providerShort`, B60) keeps what it can feed; another joins the same port for the rest.
     let rate = d.rate
     if (ctx.providerShort?.[kept] === true) {
-      const key = `oil-short:${kept}:${d.item}`
-      const used = w.bookedRates[key] ?? 0
-      rate = math.min(d.rate, math.max(0, oilMakes(ctx, share, kept, d.item) - oilOutside(w, kept, d.item, mine) - used))
-      w.bookedRates[key] = used + rate
+      rate = math.min(d.rate, math.max(0, oilMakes(ctx, share, kept, d.item) - oilOutside(w, kept, d.item, mine) - (w.bookedRates[gave(kept, d.item)] ?? 0)))
       if (d.rate > rate + EPS && !closed) fresh.push({ ...d, rate: d.rate - rate, merge: true })
     }
     give(kept, { ...d, rate })

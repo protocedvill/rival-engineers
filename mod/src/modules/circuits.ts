@@ -32,7 +32,7 @@ export function wireModule(surface: LuaSurface, force: LuaForce | string, def: M
     const now = control.circuit_condition
     const second = typeof c.than === "string" ? c.than : undefined
     const constant = typeof c.than === "number" ? c.than : 0
-    if (control.circuit_enable_disable && now?.first_signal?.name === c.less && now.second_signal?.name === second && (now.constant ?? 0) === constant) continue
+    if (control.circuit_enable_disable && now?.comparator === "<" && now.first_signal?.name === c.less && now.second_signal?.name === second && (now.constant ?? 0) === constant) continue
     control.circuit_enable_disable = true
     control.circuit_condition = {
       comparator: "<",
