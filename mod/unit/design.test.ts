@@ -2944,6 +2944,13 @@ test("P136: the crew's stock is a demand on a producer with a chest, and its row
   ok(now.edges.some((e) => e.item === "steel-plate" && e.from === "stock:steel-plate" && e.to === "stock:engine-unit"), "the steel row feeds the engines")
   ok(now.edges.every((e) => e.to !== "<crew>"), "no belt to the crew")
   eq(byRole(now.nodes, "stock:lab")!.generatedStock, true, "a generated row stays one")
+  // User, in-session 2026-12-28 ("Make sure the chests are capped on capacity"): the slot limit goes by this mark.
+  let chestsSeen = 0
+  for (const n of now.nodes) for (const e of n.def.entities) if (string.find(e.name, "chest", 1, true)[0] !== undefined) {
+    chestsSeen++
+    eq(e.buffer, true, `${n.role} (${n.generator}): its chest is limited`)
+  }
+  ok(chestsSeen >= 5, `${chestsSeen} chests seen`)
   // Then blue science: with room to grow, the rows that stand take its demand too.
   const keep: Record<string, string> = {}
   for (const e of now.edges) keep[`${e.item}@${e.to}@${e.toPort}`] = e.from

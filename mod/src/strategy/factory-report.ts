@@ -161,7 +161,8 @@ export function repairBuffers(factionName: string): void {
       if (!e.buffer) continue
       const pos = { x: m.origin.x + e.x, y: m.origin.y + e.y }
       const known = bufferAt(surface.name, pos)
-      const production = !servesMall(n.role)
+      // P136: a row planned to keep the crew's stock is sized for what it takes (D98).
+      const production = !servesMall(n.role) && (n.crew ?? 0) <= 0
       if (known !== undefined) {
         setBufferSlots(known, slots)
         setBufferProduction(known, production)
