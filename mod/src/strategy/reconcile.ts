@@ -13,7 +13,7 @@
 // - a remedy acts on a root cause at most `maxRemedies` times, `cooldownTicks` apart; only confirmed statuses lead to
 //   remedies; edges are judged from a fresh flow probe (older than `probeMaxAge`: measure first, act later).
 
-import { edgesFrom, edgesInto, elasticFed, LogicalEdge, LogicalGraph, LogicalNode, NodeStatus, rateIn, RootCause, StateShares } from "../planner/logical"
+import { edgesFrom, edgesInto, elasticFed, inputCapacity, LogicalEdge, LogicalGraph, LogicalNode, NodeStatus, rateIn, RootCause, StateShares } from "../planner/logical"
 
 export interface ReconcileParams {
   /** Ticks after a node (and its direct feeders) was built before it is classified. */
@@ -392,10 +392,13 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
     }
     if (edges.length === 0) {
       // B447 (`sf25` seed 46464, 10.5 h to the end): copper smelter n57 lost its ore belt with its worked-out mine and the
-      // design ran another smelter instead, while circuit rows still waited on n57's belts. A smelter is never supplied
-      // by the crew: when another module's trace ends here, the design is asked for the belt (as for fuel, B443).
-      if (n.generator === "smelter-column" && t.origin !== n.id && !t.input.isFuel(item)) {
-        remedy(t, { key: `feed:${n.id}:${item}`, kind: "upkeep", node: n.id, item, why: `${label(n)} has no ${item} belt` })
+      // design ran another smelter instead, while circuit rows still waited on n57's belts. When another module's trace
+      // ends here, the design is asked for the belt (as for fuel, B443). B563: any built module, for any input it takes
+      // from outside (its `capacity` lists those; an intermediate made inside is not among them), by belt or pipe, unless
+      // the crew brings it by design (D49). What a burner runs on is B443's; measured as missing it is an ingredient
+      // (plastic's coal), which a machine out of fuel never reports.
+      if (t.origin !== n.id && n.lifecycle === "built" && inputCapacity(n, item) !== undefined && (!t.input.isFuel(item) || (n.measured?.missing?.[item] ?? 0) > 0) && t.input.crewSupplied?.(n, item) !== true) {
+        remedy(t, { key: `feed:${n.id}:${item}`, kind: "upkeep", node: n.id, item, why: `${label(n)} has no ${item} feed` })
       }
       external = external ?? { kind: "external", what: "no producer", why: `${label(n)} lacks ${item}, which no graph node produces (crew-supplied)` }
       continue

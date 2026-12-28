@@ -8,13 +8,13 @@ import { isPlanFailure, planFailure } from "../shared/plan-failure"
 import type { PlanFailure } from "../shared/plan-failure"
 import { ProtoFacts } from "../modules/facts"
 import { BeltTier, tierByBelt } from "./capacity"
-import { claimPoleTile, releaseLaneReservation, reserveFreeTile } from "./claims"
+import * as CL from "./claims"
 import { dirIndex, DX, DY, FREE, keyX, keyY, manhattan, Rect, isWet, opposite, TerrainView, tkey, UNKNOWN, Vec } from "./grid"
 import { mergeGoals } from "./merge"
-import { tunnelRoute, tunnelSite } from "./tunnel"
+import * as TU from "./tunnel"
 import type { MergeGoal } from "./merge"
 import * as MV from "./move"
-import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, routesLand, RouteStep, tapTree, unmarkModule, withTier } from "./layout"
+import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, routesLand, RouteStep, tapTree, unmarkModule, raiseLine } from "./layout"
 import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch"
 import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
 import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicFront, organicPolicy } from "./policy"
@@ -1103,7 +1103,7 @@ function pipeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy:
     }
     const pid = poleId(`${line}:${i}`)
     job.layout.poles = [...(job.layout.poles ?? []), { id: pid, name: f.pole ?? "small-electric-pole", x: spot.x, y: spot.y, line }]
-    claimPoleTile(job.layout, tkey(spot.x, spot.y), line)
+    CL.claimPoleTile(job.layout, tkey(spot.x, spot.y), line)
     poles.push(pid)
   }
   if (poles.length > 0) job.layout.poleLines = [...(job.layout.poleLines ?? []), { id: line, to: moduleId(id), from: "pump", poles }]
@@ -1297,13 +1297,7 @@ function promoteLine(job: PlanJob, c: ConnectionRequest, conn: string, tier: Bel
     if (busy[id]) return planFailure("busy", `the belt line of ${c.id} is still building`)
     lines.push(r)
   }
-  for (const r of lines) {
-    r.belt = tier.belt
-    r.underground = tier.underground
-    r.splitter = tier.splitter
-    // Pieces already as fast or faster stay as they are built.
-    r.steps = r.steps.map((s) => withTier(s, s.tier !== undefined && !slow(s.tier) ? s.tier : tier.belt, tier.belt))
-  }
+  for (const r of lines) raiseLine(r, tier, slow)
   if (lines.length > 0) bumpLayout(job.layout)
   return tier
 }
@@ -1359,11 +1353,8 @@ function promoteConnectedBelts(job: PlanJob, c: ConnectionRequest, policy: Layou
   const changes = routes.filter((r) => r.belt !== tier.belt)
   const busy = busyRoutes(job)
   if (changes.some((r) => busy[r.id])) return planFailure("busy", `the belt network for ${c.id} is still building`)
-  for (const r of changes) {
-    r.belt = tier.belt
-    r.underground = tier.underground
-    r.splitter = tier.splitter
-  }
+  const slow = (belt: string): boolean => (tierByBelt(tiers, belt)?.laneCapacity ?? 0) < tier.laneCapacity
+  for (const r of changes) raiseLine(r, tier, slow)
   if (changes.length > 0) bumpLayout(job.layout)
   return tier
 }
@@ -1856,7 +1847,7 @@ function guardLanes(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy): b
   for (const lane of sealed) {
     for (const t of lane.path) {
       const k = tkey(t.x, t.y)
-      if (reserveFreeTile(fresh.layout, k, laneTag(lane.tag))) keep.push(k)
+      if (CL.reserveFreeTile(fresh.layout, k, laneTag(lane.tag))) keep.push(k)
     }
   }
   if (planTrace.sink !== undefined) traceEvent(`B57: the plan walls in ${sealed.map((l) => l.tag).join(", ")}: planned again with ${keep.length} lane tiles kept clear`)
@@ -1955,7 +1946,7 @@ function guardNewLanes(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy)
       const keep = (job.newLaneKeep ??= [])
       for (const t of path) {
         const k = tkey(t.x, t.y)
-        if (layout.routeOcc[k] === undefined && reserveFreeTile(layout, k, laneTag(tag))) keep.push(k)
+        if (layout.routeOcc[k] === undefined && CL.reserveFreeTile(layout, k, laneTag(tag))) keep.push(k)
       }
       tags.push(tag)
     }
@@ -2379,8 +2370,8 @@ function searchFound(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, poli
   if (ownSplit !== undefined) {
     for (const t of res.tunnels ?? []) {
       if (job.layout.routeOcc[tkey(t.x, t.y)] !== route.tapOf) continue
-      const site = tunnelSite(job.layout, t.x, t.y, t.dir, route.id, cur.search.req.tunnel?.busy)
-      if (site === undefined || tunnelSite(job.layout, t.x, t.y, t.dir, route.id, cur.search.req.tunnel?.busy, ownSplit) !== undefined) continue
+      const site = TU.tunnelSite(job.layout, t.x, t.y, t.dir, route.id, cur.search.req.tunnel?.busy)
+      if (site === undefined || TU.tunnelSite(job.layout, t.x, t.y, t.dir, route.id, cur.search.req.tunnel?.busy, ownSplit) !== undefined) continue
       routeEvidence(job, cur.conn, cur.search, cur.rip, cur.winScale, `tunnel at ${t.x},${t.y} runs over the tap's own splitter at ${s0!.x},${s0!.y}`)
       if (cur.retries < 3) {
         cur.retries++
@@ -2456,7 +2447,7 @@ function searchFound(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, poli
   // The crossed runs become underground pairs, freeing the tiles this route takes (a ripped run needs none).
   for (const t of res.tunnels ?? []) {
     const on = job.layout.routeOcc[tkey(t.x, t.y)]
-    if (on !== undefined && tunnelRoute(job.layout, t.x, t.y, t.dir, route.id, cur.search.req.tunnel?.busy, ownSplit) === undefined) {
+    if (on !== undefined && TU.tunnelRoute(job.layout, t.x, t.y, t.dir, route.id, cur.search.req.tunnel?.busy, ownSplit) === undefined) {
       fail(job, cur.conn, `tunnel at ${t.x},${t.y} failed after its check`)
       job.current = undefined
       return
@@ -2475,7 +2466,7 @@ function searchFound(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, poli
 function badTunnel(layout: LayoutState, tunnels: { x: number; y: number; dir: number }[], self: string, busy?: Record<string, boolean>, ownSplit?: number): number | undefined {
   const seen: Record<string, number[]> = {}
   for (const t of tunnels) {
-    const site = tunnelSite(layout, t.x, t.y, t.dir, self, busy, ownSplit)
+    const site = TU.tunnelSite(layout, t.x, t.y, t.dir, self, busy, ownSplit)
     if (site === undefined) return tkey(t.x, t.y)
     const list = (seen[site.route] ??= [])
     for (const i of list) if (math.abs(i - site.i) < 3) return tkey(t.x, t.y)
@@ -2789,11 +2780,11 @@ export function stepPlan(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, 
   const finished = job.phase === "done" || job.phase === "failed"
   if (finished && job.laneBase !== undefined) {
     // B57: the lane reservations only bind this plan; the base copy is no longer needed.
-    for (const k of job.laneKeep ?? []) releaseLaneReservation(job.layout, k)
+    for (const k of job.laneKeep ?? []) CL.releaseLaneReservation(job.layout, k)
     job.laneBase = undefined
   }
   if (finished && job.newLaneKeep !== undefined) {
-    for (const k of job.newLaneKeep) releaseLaneReservation(job.layout, k)
+    for (const k of job.newLaneKeep) CL.releaseLaneReservation(job.layout, k)
     job.newLaneKeep = undefined
   }
   return finished

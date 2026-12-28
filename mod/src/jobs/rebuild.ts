@@ -12,6 +12,7 @@ import { newLayout } from "../planner/layout"
 import { destroyEntity } from "../planner/terrain"
 import { addPlaceJob, FORCE_PREFIX, getFaction } from "./faction"
 import { FactionState } from "./types"
+import { piecePriority, POWER_JOB_PRIORITY } from "../strategy/goal-holds"
 import type { Site, SitePart } from "../strategy/types"
 
 /** Fuel put into a rebuilt burner entity, as a factory build's burners get (factory.ts `buildOpts`). */
@@ -56,7 +57,9 @@ export function onPostEntityDied(e: OnPostEntityDiedEvent): void {
     owner = "the factory layout"
   }
   const fuel = faction.brain?.catalog.fuel
-  const job = addPlaceJob(faction, ghost, { priority: getConfig().factoryBuildPriority, fuel: fuel !== undefined ? { item: fuel, count: REBUILD_FUEL_COUNT } : undefined })
+  const config = getConfig()
+  const priority = piecePriority(storage.factories?.[faction.name], e.position.x, e.position.y, config.powerFirstShare, POWER_JOB_PRIORITY, config.factoryBuildPriority)
+  const job = addPlaceJob(faction, ghost, { priority, fuel: fuel !== undefined ? { item: fuel, count: REBUILD_FUEL_COUNT } : undefined })
   if (site !== undefined && job !== undefined) {
     // The site reads its parts again from their jobs (`updateSites` takes "planned" sites only).
     site.part.built = undefined

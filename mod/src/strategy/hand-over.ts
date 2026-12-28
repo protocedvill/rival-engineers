@@ -22,7 +22,7 @@ export function handOverStalled(ctx: HandOverCtx, owners: string[], fail: (this:
     const b = g.growBuild!
     // Review: its pick-ups go on (the layout dropped those pieces; nothing else would take them away), and so do the
     // old pieces still waiting for its early poles. Its placing stops, claimed or not (their ghosts go).
-    for (const e of b.breakAfter ?? []) if (e.valid && clearJobFor(ctx.faction, e) === undefined) addClearJob(ctx.faction, e, ctx.config.factoryBuildPriority)
+    for (const e of b.breakAfter ?? []) if (e.valid && clearJobFor(ctx.faction, e) === undefined) addClearJob(ctx.faction, e, b.priority ?? ctx.config.factoryBuildPriority)
     for (const id of [...b.placeJobs, ...(b.poleJobs ?? [])]) {
       const st = getJob(ctx.faction.board, id)?.status
       if (st === "open" || st === "claimed") failJob(ctx.faction.board, id, "B379: handed over to a new build", ctx.tick)

@@ -2,6 +2,8 @@
 // state only (split out of `factory.ts`, whose compiled chunk sits at the Lua locals limit).
 
 import type { BuildParts } from "../planner/build-list"
+import { rectContains, tkey } from "../planner/grid"
+import { tapTree } from "../planner/layout"
 import * as LG from "../planner/logical"
 import type { GoalId } from "../shared/ids"
 import { limitPriority } from "./bottleneck"
@@ -885,10 +887,9 @@ export function isBelt(type: string): boolean {
  * Before the first belt is up nothing changes, so it does not decide which build starts first. Returns how many jobs were
  * raised, once; undefined while it has cut nothing, or after.
  */
-export function finishCut(b: HurriedBuild & { cutJobs?: number[]; clearPriority?: number }, jobs: Record<number, { status: string; priority: number } | undefined>, priority: number): number | undefined {
+export function finishCut(b: HurriedBuild & { cutJobs?: number[] }, jobs: Record<number, { status: string; priority: number } | undefined>, priority: number): number | undefined {
   if (b.cutJobs === undefined || !b.cutJobs.some((id) => jobs[id]?.status === "done")) return undefined
   b.cutJobs = undefined
-  b.clearPriority = math.max(b.clearPriority ?? 0, priority)
   return hurryGoal(jobs, {}, priority, undefined, b)
 }
 
@@ -934,6 +935,39 @@ export function powerShort(f: { graph: FactoryState["graph"] }, share: number): 
 /** P105: the priority of a power build's jobs: before all others while power is short, else a plain build's. */
 export function powerPriority(f: { graph: FactoryState["graph"] }, share: number, build: number, power: number): number {
   return powerShort(f, share) ? power : build
+}
+
+/**
+ * B566 (user, in-session 2026-12-27: one rule instead of one per path): the priority of work on what node `n` (or a node of
+ * `role` the graph no longer has) makes: power and its fuel as `powerPriority` says, anything else `other`. For placing and
+ * picking up alike: a power growth placed its pieces at power's priority once pick-ups made at a plain build's were done.
+ */
+export function servingPriority(f: { graph: FactoryState["graph"] }, n: LG.LogicalNode | undefined, role: string, share: number, power: number, other: number): number {
+  return servesPower(n, role) ? math.max(other, powerPriority(f, share, other, power)) : other
+}
+
+/**
+ * Priority of refuelling burners the power depends on, and (B111) of every build that restores the power supply: a power
+ * goal, or the growth of a steam block or its fuel supply. At the build priority such a build was preempted by the
+ * very refuels its shortage caused, for hours (fixed seed 222).
+ */
+export const POWER_JOB_PRIORITY = 100
+
+/** B566: the same for a single piece put back at `x`, `y`: by the module it stands in, or those its belt or pipe feeds, the lines tapping it included. */
+export function piecePriority(f: Pick<FactoryState, "graph" | "layout"> | undefined, x: number, y: number, share: number, power: number, other: number): number {
+  if (f === undefined) return other
+  const tx = math.floor(x)
+  const ty = math.floor(y)
+  const line = f.layout.routeOcc[tkey(tx, ty)]
+  const ids = line !== undefined
+    ? tapTree(f.layout, [line]).map((r) => f.layout.routes[r].to.module)
+    : f.layout.modules.filter((m) => rectContains(m.rect, tx, ty)).map((m) => m.id)
+  let best = other
+  for (const id of ids) {
+    const n = f.graph.nodes[id]
+    if (n !== undefined) best = math.max(best, servingPriority(f, n, n.role, share, power, other))
+  }
+  return best
 }
 
 /** P105: once power is short, the power builds under way go first too. Returns how many jobs were raised. */

@@ -8,7 +8,11 @@ with a test; what changes a priority or the goal order, or is marked "Ask", goes
 | Entry | State |
 |---|---|
 | 5 | fixed as B562 |
-| 1, 2, 4, 11 | approved, not started |
+| 1 | fixed as B563 |
+| 2 | fixed as B566 |
+| 11 | fixed as B565 |
+| 4 | approved; after entry 3, whose calculation it will use |
+| new | B558 hurries goals that feed an urgent goal, but not a *growth* that does (DeepSeek review). Changes a crew priority: for the user |
 | 3 | measured, waiting for the user (below) |
 | the rest | not started |
 
@@ -17,6 +21,16 @@ last-resort list (D68) is unchanged and pumpjack fields are exempt, so those two
 in 78 of 164 games, 96 times: iron ore 41, coal 40, copper ore 11, crude oil 4. Of 19,327 readings of built mines 5,387 were over 5% dry; in 902 the
 fallback's formula finds 0.5/s or more to give and there is less. Machine modules: the fallback offers 1,249 that sharing does not, never the reverse.
 Modules booked past their capacity (5,956 of 36,349): 41% stood blocked 20% of the time or more, against 71% of the others.
+
+Worked examples (`out/checks/spare/examples.py`, 23,062 hourly readings of mines; in 465 the last resort sees 0.5/s or more and nothing is left):
+`c3rand` 3891760 n36 at 9.0 h: 15 ore/s, 87% of its drills dry, 2.0/s asked: the last resort sees 13.0/s, sharing 0. `c1rand` 7718665 n18 at 10.0 h:
+14 ore/s, 68% dry, 4.8/s asked by 5: 9.2/s against 0.
+
+**Proposed calculation (waiting for the user):** left to give = made now - asked, plus room to grow in place. Made now: the machines' full rate without
+the dry drills; for wells, their present output. Asked: the larger of what its belts draw and the demand counted up the chain. Nothing is offered when
+more is asked than made. The last resort uses the same number. For the user: (1) whether the last resort refuses overbooked modules too (P96 left it
+out); (2) whether the oil field's exemption becomes one for anything that delivers by pipe (a pipe has no full belt to join), and overbooked fields are
+refused like the rest; (3) whether room to grow counts before the growth is built (today it does; see P122).
 
 ---
 

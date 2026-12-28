@@ -1,4 +1,5 @@
-import { feederGoals, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, plainEdges, foundSource, finishCut, powerPriority, powerShort, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { feederGoals, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, plainEdges, foundSource, finishCut, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { tkey } from "../src/planner/grid"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -530,6 +531,27 @@ test("P93: robot cells and stalled goals take no place; only an upgrade counts a
   eq(upgradeRoom(f([]), 1000, 500, 2).growMovesNothing, undefined)
 })
 
+test("B566: work goes by what it serves: power's pieces first while power is short, whoever places or picks them up", () => {
+  const f = (mw: number): FactoryState => {
+    const g = newGraph()
+    const base = { lifecycle: "built", status: "ok", createdTick: 0, powerW: 0 }
+    addNode(g, { ...base, id: "steam", role: "power", kind: "power", capacity: { inputs: [], outputs: [{ item: "electricity", perSecond: 20e6 }] }, measured: { outputs: [{ item: "electricity", perSecond: mw * 1e6 }], states: {} } } as never)
+    addNode(g, { ...base, id: "gears", role: "gears", kind: "module", capacity: { inputs: [], outputs: [] } } as never)
+    const rect = (x: number): object => ({ x, y: 0, w: 4, h: 4 })
+    const routes = { coal: { to: { module: "steam" } }, iron: { to: { module: "gears" } }, trunk: { to: { module: "gears" } }, tap: { to: { module: "steam" }, tapOf: "trunk" } }
+    return { goals: [], graph: g, layout: { modules: [{ id: "steam", rect: rect(0) }, { id: "gears", rect: rect(10) }], routes, routeOrder: ["coal", "iron", "trunk", "tap"], routeOcc: { [tkey(9, 1)]: "trunk", [tkey(6, 1)]: "coal", [tkey(8, 1)]: "iron" } } } as unknown as FactoryState
+  }
+  const at = (mw: number, x: number, other = 90): number => piecePriority(f(mw), x + 0.5, 1.5, 0.8, 100, other)
+  eq([1, 6, 11, 8, 30].map((x) => at(19, x)).join(" "), "100 100 90 90 90", "short: the steam block and its coal belt; not the gears, their belt, or open ground")
+  eq([1, 6, 11, 8, 30].map((x) => at(5, x)).join(" "), "90 90 90 90 90", "enough power: plain builds")
+  eq(at(19, 9), 100, "a shared belt that a tap takes power's coal from")
+  eq(at(5, 1, 95), 95, "never below what it would have had")
+  eq(piecePriority(undefined, 1, 1, 0.8, 100, 90), 90, "no factory yet")
+  const s = f(19)
+  eq(servingPriority(s, s.graph.nodes["steam" as never], "power", 0.8, 100, 95), 100)
+  eq(servingPriority(s, s.graph.nodes["gears" as never], "gears", 0.8, 100, 95), 95)
+})
+
 test("P105: power builds go first only while power is short (ch10fixb seed 11: 15.7 of 27 MW used)", () => {
   const plant = (mw: number): Record<string, unknown> => ({ id: "n1", role: "power", kind: "power", lifecycle: "built", capacity: { inputs: [], outputs: [{ item: "electricity", perSecond: 27e6 }] }, measured: { outputs: [{ item: "electricity", perSecond: mw * 1e6 }], states: {} } })
   const row = (unpowered: number): Record<string, unknown> => ({ id: "n2", role: "smelt", kind: "production", lifecycle: "built", capacity: { inputs: [], outputs: [] }, measured: { outputs: [], states: { unpowered } } })
@@ -553,14 +575,14 @@ test("P105: power builds go first only while power is short (ch10fixb seed 11: 1
 test("P102: a growth's jobs go first once it has taken up its first standing belt, not before", () => {
   // 1: a tree, 2 and 3: old belts, 4: a power pole already above them.
   const jobs: Record<number, { status: string; priority: number }> = { 1: { status: "done", priority: 90 }, 2: { status: "open", priority: 90 }, 3: { status: "open", priority: 90 }, 4: { status: "open", priority: 150 } }
-  const b: Parameters<typeof finishCut>[0] = { clearJobs: [1, 2, 3, 4], placeJobs: [], cutJobs: [2, 3], priority: 90, clearPriority: 90 }
+  const b: Parameters<typeof finishCut>[0] = { clearJobs: [1, 2, 3, 4], placeJobs: [], cutJobs: [2, 3], priority: 90 }
   eq(finishCut(b, jobs, 95) ?? -1, -1, "only a tree is gone")
   eq(jobs[2].priority, 90, "nothing changes yet")
   jobs[2].status = "done"
   eq(finishCut(b, jobs, 95) ?? -1, 1, "the other belt goes up")
   eq(jobs[3].priority, 95, "ahead of plain builds")
   eq(jobs[4].priority, 150, "a higher job keeps its place")
-  eq(`${b.priority} ${b.clearPriority}`, "95 95", "so do the pieces it places next")
+  eq(b.priority, 95, "so do the pieces it places next")
   eq(finishCut(b, jobs, 95) ?? -1, -1, "once")
 })
 

@@ -846,6 +846,14 @@ export function withTier(s: RouteStep, tier: string, line: string): RouteStep {
   return out
 }
 
+/** P101: raises line `r` to `tier`. Pieces already built as fast or faster (`slow`) stay as they are; older marks go (B564). */
+export function raiseLine(r: Route, tier: { belt: string; underground: string; splitter: string }, slow: (this: void, belt: string) => boolean): void {
+  r.belt = tier.belt
+  r.underground = tier.underground
+  r.splitter = tier.splitter
+  r.steps = r.steps.map((s) => withTier(s, s.tier !== undefined && !slow(s.tier) ? s.tier : tier.belt, tier.belt))
+}
+
 /** P101: the tier of the splitter step `s` of `r`: the fastest of the lines it joins, so a trunk is never slowed. */
 function splitterTier(state: LayoutState, r: Route, s: RouteStep): { belt: string; underground: string; splitter: string } {
   let best = stepTier(r, s)

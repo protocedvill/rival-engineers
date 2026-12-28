@@ -241,7 +241,7 @@ export interface DesignContext {
   /**
    * B443: built modules that ran dry of burner fuel with no fuel belt while a starved module waits for their product. The
    * design may have moved their demand to newer providers, so they are not among its nodes and nothing asked fuel for them.
-   * B447: the same for a smelter that lost the belt of another input (its ore).
+   * B447, B563: the same for a module that lost the feed of another input (its ore, its petroleum).
    */
   feedAsks?: { to: string; toPort: string; rate: number; item: string }[]
   /** B57/B61: consumer ports proved sealed while their module waits to relocate; plan no provider for them. */

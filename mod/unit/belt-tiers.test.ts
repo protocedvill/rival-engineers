@@ -170,6 +170,13 @@ test("P101: an upgrade of a mixed line reaches its slower pieces and leaves the 
   eq(tiers(n.routes[TAP]), `${EXPRESS.belt},own`)
   eq(tiers(to(FAST)), `${EXPRESS.belt},own`, "fast: the express part stays")
   eq(tiers(to(EXPRESS)), "own", "express: one tier again")
+  // B564: with the setting off again, a mixed line left from it is raised as a whole, no older mark left behind.
+  const m = tiered(network(), [[TRUNK, FAST]])
+  ok(rerootTap(m, TRUNK, TAP, true) !== undefined)
+  eq(tiers(m.routes[TAP]), `${FAST.belt},own`)
+  const off = plan(m, [{ ...conn("tap", "source", "tapped"), belt: EXPRESS.belt, upgrade: true }], false).layout
+  ok(off.routes[TRUNK] === undefined, "the trunk went with the takeover")
+  eq(`${off.routes[TAP].belt} ${tiers(off.routes[TAP])}`, `${EXPRESS.belt} own`, "express throughout")
 })
 
 test("P101: a tunnel dug under a mixed line is one tier at both ends, that of the faster piece", () => {

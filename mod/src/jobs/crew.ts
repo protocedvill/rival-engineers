@@ -47,6 +47,7 @@ import { countEntities, countWork, findEntities } from "../work"
 import { tkey } from "../planner/grid"
 import { learnIsland, noteNoShore } from "../planner/terrain"
 import { fillReachTiles } from "../character/cliffs"
+import { piecePriority, POWER_JOB_PRIORITY } from "../strategy/goal-holds"
 import { carryAllowance, parseLoadout, vehicleCarry } from "../strategy/loadout"
 import { wornBy } from "../character/equipment"
 import * as TR from "./take-rank"
@@ -129,7 +130,6 @@ export function onCrewTick(): void {
  */
 function preemptForUrgent(faction: FactionState, config: Config, tick: number): void {
   const board = faction.board
-  const rise = config.crewJobRiseMinutes * 3600
   const busy: CrewMember[] = []
   for (const id of faction.crew) {
     const m = storage.crew[id]
@@ -149,7 +149,7 @@ function preemptForUrgent(faction: FactionState, config: Config, tick: number): 
   // Only a refuel can preempt (`canPreempt`): the active refuels, in board order.
   for (const id of activeOfKind(board, "fuel")) {
     const job = board.jobs[id]
-    if (waitingPriority(job, tick, rise) <= floor || !canPreempt(job) || !isReady(board, job, tick)) continue
+    if (job.priority <= floor || !canPreempt(job) || !isReady(board, job, tick)) continue
     // `isUrgent` reads the target's burner (game API calls) for every ready refuel every tick; it is only asked for a job
     // some busy member may still drop its batch for. A member reset below plans again and sees every job of this tick's
     // list as already seen (`notePlanSeen`), so filtering on the members as they are now changes nothing.
@@ -724,7 +724,9 @@ export function placeUnboxGhosts(tick: number): void {
       continue
     }
     const ghost = surface.create_entity(g.params as never)
-    if (ghost !== undefined) addPlaceJob(faction, ghost, { priority: 90 })
+    if (ghost === undefined) continue
+    const config = getConfig()
+    addPlaceJob(faction, ghost, { priority: piecePriority(storage.factories?.[g.faction], pos.x, pos.y, config.powerFirstShare, POWER_JOB_PRIORITY, config.factoryBuildPriority) })
   }
   storage.unboxGhosts = keep
 }

@@ -2588,3 +2588,14 @@ the power fix B532 (29dcc1d) is played beside it (`b532fix`, `b532rand`).
 yet). **The sweeps are not the mod's defaults:** they set `factoryTargets` to the three-science list (default: red and green only),
 `factoryRowInputs` 4 (default 2) and `factoryMaterialRows` on (default off), and the harness's `debugInfiniteResearch`. Whether
 the first three become defaults at the end of M7 is the user's decision.
+
+### The exceptions audit and its first fixes (2026-12-27)
+
+The user asked for a search for special cases nobody validated: 33 entries, worked through one at a time in
+[`exceptions-audit.md`](exceptions-audit.md). First four fixes: B562, B563, B565, B566; B564 came out of the review.
+
+**Reviewed (DeepSeek V4.1 Flash; Codex is out of quota):** the P101/B558-B560 diff; B561, P130 and B562; then B563-B566, before their
+commit. Acted on: the build's name limit, B564, P130's preemption filter (own priority on both sides), coal as an ingredient (B563), ports of
+suppliers never finished (B565), shared belts and reroutes (B566). Not acted on: P130 counts a job's age from its creation, not from its
+last release (failed jobs back off by themselves); P101's design sizes by trunk and branch, not by each tap's load; a module with one of
+two like ports unfed (0 of 250 such modules in recorded games).

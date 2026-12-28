@@ -706,18 +706,33 @@ test("B470: a slow row that runs flat out below what the current design wants gr
   eq(mk(0.15, st({ working: 0.5, idle: 0.5 }), true), "fed ", "a row that does not run flat out is not the limit")
 })
 
-test("B447: a smelter with no ore belt, reached from a starved consumer, is asked one of the design", () => {
+test("B447, B563: a module with no feed for an input, reached from a starved consumer, is asked one of the design", () => {
   // sf25 seed 46464, 10.5 h to the end: the copper mine was worked out and its belt went with it; the design ran another
   // smelter, and circuit rows starved on this one's empty belts ("no producer (crew-supplied)", no remedy).
-  const mk = (generator: string, consumer: boolean) => {
+  const mk = (generator: string, consumer: boolean, outside = true) => {
     const g = chain(st({ working: 1 }), 2, st({ starved: 1 }), 0, st({ starved: 1 }), 0)
     g.nodes.smelt.generator = generator
+    g.nodes.smelt.capacity.inputs = outside ? [{ item: "iron-ore", perSecond: 2 }] : []
     if (consumer) belt(g, "plates", "smelt", "gears", "iron-plate", 2, { rate: 0, from: 0, to: 0 })
     return settle(g).r.remedies.filter((x) => x.item !== undefined).map((x) => `${x.kind} ${x.node} ${x.item} ${x.key}`).join("; ")
   }
   eq(mk("smelter-column", true), "upkeep smelt iron-ore feed:smelt:iron-ore", "asked, once")
   eq(mk("smelter-column", false), "", "nobody waits for it: left alone")
-  eq(mk("assembler-row", true), "", "only smelters: the crew may supply other modules")
+  // b531randb 1459426: two plastic rows stood without coal to the end after their mine went.
+  eq(mk("chem-row", true), "upkeep smelt iron-ore feed:smelt:iron-ore", "any module")
+  eq(mk("chem-row", false), "", "any module nobody waits for: left alone")
+  // Review: coal is a fuel, and plastic's ingredient. Only the ingredient is measured as missing.
+  const coal = (missing: boolean) => {
+    const g = chain(st({ working: 1 }), 2, st({ starved: 1 }), 0, st({ starved: 1 }), 0)
+    g.nodes.smelt.capacity.inputs = [{ item: "coal", perSecond: 1 }]
+    g.nodes.smelt.planned.inputs = [{ item: "coal", perSecond: 1 }]
+    g.nodes.smelt.measured!.missing = missing ? { coal: 1 } : {}
+    belt(g, "plates", "smelt", "gears", "iron-plate", 2, { rate: 0, from: 0, to: 0 })
+    return settle(g).r.remedies.filter((x) => x.item !== undefined).map((x) => x.key).join("; ")
+  }
+  eq(coal(true), "feed:smelt:coal", "coal it lacks as an ingredient")
+  eq(coal(false), "", "coal it burns is B443's")
+  eq(mk("assembler-row", true, false), "", "an intermediate made inside the module has no feed to lose")
 })
 
 test("D51 (c): nothing arrives while the producer's own buffer chest fills → filling, no repair", () => {

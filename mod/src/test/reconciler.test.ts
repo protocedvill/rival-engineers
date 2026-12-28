@@ -1,4 +1,5 @@
 import { LuaEntity, LuaForce, LuaSurface } from "factorio:runtime"
+import { getJob } from "../jobs/board"
 import { clearConfigOverrides, getConfig, setConfigOverride } from "../config"
 import { moduleId, connectionId, routeId } from "../shared/ids"
 import type { ModuleId } from "../shared/ids"
@@ -428,7 +429,8 @@ describe("M5b reconciler", () => {
     const add = goal.growBuild?.add ?? []
     // B501 (xx95fix seed 555555): a repair of a cut line goes ahead of plain builds (90), as a goal that restores a supply.
     assert((goal.growBuild?.priority ?? 0) > getConfig().factoryBuildPriority, `the repair goes ahead of other builds (${goal.growBuild?.priority})`)
-    assert(goal.growBuild?.clearPriority === goal.growBuild?.priority, `so do its pick-ups, trees and landfill (${goal.growBuild?.clearPriority})`)
+    const clears = (goal.growBuild?.clearJobs ?? []).map((id) => getJob(c.faction.board, id)?.priority)
+    assert(clears.every((p) => p === goal.growBuild?.priority), `so do its pick-ups, trees and landfill (${clears.join(", ")})`)
     assert(add.some((e) => e.name === "transport-belt" && math.floor(e.x) === step.x && math.floor(e.y) === step.y), `the lost belt at ${step.x},${step.y} is rebuilt: ${serpent.line(add.map((e) => `${e.name}@${e.x},${e.y}`))} (${serpent.line(said)})`)
   })
 
@@ -790,6 +792,13 @@ describe("M5b reconciler", () => {
     remedyNow(faction, f, { key: "feed:sm:copper-ore", kind: "upkeep", node: "sm", item: "copper-ore", why: "B447 test" })
     const both = feedAsks(f, "coal")
     assert(both.length === 2 && both[1].item === "copper-ore" && both[1].toPort === "in-ore" && both[1].rate === 0.2, `fuel and ore (${both.map((a) => `${a.item} ${a.rate}`).join(", ")})`)
+    // B563: a module with two ports for the item asks for both, an even share each; a pipe port counts as well.
+    const ports = (findModule(f.layout, moduleId("sm"))!.canonical as unknown as { ports: { id: string; kind: string; item?: string }[] }).ports
+    const ore = ports.find((p) => p.id === "in-ore")!
+    ports.push({ ...ore, id: "in-ore-2", kind: "pipe-in" })
+    const shared = feedAsks(f, "coal").filter((a) => a.item === "copper-ore")
+    assert(shared.length === 2 && shared[1].toPort === "in-ore-2" && shared[0].rate === 0.1 && shared[1].rate === 0.1, `both ports (${shared.map((a) => `${a.toPort} ${a.rate}`).join(", ")})`)
+    ports.pop()
     ;(f.retiring ??= {})[role] = {} as never
     assert(feedAsks(f, "coal").length === 0, "not while it is on its way out")
     assert(f.fuelAsk?.[role] === true, "still asked if it stays after all")

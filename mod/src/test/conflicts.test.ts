@@ -441,7 +441,7 @@ describe("faction conflicts", () => {
     assert(growNow(a, f, { node: m.id, role: "steel", units: 1, have: 1, need: 2 }) === true, f.waiting.join("; "))
     const want = getConfig().factoryBuildPriority + 5
     const b = f.goals[0].growBuild!
-    assert(b.priority === want && b.clearPriority === want, `its jobs go first (${b.priority}, pick-ups ${b.clearPriority}; want ${want})`)
+    assert(b.priority === want, `its jobs go first (${b.priority}; want ${want})`)
     for (let i = 0; i < 4 && b.phase !== "place"; i++) {
       for (const id of b.clearJobs) {
         const job = a.board.jobs[id]
@@ -1330,9 +1330,20 @@ describe("faction conflicts", () => {
     const graph = newGraph()
     addNode(graph, { id: "smelt", role: "smelt", kind: "module", lifecycle: "built" } as never)
     const f = { layout, graph, terrain: t.id } as unknown as Parameters<typeof sealedConsumers>[0]["f"]
-    assert(sealedConsumers({ faction: a, f }, ["smelt"]).length === 1, "belts that stay wall it in")
+    const had = { "smelt.in-ore": true }
+    const moved = () => sealedConsumers({ faction: a, f }, ["smelt"], had).length
+    assert(moved() === 1, "belts that stay wall it in")
+    // B565: labs and stock rows as well, but not power, and never for a port that had no feed to lose.
+    for (const kind of ["labs", "sink"]) {
+      graph.nodes["smelt"].kind = kind as never
+      assert(moved() === 1, `${kind} too`)
+    }
+    assert(sealedConsumers({ faction: a, f }, ["smelt"], {}).length === 0, "a port that never had a feed is no reason to move")
+    graph.nodes["smelt"].kind = "power"
+    assert(moved() === 0, "power is fed by hand (D54)")
+    graph.nodes["smelt"].kind = "module"
     for (const b of belts) addClearJob(a, b)
-    assert(sealedConsumers({ faction: a, f }, ["smelt"]).length === 0, "belts being picked up do not")
+    assert(moved() === 0, "belts being picked up do not")
     delete storage.terrains![t.id]
   })
 

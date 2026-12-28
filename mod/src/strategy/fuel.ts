@@ -295,11 +295,25 @@ export function laneView(faction: FactionState, base: TerrainView): TerrainView 
   return RT.claimView(faction.name, faction.surface, base, true, true)
 }
 
+/** The input ports (`node.port`) a belt or pipe of the graph feeds from a node that has stood: not one still being built. */
+export function fedPorts(g: LG.LogicalGraph): Record<string, boolean> {
+  const out: Record<string, boolean> = {}
+  for (const id of g.edgeOrder) {
+    const e = g.edges[id]
+    const from = e.from !== undefined ? g.nodes[e.from] : undefined
+    if (e.kind === "belt" && e.toPort !== undefined && (from?.lifecycle === "built" || from?.builtTick !== undefined)) out[`${e.to}.${e.toPort}`] = true
+  }
+  return out
+}
+
 /**
- * B51 (seed 3333): the modules among `ids` with a belt input that no edge feeds any more and whose lane no longer leads
- * out: built routes and other modules walled it in while a tap fed it. No plan can feed such a port.
+ * B51 (seed 3333): the modules among `ids` with an input that lost its feed (`had`: `fedPorts` before) and whose lane no
+ * longer leads out: built routes and other modules walled it in while a tap fed it. No plan can feed such a port. B565:
+ * of every kind but power (hand-fed when its fuel stops, D54). Labs and stock rows were left out ("have no such lane")
+ * and waited for B256, which acts only while nothing is planned or built. A port that never had a feed (a pack not made
+ * yet, D49) is no reason to move.
  */
-export function sealedConsumers(ctx: Pick<FuelCtx, "faction" | "f">, ids: string[]): LogicalNode[] {
+export function sealedConsumers(ctx: Pick<FuelCtx, "faction" | "f">, ids: string[], had: Record<string, boolean>): LogicalNode[] {
   const f = ctx.f
   const t = storage.terrains?.[f.terrain]
   if (t === undefined) return []
@@ -307,11 +321,10 @@ export function sealedConsumers(ctx: Pick<FuelCtx, "faction" | "f">, ids: string
   const out: LogicalNode[] = []
   for (const id of ids) {
     const n = f.graph.nodes[id]
-    // Production modules only: power is hand-fed when its fuel stops (D54), and labs and mines have no such lane.
-    if (n === undefined || n.kind !== "module" || out.indexOf(n) >= 0) continue
+    if (n === undefined || n.kind === "power" || out.indexOf(n) >= 0) continue
     const fed: Record<string, boolean> = {}
     for (const e of LG.edgesInto(f.graph, id)) if (e.kind === "belt" && e.toPort !== undefined) fed[e.toPort] = true
-    if (sealedInputs(f.layout, view, id, fed, LANE_ESCAPE).length > 0) out.push(n)
+    if (sealedInputs(f.layout, view, id, fed, LANE_ESCAPE).some((p) => had[`${id}.${p}`] === true)) out.push(n)
   }
   return out
 }
@@ -624,6 +637,7 @@ function pendingRebuild(f: FactoryState, role: string): boolean {
 export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string, depth = 0, heir?: string): void {
   const f = ctx.f
   const m = findModule(f.layout, n.id)!
+  const had = fedPorts(f.graph)
   // B330 / D92: the consumer ports it fed lose their supply; a goal that feeds one again restores it (`restoringEdges`).
   for (const eid of f.graph.edgeOrder) {
     const e = f.graph.edges[eid]
@@ -731,7 +745,7 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
   // because an unrelated, externally supplied input (the sulfur test's water) has no graph edge.
   // B51 relocates a consumer whose lost feed leaves its input lane walled in, once per chain.
   if (depth > 0 || heir !== undefined) return
-  for (const c of sealedConsumers(ctx, consumers)) {
+  for (const c of sealedConsumers(ctx, consumers, had)) {
     if (f.graph.nodes[c.id] === undefined) continue
     relocate(ctx, c, `B51 ${c.role}`, "lost its feed and its input lane is walled in", depth + 1)
   }

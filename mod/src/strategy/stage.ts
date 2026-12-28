@@ -313,10 +313,14 @@ function activeAsks(f: FactoryState, asks: Record<string, unknown> | undefined):
   return out
 }
 
-/** The ask for a belt of `item` to `n`, at `rate`; undefined when it has no belt port for it. */
-function feedAsk(f: FactoryState, n: LogicalNode, item: string, rate: number): FeedAsk | undefined {
-  const port = findModule(f.layout, n.id)?.canonical.ports.find((p) => p.kind === "belt-in" && p.item === item)
-  return port !== undefined && rate > 0 ? { to: n.role, toPort: port.id, rate, item } : undefined
+/**
+ * The asks for a feed of `item` to `n`, `rate` in all; none when it has no belt or pipe port for it. B563: every port that
+ * takes the item gets an even share, as `portRate` splits it (a red line has two for iron plates), not only the first.
+ */
+function askFeeds(f: FactoryState, n: LogicalNode, item: string, rate: number, out: FeedAsk[]): void {
+  if (rate <= 0) return
+  const ports = (findModule(f.layout, n.id)?.canonical.ports ?? []).filter((p) => (p.kind === "belt-in" || p.kind === "pipe-in") && p.item === item)
+  for (const p of ports) out.push({ to: n.role, toPort: p.id, rate: rate / ports.length, item })
 }
 
 /**
@@ -327,15 +331,13 @@ export function feedAsks(f: FactoryState | undefined, fuel: string): FeedAsk[] {
   const out: FeedAsk[] = []
   if (f === undefined) return out
   for (const n of activeAsks(f, f.fuelAsk)) {
-    const a = feedAsk(f, n, fuel, rateIn(n.capacity.inputs, fuel))
-    if (a !== undefined) out.push(a)
+    askFeeds(f, n, fuel, rateIn(n.capacity.inputs, fuel), out)
   }
   for (const n of activeAsks(f, f.feedAsk)) {
     for (const item of Object.keys(f.feedAsk![n.role]).sort()) {
       const full = rateIn(n.capacity.inputs, item)
       const planned = rateIn(n.planned.inputs, item)
-      const a = feedAsk(f, n, item, planned > 0 ? math.min(planned, full) : full)
-      if (a !== undefined) out.push(a)
+      askFeeds(f, n, item, planned > 0 ? math.min(planned, full) : full, out)
     }
   }
   return out

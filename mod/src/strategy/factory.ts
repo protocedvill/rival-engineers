@@ -25,14 +25,14 @@ import type { BuildCheck } from "../planner/conflicts"
 import { planReroute } from "../planner/reroute"
 import * as RI from "../planner/riders"
 import { CompareOptions, CompareResult, ConnectionRequest, logisticsFirst, ModuleRequest, overlongSegment, PlanEvidence, PlanRequest, portFedByOther } from "../planner/plan"
-import { sealedInputs } from "../planner/placement"
+import * as PLC from "../planner/placement"
 import * as PW from "../planner/power"
 import * as BP from "./built-poles"
 import { claimOreField, claimOwner, foreignEntitiesOn } from "../world/claims"
 import { researchGoal } from "./research-queue"
 import { BAD_SHARE, BUSY_SHARE, MIN_ACTIVE, newReconcileState, reconcile, ReconcileParams, ReconcileState, recordRemedy, Remedy } from "./reconcile"
 import type { RemedyKind } from "./reconcile"
-import { countWork, findEntities } from "../work"
+import * as WK from "../work"
 import { evictSites, isSitePart, resyncReserved } from "./evict"
 import * as FU from "./fuel"
 import type { RetireRecord } from "./retire"
@@ -146,7 +146,7 @@ export interface FactoryGoal {
   /** Growth goals: the node and units, and their own build (pick up moved entities, then build the new ones). */
   growth?: { node: string; units: number }
   /** A growth or repair build: `poles` (D71 b) stages compatible replacements before the entities in `breakAfter` are picked up. */
-  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; poleWait?: RT.PoleWait; breakAfter?: LuaEntity[]; priority?: number; /** P78: the priority of its pick-ups and clearing (absent: `factory-build-priority`). */ clearPriority?: number; /** P102: its pick-ups of standing belts, until the first is done (`finishCut`). */ cutJobs?: IDS.JobId[]; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
+  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; poleWait?: RT.PoleWait; breakAfter?: LuaEntity[]; priority?: number; /** P102: its pick-ups of standing belts, until the first is done (`finishCut`). */ cutJobs?: IDS.JobId[]; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
   /** Conflict repairs (M5a.2): reroutes and relocations so far, and a reroute waiting for its pick-ups. */
   repairs?: number
   /** D36 / B2: given up because undergrounds or splitters were worth researching first (planned again after it). */
@@ -346,12 +346,6 @@ declare global {
 const designCache: Record<string, { key: string; design: Design; dctx?: DesignContext; target?: unknown }> = registerCache("factory.designCache", {})
 
 const UPKEEP_INTERVAL = 300
-/**
- * Priority of refuelling burners the power depends on, and (B111) of every build that restores the power supply: a power
- * goal, or the growth of a steam block or its fuel supply. At the build priority such a build was preempted by the
- * very refuels its shortage caused, for hours (fixed seed 222).
- */
-const POWER_JOB_PRIORITY = 100
 const FUEL_MINUTES = { low: 2, top: 8 }
 const MAX_PLAN_ATTEMPTS = 4
 /** D38: tiles temporary cells keep off every existing module (their ports' routes need room). */
@@ -508,7 +502,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
   updateGoals(ctx)
   FU.serviceRetiring({ faction, f, config, surface: JF.factionSurface(faction), tick: game.tick })
   if (game.tick % 3600 < config.brainIntervalTicks) {
-    const raised = GH.raisePower(f, config.powerFirstShare, faction.board.jobs, POWER_JOB_PRIORITY, (id) => RT.getPlannerEntry(id)?.build)
+    const raised = GH.raisePower(f, config.powerFirstShare, faction.board.jobs, GH.POWER_JOB_PRIORITY, (id) => RT.getPlannerEntry(id)?.build)
     if (raised > 0) log(`[rival-engineers] faction ${faction.name}: power is short: ${raised} jobs of its power builds go first (P105)`)
   }
   if (planning(f) === undefined) FU.relocateNoFeed(ctx)
@@ -1234,7 +1228,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
       // B558: what an urgent goal or one of the robot chain (D88) takes its inputs from goes ahead of other builds with it.
       // Every such goal, not only the one just started: that may be a feeder of one started before it.
       for (const first of f.goals) if ((first.status === "planning" || first.status === "building") && (first.restores === true || first.robots === true)) for (const by of GH.feederGoals(f.goals, first)) {
-        const n = GH.hurryGoal(ctx.faction.board.jobs, by, GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY), by.plan !== undefined ? RT.getPlannerEntry(by.plan)?.build : undefined, by.growBuild)
+        const n = GH.hurryGoal(ctx.faction.board.jobs, by, GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY), by.plan !== undefined ? RT.getPlannerEntry(by.plan)?.build : undefined, by.growBuild)
         log(`[rival-engineers] faction ${ctx.faction.name}: goal ${by.id} goes ahead of other builds: goal ${first.id} takes its output (B558, ${n} jobs raised)`)
       }
       return
@@ -1318,7 +1312,7 @@ function startUpgrade(ctx: Ctx, gr: NonNullable<GoalSpec["growth"]>): boolean {
   // Every entity to swap must stand where the layout says: the layout only changes when the world can follow.
   const olds: LuaEntity[] = []
   for (const sw of plan.swaps) {
-    const old = findEntities(ctx.surface, { name: sw.from, position: { x: sw.x, y: sw.y }, force: ctx.faction.force, limit: 1 })[0]
+    const old = WK.findEntities(ctx.surface, { name: sw.from, position: { x: sw.x, y: sw.y }, force: ctx.faction.force, limit: 1 })[0]
     if (old === undefined) {
       CS.setValue((f.constraints ??= {}), "noUpgrade", gr.node, 1)
       ctx.waiting.push(`${gr.role} short: no upgrade (${sw.from} missing at ${sw.x},${sw.y})`)
@@ -1348,14 +1342,14 @@ function startUpgrade(ctx: Ctx, gr: NonNullable<GoalSpec["growth"]>): boolean {
   setNodeDef(node, m.canonical)
   node.lifecycle = "building"
   node.goal = g.id
-  const priority = NF.servesPower(node, gr.role) ? GH.powerPriority(f, ctx.config.powerFirstShare, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY) : GH.limitPriority(ctx.config.factoryBuildPriority, ctx.config.partsFollowRank ? GH.limitOf(f, gr.role) : 0)
+  const priority = GH.servingPriority(f, node, gr.role, ctx.config.powerFirstShare, GH.POWER_JOB_PRIORITY, GH.limitPriority(ctx.config.factoryBuildPriority, ctx.config.partsFollowRank ? GH.limitOf(f, gr.role) : 0))
   const jobs: IDS.JobId[] = []
   for (let k = 0; k < plan.swaps.length; k++) {
     const id = JF.addUpgradeJob(ctx.faction, olds[k], plan.swaps[k].to, priority)
     if (id !== undefined) jobs.push(id)
   }
   for (const e of plan.remove) {
-    const found = findEntities(ctx.surface, { name: e.name, position: { x: e.x, y: e.y }, force: ctx.faction.force, limit: 1 })[0]
+    const found = WK.findEntities(ctx.surface, { name: e.name, position: { x: e.x, y: e.y }, force: ctx.faction.force, limit: 1 })[0]
     if (found !== undefined) jobs.push(JF.addClearJob(ctx.faction, found, priority))
   }
   g.growBuild = { phase: "clear", clearJobs: jobs, add: [], ghosts: [], placeJobs: [], poleJobs: [], priority, upgrade: { prev: plan.prev, swaps: plan.swaps } }
@@ -1391,7 +1385,7 @@ export function upgradeUnfinished(ctx: Ctx, g: FactoryGoal, stalled = false): bo
   const left: GROW.UpgradeSwap[] = []
   const olds: LuaEntity[] = []
   for (const sw of up.swaps) {
-    const old = findEntities(ctx.surface, { name: sw.from, position: { x: sw.x, y: sw.y }, force: ctx.faction.force, limit: 1 })[0]
+    const old = WK.findEntities(ctx.surface, { name: sw.from, position: { x: sw.x, y: sw.y }, force: ctx.faction.force, limit: 1 })[0]
     if (old === undefined) continue
     left.push(sw)
     olds.push(old)
@@ -1620,7 +1614,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role} growth by ${gr.units} units would pick up ${plan.remove.length} entities, ${interrupts} of other flows (cap ${maxPickup}); planning a parallel provider instead (B242, B342)`)
     return false
   }
-  const buildPriority = math.max(GH.growthPriority(f, gr.node, plan.remove.length + plan.add.length, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY), GH.limitPriority(ctx.config.factoryBuildPriority, ctx.config.partsFollowRank ? GH.limitOf(f, gr.role) : 0))
+  const priority = GH.servingPriority(f, node, gr.role, ctx.config.powerFirstShare, GH.POWER_JOB_PRIORITY, math.max(GH.growthPriority(f, gr.node, plan.remove.length + plan.add.length, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY), GH.limitPriority(ctx.config.factoryBuildPriority, ctx.config.partsFollowRank ? GH.limitOf(f, gr.role) : 0)))
   const g: FactoryGoal = {
     id: IDS.goalId(`g${f.nextGoal++}`),
     kind: "grow",
@@ -1664,14 +1658,14 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     const y1 = math.floor(e.y - h / 2 + 0.01)
     for (let x = x1; x < x1 + w; x++) for (let y = y1; y < y1 + h; y++) taken[tkey(x, y)] = true
   }
-  for (const e of evictSites(ctx.faction, ctx.surface, taken, `goal ${g.id} (grow ${gr.role})`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, buildPriority))
+  for (const e of evictSites(ctx.faction, ctx.surface, taken, `goal ${g.id} (grow ${gr.role})`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, priority))
   const old = oldPieces(ctx.surface, ctx.faction, plan.remove)
   // Delay route pickups until compatible replacements stand (B360). For pole-only work, keep D71's pole handover.
   const breakAfter = replacesRoutes ? old : old.filter((e) => e.type === "electric-pole" && !plan.add.some((spec) =>
     prototypes.entity[spec.name]?.type === "electric-pole" && spec.x === e.position.x && spec.y === e.position.y))
   const cutJobs: IDS.JobId[] = []
   const pickUp = (e: LuaEntity): void => {
-    const id = JF.addClearJob(ctx.faction, e, buildPriority)
+    const id = JF.addClearJob(ctx.faction, e, priority)
     clearJobs.push(id)
     if (GH.isBelt(e.type)) cutJobs.push(id)
   }
@@ -1682,7 +1676,6 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   for (const rid of f.layout.routeOrder) if (plan.rerouted.indexOf(f.layout.routes[rid].conn) >= 0) for (const k of f.layout.routes[rid].tiles) reserved[k] = true
   // M6a.2: the tiles the growth gave up (old route tiles, the old footprint's margin) are free again.
   resyncReserved(ctx.faction, f.layout)
-  const priority = NF.servesPower(node, gr.role) ? GH.powerPriority(f, ctx.config.powerFirstShare, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY) : buildPriority
   const buildOpts = { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority }
   const poleWait: RT.PoleWait = { specs: [], blockers: [] }
   const poleJobs = breakAfter.length === 0 ? [] : replacesRoutes
@@ -1690,8 +1683,8 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     : RT.placeReplacementPoles(ctx.surface, ctx.faction, plan.add, clearJobs, buildOpts, poleWait)
   const staged = poleJobs.length > 0 || poleWait.specs.length > 0
   if (!staged) for (const e of breakAfter) pickUp(e)
-  g.growBuild = { phase: staged ? "poles" : "clear", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs, poleWait, breakAfter: staged ? breakAfter : undefined, priority, clearPriority: buildPriority, cutJobs }
-  log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} grows ${gr.role} by ${gr.units} units${buildPriority > ctx.config.factoryBuildPriority ? " ahead of other builds (P78)" : ""}: ${plan.remove.length} entities to pick up, ${plan.add.length} to build, rerouted ${plan.rerouted.join(", ")}${plan.keptWhy !== undefined ? ` (routes not kept: ${plan.keptWhy})` : ""}`)
+  g.growBuild = { phase: staged ? "poles" : "clear", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs, poleWait, breakAfter: staged ? breakAfter : undefined, priority, cutJobs }
+  log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} grows ${gr.role} by ${gr.units} units${priority > ctx.config.factoryBuildPriority ? " ahead of other builds (P78)" : ""}: ${plan.remove.length} entities to pick up, ${plan.add.length} to build, rerouted ${plan.rerouted.join(", ")}${plan.keptWhy !== undefined ? ` (routes not kept: ${plan.keptWhy})` : ""}`)
   return true
 }
 
@@ -1699,8 +1692,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
  * B101 (sweep 628fa29 seed 7718665): before placing `w.add`, trees and rocks in their way are cleared, once (a tree from
  * the next tile reached into a repair's belt tile and its ghost never revived). Returns whether it queued clear jobs.
  */
-function clearObstacles(ctx: Ctx, w: { clearJobs: IDS.JobId[]; add: EntitySpec[]; obstacles?: boolean; wetLeft?: number; clearPriority?: number }): boolean {
-  const priority = w.clearPriority ?? ctx.config.factoryBuildPriority
+function clearObstacles(ctx: Ctx, w: { clearJobs: IDS.JobId[]; add: EntitySpec[]; obstacles?: boolean; wetLeft?: number }, priority: number = ctx.config.factoryBuildPriority): boolean {
   // M7d (D83): water under the add's belts and poles is filled first, round by round while each round makes progress.
   const fills = RT.queueFills(ctx.faction, ctx.surface, w.add, priority, w)
   for (const id of fills) w.clearJobs.push(id)
@@ -1719,7 +1711,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
   const b = g.growBuild!
   const board = ctx.faction.board
   if (ctx.config.finishCutGrowths) {
-    const n = GH.finishCut(b, board.jobs, GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY))
+    const n = GH.finishCut(b, board.jobs, GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY))
     if (n !== undefined) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} has cut a standing belt: its ${n} open jobs go first (P102)`)
   }
   if (b.phase === "poles") {
@@ -1733,7 +1725,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     if (RT.stagedPolesPending(ctx.surface, ctx.faction, b, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority })) return
     for (const e of b.breakAfter ?? []) {
       if (!e.valid) continue
-      const id = JF.claimClearJob(ctx.faction, e, b.clearPriority ?? ctx.config.factoryBuildPriority)
+      const id = JF.claimClearJob(ctx.faction, e, b.priority ?? ctx.config.factoryBuildPriority)
       b.clearJobs.push(id)
       if (b.cutJobs !== undefined && GH.isBelt(e.type)) b.cutJobs.push(id)
     }
@@ -1758,7 +1750,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     // growth (the steam block's too, so all production). Open jobs with no progress for `stall-ticks` roll it back.
     if (b.upgrade !== undefined && GH.upgradeStalled(g, open, ctx.tick, ctx.config.stallTicks)) {
       // B461: its items are in stock, only the crew was busy: it goes ahead of other builds once.
-      if (FU.hurryStockedUpgrade(ctx.faction, g, ctx.config.supplyMinTake, ctx.tick, GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY))) return
+      if (FU.hurryStockedUpgrade(ctx.faction, g, ctx.config.supplyMinTake, ctx.tick, GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY))) return
       g.reason = `upgrade made no progress for ${ctx.config.stallTicks} ticks: ${failureReasons(ctx, b.clearJobs)}`
       upgradeUnfinished(ctx, g, true)
       return
@@ -1769,7 +1761,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
       return
     }
     if (b.retryAt !== undefined && ctx.tick < b.retryAt) return
-    if (clearObstacles(ctx, b)) return
+    if (clearObstacles(ctx, b, b.priority)) return
     // One planned-key map for the stamp and its failure check (nothing changes a layout in between).
     const planned = EX.lazyPlanned(ctx.faction, ctx.f.layout)
     const d = applyDiff(ctx.surface, ctx.faction, [], b.add, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority ?? ctx.config.factoryBuildPriority }, ctx.f.layout, planned)
@@ -2239,7 +2231,7 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
       if (g.restores === true) for (const e of g.edges) {
         const by = failures.some((x) => x.key === e.role) ? f.goals.find((o) => o !== g && o.status === "building" && o.id === f.sealHolds?.[e.from]?.goal) : undefined
         if (by === undefined || by.kind === "power" || by.hurried === true) continue
-        const n = GH.hurryGoal(ctx.faction.board.jobs, by, GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY), by.plan !== undefined ? RT.getPlannerEntry(by.plan)?.build : undefined, by.growBuild)
+        const n = GH.hurryGoal(ctx.faction.board.jobs, by, GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY), by.plan !== undefined ? RT.getPlannerEntry(by.plan)?.build : undefined, by.growBuild)
         log(`[rival-engineers] faction ${ctx.faction.name}: goal ${by.id} goes ahead of other builds: urgent goal ${g.id} waits for its route (P80, ${n} jobs raised)`)
       }
       if (free !== undefined) {
@@ -2675,13 +2667,13 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   for (const p of layout.evictedPoles ?? []) {
     if (relaid[`${p.name}@${p.x},${p.y}`]) continue
     const at = { x: p.x + 0.5, y: p.y + 0.5 }
-    const built = findEntities(ctx.surface, { name: p.name, position: at, force: ctx.faction.force, limit: 1 })[0]
+    const built = WK.findEntities(ctx.surface, { name: p.name, position: at, force: ctx.faction.force, limit: 1 })[0]
     if (built !== undefined && !queued[built.unit_number!]) {
       queued[built.unit_number!] = true
       if (relaid[`${p.x},${p.y}`]) evicted.push(built)
       else breakAfter.push(built)
     }
-    for (const gh of findEntities(ctx.surface, { ghost_name: p.name, position: at, force: ctx.faction.force, limit: 1 })) destroyEntity(gh)
+    for (const gh of WK.findEntities(ctx.surface, { ghost_name: p.name, position: at, force: ctx.faction.force, limit: 1 })) destroyEntity(gh)
   }
   EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, layout, RT.getPlannerEntry)
   if ((layout.evictedPoles?.length ?? 0) > 0) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} evicts ${layout.evictedPoles!.length} poles (B37)`)
@@ -2699,7 +2691,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   AR.advance(intent, "build")
   const fuel = ctx.faction.brain!.catalog.fuel
   // A resumed adoption reuses the build job this plan already started instead of duplicating its clear targets.
-  const b = entry.build ?? RT.startBuild(entry, { fuel: { item: fuel, count: 5 }, priority: g.kind === "power" ? GH.powerPriority(f, ctx.config.powerFirstShare, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY) : GH.goalPriority(g, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY), parts, clear: evicted, breakAfter })
+  const b = entry.build ?? RT.startBuild(entry, { fuel: { item: fuel, count: 5 }, priority: g.kind === "power" ? GH.powerPriority(f, ctx.config.powerFirstShare, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY) : GH.goalPriority(g, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY), parts, clear: evicted, breakAfter })
   // P80: what the build clears and swaps goes with it; its pieces wait for them.
   const jobPriority = b.priority ?? ctx.config.factoryBuildPriority
   // B23: a request that completed a built whole-patch mine (wholePatchCandidate): the mine is a base module, so its
@@ -2712,7 +2704,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     const add: EntitySpec[] = []
     for (const s of completion.entities) {
       if (alreadyAdded[`${s.name}@${s.x},${s.y}`]) continue
-      const found = findEntities(ctx.surface, { name: s.name, position: { x: s.x, y: s.y }, force: ctx.faction.force, limit: 1 })
+      const found = WK.findEntities(ctx.surface, { name: s.name, position: { x: s.x, y: s.y }, force: ctx.faction.force, limit: 1 })
       if (found.length > 0) continue
       add.push(s)
     }
@@ -2732,7 +2724,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
       const w = p !== undefined ? (side ? p.tile_height : p.tile_width) : 1
       const h = p !== undefined ? (side ? p.tile_width : p.tile_height) : 1
       const r = { x: math.floor(s.x - w / 2 + 0.01), y: math.floor(s.y - h / 2 + 0.01), w, h }
-      for (const e of findEntities(ctx.surface, { type: ["electric-pole", "transport-belt", "underground-belt"], force: ctx.faction.force, area: { left_top: { x: r.x + 0.05, y: r.y + 0.05 }, right_bottom: { x: r.x + r.w - 0.05, y: r.y + r.h - 0.05 } } })) {
+      for (const e of WK.findEntities(ctx.surface, { type: ["electric-pole", "transport-belt", "underground-belt"], force: ctx.faction.force, area: { left_top: { x: r.x + 0.05, y: r.y + 0.05 }, right_bottom: { x: r.x + r.w - 0.05, y: r.y + r.h - 0.05 } } })) {
         // B37: an evicted pole is already queued.
         if (e.unit_number !== undefined && queued[e.unit_number]) continue
         if (e.unit_number !== undefined) queued[e.unit_number] = true
@@ -2758,14 +2750,14 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     let swapped = 0
     if (ctx.config.beltSwapsBackground && RT.onlySwaps(layout, b.parts, t)) {
       swapped = JF.addBackgroundSwaps(ctx.faction, ctx.surface, t.swaps, ctx.config.factoryBuildPriority)
-      for (const s of t.remove) for (const e of findEntities(ctx.surface, { name: s.name, position: { x: s.x, y: s.y }, force: ctx.faction.force, limit: 1 })) tapped.push(e)
+      for (const s of t.remove) for (const e of WK.findEntities(ctx.surface, { name: s.name, position: { x: s.x, y: s.y }, force: ctx.faction.force, limit: 1 })) tapped.push(e)
       log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} reworks ${rw.route}: ${swapped} pieces swapped in the background (P84)`)
       continue
     }
     for (const sw of t.swaps) {
       // Pre-soak review: a resumed adoption queued its swaps already (their new pieces are in `extraAdd`).
       if (alreadyAdded[`${sw.to.name}@${sw.to.x},${sw.to.y}`]) continue
-      for (const e of findEntities(ctx.surface, { name: sw.from.name, position: { x: sw.from.x, y: sw.from.y }, force: ctx.faction.force, limit: 1 })) {
+      for (const e of WK.findEntities(ctx.surface, { name: sw.from.name, position: { x: sw.from.x, y: sw.from.y }, force: ctx.faction.force, limit: 1 })) {
         if (e.unit_number !== undefined && queued[e.unit_number]) continue
         if (e.unit_number !== undefined) queued[e.unit_number] = true
         const id = BL.swapMatches(e, sw.from) ? JF.addUpgradeJob(ctx.faction, e, sw.to.name, jobPriority) : undefined
@@ -2784,7 +2776,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     // eff6 seed 3333 (g94): what the rework removes is picked up after its swaps (RT.BuildState.clearAfterUpgrade), so the
     // line keeps running while they are made. With no swap, as before.
     for (const s of t.remove) {
-      for (const e of findEntities(ctx.surface, { name: s.name, position: { x: s.x, y: s.y }, force: ctx.faction.force, limit: 1 })) {
+      for (const e of WK.findEntities(ctx.surface, { name: s.name, position: { x: s.x, y: s.y }, force: ctx.faction.force, limit: 1 })) {
         if (e.unit_number !== undefined && queued[e.unit_number]) continue
         if (e.unit_number !== undefined) queued[e.unit_number] = true
         removed.push(e)
@@ -2839,7 +2831,7 @@ function claimModuleFields(ctx: Ctx, m: PlacedModule): void {
   brain.oreFields ??= {}
   for (const a of areas) {
     const area = { left_top: { x: m.origin.x + a.x, y: m.origin.y + a.y }, right_bottom: { x: m.origin.x + a.x + a.w, y: m.origin.y + a.y + a.h } }
-    for (const e of findEntities(ctx.surface, { name: resource, area })) {
+    for (const e of WK.findEntities(ctx.surface, { name: resource, area })) {
       claimOreField(ctx.surface, brain.oreFields, resource, math.floor(e.position.x), math.floor(e.position.y))
     }
   }
@@ -3175,7 +3167,7 @@ export function rework(ctx: Ctx, g: FactoryGoal, b: NonNullable<Entry["build"]>)
     const j = getJob(ctx.faction.board, id)
     if (j !== undefined && j.status !== "done" && j.status !== "failed") return false
   }
-  if (clearObstacles(ctx, w)) return false
+  if (clearObstacles(ctx, w, b.priority)) return false
   const d = applyDiff(ctx.surface, ctx.faction, [], w.add, { fuel: b.fuel, priority: b.priority }, ctx.f.layout)
   for (const gh of d.ghosts) b.ghosts!.push(gh)
   for (const id of d.placeJobs) b.placeJobs.push(id)
@@ -3360,7 +3352,7 @@ function replanGhosts(ctx: Ctx, g: FactoryGoal, b: NonNullable<ReturnType<typeof
     // eff1 seed 3333 (8.2 h): lifting the ghost for one rock removes it, and the next rock under the same ghost read
     // its name: "LuaEntity API call when LuaEntity was invalid". Read what the log needs before the loop.
     const ghostName = gh.ghost_name
-    for (const e of findEntities(ctx.surface, { area, type: RT.obstacleTypesOf(ctx.faction) })) {
+    for (const e of WK.findEntities(ctx.surface, { area, type: RT.obstacleTypesOf(ctx.faction) })) {
       const k = `${e.position.x},${e.position.y}`
       g.clearing ??= {}
       const old = g.clearing[k]
@@ -3497,7 +3489,7 @@ function measureAndReconcile(ctx: Ctx): void {
     // B351: a reading older than that is dropped, for the reconciler and the design alike (it read 7 h old draws).
     MS.expireReadings(f.graph, ctx.tick, params.probeMaxAge)
     const r = reconcile(f.graph, f.reconciler, { tick: ctx.tick, params, isFuel, isFluid: (item) => prototypes.fluid[item] !== undefined, crewSupplied, retiring, designShort: (n) => f.design?.short?.[n.role] === true })
-    countWork("reconcilerEvaluations", f.graph.nodeOrder.length)
+    WK.countWork("reconcilerEvaluations", f.graph.nodeOrder.length)
     MS.requestProbes(meter, r.probe)
     if (ctx.config.reconcileRemedies) for (const rem of r.remedies) applyRemedy(ctx, rem)
   }
@@ -3644,7 +3636,7 @@ function relocateSealed(ctx: Ctx, g: FactoryGoal, evidence: PlanEvidence[]): str
     let n: LogicalNode | undefined
     for (const x of g.nodes) if (x.role === role) n = f.graph.nodes[x.id]
     if (n === undefined || LO.findModule(f.layout, n.id) === undefined) continue
-    if (sealedInputs(f.layout, view, n.id, {}, escape).length === 0) continue
+    if (PLC.sealedInputs(f.layout, view, n.id, {}, escape).length === 0) continue
     let busy: string | undefined
     for (const o of f.goals) {
       if (o === g || (o.status !== "building" && o.status !== "planning")) continue
@@ -3687,7 +3679,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       }
       const items = ((f.feedAsk ??= {})[n.role] ??= {})
       items[r.item] = true
-      say(`the design is asked for a new ${r.item} belt (B447)`)
+      say(`the design is asked for a new ${r.item} feed (B447)`)
       return
     }
     if (n !== undefined && n.kind === "module" && f.fuelAsk?.[n.role] !== true) {
@@ -3866,7 +3858,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       const old = oldPieces(ctx.surface, ctx.faction, plan.remove)
       // B501: a reroute that waits behind other builds leaves the line cut once its old pieces are gone (g113: 487 pieces
       // of the main ore trunk).
-      const priority = GH.repairPriority(ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY)
+      const priority = GH.repairPriority(ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY)
       const clearJobs: IDS.JobId[] = []
       // B296: bootstrap sites (a depot's chests) standing where the new pieces go make way, as for a growth.
       const under: Record<number, boolean> = {}
@@ -3891,8 +3883,8 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         rounds: 0,
         reason: why,
         growBuild: staged
-          ? { phase: "poles", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs: early, poleWait, breakAfter: old, priority, clearPriority: priority }
-          : { phase: clearJobs.length > 0 ? "clear" : "place", clearJobs, add: plan.add, ghosts: [], placeJobs: [], priority, clearPriority: priority },
+          ? { phase: "poles", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs: early, poleWait, breakAfter: old, priority }
+          : { phase: clearJobs.length > 0 ? "clear" : "place", clearJobs, add: plan.add, ghosts: [], placeJobs: [], priority },
       }
       f.goals.push(g)
       EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, plan.layout, RT.getPlannerEntry)
@@ -3919,7 +3911,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       // priority its 74 belts waited hours behind urgent builds with belts in stock: it goes ahead like any goal that
       // restores a supply (P80).
       // B501 (`xx95fix` seed 555555, 7.7-9.7 h): so does every repair, missing pieces too.
-      const priority = GH.repairPriority(ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY)
+      const priority = GH.repairPriority(ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY)
       // B370 (`b368` seed 3333, 9.6-10.1 h): a clear job another goal already scheduled is waited for too. A repair that only
       // added jobs for entities without one went straight to placing over a stale splitter the previous repair's job had
       // not picked up yet; two repairs in a row placed nothing for 10 rounds each and steel had no iron for 30 game-min.
@@ -3950,7 +3942,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         rounds: 0,
         reason: r.why,
         // B101: the missing pieces too go through the clear phase (trees in their way are cleared before their ghosts).
-        growBuild: { phase: "clear", clearJobs, add: [...check.misdirected.map((w) => w.spec), ...check.stale.map((s) => s.spec), ...check.missing, ...clogged.map((c) => c.spec)], ghosts: [], placeJobs: [], priority, clearPriority: priority },
+        growBuild: { phase: "clear", clearJobs, add: [...check.misdirected.map((w) => w.spec), ...check.stale.map((s) => s.spec), ...check.missing, ...clogged.map((c) => c.spec)], ghosts: [], placeJobs: [], priority },
       }
       f.goals.push(g)
       let turned = check.misdirected.length > 0 ? `, turns ${check.misdirected.length} facing the wrong way (first ${check.misdirected[0].spec.name} at ${check.misdirected[0].spec.x},${check.misdirected[0].spec.y})` : ""
@@ -4002,7 +3994,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
           handOver(clog.map((c) => c.spec.owner))
           const clearJobs: IDS.JobId[] = []
           // B454: ahead of other builds, as above.
-          const priority = GH.repairPriority(ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY)
+          const priority = GH.repairPriority(ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY)
           for (const c of clog) clearJobs.push(JF.claimClearJob(ctx.faction, c.entity, priority))
           const g: FactoryGoal = {
             id: IDS.goalId(`g${f.nextGoal++}`),
@@ -4018,7 +4010,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
             placed: 0,
             rounds: 0,
             reason: r.why,
-            growBuild: { phase: "clear", clearJobs, add: clog.map((c) => c.spec), ghosts: [], placeJobs: [], priority, clearPriority: priority },
+            growBuild: { phase: "clear", clearJobs, add: clog.map((c) => c.spec), ghosts: [], placeJobs: [], priority },
           }
           f.goals.push(g)
           say(`goal ${g.id} empties ${clog.length} belt(s) holding a foreign item or another input on both lanes (first ${clog[0].spec.owner} at ${clog[0].spec.x},${clog[0].spec.y}) (B340, B107, B124)`)
@@ -4446,7 +4438,7 @@ function upkeep(ctx: Ctx): void {
     if (m === undefined || names.length === 0) continue
     // B336: a block burning another fuel (a surplus burner's overflow inserter) fuels itself from what it carries.
     if (((m.canonical.params?.fuel as string | undefined) ?? fuel) !== fuel) continue
-    const found = findEntities(ctx.surface, { name: names, force: ctx.faction.force, area: { left_top: { x: m.rect.x, y: m.rect.y }, right_bottom: { x: m.rect.x + m.rect.w, y: m.rect.y + m.rect.h } } })
+    const found = WK.findEntities(ctx.surface, { name: names, force: ctx.faction.force, area: { left_top: { x: m.rect.x, y: m.rect.y }, right_bottom: { x: m.rect.x + m.rect.w, y: m.rect.y + m.rect.h } } })
     for (const e of found) {
       const inv = e.get_fuel_inventory()
       if (inv === undefined) continue
@@ -4457,7 +4449,7 @@ function upkeep(ctx: Ctx): void {
       if (have >= low || keyTaken(ctx.f, ctx.faction.board.jobs, key, ctx.tick)) continue
       const top = math.max(low + 1, math.ceil((FUEL_MINUTES.top * 3600 * perTick) / fuelValue))
       const count = math.min(top - have, prototypes.item[fuel].stack_size)
-      LF.addKeyed(ctx, key, { kind: "fuel", pos: e.position, materials: [{ item: fuel, count }], priority: POWER_JOB_PRIORITY, payload: { kind: "fuel", item: fuel, count, target: e, partial: true } })
+      LF.addKeyed(ctx, key, { kind: "fuel", pos: e.position, materials: [{ item: fuel, count }], priority: GH.POWER_JOB_PRIORITY, payload: { kind: "fuel", item: fuel, count, target: e, partial: true } })
     }
   }
   // P74 (c): boilers still waiting for fuel the depot and supply points cannot cover take it from own belts and chests.
@@ -4476,7 +4468,7 @@ export function refuelBoilers(ctx: Pick<Ctx, "faction" | "f" | "surface" | "tick
   const area = { left_top: { x: m.rect.x, y: m.rect.y }, right_bottom: { x: m.rect.x + m.rect.w, y: m.rect.y + m.rect.h } }
   const count = prototypes.item[fuel].stack_size
   let waits = 0
-  for (const e of findEntities(ctx.surface, { name: ctx.entities.boiler ?? "boiler", force: ctx.faction.force, area })) {
+  for (const e of WK.findEntities(ctx.surface, { name: ctx.entities.boiler ?? "boiler", force: ctx.faction.force, area })) {
     const inv = e.get_fuel_inventory()
     if (inv === undefined || inv.get_item_count(fuel) > 0) continue
     const key = `upkeep:${e.unit_number}`
@@ -4485,7 +4477,7 @@ export function refuelBoilers(ctx: Pick<Ctx, "faction" | "f" | "surface" | "tick
       if (job !== undefined && job.status === "open") for (const mat of job.materials) if (mat.item === fuel) waits += mat.count
       continue
     }
-    LF.addKeyed(ctx, key, { kind: "fuel", pos: e.position, materials: [{ item: fuel, count }], priority: POWER_JOB_PRIORITY, payload: { kind: "fuel", item: fuel, count, target: e, partial: true } })
+    LF.addKeyed(ctx, key, { kind: "fuel", pos: e.position, materials: [{ item: fuel, count }], priority: GH.POWER_JOB_PRIORITY, payload: { kind: "fuel", item: fuel, count, target: e, partial: true } })
     waits += count
   }
   return waits
