@@ -157,6 +157,8 @@ export interface ModuleDef {
   anchor?: SiteAnchor
   params?: Record<string, number | string>
   expand?: ModuleExpand
+  /** B589: what its own belts bring of each solid input (items/s): `rates` and growth stay within it. */
+  limits?: Record<string, number>
   /** Entities the crew must keep fuelled by hand (burners not fed from a port). Names → count. */
   upkeep?: { fuel: MachineCount[] }
   /** Free-form notes from normalisation (what was changed from the source). */
