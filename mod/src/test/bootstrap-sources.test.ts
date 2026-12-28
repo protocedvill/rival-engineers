@@ -352,8 +352,7 @@ describe("B17 material sources", () => {
     })
   })
 
-  test("B36: supply-module-furnaces (proposed, off by default) takes from a smelter module's furnaces", () => {
-    setConfigOverride("supplyModuleFurnaces", true)
+  test("B579: plates nothing else has come from a finished smelter module's furnaces, not from hand-mining", () => {
     const lab = createLab(32)
     orePatch(lab, at(lab, -10, 8))
     const faction = createFaction("b36-c", { position: at(lab, 0, 0), crew: 3, starterItems: {} })
@@ -386,7 +385,6 @@ describe("B17 material sources", () => {
 
   test("B197: steel, which the crew can't hand-craft or smelt from ore, is taken from a built smelter module's furnaces", () => {
     // `m7-b195` seed 3333: an oil refinery's craft waited for 3 steel the steel column made but never offered.
-    setConfigOverride("supplyModuleFurnaces", false)
     const lab = createLab(32)
     orePatch(lab, at(lab, -10, 8))
     const faction = createFaction("b197", { position: at(lab, 0, 0), crew: 3, starterItems: {} })
@@ -466,7 +464,7 @@ describe("B17 material sources", () => {
     const node = f.graph.nodes[moduleId("smelter")]!
     node.lifecycle = "building"
     node.builtTick = undefined
-    assert(moduleFurnaces(faction.name, true).length > 0, "a building module's furnaces are supply points even with the setting off")
+    assert(moduleFurnaces(faction.name).length > 0, "a building module's furnaces are supply points")
   })
 
   test("M7c.8: a product the crew can't hand-craft (engine units) is taken from a module's assembler output, below the minimum take", () => {

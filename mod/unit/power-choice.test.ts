@@ -42,6 +42,7 @@ test("B185: no coal holds until the exploration finds another patch", () => {
   eq(noCoal(undefined, []), false, "no failure")
   eq(noCoal(c, [patch(1, 0, 0, 4)]), true, "the patch known at the failure")
   eq(noCoal(c, [patch(1, 0, 0, 4), patch(2, 50, 0, 4)]), false, "a new patch: compare again")
+  eq(noCoal({ solarPower: { water: 0 } }, [patch(1, 0, 0, 4)]), true, "B580: no water: solar, whatever coal is known")
   eq(noCoal({ solarPower: { coal: true } }, [patch(1, 0, 0, 4), patch(2, 50, 0, 4)]), true, "a flag from before")
 })
 

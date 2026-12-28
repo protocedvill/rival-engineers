@@ -333,8 +333,6 @@ export interface Config {
    * then equipment for its grid, biggest first; `*` after an item fills the grid's remaining room with it.
    */
   crewEquipment: string
-  /** B36 (proposed): smelter modules' furnace outputs are supply points too (may starve the module's belt). */
-  supplyModuleFurnaces: boolean
   /** User request 2026-12-08: the vehicle each crew member carries for long trips (empty: none). */
   crewVehicle: string
   /** The fuel a member carries for its vehicle. */

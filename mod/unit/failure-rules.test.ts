@@ -1,5 +1,5 @@
 import { eq, run, test } from "./harness"
-import { cutOffMines, escalateWidenedSeals, unexpandableProvider, unprovenWalledGoals, FailedPlanFacts, idleProviderMoves, learnFromFailure, noFeedPorts, retryCannotHelp, sameFailure, SealEvidence, strongestReplan, unreachableFuel, unroutableFields } from "../src/strategy/failure-rules"
+import { cutOffMines, escalateWidenedSeals, unexpandableProvider, unprovenWalledGoals, FailedPlanFacts, idleProviderMoves, learnFromFailure, noFeedPorts, retryCannotHelp, sameFailure, SealEvidence, strongestReplan, unreachableFuel, waterless, unroutableFields } from "../src/strategy/failure-rules"
 import { EAST, ModuleDef, Port, WEST } from "../src/modules/types"
 import { IDENTITY } from "../src/modules/geometry"
 import { asciiTerrain } from "../src/planner/grid"
@@ -252,6 +252,16 @@ test("P98 (jj71 seed 6666666): one failed route rules out that feed; the provide
   eq(kinds({ ...f, failedFeeds: () => ["a.in-2"] }), feed, "another port of the same consumer is no second consumer")
   eq(kinds({ ...f, failedFeeds: () => ["b.in"] }), `${feed} noTap:coal*>a`, "a second consumer")
   eq(kinds({ ...f, failedFeeds: () => [], failures: [{ key: A.role, failure: planFailure("other", "no start") }] }), `${feed} noTap:coal*>a`, "its port is walled in")
+})
+
+test("B580: a power plan is short of water when its pump found no shore, not when its steam block or mine found no place", () => {
+  const nodes = [{ id: "n1", generator: "steam-block" }, { id: "n2", generator: "water-pump" }, { id: "n3", generator: "mining-outpost" }]
+  const of = (key: string, kind: string): boolean => waterless([{ key, failure: { kind } }], nodes)
+  eq(of("module:n2", "no-site"), true)
+  eq(of("module:n2", "no-position"), true, "every shore built out")
+  eq(of("module:n1", "no-site"), false, "a steam block without a shore is planned inland first (B184)")
+  eq(of("module:n3", "no-position"), false, "a mine's patches")
+  eq(of("module:n2", "no-path"), false)
 })
 
 run("failure-rules")

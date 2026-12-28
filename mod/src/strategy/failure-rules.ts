@@ -162,6 +162,11 @@ export function idleProviderMoves(f: FailedPlanFacts): string[] {
   return out
 }
 
+/** B580: whether a plan failed because a water pump found no shore (`failures`: by `module:<node id>`). */
+export function waterless(failures: { key: string; failure: { kind: string } }[], nodes: { id: string; generator?: string }[]): boolean {
+  return failures.some((x) => (x.failure.kind === "no-site" || x.failure.kind === "no-position") && nodes.some((n) => x.key === `module:${n.id}` && n.generator === "water-pump"))
+}
+
 /**
  * B191 (`m7-b186` seed 3333, min ~300): after a power goal spent its plans, the steam roles whose fuel route (`item`
  * `fuel`) found no path. The fuel's nearest free patch was thousands of tiles out (a 5760-tile plan region): no belt

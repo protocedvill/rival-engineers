@@ -1,4 +1,4 @@
-import { goalJobs, feederGoals, hurryFeeders, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, plainEdges, foundSource, finishCut, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, priorityGoals, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { dropHolds, goalJobs, feederGoals, hurryFeeders, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, plainEdges, foundSource, finishCut, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, priorityGoals, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { tkey } from "../src/planner/grid"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
@@ -511,6 +511,13 @@ test("B291: a sealed provider's hold lasts while its goal builds, at most twice 
   eq(heldBy({ kind: "power", edges: spec.edges } as unknown as GoalSpec, { "plastic-bar>x": "g141" }) ?? "-", "plastic-bar>x's sealed output moves after goal g141 (B291)", "B323: a power goal waits too")
   eq(sealHeld(f, 1000 + 1200, 600)["plastic-bar>x"] ?? "-", "-", "dropped after twice stall-ticks")
   eq(f.sealHolds?.["plastic-bar>x"] === undefined, true, "and forgotten")
+  // B577: a walled-in input holds the goals that would feed that port, and only those.
+  const into = (toPort: string): GoalSpec => ({ kind: "production", nodes: [], edges: [{ role: `p=>c.${toPort}`, from: "p", to: "c", toPort }, { role: "p=>d.in", from: "p", to: "d", toPort: "in" }] }) as unknown as GoalSpec
+  eq(heldBy(into("in-ore"), { "c.in-ore": "g141" }) ?? "-", "c's walled-in in-ore moves after goal g141 (B577)", "its feeder's goal waits")
+  eq(heldBy(into("in-fuel"), { "c.in-ore": "g141" }) ?? "-", "-", "another port of it does not")
+  const held = { sealHolds: { c: { goal: "g1", tick: 1 }, "c.in-ore": { goal: "g1", tick: 1 }, "c~2.in-ore": { goal: "g1", tick: 1 } } } as unknown as FactoryState
+  dropHolds(held, "c")
+  eq(Object.keys(held.sealHolds!).join(), "c~2.in-ore", "a module that moved is held no longer, its parallel is")
   const done = { goals: [goal("done", { id: "g141" } as Partial<FactoryGoal>)], sealHolds: { "plastic-bar>x": { goal: "g141", tick: 1000 } } } as unknown as FactoryState
   eq(sealHeld(done, 1100, 600)["plastic-bar>x"] ?? "-", "-", "dropped once g141 is built")
 })

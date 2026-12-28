@@ -939,6 +939,8 @@ M6a proposals (2026-10-16/17, all **proposed**; evidence in `docs/reports/M6-rep
   buffers and bootstrap furnaces). Their plates pile up when the output belt backs up, but taking them can starve the
   module's belt and its consumers, and the buffer head (D42/D51) already holds the surplus the crew should take. Open
   question for the user: turn it on, or rather raise `module-buffer-slots` (2)?
+  **Replaced (user, in-session 2026-12-27: "20 Sounds good", B579):** the output of any module's machine is the crew's last resort, when no chest
+  or other normal source has the item. The setting is removed.
 - **P40, the part of a patch a mine claims (proposed, B33; M6 report M6b.9):** D52 whole-patch plans now apply in every
   plan topology (before, only splitter-tap plans got them, so point-to-point mines stayed strips whose growth claim ran
   off the patch). "The part it claims" (D52 (1)) is: (a) a **shared** (splitter-tap) mine: as many drills of the

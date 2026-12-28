@@ -1398,14 +1398,6 @@ data.extend([
     allow_blank: true,
     order: "m-ic",
   },
-  // B36 (proposed, off): take from smelter modules' furnaces as well.
-  {
-    type: "bool-setting",
-    name: Settings.supplyModuleFurnaces,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "m-j",
-  },
   // User request 2026-12-08: the crew drives cars on long trips (exploring).
   {
     type: "string-setting",

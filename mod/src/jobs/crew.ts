@@ -1740,25 +1740,25 @@ function haul(faction: FactionState, member: CrewMember, missing: ItemCount[], t
     let best = -1
     let bestFull = false
     let bestCost = 0
-    let bestLast = false
+    let bestLast = 0
     for (let i = 0; i < groups.length; i++) {
       if (used[i]) continue
       const g = groups[i]
       let covers = false
       let full = false
-      // D98: a source whose only useful holdings are production buffers comes after every other source.
-      let last = true
+      // D98, B579: production buffers after every ordinary source, machines after those.
+      let last = 9
       for (const h of g.items) {
         const want = left[h.item] ?? 0
         if (want <= 0) continue
         covers = true
         if (h.amount >= want) full = true
-        if (!TR.lastResort(h.kind)) last = false
+        last = math.min(last, TR.resort(h.kind))
       }
       if (!covers) continue
       const p = g.entity.position
       const cost = distance(cur, p) + distance(p, toward) - distance(cur, toward)
-      if (best < 0 || (last !== bestLast ? !last : (full && !bestFull) || (full === bestFull && cost < bestCost - 1e-9))) {
+      if (best < 0 || (last !== bestLast ? last < bestLast : (full && !bestFull) || (full === bestFull && cost < bestCost - 1e-9))) {
         best = i
         bestFull = full
         bestCost = cost

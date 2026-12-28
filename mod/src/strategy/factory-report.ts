@@ -185,24 +185,11 @@ function entityType(name: string): string {
   return t
 }
 
-/**
- * B36 (proposed, `supply-module-furnaces`, default off): the furnaces of built smelter modules, whose result slots
- * fill up when their output belt backs up. Taking from them may starve the module's belt.
- */
-export function moduleFurnaces(factionName: string, buildingOnly = false): LuaEntity[] {
-  const both = moduleFurnaceLists(factionName)
-  return buildingOnly ? both.building : both.all
-}
-
-/**
- * Perf: `moduleFurnaces(name, true)` and `moduleFurnaces(name)` from one search of the surface (`registerSupplies`
- * wants both each think). Each list is in the order its own call would give.
- */
-export function moduleFurnaceLists(factionName: string): { building: LuaEntity[]; all: LuaEntity[] } {
+/** The furnaces of factory modules, built or being built: the crew's last resort for what they make (B579, `bootstrap.ts`). */
+export function moduleFurnaces(factionName: string): LuaEntity[] {
   const out: LuaEntity[] = []
-  const building: LuaEntity[] = []
   const f = getFactory(factionName)
-  if (f === undefined) return { building, all: out }
+  if (f === undefined) return out
   const faction = storage.factions[factionName]
   const surface = game.surfaces[faction.surface]
   for (const n of nodesOf(f.graph)) {
@@ -217,10 +204,9 @@ export function moduleFurnaceLists(factionName: string): { building: LuaEntity[]
     const area = { left_top: { x: m.rect.x, y: m.rect.y }, right_bottom: { x: m.rect.x + m.rect.w, y: m.rect.y + m.rect.h } }
     for (const e of findEntities(surface, { type: "furnace", force: faction.force, area })) {
       out.push(e)
-      if (n.lifecycle === "building") building.push(e)
     }
   }
-  return { building, all: out }
+  return out
 }
 
 /**
@@ -265,7 +251,7 @@ export function stockRowWaits(factionName: string, item: string, short: number):
   return true
 }
 
-export function moduleAssemblers(factionName: string, buildingOnly = false): LuaEntity[] {
+export function moduleAssemblers(factionName: string): LuaEntity[] {
   const out: LuaEntity[] = []
   const f = getFactory(factionName)
   if (f === undefined) return out
@@ -273,7 +259,7 @@ export function moduleAssemblers(factionName: string, buildingOnly = false): Lua
   const surface = game.surfaces[faction.surface]
   for (const n of nodesOf(f.graph)) {
     // B134: same as moduleFurnaces: a building module's output can already be the only source of a needed item.
-    if (buildingOnly ? n.lifecycle !== "building" : n.lifecycle !== "built" && n.lifecycle !== "building") continue
+    if (n.lifecycle !== "built" && n.lifecycle !== "building") continue
     const m = findModule(f.layout, n.id)
     if (m === undefined) continue
     let any = false

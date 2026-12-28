@@ -13,7 +13,8 @@ import { HOME_SCANS } from "./arms"
 import { claimed, claimOreField, otherClaims } from "../world/claims"
 import { releaseWorldTile, reserveWorldTile, siteClaim, worldClaimTag } from "../world/claim-index"
 import { requiredResources } from "../world/spawn"
-import { buildCatalog, depotChests, expandRecipe, handRecipe, hasHandRecipe } from "./catalog"
+import { buildCatalog, depotChests, expandRecipe, handRecipe, productAmount } from "./catalog"
+import * as TR from "../jobs/take-rank"
 import * as FRP from "./factory-report"
 import { pickTreeItem } from "./tree-products"
 import { bufferChests, bufferFeedsProduction } from "../modules/buffers"
@@ -1381,23 +1382,6 @@ function sourceRoom(furnace: LuaEntity, ore: string): number {
  * outputs, chest-site chests and pair drills' surplus coal. Only those within `supply-radius` of the hub (0 = any).
  * Stockpiles are not listed (the crew counts them anyway). Replaces B17's collect transfers to the depot.
  */
-/**
- * Perf: a recipe's first product's name when that product is an item, "" when not (prototype data, fixed for a session: a
- * non-persistent memo; `LuaRecipe.products` builds a new table per read, and this ran for every module assembler at each
- * think).
- */
-const firstProducts: Record<string, string> = {}
-
-function firstItemProduct(recipe: string): string | undefined {
-  let p = firstProducts[recipe]
-  if (p === undefined) {
-    const first = prototypes.recipe[recipe]?.products[0]
-    p = first !== undefined && first.type === "item" ? first.name : ""
-    firstProducts[recipe] = p
-  }
-  return p === "" ? undefined : p
-}
-
 function registerSupplies(ctx: Ctx): void {
   const points: SupplyPoint[] = []
   const seen: Record<number, boolean> = {}
@@ -1429,34 +1413,32 @@ function registerSupplies(ctx: Ctx): void {
       else if (site.kind === "pair" && e.type === "mining-drill") add(e, defines.inventory.fuel, "pair", fuel, PAIR_KEEP)
     }
   }
-  // B134: a module still being built has no finished output belt; its furnace output is the only source for a craft in
-  // the same plan (the blue line's pumpjack waited 44 game-min for steel from its own building smelter).
-  const furnaces = FRP.moduleFurnaceLists(ctx.faction.name)
-  for (const e of furnaces.building) add(e, defines.inventory.furnace_result, "module-furnace")
-  // B36 (proposed, default off): smelter modules' furnace outputs, last (buffers and bootstrap furnaces first).
-  if (ctx.config.supplyModuleFurnaces) for (const e of furnaces.all) add(e, defines.inventory.furnace_result, "module-furnace")
-  // M7c.8 (seed 11, minute 657–743: g108's four crude-line pumps waited 85 game-min for engine units while the faction's
-  // engine assemblers stood full with 244 made): a product nothing else supplies and the crew can't hand-craft (engine
-  // units, an assembler-only recipe) is taken from the output slots of the modules making it, last.
-  for (const e of FRP.moduleAssemblers(ctx.faction.name)) {
-    const [recipe] = e.get_recipe()
-    const product = recipe !== undefined ? firstItemProduct(recipe.name) : undefined
-    if (product === undefined || hasHandRecipe(product)) continue
-    add(e, defines.inventory.crafter_output, "module-out", product)
+  // B579 (user, in-session 2026-12-27: "20 Sounds good"): the output of any module's machine, finished or not, as the last resort: the
+  // crew takes it when nothing above has the item. Before, five rules said which machines, each from one long wait: steel
+  // from a smelter still being built (B134, 44 game-min), engine units from full assemblers (M7c.8, 85 game-min), steel
+  // from a finished smelter (B197). An item the crew can hand-craft from what those sources hold is crafted.
+  SUP.setSupplies(ctx.faction, points)
+  // What the crew would take of it (review): not what others have claimed, nor a heap too small to fetch.
+  const held: Record<string, number> = {}
+  for (const h of SUP.takeable(ctx.faction, ctx.config.supplyMinTake)) held[h.item] = (held[h.item] ?? 0) + h.amount
+  const machines: Record<string, { amount: number; unit: number; entity: LuaEntity; inventory: defines.inventory; kind: SupplyKind }[]> = {}
+  const offer = (entity: LuaEntity, inventory: defines.inventory, kind: SupplyKind): void => {
+    if (!entity.valid || entity.unit_number === undefined || seen[entity.unit_number]) return
+    if (radius > 0 && positionDistance(entity.position, hub) > radius) return
+    for (const it of entity.get_inventory(inventory)?.get_contents() ?? []) (machines[it.name] ??= []).push({ amount: it.count, unit: entity.unit_number, entity, inventory, kind })
   }
-  // B197 (`m7-b195` seed 3333, min 330): the same for a built smelter module's furnaces: a product the crew can neither
-  // hand-craft nor smelt from ore at a bootstrap site (steel, from plates). An oil refinery's craft waited for 3 steel
-  // ("no source for steel-plate") while the faction's steel column fed every plate to its engine row.
-  const catalog = ctx.brain.catalog
-  for (const e of furnaces.all) {
-    // Perf: `add` ignores an entity already registered (most of these, once supplyModuleFurnaces is on).
-    if (!e.valid || e.unit_number === undefined || seen[e.unit_number]) continue
-    const result = e.get_inventory(defines.inventory.furnace_result)
-    if (result === undefined) continue
-    for (const it of result.get_contents()) {
-      if (hasHandRecipe(it.name) || catalog.oreOf[it.name] !== undefined || catalog.materialSmelts?.[it.name] !== undefined) continue
-      add(e, defines.inventory.furnace_result, "module-furnace", it.name)
-    }
+  for (const e of FRP.moduleFurnaces(ctx.faction.name)) offer(e, defines.inventory.furnace_result, "module-furnace")
+  for (const e of FRP.moduleAssemblers(ctx.faction.name)) offer(e, defines.inventory.crafter_output, "module-out")
+  const byHand = (item: string): { makes: number; needs: { item: string; count: number }[] } | undefined => {
+    const r = handRecipe(ctx.force, item)
+    if (r === undefined || !r.enabled) return undefined
+    return { makes: productAmount(r.recipe, item), needs: r.recipe.ingredients.map((i) => ({ item: i.name, count: i.amount })) }
+  }
+  for (const item of Object.keys(machines).sort()) {
+    if (TR.craftableFrom(item, 1, { ...held }, byHand)) continue
+    // No more than the whole crew can use at once: a stack each.
+    const enough = (prototypes.item[item]?.stack_size ?? 1) * ctx.faction.crew.length
+    for (const m of TR.offered(machines[item], enough)) points.push({ entity: m.entity, inventory: m.inventory, item, kind: m.kind })
   }
   // P74 (c): the steam fuel reserve (own belts and chests holding fuel) while a dead steam block waits for its restart.
   for (const r of FRP.reservePoints(ctx.faction.name, fuel)) add(r.entity, defines.inventory.chest, r.kind, r.item)

@@ -26,8 +26,8 @@ export interface SupplyPoint {
 
 /** B36: source kinds for telemetry. `depot`: a stockpile. */
 /**
- * `module-out` (M7c.8): a production module's assembler output, registered only for products the crew has no other
- * source for; it counts at any amount (its slot holds a few at most, often fewer than `minTake`). `stock-out` (M7d.5): a
+ * `module-furnace` / `module-out`: the output of a factory module's furnace or assembler, taken when no chest or site has the
+ * item (B579), at any amount (an assembler's slot holds a few at most, often fewer than `minTake`). `stock-out` (M7d.5): a
  * stock row's chest (roboports, robots), also at any amount (seed 11: the hub's roboport place job could not take the
  * one roboport made so far, "below minimum 5", and hand-crafted one from 90 plastic).
  */
@@ -131,7 +131,7 @@ function worthTaking(list: Holding[], minTake: number): Holding[] {
   const small: Holding[] = []
   const has: Record<string, boolean> = {}
   for (const h of list) {
-    if (!h.depot && h.kind !== "module-out" && h.kind !== "stock-out" && h.amount < minTake) {
+    if (!h.depot && h.kind !== "module-out" && h.kind !== "module-furnace" && h.kind !== "stock-out" && h.amount < minTake) {
       small.push(h)
       continue
     }

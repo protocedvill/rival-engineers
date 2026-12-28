@@ -2605,7 +2605,8 @@ deleted.
 and pipe pieces) and B574 (entry 12, one rule for handing over a mine). No new number.
 
 **Then (user, in-session 2026-12-27: "Yes, ordering a replacement is fine. [...] Go ahead and delete."):** B575, the next mine for a one-belt port is
-built before the old one goes; the P97 trial (science before stock on shared belts) is deleted with its setting and configs. B576 (entry 4): each oil consumer takes what a built complex has free. No new number.
+built before the old one goes; the P97 trial (science before stock on shared belts) is deleted with its setting and configs. B576 (entry 4): each oil consumer takes what a built complex has free. B577-B579 (entries 18-20): one check for walled-in modules, required solar's chain pinned as priority, one rule for taking from
+machines (offered: a stack for each crew member per item, not a tuned number; `supply-module-furnaces` removed). No new number.
 
 **P101 and P130, first comparison** (6b38be1; five game-hours from one save each, minutes 420-721; `out/checks/p101/compare.py`). Blue packs used:
 

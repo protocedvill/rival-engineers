@@ -11,6 +11,7 @@ import { limitPriority } from "./bottleneck"
 import type { GoalSpec } from "./design"
 import type { FactoryGoal, FactoryState } from "./factory"
 import { servesPower } from "./node-facts"
+import * as CS from "./constraints"
 import { PRIORITY_MAX_FAILS, priorityRoles } from "./priority-builds"
 import { flatOut, MIN_ACTIVE } from "./reconcile"
 
@@ -485,15 +486,27 @@ export function sealHeld(f: FactoryState, tick: number, stallTicks: number): Rec
   return out
 }
 
-/** B291: why a spec waits for a held provider (`sealHeld`), if one feeds it. */
+/** B577 review: a module that moved is no longer walled in: the holds of its output and its input ports end. */
+export function dropHolds(f: Pick<FactoryState, "sealHolds">, role: string): void {
+  const keys: string[] = []
+  for (const [k] of pairs(f.sealHolds ?? {})) if (k === role || string.sub(k as string, 1, role.length + 1) === `${role}.`) keys.push(k as string)
+  for (const k of keys) delete f.sealHolds![k]
+}
+
+/** B291/B577: the goal an edge waits for: its provider's output or its consumer's input port is walled in (`sealHeld`). */
+function heldEdge(e: { from: string; to: string; toPort?: string }, held: Record<string, string>): string | undefined {
+  return held[e.from] ?? held[CS.portKey(e.to, e.toPort ?? "")]
+}
+
+/** B291: why a spec waits for a walled-in module (`sealHeld`), if one feeds it or is fed by it. */
 export function heldBy(spec: Pick<GoalSpec, "kind" | "edges">, held: Record<string, string>): string | undefined {
   // B323 (Codex review of B316): any kind with edges. A busy hold comes from any goal's route failure (a power goal's
   // fuel route from a source whose route a production goal is still building), and only production and mall waited.
   // Growths still don't wait (B291 test): they reroute built routes and are retried on their own schedule.
   if (spec.kind === "grow") return undefined
   for (const e of spec.edges) {
-    const goal = held[e.from]
-    if (goal !== undefined) return `${e.from}'s sealed output moves after goal ${goal} (B291)`
+    const goal = heldEdge(e, held)
+    if (goal !== undefined) return held[e.from] !== undefined ? `${e.from}'s sealed output moves after goal ${goal} (B291)` : `${e.to}'s walled-in ${e.toPort} moves after goal ${goal} (B577)`
   }
   return undefined
 }
@@ -632,13 +645,13 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: v
   return { why, limits: rank, priority: first, restoring: urgent }
 }
 
-/** B442: a goal not started yet leaves the connections from held providers out, where it can go on without them. */
+/** B442: a goal not started yet leaves the connections from or to held modules out, where it can go on without them. */
 export function trimHeld(specs: GoalSpec[], held: Record<string, string>): GoalSpec[] {
   // Copies: the specs belong to the cached design, which still wants the edges left out here.
   return specs.map((spec) => {
     if (spec.kind === "grow") return spec
     const busy: Record<string, boolean> = {}
-    for (const e of spec.edges) if (held[e.from] !== undefined) busy[e.role] = true
+    for (const e of spec.edges) if (heldEdge(e, held) !== undefined) busy[e.role] = true
     const free = withoutBusyEdges(spec, busy)
     return free === undefined ? spec : { ...spec, edges: free }
   })

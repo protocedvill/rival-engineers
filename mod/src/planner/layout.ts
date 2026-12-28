@@ -1622,6 +1622,23 @@ export function sealedGoalPorts(layout: LayoutState, evidence: { kind: string; s
 }
 
 /**
+ * B577: every port a failed plan's router proved walled in, on modules of `layout`: unfed inputs (`sealedGoalPorts`), then
+ * outputs (the start side of a route).
+ */
+export function sealedPorts(layout: LayoutState, evidence: { kind: string; subject: string; sealed?: { side: "start" | "goal"; port: PortRef; edge?: boolean } }[]): { port: PortRef; subject: string; side: "input" | "output" }[] {
+  const out: { port: PortRef; subject: string; side: "input" | "output" }[] = []
+  for (const s of sealedGoalPorts(layout, evidence)) out.push({ port: s.port, subject: s.subject, side: "input" })
+  for (const ev of evidence) {
+    const s = ev.sealed
+    if (ev.kind !== "route" || s === undefined || s.side !== "start" || s.edge === true) continue
+    const m = findModule(layout, s.port.module)
+    const p = m !== undefined ? findPort(m, s.port.port) : undefined
+    if (p !== undefined && (p.kind === "belt-out" || p.kind === "pipe-out")) out.push({ port: s.port, subject: ev.subject, side: "output" })
+  }
+  return out
+}
+
+/**
  * B83: whether any of routes `rids` brings items to port `to` in the layout: a plain route ends on the port's tile; a
  * provider-group merge (side-load or splitter) lands if the route owning its trunk tile does, followed a few hops.
  * vps-b81-r5480563 (and vps-d68a): copper side-load stubs onto a trunk the layout no longer had; every entity of the

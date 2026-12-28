@@ -34,7 +34,7 @@ export const CONSTRAINT_SCOPE = {
   fallback: "item",
   /** B184: a steam-block role that found no shore: it is planned inland, fed by a water pump. */
   inlandPower: "provider",
-  /** B185: a fuel no new steam-block supply could find: new power comes from solar fields. */
+  /** B185: a fuel no new steam-block supply could find, or `water` (B580): new power comes from solar fields. */
   solarPower: "item",
   /** D82 a: a built module (node id) whose in-place upgrade got stuck: it grows by expansion only. */
   noUpgrade: "provider",

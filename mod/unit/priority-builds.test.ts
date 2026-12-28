@@ -64,6 +64,15 @@ test("B572: a new kind of priority build is one more target, and its whole chain
   PRIORITY_TARGETS.pop()
 })
 
+test("B578: when solar is required, what makes its parts is a priority build, all the way up", () => {
+  // User, in-session 2026-12-27: "if solar is decided as required because of problems with coal or water supply, then
+  // it's \"supply chain\" should count as priority". Its rows are stock rows (design.ts `powerStock`), so D88 covers them.
+  const specs = [goal(["stock:solar-panel"], [["silicon", "stock:solar-panel"]]), goal(["silicon"], [["mine", "silicon"]]),
+    goal(["stock:accumulator"], [["battery", "stock:accumulator"]]), goal(["battery"], [["acid", "battery"]]), goal(["acid"], [])]
+  const g = newGraph()
+  eq(names(priorityRoles(g, specs)), "acid battery mine silicon stock:accumulator stock:solar-panel", "without any robots")
+})
+
 test("B572: rows for hand-crafted buildings count once robots are coming (B326)", () => {
   const g = newGraph()
   node(g, "stock:stone-furnace", "built", { generatedStock: true })

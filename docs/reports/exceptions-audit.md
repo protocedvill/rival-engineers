@@ -21,6 +21,9 @@ were good to go or not, in little batches." Nothing below is built before the us
 | 8 | fixed as B572 (user, in-session 2026-12-27): "8 is good, and in fact other things in the future may also be priority, so make it flexible. But yes, priority build counts everything up the chain." |
 | 9 | fixed as B573 (user, in-session 2026-12-27): "9 yes handle those" |
 | 12 | fixed as B574; its gap (nothing planned while the old mine stands) as B575 (user, in-session 2026-12-27): "12 go ahead" |
+| 18 | fixed as B577 (user, in-session 2026-12-27): "18 yes" |
+| 19 | closed, the wait stays for solar only; required solar's supply chain is priority, pinned as B578 (user, in-session 2026-12-27) |
+| 20 | fixed as B579 (user, in-session 2026-12-27): "20 Sounds good"; machines are the last resort, finished smelters included |
 | the rest | not started |
 
 **Entry 3, measured** (`out/checks/spare/`; 1,081 hourly graphs of 141 `c*` games, from 4 h). Correction to the audit: P96's approved text says the

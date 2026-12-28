@@ -19,7 +19,7 @@ import * as DS from "./design"
 import { markDirty, terrainView } from "../planner/terrain"
 import { findEntities } from "../work"
 import { resyncReserved } from "./evict"
-import type { FactoryState } from "./factory"
+import type { FactoryState, FactoryGoal } from "./factory"
 import * as RE from "./retire"
 import * as ST from "./stage"
 import * as CS from "./constraints"
@@ -635,6 +635,19 @@ function pendingRebuild(f: FactoryState, role: string): boolean {
     (g.nodes.some((n) => n.role === role) || g.edges.some((e) => e.from === role || e.to === role)))
 }
 
+/**
+ * B580 (user, in-session 2026-12-27: "Yes steam plant with no water can switch to solar"): the inland steam block (B184) of `goal`
+ * found no shore for its pump either, or no path for its pipe: new power comes from solar fields, as without coal (B185). Returns
+ * whether the goal can be designed again at once as solar: not while machines cannot make solar's parts (B194), nor for the
+ * first plant, which is always steam (`design.ts` `allocatePowerPool`): those wait and look for water again (B53).
+ */
+export function solarForWater(ctx: FuelCtx, goal: Pick<FactoryGoal, "id" | "nodes">, design: DS.DesignContext): boolean {
+  const c = (ctx.f.constraints ??= {})
+  if (!CS.has(c, "solarPower", "water")) log(`[rival-engineers] faction ${ctx.faction.name}: no water reaches a steam block (goal ${goal.id}): new power comes from solar fields (B580)`)
+  CS.setValue(c, "solarPower", "water", 0)
+  return !goal.nodes.some((n) => n.role === "power") && DS.solarBuildable(design)
+}
+
 export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string, depth = 0, heir?: string): void {
   const f = ctx.f
   const m = findModule(f.layout, n.id)!
@@ -733,6 +746,7 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
     LG.removeNode(f.graph, d.id)
     if (f.rebuildFailedNeed !== undefined) delete f.rebuildFailedNeed[d.id]
     CS.dropRole(f.constraints, d.role)
+    GH.dropHolds(f, d.role)
   }
   // B507: the belts handed to another producer (`rerootOutputs`) keep their connections, from it.
   const adopted = adoptFeeds(f.graph, f.layout, fedBy, ctx.tick)

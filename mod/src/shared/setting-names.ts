@@ -159,7 +159,6 @@ export const Settings = {
   depotFreeStacks: "rival-engineers-depot-free-stacks",
   depotFreePerUsed: "rival-engineers-depot-free-per-used",
   crewEquipment: "rival-engineers-crew-equipment",
-  supplyModuleFurnaces: "rival-engineers-supply-module-furnaces",
   crewVehicle: "rival-engineers-crew-vehicle",
   crewVehicleFuel: "rival-engineers-crew-vehicle-fuel",
   crewVehicleFuelCount: "rival-engineers-crew-vehicle-fuel-count",

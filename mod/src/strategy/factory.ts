@@ -25,7 +25,6 @@ import type { BuildCheck } from "../planner/conflicts"
 import { planReroute } from "../planner/reroute"
 import * as RI from "../planner/riders"
 import { CompareOptions, CompareResult, ConnectionRequest, logisticsFirst, ModuleRequest, overlongSegment, PlanEvidence, PlanRequest, portFedByOther } from "../planner/plan"
-import * as PLC from "../planner/placement"
 import * as PW from "../planner/power"
 import * as BP from "./built-poles"
 import { claimOreField, claimOwner, foreignEntitiesOn } from "../world/claims"
@@ -304,8 +303,9 @@ export interface FactoryState extends LatePoleState {
   /** B253: reconciler reroutes deferred because a plan or build was in progress (remedy key -> tick); new plans wait. */
   rerouteWaits?: Record<string, number>
   /**
-   * B291: built providers whose output lane is sealed while the goal that must finish before they move still builds
-   * (role → that goal and the tick the hold began). Production fed by one waits instead of failing plan after plan.
+   * B291: built modules with a walled-in lane while the goal that must finish before they move still builds: by role for
+   * an output, by `role.port` for an input (B577) → that goal and the tick the hold began. A goal that needs the lane waits
+   * instead of failing plan after plan.
    */
   sealHolds?: Record<string, { goal: string; tick: number }>
   /** Telemetry: construction robots in the hub's network when the crew last checked it (`strategy/robots.ts`). */
@@ -2409,6 +2409,11 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
       transitionGoal(g, "failed")
       g.deferred = true
       if (gone.kind === "site") {
+        // B580: designed again at once if that gives solar; else power stays steam and the pause below holds.
+        if (g.kind === "power" && FR.waterless(failures, g.nodes) && FU.solarForWater(ctx, g, designContext(ctx))) {
+          g.reason = `no water for steam, solar instead: ${g.reason}`
+          return
+        }
         // B53 (user, 2026-10-20): no site in the region (e.g. no shore for a steam block) stays true for a while.
         if (ctx.config.factorySiteRetryMinutes > 0) {
           f.siteRetry ??= {}
@@ -2469,13 +2474,16 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
       transitionGoal(g, "failed")
       // B191 (trigger user-approved in-session, 2026-11-11): a steam block's fuel route found no path after every plan: solar, as B185's no-patch.
       const fuel = ctx.faction.brain!.catalog.fuel
+      // B580: the pump's shores are all built out (B403), or its pipe found no path, on every plan.
+      const dry = g.kind === "power" && (FR.waterless(failures, g.nodes) || FR.unreachableFuel(failureFacts, "water", NF.rolePower).length > 0)
+      const solar = dry && FU.solarForWater(ctx, g, designContext(ctx))
       for (const role of FR.unreachableFuel(failureFacts, fuel, NF.rolePower)) {
         if (!CS.has(f.constraints, "solarPower", fuel)) log(`[rival-engineers] faction ${ctx.faction.name}: no path for ${fuel} to ${role} after ${g.attempts} plans (goal ${g.id}): new power comes from solar fields (B191)`)
         CS.setValue((f.constraints ??= {}), "solarPower", fuel, ST.patchCount(ctx.faction.brain!.patches, fuel))
       }
       // B53 (user, 2026-10-20): no site in the region (e.g. no shore for a steam block) stays true for a while: goals of
       // this kind wait `factory-site-retry-minutes` instead of planning again at once, forever.
-      if (failures.some((x) => x.failure.kind === "no-site") && ctx.config.factorySiteRetryMinutes > 0) {
+      if (!solar && (dry || failures.some((x) => x.failure.kind === "no-site")) && ctx.config.factorySiteRetryMinutes > 0) {
         f.siteRetry ??= {}
         f.siteRetry[g.kind] = ctx.tick + ctx.config.factorySiteRetryMinutes * 3600
         log(`[rival-engineers] faction ${ctx.faction.name}: SITE RETRY PAUSE (B53): ${g.kind} goal ${g.id} failed all ${g.attempts} plans (${g.reason}; region radius up to ${g.radius}); no ${g.kind} goal plans for ${ctx.config.factorySiteRetryMinutes} game-min, until tick ${f.siteRetry[g.kind]} (setting factory-site-retry-minutes)`)
@@ -2838,6 +2846,8 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   g.plannedTick = ctx.tick
   g.progressTick = ctx.tick
   const s = job.stats
+  // B580: a steam block or a pump found water after all: the next power may be steam again.
+  if (g.nodes.some((n) => n.generator === "steam-block" || n.generator === "water-pump")) CS.remove(f.constraints, "solarPower", "water")
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} (${g.kind}) planned in ${entry.scanTicks + entry.planTicks} ticks (work ${s.work}, ${s.searches} searches, ${s.ripups} rip-ups): ${parts.modules.length} modules, ${parts.routes.length} routes, ${parts.poles.length} poles`)
   // B469: an empty pole repair "built" every 70 min while 75% of a mine stood unpowered; the reason was never logged.
   for (const [owner, why] of pairs(job.poleJob?.partial ?? {})) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} leaves part of ${owner} off the grid: ${why}`)
@@ -3234,7 +3244,10 @@ function relocateGoal(ctx: Ctx, g: FactoryGoal, entry: Entry, what: string): voi
     if (m !== undefined) for (let x = m.rect.x - 1; x <= m.rect.x + m.rect.w; x++) for (let y = m.rect.y - 1; y <= m.rect.y + m.rect.h; y++) delete reserved[tkey(x, y)]
   }
   resyncReserved(ctx.faction, f.layout)
-  for (const n of g.nodes) LG.removeNode(f.graph, n.id)
+  for (const n of g.nodes) {
+    LG.removeNode(f.graph, n.id)
+    GH.dropHolds(f, n.role)
+  }
   // eff3 seed 11 (g100, 9.0 h): a goal reworking built connections gave up and dropped their edges, while the routes they
   // had before it stayed in the layout, fixed on their ports (B202's leftover). The design asked for them again and
   // every search met its own installed copy: a false seal that tore down three working modules. An edge whose routes
@@ -3581,23 +3594,20 @@ function markSealedNoFeed(ctx: Ctx, evidence: PlanEvidence[], g: FactoryGoal): v
 /**
  * B57 (seed 555555): the plan's seal check proved the goal end of a connection walled in, and that end is a built
  * module's unconnected input (the labs' green-science input in a pocket). No plan can feed it there: relocate the module
- * (as P36 / B51: deconstructed, out of the layout and graph; the design plans it again). Checked again on the faction's
- * own layout first (the failed plan's own modules may be what walled it in), and not while another goal builds a
- * connection to or from it. Returns the relocated role.
+ * (as P36 / B51: deconstructed, out of the layout and graph; the design plans it again). M7d.5: the same for a built
+ * provider's output: a later fixed route or a tree at the port can wall it in, and the consumer is innocent. Not while
+ * another goal builds a connection to or from the module: until then the goals that need the port wait (`sealHolds`).
+ * Returns the relocated role.
  */
 function relocateSealed(ctx: Ctx, g: FactoryGoal, evidence: PlanEvidence[]): string | undefined {
   const f = ctx.f
-  const t = storage.terrains?.[f.terrain]
-  if (t === undefined) return undefined
-  const escape = policyFor(ctx.config).placement.portEscape ?? 0
-  const view = FU.laneView(ctx.faction, terrainView(t))
   // B63: trust the router's proof. It names the *consumer's own input port* in every measured join failure
   // (3891760 n1.in-fuel, 1376111 n8.in-ore, 6752307 n23.in-iron-plate). The old second opinion here (`sealedInputs`,
   // a 32-tile lane-escape check) disagreed in all three and vetoed the only cheap remedy. A flood that hit the window
   // edge (`edge`) is not enclosure: the wider-window replan above answers that first.
-  for (const { port, subject } of LO.sealedGoalPorts(f.layout, evidence)) {
-    const id = port.module
-    const n = f.graph.nodes[id]
+  // B577 (user, in-session 2026-12-27): inputs and outputs by one rule.
+  for (const s of LO.sealedPorts(f.layout, evidence)) {
+    const n = f.graph.nodes[s.port.module]
     if (n === undefined) continue
     let busy: string | undefined
     for (const o of f.goals) {
@@ -3605,64 +3615,17 @@ function relocateSealed(ctx: Ctx, g: FactoryGoal, evidence: PlanEvidence[]): str
       for (const e of o.edges) if (e.from === n.role || e.to === n.role) busy = o.id
     }
     if (busy !== undefined) {
-      log(`[rival-engineers] faction ${ctx.faction.name}: B57 ${n.role} (${id}) has its ${port.port} lane walled in; relocation waits for goal ${busy}`)
+      log(`[rival-engineers] faction ${ctx.faction.name}: ${n.role} (${n.id}) has its ${s.port.port} ${s.side} lane walled in; relocation waits for goal ${busy} (B57)`)
+      // B291: goals that need the port wait for that goal instead of failing again.
+      ;(f.sealHolds ??= {})[s.side === "output" ? n.role : CS.portKey(n.role, s.port.port)] ??= { goal: busy, tick: ctx.tick }
       continue
     }
-    FU.relocate(ctx, n, `B57 ${n.role}`, `has its ${port.port} lane walled in (goal ${g.id}: ${subject})`)
-    return n.role
-  }
-  // M7d.5: the seal can be on a built provider's output side. A later fixed route (or a tree at the port) can wall in
-  // that output; the consumer is innocent, so moving the goal or forking a provider for the consumer cannot help. Move
-  // the provider and let the design plan its replacement.
-  for (const ev of evidence) {
-    if (ev.kind !== "route") continue
-    const sealed = ev.sealed
-    if (sealed === undefined || sealed.side !== "start" || sealed.edge === true) continue
-    const n = f.graph.nodes[sealed.port.module]
-    if (n === undefined) continue
-    const m = LO.findModule(f.layout, n.id)
-    if (m === undefined) continue
-    const p = LO.findPort(m, sealed.port.port)
-    if (p === undefined || (p.kind !== "belt-out" && p.kind !== "pipe-out")) continue
-    let busy: string | undefined
-    for (const o of f.goals) {
-      if (o === g || (o.status !== "building" && o.status !== "planning")) continue
-      for (const e of o.edges) if (e.from === n.role || e.to === n.role) busy = o.id
+    if (s.side === "output") {
+      // B233: its replacement is planned with this consumer, so the route out is part of choosing its place.
+      const [consumer] = string.match(s.subject, "=>([^%.]+)%.")
+      if (consumer !== undefined) (f.coPlan ??= {})[n.role] = consumer
     }
-    if (busy !== undefined) {
-      log(`[rival-engineers] faction ${ctx.faction.name}: ${n.role} (${n.id}) has its ${sealed.port.port} output lane sealed; relocation waits for goal ${busy}`)
-      // B291: its consumers' goals wait for that goal instead of failing again.
-      ;(f.sealHolds ??= {})[n.role] ??= { goal: busy, tick: ctx.tick }
-      continue
-    }
-    // B233: its replacement is planned with this consumer, so the route out is part of choosing its place.
-    const [consumer] = string.match(ev.subject, "=>([^%.]+)%.")
-    if (consumer !== undefined) (f.coPlan ??= {})[n.role] = consumer
-    FU.relocate(ctx, n, `output-sealed ${n.role}`, `has its ${sealed.port.port} output lane sealed (goal ${g.id}: ${ev.subject})`)
-    return n.role
-  }
-  // B61 (2229258): a route can fail from the start side while its goal module's input lane is also sealed. The seal
-  // evidence may name the start, so the B57 loop above never sees the real walled-in consumer. Inspect the goal module of
-  // every failed route, and relocate that consumer when its own input lane cannot lead out.
-  if (escape <= 0) return undefined
-  for (const ev of evidence) {
-    if (ev.kind !== "route" || ev.sealed?.edge === true) continue
-    const [role] = string.match(ev.subject, "=>([^%.]+)%.")
-    if (role === undefined) continue
-    let n: LogicalNode | undefined
-    for (const x of g.nodes) if (x.role === role) n = f.graph.nodes[x.id]
-    if (n === undefined || LO.findModule(f.layout, n.id) === undefined) continue
-    if (PLC.sealedInputs(f.layout, view, n.id, {}, escape).length === 0) continue
-    let busy: string | undefined
-    for (const o of f.goals) {
-      if (o === g || (o.status !== "building" && o.status !== "planning")) continue
-      for (const e of o.edges) if (e.from === n.role || e.to === n.role) busy = o.id
-    }
-    if (busy !== undefined) {
-      log(`[rival-engineers] faction ${ctx.faction.name}: B61 ${n.role} (${n.id}) has a sealed input lane; relocation waits for goal ${busy}`)
-      continue
-    }
-    FU.relocate(ctx, n, `B61 ${n.role}`, `has a sealed input lane (goal ${g.id}: ${ev.subject})`)
+    FU.relocate(ctx, n, `B57 ${n.role}`, `has its ${s.port.port} ${s.side} lane walled in (goal ${g.id}: ${s.subject})`)
     return n.role
   }
   return undefined
