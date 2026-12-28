@@ -7,7 +7,7 @@ import { decodeWells, encodeWells } from "../modules/generators"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { ModuleDef } from "../modules/types"
 import type { PlacedModule } from "../planner/layout"
-import { boxTiles } from "../planner/grid"
+import { boxTiles, manhattan } from "../planner/grid"
 import type { Rect, Vec } from "../planner/grid"
 import type { ConnectionRequest } from "../planner/plan"
 import { isStructure } from "../planner/terrain"
@@ -87,7 +87,7 @@ function wellTaken(surface: LuaSurface, at: Vec): boolean {
   return findEntities(surface, { type: "mining-drill", area, limit: 1 }).length > 0 || findEntities(surface, { ghost_type: "mining-drill", area, limit: 1 }).length > 0
 }
 
-export function fieldModule(surface: LuaSurface, force: string, region: Rect, known: (this: void, cx: number, cy: number) => boolean, center: Vec, resource: string, need: number, pumpjack: string, make: (this: void, params: Record<string, unknown>) => ModuleDef, taken?: Record<string, boolean>, avoid: Rect[] = [], claimed?: (this: void, x: number, y: number) => boolean): { def: ModuleDef; at: Vec } | undefined {
+export function fieldModule(surface: LuaSurface, force: string, region: Rect, known: (this: void, cx: number, cy: number) => boolean, center: Vec, resource: string, need: number, pumpjack: string, make: (this: void, params: Record<string, unknown>) => ModuleDef, taken?: Record<string, boolean>, avoid: Rect[] = [], claimed?: (this: void, x: number, y: number) => boolean, reach?: (this: void, at: Vec) => boolean): { def: ModuleDef; at: Vec } | undefined {
   // B115: only known ground (the plan's chunk rule), generated now if it is not yet: a mine's patch search generates its
   // chunks through the planner's terrain scan, this search reads the surface directly.
   const chunks: Vec[] = []
@@ -160,6 +160,13 @@ export function fieldModule(surface: LuaSurface, force: string, region: Rect, kn
     }
     if (best === undefined) return undefined
     tried[best.i] = true
+    // P142: a field across water that no pipe can cross is no field.
+    let at: Vec | undefined
+    for (let i = 0; i < wells.length; i++) if (field[i] === best.i && (at === undefined || manhattan(wells[i], center) < manhattan(at, center))) at = wells[i]
+    if (reach !== undefined && !reach({ x: at!.x, y: at!.y })) {
+      log(`[rival-engineers] ${resource} field at ${at!.x},${at!.y}: no ground leads there (P142)`)
+      continue
+    }
     const built = layField(surface, wells.filter((_, i) => field[i] === best!.i), resource, pumpjack, make, avoid, claimed)
     if (built !== undefined) return built
   }

@@ -245,7 +245,7 @@ export interface PlanJob {
   /** M7: the fluid connection being routed (its search runs over several steps). */
   pipe?: PipeJob
   /**
-   * B383: chunks of unknown ground a failed pipe search reached; the runtime scans them (generating them if needed) and
+   * B383: chunks of unknown ground a failed pipe search reached (P142: or that lie between a mine's ore and what it feeds); the runtime scans them (generating them if needed) and
    * holds the plan until they are scanned, then the search starts over. `groundRounds` counts the rounds so far.
    */
   wantGround?: { x: number; y: number }[]
@@ -1511,8 +1511,16 @@ function searchPlacement(job: PlanJob, s: PlacementSearch, terrain: TerrainView,
     const y1 = math.min(r.y, f.y - half)
     s.req.region = { x: x1, y: y1, w: math.max(r.x + r.w, f.x + half) - x1, h: math.max(r.y + r.h, f.y + half) - y1 }
   }
+  if (s.req.def.site === "resource-patch") {
+    // P142: as far round as the widest route search goes (`widenSearch`: nine margins, the plan's own scale included).
+    s.req.ground = { margin: (policy.router.margin * 9) / (job.request.windowScale ?? 1), crossing: math.max(0, job.tier.maxUnderground - 1), ask: job.scanGround === true }
+  }
   const used = stepPlacement(s, job.layout, terrain, p, budget)
   keepDeadPatches(job, s)
+  if (s.wantGround !== undefined) {
+    job.wantGround = s.wantGround
+    s.wantGround = undefined
+  }
   job.stats.placeWork += used
   job.stats.candidates = (job.stats.candidates ?? 0) + (s.candidates ?? 0) - c0
   return used
@@ -2626,7 +2634,7 @@ export function stepPlan(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, 
     if (job.lanes.length > 0) job.laneBase = cloneLayout(job.layout)
     used += job.lanes.length
   }
-  while (used < budget && (job.phase === "place" || job.phase === "route" || job.phase === "compare" || job.phase === "poles")) {
+  while (used < budget && job.wantGround === undefined && (job.phase === "place" || job.phase === "route" || job.phase === "compare" || job.phase === "poles")) {
     const before = used
     if (job.phase === "place") used += placeStep(job, terrain, facts, policy, budget - used)
     else if (job.phase === "route") used += routeStep(job, terrain, facts, policy, budget - used)

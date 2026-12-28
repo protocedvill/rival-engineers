@@ -20,6 +20,7 @@ import { laneTag } from "./claim-tags"
 import { rateOf } from "../modules/rates"
 import { EgressGround, EgressJob, newEgress, stepEgress } from "./egress"
 import { defPipeFluids, fluidConflicts, fluidRouteMap, modulePipeRim, pipeFaceKey, routeFluidMaps, routePipeFluids } from "./fluids"
+import * as GROUND from "./ground"
 import { CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, manhattan, OWN, Rect, rectContains, ROCK, isWet, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
 import { commitModule, dependentRoutes, findModule, isPoleTag, Route, growthEnd, growthStrip, LayoutState, layoutMargins, lineKey, markModule, PlacedModule, pipeLine, portApproach, portOutside, portTag, portTile, spanConflicts, unmarkModule, growthUnitRects } from "./layout"
 import { CandidateFeatures, LayoutPolicy, packingScorer, placementTerms } from "./policy"
@@ -57,6 +58,8 @@ export interface PlacementRequest {
    * before it fails; the design plans a parallel provider for what the smaller mine cannot make (B60).
    */
   fallbacks?: ModuleDef[]
+  /** P142: a mine's patch must be joined to what it feeds by ground a route may take (absent: not checked). */
+  ground?: GROUND.GroundRules
 }
 
 /** D57: a connected patch of free ore a new mine may use. */
@@ -70,6 +73,8 @@ export interface SitePatch {
   /** Distance from the request centre to its nearest free ore tile, plus `newField` for a fresh field. */
   rank: number
   fresh: boolean
+  /** P142: its free ore tile nearest the request centre (absent in a search saved before it). */
+  at?: Vec
 }
 
 interface TDef {
@@ -102,6 +107,9 @@ export interface PlacementSearch {
   patchIdx?: number
   patch?: SitePatch & { r: number }
   deadFound?: Record<string, string>
+  /** P142: whether ground leads from each patch to what the mine feeds, by patch key; the chunks to look at first. */
+  joined?: Record<string, boolean>
+  wantGround?: Vec[]
   /** D57: patches tried (searched or skipped as remembered dead). */
   patchesTried?: number
   /** B393: the request's `fallbacks` already switched to (0: still the requested def). */
@@ -338,17 +346,13 @@ function buildPatches(s: PlacementSearch, state: LayoutState, terrain: TerrainVi
   const found = freeOrePatches(state, terrain, policy, resource, s.req.region, s.req.id)
   for (const p of found.patches) {
     if (p.keys.length < need) continue
-    let near = math.huge
-    for (const k of p.keys) {
-      const x = keyX(k)
-      const y = keyY(k)
-      near = math.min(near, math.sqrt((x - c.x) * (x - c.x) + (y - c.y) * (y - c.y)))
-    }
+    const at = GROUND.nearestTile(p.keys, c)
+    const near = math.sqrt((at.x - c.x) * (at.x - c.x) + (at.y - c.y) * (at.y - c.y))
     const { x1, y1, x2, y2 } = p
     const box = { x: x1, y: y1, w: x2 - x1 + 1, h: y2 - y1 + 1 }
     let fresh = true
     for (const r of mines) if (r.x < box.x + box.w && box.x < r.x + r.w && r.y < box.y + box.h && box.y < r.y + r.h) fresh = false
-    s.patches.push({ key: patchKey(resource, { x1, y1, x2, y2 }), tiles: p.keys.length, x1, y1, x2, y2, rank: near + (fresh ? newField : 0), fresh })
+    s.patches.push({ key: patchKey(resource, { x1, y1, x2, y2 }), tiles: p.keys.length, x1, y1, x2, y2, rank: near + (fresh ? newField : 0), fresh, at })
   }
   s.patches.sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.x1 !== b.x1 ? a.x1 - b.x1 : a.y1 - b.y1))
   return 1 + found.tiles / 8
@@ -454,6 +458,27 @@ function patchArea(p: SitePatch, margin: number): Rect {
 }
 
 /**
+ * P142: whether ground leads from patch `p` to what the mine feeds (the connection's other end, else the centre).
+ * Undefined while unknown ground must be looked at first (`s.wantGround`).
+ */
+function patchJoined(s: PlacementSearch, terrain: TerrainView, p: SitePatch): { joined?: boolean; work: number } {
+  const rules = s.req.ground
+  const seen = (s.joined ??= {})
+  if (rules === undefined || seen[p.key] !== undefined) return { joined: seen[p.key] ?? true, work: 0 }
+  let to: Vec | undefined
+  for (const [, t] of pairs(s.req.targets)) if (to === undefined || tkey(math.floor((t as Vec).x), math.floor((t as Vec).y)) < tkey(math.floor(to.x), math.floor(to.y))) to = t as Vec
+  const at = p.at ?? { x: math.floor((p.x1 + p.x2) / 2), y: math.floor((p.y1 + p.y2) / 2) }
+  const r = GROUND.groundBetween(terrain, at, to ?? s.req.center, rules)
+  if (r.status === "unknown") {
+    s.wantGround = r.chunks
+    return { work: r.work }
+  }
+  seen[p.key] = r.status === "connected"
+  if (r.status === "cut" && planTrace.sink !== undefined) traceEvent(`module ${s.req.id}: P142 no ground leads to the patch at ${at.x},${at.y}`)
+  return { joined: seen[p.key], work: r.work }
+}
+
+/**
  * D57: starts the window search on the next ranked patch, skipping (c) those remembered as having no room under the
  * same terrain; fails once none is left. Returns the work.
  */
@@ -475,6 +500,14 @@ function nextPatch(s: PlacementSearch, state: LayoutState, terrain: TerrainView,
         if (plain === stamp || sized === stamp) continue
       }
     }
+    const g = patchJoined(s, terrain, p)
+    used += g.work
+    if (g.joined === undefined) {
+      s.patchIdx = s.patchIdx! - 1
+      s.patchesTried = s.patchesTried! - 1
+      return used
+    }
+    if (!g.joined) continue
     // Module centres anywhere over the patch's box (and half a footprint past it).
     const r = math.ceil(math.max(p.x2 - p.x1 + 1, p.y2 - p.y1 + 1) / 2) + 1
     s.patch = { ...p, r }
@@ -496,7 +529,11 @@ function nextPatch(s: PlacementSearch, state: LayoutState, terrain: TerrainView,
   s.phase = "failed"
   const ore = s.req.def.anchor?.resource
   const sizes = fallbacks.length > 0 ? `, ${fallbacks.length + 1} mine sizes` : ""
-  s.failure = list.length === 0 ? planFailure("no-patch", `no free ${ore ?? "ore"} patch in the region${sizes}`, ore) : planFailure("no-position", `no feasible position (${s.patchesTried ?? 0} of ${list.length} patches tried${sizes})`, ore)
+  // P142: ore no route can get to is no ore: the search for it goes on elsewhere (D62).
+  let cut = 0
+  for (const p of list) if (s.joined?.[p.key] === false) cut++
+  const apart = cut > 0 ? `; ${cut} cut off by water (P142)` : ""
+  s.failure = list.length === cut ? planFailure("no-patch", `no free ${ore ?? "ore"} patch in the region${sizes}${apart}`, ore) : planFailure("no-position", `no feasible position (${s.patchesTried ?? 0} of ${list.length} patches tried${sizes}${apart})`, ore)
   s.reason = s.failure.reason
   if (s.trace !== undefined) finishTrace(s, state, terrain, policy)
   return used
@@ -1503,7 +1540,7 @@ export function stepPlacement(s: PlacementSearch, state: LayoutState, terrain: T
     }
   }
   let used = 0
-  while (used < budget && (s.phase === "site" || s.phase === "sat" || s.phase === "scan")) {
+  while (used < budget && s.wantGround === undefined && (s.phase === "site" || s.phase === "sat" || s.phase === "scan")) {
     if (s.phase === "site" && isMining(s.req.def)) {
       used += nextPatch(s, state, terrain, policy)
     } else if (s.phase === "site") {

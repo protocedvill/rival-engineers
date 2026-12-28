@@ -110,7 +110,7 @@ export interface PoleWait {
 
 export interface PlannerEntry {
   id: string
-  /** B383: waiting for the unknown ground a pipe search asked for (`PlanJob.wantGround`) to be scanned. */
+  /** B383, P142: waiting for the unknown ground a pipe search or a mine's site asked for (`PlanJob.wantGround`) to be scanned. */
   groundWait?: { x: number; y: number }[]
   groundSince?: number
   surface: string
@@ -505,6 +505,10 @@ export function claimView(name: string | undefined, surface: string, base: Terra
         ? (resource, rect) => (fields.length > 0 ? base.oreTiles!(resource, rect).filter((k) => !claimed(fields, k)) : base.oreTiles!(resource, rect))
         : undefined,
     stamp: base.stamp,
+    dryChunk: base.dryChunk,
+    fillReach,
+    // The terrain behind the view is the faction's own, whose memo also tells what the crew can fill.
+    groundMemo: base.groundMemo !== undefined ? (crossing) => base.groundMemo!(crossing, fillReach) : undefined,
   }
 }
 
@@ -569,14 +573,14 @@ export function stepEntry(entry: PlannerEntry, budget?: number): void {
       entry.job!.wantGround = undefined
       entry.groundWait = fresh
       entry.groundSince = game.tick
-      log(`[rival-engineers] plan ${entry.id}: a pipe search reached unknown ground; scanning ${fresh.length} chunks, then searching again (B383)`)
+      log(`[rival-engineers] plan ${entry.id}: unknown ground lies on its way; scanning ${fresh.length} chunks, then searching again (B383, P142)`)
     }
     if (entry.groundWait !== undefined) {
       // Only the chunks asked for (the faction terrain's queue also holds routine rescans).
       // Review guard: a chunk that never gets scanned must not hold the plan for good (GROUND_WAIT_TICKS, agent value).
       if (game.tick - (entry.groundSince ?? game.tick) < GROUND_WAIT_TICKS) {
         for (const ch of entry.groundWait) if (t.chunks[tkey(ch.x, ch.y)] === undefined) return
-      }
+      } else entry.job!.scanGround = false // P142: it cannot be looked at: planned without it, never asked for again.
       entry.groundWait = undefined
       entry.groundSince = undefined
     }

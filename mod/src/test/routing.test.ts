@@ -4,11 +4,12 @@ import { moduleId, connectionId } from "../shared/ids"
 import { addClearJob, addStockpile, createFaction, destroyFaction } from "../jobs/faction"
 import { hold, release } from "../jobs/held"
 import { prototypeFacts } from "../modules/prototype-facts"
+import { generatedModule } from "../modules/library"
 import { ModuleDef } from "../modules/types"
 import { moduleEntities, routeEntities } from "../planner/build-list"
 import { beltTiers, decideOverflow, availableTiers } from "../planner/capacity"
 import { buildGraph } from "../planner/graph"
-import { FREE, Rect, TerrainView, WATER } from "../planner/grid"
+import { FREE, Rect, TerrainView, tkey, WATER } from "../planner/grid"
 import { fillReachTiles } from "../character/cliffs"
 import { commitModule, findModule, LayoutState, newLayout, PlacedModule } from "../planner/layout"
 import { newRoutingJob, PlanRequest, runJob } from "../planner/plan"
@@ -758,6 +759,66 @@ describe("M4b routing", () => {
     assert(claimView(faction.name, s.name, terrainView(t)).block(mid.x, mid.y) !== WATER, "joined to the mainland: land again")
     deleteTerrain(t.id)
   })
+
+  // P142 (user, in-session 2026-12-28; B606): a mine was planned across a lake 44 times. Ground nobody looked at between
+  // the ore and the base is generated and scanned first; ore behind water no belt can cross is no ore.
+  for (const moat of [false, true]) {
+    test(`P142: ${moat ? "ore behind a wide moat is left out, so the search for ore goes on" : "the unknown ground between a mine's ore and the base is looked at, then the belt is planned"}`, () => {
+      const lab = createLab(144)
+      const s = lab.surface
+      const faction = createFaction(`p142-${moat ? "moat" : "gap"}-${game.tick}`, { position: at(lab, -120, 12), crew: 1 })
+      const ox = math.floor(lab.origin.x)
+      const oy = math.floor(lab.origin.y)
+      for (let x = 0; x < 24; x++) for (let y = -12; y < 12; y++) s.create_entity({ name: "iron-ore", position: { x: ox + 80 + x + 0.5, y: oy + y + 0.5 }, amount: 5000 })
+      if (moat) {
+        const tiles = []
+        for (let x = 40; x < 144; x++) for (let y = -52; y < 52; y++) if (x < 52 || x >= 132 || y < -40 || y >= 40) tiles.push({ name: "water", position: { x: ox + x, y: oy + y } })
+        s.set_tiles(tiles)
+      }
+      const sink: ModuleDef = {
+        id: "b", source: "generated", footprint: { w: 1, h: 1 }, entities: [], recipes: [], machines: [], rates: { inputs: [], outputs: [] }, requiresTech: [], rotatable: false,
+        ports: [{ id: "in", kind: "belt-in", pos: { x: 0.5, y: 0.5 }, dir: 12, item: "iron-ore" }],
+      } as unknown as ModuleDef
+      const layout = newLayout()
+      const x = ox - 110
+      commitModule(layout, { id: moduleId("b"), canonical: sink, def: sink, transform: { rot: 0, mirror: false }, origin: { x, y: oy }, rect: { x, y: oy, w: 1, h: 1 } } as PlacedModule, prototypeFacts, 0)
+      storage.factories ??= {}
+      storage.factories[faction.name] = { layout } as never
+      const id = `p142-${faction.name}`
+      const request: PlanRequest = {
+        modules: [{ id: moduleId("mine"), def: generatedModule("mining-outpost", { resource: "iron-ore", rows: 2, sides: 2 }) }],
+        connections: [{ id: connectionId("c"), from: { module: moduleId("mine"), port: "out" }, to: { module: moduleId("b"), port: "in" } }],
+        center: { x, y: oy },
+        region: { x: ox - 140, y: oy - 60, w: 280, h: 120 },
+      }
+      // The base's surroundings and the ore are known, the ground between them is not.
+      const known = { home: { x: ox - 140, y: oy - 60, w: 64, h: 120 }, explored: [{ x: ox + 36, y: oy - 60, w: 108, h: 120 }] }
+      const e = startPlan({ id, surface: s.name, force: faction.force, faction: faction.name, baseFaction: faction.name, request, known })
+      const t = storage.terrains![e.terrain]!
+      const middle = (): boolean => t.chunks[tkey(math.floor((ox - 20) / 32), math.floor(oy / 32))] !== undefined
+      async(60 * 60 * 10)
+      let before: boolean | undefined
+      on_tick(() => {
+        if (e.phase === "scan") return
+        before ??= middle()
+        if (e.phase === "plan") return
+        assert(!before, "the ground between was unknown when the plan began")
+        if (moat) {
+          const f = e.job!.failed?.["module:mine"]
+          assert(e.phase === "failed" && f?.kind === "no-patch" && f.what === "iron-ore", `no ore to be had: ${e.phase} ${f?.kind} ${failures(e)}`)
+        } else {
+          assert(middle(), "it was looked at")
+          assert(e.phase === "done", `plan failed: ${failures(e)}`)
+          assert(e.job!.layout.routes["route:c"].length > 100, "a belt from the ore to the base")
+        }
+        removePlan(id)
+        delete storage.factories![faction.name]
+        destroyFaction(faction.name)
+        done()
+        return false
+      })
+    })
+  }
 
   // Water is fillable only within a member's fill reach (7 tiles) of land: a 14-tile river is filled from both shores in.
   test("D83: a route across a 14-tile river (filled in rounds from both shores) is planned once landfill can be made, and the crew fills and builds it", () => {
