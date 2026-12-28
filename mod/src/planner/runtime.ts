@@ -256,7 +256,14 @@ export function factionView(entry: PlannerEntry, base: TerrainView): TerrainView
 export function canBlast(faction: FactionState | undefined): boolean {
   if (faction === undefined) return false
   const force = game.forces[faction.force]
-  return canBlastFor(force) && blastSourced(faction, force)
+  return canBlastFor(force) && itemSourced(faction, force, blastItemFor(force))
+}
+
+/** Exceptions audit 31 (user, in-session 2026-12-28: "Yes go ahead with all three"): whether `faction`'s routes and poles may cross water: it can get landfill too. */
+export function canFill(faction: FactionState | undefined): boolean {
+  if (faction === undefined) return false
+  const force = game.forces[faction.force]
+  return canFillFor(force) && itemSourced(faction, force, fillItemFor(force))
 }
 
 /** B266: whether a build clears cliffs under its parts (the recipe is unlocked; `canBlast` decides what plans take). */
@@ -278,27 +285,33 @@ function natural(item: string): boolean {
 }
 
 /**
- * B266 (bench23 seed 3333, goal g89): whether the faction can get its blasting item. An unlocked recipe is not enough:
+ * B266 (bench23 seed 3333, goal g89): whether the faction can get `item` (to blast, to fill). An unlocked recipe is not enough:
  * cliff explosives need explosives, which no hand-craft makes, and a copper mine planned through a cliff waited 2.3
  * game-hours in its clear phase for a capsule nothing could make while the stage waited for the mine. The item is in
  * stock, or every leaf of its hand-craft chain is covered by the stock, mined (resources, trees, rocks), smelted from
  * ore, or made by a built module of the faction's factory.
  */
-export function blastSourced(faction: FactionState, force: LuaForce): boolean {
-  const item = blastItemFor(force)
+export function itemSourced(faction: FactionState, force: LuaForce, item: string | undefined): boolean {
   if (item === undefined) return false
+  const hand = handRecipe(force, item)
+  const catalog = faction.brain?.catalog
+  const dug = (it: string): boolean => natural(it) || catalog?.oreOf[it] !== undefined || catalog?.materialSmelts?.[it] !== undefined
+  // Perf: what is made by hand from dug things alone (landfill) needs no look at the stock (every supply point is read).
+  if (hand !== undefined && hand.enabled) {
+    let all = true
+    for (const [k] of pairs(expandRecipe(force, hand.recipe, 1, undefined, 0, {}).raw)) if (!dug(k as string)) all = false
+    if (all) return true
+  }
   const have: Record<string, number> = {}
   for (const h of takeable(faction, getConfig().supplyMinTake)) have[h.item] = (have[h.item] ?? 0) + h.amount
   if ((have[item] ?? 0) >= 1) return true
-  const hand = handRecipe(force, item)
   const before: Record<string, number> = {}
   for (const [k, v] of pairs(have)) before[k as string] = v
   const raw: Record<string, number> = hand !== undefined && hand.enabled ? expandRecipe(force, hand.recipe, 1, undefined, 0, have).raw : { [item]: 1 }
-  const catalog = faction.brain?.catalog
   let made: Record<string, boolean> | undefined
   for (const [k, n] of pairs(raw)) {
     const it = k as string
-    if ((before[it] ?? 0) >= n || natural(it) || catalog?.oreOf[it] !== undefined || catalog?.materialSmelts?.[it] !== undefined) continue
+    if ((before[it] ?? 0) >= n || dug(it)) continue
     if (made === undefined) {
       made = {}
       const graph = storage.factories?.[faction.name]?.graph
@@ -384,7 +397,7 @@ export function claimView(name: string | undefined, surface: string, base: Terra
   const blast = (): boolean => (blastKnown ??= canBlast(faction))
   const cliffCost = getConfig().plannerCliffClearCost
   // D83: once it can make landfill, water stays WATER (shore sites need it) but costs `planner-landfill-cost` to fill.
-  const fill = faction !== undefined && canFillFor(game.forces[faction.force])
+  const fill = canFill(faction)
   const fillCost = getConfig().plannerLandfillCost
   // Bench3 seed 3333: a pole line across a wide lake planned fills 30+ tiles out, where no crew member can stand within
   // reach; each filled tile would be an island. Water is fillable only within a member's fill reach of land (the crew

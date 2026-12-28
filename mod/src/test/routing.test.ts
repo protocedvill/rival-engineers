@@ -12,7 +12,7 @@ import { fillReachTiles } from "../character/cliffs"
 import { commitModule, findModule, LayoutState, newLayout, PlacedModule } from "../planner/layout"
 import { newRoutingJob, PlanRequest, runJob } from "../planner/plan"
 import { selectPolicy } from "../planner/policy"
-import { canBlast, claimView, cutOff, getPlannerEntry, islands as islandsOf, obstaclesUnder, PlannerEntry, removePlan, stampLayout, startBuild, startPlan } from "../planner/runtime"
+import { canBlast, canFill, claimView, cutOff, getPlannerEntry, islands as islandsOf, itemSourced, obstaclesUnder, PlannerEntry, removePlan, stampLayout, startBuild, startPlan } from "../planner/runtime"
 import { deleteTerrain, ISLAND_LOOK_TICKS, ISLAND_RETRY_TICKS, ISLAND_SCAN_TICKS, learnIsland, newTerrain, requestArea, scanChunk, stepTerrain, terrainView } from "../planner/terrain"
 import { setAiProfiler } from "../profiling"
 import { at, createLab } from "./lab"
@@ -533,6 +533,10 @@ describe("M4b routing", () => {
         if (e.phase === "scan" || e.phase === "plan") return
         assert(e.phase === "failed", `without ${item} the obstacle blocks every route`)
         game.forces[faction.force].recipes[recipe].enabled = true
+        // Audit 31: landfill goes by the same rule; stone can always be dug, explosives come from nowhere here.
+        const own = game.forces[faction.force]
+        assert(canFill(faction) === (kind !== "blast"), "it fills water once landfill is unlocked")
+        assert(itemSourced(faction, own, "landfill") === (kind !== "blast") && !itemSourced(faction, own, "explosives"), "landfill from dug stone; no explosives")
         // B266: the planner takes cliffs only when the blasting item can be had (an unlocked recipe whose explosives
         // nothing makes is not enough); stock it before planning.
         if (kind === "blast") {
