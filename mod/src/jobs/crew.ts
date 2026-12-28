@@ -29,7 +29,6 @@ import {
   addJob,
   Board,
   activeOfKind,
-  waitingPriority,
 } from "./board"
 import { addClearJob, addPlaceJob, clearJobFor, factionSurface, spawnCrew } from "./faction"
 import { Holding, reserveAt, reserveKind, takeable, unreserveAt } from "./supply"
@@ -52,6 +51,7 @@ import { piecePriority, POWER_JOB_PRIORITY } from "../strategy/goal-holds"
 import { carryAllowance, parseLoadout, vehicleCarry } from "../strategy/loadout"
 import { wornBy } from "../character/equipment"
 import * as TR from "./take-rank"
+import { partsWanted } from "./neglected"
 import { cache as registerCache } from "../cache-registry"
 import { present } from "../shared/present"
 
@@ -825,6 +825,8 @@ export function resetMember(faction: FactionState, member: CrewMember, tick: num
   }
   member.claims = []
   member.spot = undefined
+  // P131: its load did not get there: the turn goes on.
+  if (member.turn !== undefined) member.turn.trip = undefined
 }
 
 function charactersIn(faction: FactionState, rect: Rect | undefined): boolean {
@@ -1170,6 +1172,84 @@ function onlyCraftsLeft(faction: FactionState, member: CrewMember): boolean {
   return true
 }
 
+/** P131: `member` is back from its load for a neglected build: the turn is over (a dropped batch is none: `resetMember`). */
+function endTrip(faction: FactionState, member: CrewMember, tick: number): void {
+  ;(faction.turnEnded ??= {})[member.turn!.goal] = tick
+  member.turn = undefined
+}
+
+/**
+ * P131: what `member` does for a build nobody has worked on for long, instead of `anchor`, its ordinary next job; undefined:
+ * no turn for it now. While the parts at hand make no full load it makes missing ones, for as long as builds wait for
+ * a turn at most; then `trip`: the build's own work. A build nothing can be done for is passed over.
+ */
+function turnJob(
+  faction: FactionState,
+  member: CrewMember,
+  anchor: CrewJob,
+  avail: Record<string, number>,
+  accept: (this: void, job: CrewJob) => boolean,
+  robots: ((this: void, job: CrewJob) => boolean) | undefined,
+  pick: (this: void, ok: (this: void, job: CrewJob) => boolean) => CrewJob | undefined,
+  config: Config,
+  tick: number,
+): { job: CrewJob; trip: boolean } | undefined {
+  const list = faction.neglected
+  if (list === undefined || !list.some((n) => n.goal === member.turn?.goal)) member.turn = undefined
+  if (list === undefined) return undefined
+  // Power, refuelling (and feeding labs by hand) and repairs first; another member may take the turn meanwhile.
+  if (anchor.priority >= POWER_JOB_PRIORITY || anchor.kind === "fuel" || (faction.repairJobs ?? []).indexOf(anchor.id) >= 0) {
+    member.turn = undefined
+    return undefined
+  }
+  for (const id of faction.crew) {
+    const other = storage.crew[id]
+    if (id !== member.id && other.turn !== undefined && !other.dead && other.character.valid) return undefined
+  }
+  const board = faction.board
+  for (const build of list) {
+    const mine = member.turn?.goal === build.goal
+    // A turn that just ended counts at the next look (`trackNeglected`, each game-minute): not again until then.
+    if (member.turn !== undefined ? !mine : build.busy === true || faction.turnEnded?.[build.goal] !== undefined) continue
+    const ready: CrewJob[] = []
+    for (const id of build.jobs) {
+      const job: CrewJob | undefined = board.jobs[id]
+      if (job !== undefined && isReady(board, job, tick) && (robots === undefined || !robots(job))) ready.push(job)
+    }
+    const fits = fitMaterials(ready.filter((job) => accept(job)), avail)
+    const since = member.turn?.since ?? tick
+    let job: CrewJob | undefined
+    if (fits.length < math.min(ready.length, config.batchMaxJobs) && tick - since < config.crewNeglectedBuildMinutes * 3600) job = partJob(board, ready, avail, accept, pick)
+    const trip = job === undefined
+    if (trip && fits.length > 0) {
+      const can: Record<number, boolean> = {}
+      for (const f of fits) can[f.id] = true
+      job = pick((j) => can[j.id] === true)
+    }
+    if (job === undefined) {
+      member.turn = undefined
+      continue
+    }
+    if (!mine) {
+      member.turn = { goal: build.goal, since: tick }
+      log(`[rival-engineers] faction ${faction.name}: goal ${build.goal} gets a turn (P131): nobody worked on it for ${math.floor((tick - build.since) / 3600)} min; member ${member.id} ${trip ? "takes a load there" : "makes its parts first"}`)
+    }
+    return { job, trip }
+  }
+  return undefined
+}
+
+/** P131: a craft or gather job the crew can do now that makes what `ready` lacks, or what a craft for it lacks. */
+function partJob(board: FactionState["board"], ready: CrewJob[], avail: Record<string, number>, accept: (this: void, job: CrewJob) => boolean, pick: (this: void, ok: (this: void, job: CrewJob) => boolean) => CrewJob | undefined): CrewJob | undefined {
+  const crafts: { makes: string; materials: ItemCount[] }[] = []
+  for (const id of board.active) {
+    const job = board.jobs[id]
+    if (job.payload.kind === "craft" && job.payload.item !== undefined) crafts.push({ makes: job.payload.item, materials: job.materials })
+  }
+  const wanted = partsWanted(ready, avail, crafts)
+  return pick((job) => (job.payload.kind === "craft" || job.payload.kind === "gather") && job.payload.item !== undefined && wanted[job.payload.item] === true && accept(job))
+}
+
 /**
  * Plans the member's next batch. `carry` (B429, `pf19` seed 1212121, 6.2-7.3 h: all four members refuelled one machine,
  * then stood still for the eight crafts taken along, again and again, while a priority-95 pick-up held an urgent mine's
@@ -1188,7 +1268,6 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
   const kept = carry ? member.actions : []
   const keptClaims = carry ? member.claims : []
   let craftPriority = -math.huge
-  const rise = config.crewJobRiseMinutes * 3600
   for (const id of keptClaims) {
     const job: CrewJob | undefined = board.jobs[id]
     if (job === undefined) continue
@@ -1200,6 +1279,7 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
   // B31: the urgent job this member just dropped its batch for (taken first, without depositing first).
   const forced = member.preemptFor !== undefined ? board.jobs[member.preemptFor] : undefined
   member.preemptFor = undefined
+  if (!carry && member.turn?.trip === true) endTrip(faction, member, tick)
   // Brain-driven factions keep pockets empty between jobs, so every crew member sees the same materials.
   if (!carry && forced === undefined && (faction.brain || faction.depositBetweenJobs) && deposit(faction, member, held, tick, coveredItems(board, held, tick, member.id))) return
   const rejected: Record<number, string> = {}
@@ -1207,7 +1287,7 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
   let spare: Record<string, number> | undefined
   const accept = (job: CrewJob): boolean => {
     if (isBackground(job) && !hasMaterials(job, (spare ??= spareItems(faction, avail)))) { rejected[job.id] = "spare"; return false }
-    if (carry && (job.kind === "craft" || waitingPriority(job, tick, rise) <= craftPriority)) { rejected[job.id] = "crafts-carried"; return false }
+    if (carry && (job.kind === "craft" || job.priority <= craftPriority)) { rejected[job.id] = "crafts-carried"; return false }
     if (isSelfJob(job)) { rejected[job.id] = "self-job"; return false }
     if (job.payload.kind === "equip" && job.payload.member !== member.id) { rejected[job.id] = "other-member"; return false }
     if (!hasMaterials(job, avail)) { rejected[job.id] = "materials"; return false }
@@ -1217,7 +1297,7 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
   }
   // B374: jobs age (a far job waiting long enough beats nearer, newer ones); the batch then gathers around the anchor. B561:
   // every pick of this plan, or work taken along with a craft goes to the nearest job for as long as crafts are open.
-  const pick = (ok: (this: void, job: CrewJob) => boolean): CrewJob | undefined => selectJob(board, pos, tick, ok, config.crewJobAgingTilesPerMinute / 3600, rise)
+  const pick = (ok: (this: void, job: CrewJob) => boolean): CrewJob | undefined => selectJob(board, pos, tick, ok, config.crewJobAgingTilesPerMinute / 3600)
   let anchor = forced !== undefined && isReady(board, forced, tick) && accept(forced) ? forced : pick(accept)
   if (carry && (anchor === undefined || (character.get_main_inventory()?.count_empty_stacks() ?? 0) < 1)) {
     member.idleUntil = tick + IDLE_REPLAN_TICKS
@@ -1237,14 +1317,10 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
     return
   }
   member.stats.plans++
-  // P130: how often waiting decided what was picked, by kind (recorded with the crew's other counts).
-  if (waitingPriority(anchor, tick, rise) > anchor.priority) {
-    const plain = selectJob(board, pos, tick, accept, config.crewJobAgingTilesPerMinute / 3600)
-    if (plain !== anchor) {
-      const risen = (member.stats.risenPicks ??= {})
-      risen[anchor.kind] = (risen[anchor.kind] ?? 0) + 1
-    }
-  }
+  // P131: a build nobody has worked on for long: one member makes its missing parts, then takes a load there.
+  const turn = !carry && forced === undefined ? turnJob(faction, member, anchor, avail, accept, robots, pick, config, tick) : undefined
+  const trip = turn !== undefined && turn.trip
+  if (turn !== undefined) anchor = turn.job
   // D38 opportunistic crafting: a craft job is queued and runs while the member does other work, like a player who
   // queues crafts and walks on. A craft anchor takes the next other work along; other work takes open crafts along
   // when the member visits the depot anyway (it hauls materials there).
@@ -1309,7 +1385,8 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
       extraAvoid: otherSpots(faction, member),
       maxSpots: config.batchMaxSpots,
       hop: config.batchSpotHop,
-      maxTotal: math.max(0, math.ceil(ready / math.max(1, alive)) - config.batchMaxJobs),
+      // P131: a trip to a neglected build takes a full load, not a share.
+      maxTotal: math.max(0, (trip ? ready : math.ceil(ready / math.max(1, alive))) - config.batchMaxJobs),
       slots: character.get_main_inventory()!.count_empty_stacks() * config.tripInventoryFill,
       slotsFor: stacksFor,
       held,
@@ -1364,6 +1441,10 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
     member.stats.craftsCarried = (member.stats.craftsCarried ?? 0) + 1
   }
   member.stats.batches++
+  if (trip && member.turn !== undefined) {
+    member.turn.trip = true
+    member.stats.turns = (member.stats.turns ?? 0) + 1
+  }
   if (forced !== undefined && ids.indexOf(forced.id) >= 0) member.stats.preemptTaken = (member.stats.preemptTaken ?? 0) + 1
 
   let missing = missingMaterials([...jobs, ...crafts], held)
@@ -1386,7 +1467,7 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
       missing = withShare(faction, board, member, [...jobs, ...crafts], held, tick, mate, character.get_main_inventory()!.count_empty_stacks() * config.tripInventoryFill)
     }
   }
-  recordCrewPlan(faction, member, tick, "batch", rejected, { forced: forced?.id, anchor: anchor.id, jobs: [...ids], missing })
+  recordCrewPlan(faction, member, tick, "batch", rejected, { forced: forced?.id, turn: member.turn?.goal, anchor: anchor.id, jobs: [...ids], missing })
   // B32: the haul's sources are chosen for the detour on the way to where the batch is worked (a craft: anywhere).
   if (missing.length > 0) haul(faction, member, missing, spot ?? (anchor.kind === "craft" ? pos : anchor.pos), config, tick)
   for (const c of crafts) startCraft(member, c)

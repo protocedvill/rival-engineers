@@ -133,6 +133,8 @@ export interface FactoryGoal {
   placed: number
   /** M7c: the last tick `placed` went up (or the goal was planned): a building goal with none for `stall-ticks` is stalled. */
   progressTick?: number
+  /** P131: the last tick one of its jobs was done, or it had its turn (`jobs/neglected.ts`). */
+  workedTick?: number
   /** B373: the plan build's clear and pre-placed pole jobs done at the last look (finishing more is progress too). */
   prepDone?: number
   rounds: number
@@ -507,6 +509,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
   if (game.tick % 3600 < config.brainIntervalTicks) {
     const raised = GH.raisePower(f, config.powerFirstShare, faction.board.jobs, GH.POWER_JOB_PRIORITY, (id) => RT.getPlannerEntry(id)?.build)
     if (raised > 0) log(`[rival-engineers] faction ${faction.name}: power is short: ${raised} jobs of its power builds go first (P105)`)
+    GH.trackNeglected(f.goals, faction, config.crewNeglectedBuildMinutes * 3600, game.tick, (g) => GH.goalJobs(g, g.plan !== undefined ? RT.getPlannerEntry(g.plan)?.build : undefined))
   }
   if (planning(f) === undefined) FU.relocateNoFeed(ctx)
   if (FU.checkMineOre(ctx, planning(f) !== undefined) === undefined) FU.replaceBurnerOutposts({ ...ctx, electricDrill: ctx.entities["electric-drill"] ?? "electric-mining-drill" }, planning(f) !== undefined)

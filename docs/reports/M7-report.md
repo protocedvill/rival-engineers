@@ -2080,7 +2080,7 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 | Name | Where | Value | Why | Setting? |
 |---|---|---|---|---|
 | How full a belt may be planned (D25, B559) | setting `rival-engineers-belt-utilization` | 1 (was 0.99) | 0.99 made every line at exactly 15/s fast: 66 of 5,497 lines in 52 saved designs. Rates already hold the 1.1 design margin. One limit for every item, and the number 1, confirmed by the user in-session 2026-12-27 | yes |
-| Waiting per priority step (P130) | setting `rival-engineers-crew-job-rise-minutes`; the step is `board.ts` `PRIORITY_STEP` | 0 (off), 30 in the comparison; step 5 | on 101,711 recorded job boards, 30 min lets 72% of the old builds stuck below other work catch up while other kinds of job pass a plain build in 1.6%; 15 min 77% and 6.1%, 60 min 33% and 0%. 5 is the difference between a plain build (90) and one that holds science back (95). Agent values, trial approved by the user 2026-12-27 | yes (the step: no) |
+| Minutes until a build nobody works on gets a turn (P131) | setting `rival-engineers-crew-neglected-build-minutes` | 30 | also how long the turn may go on making parts before it leaves with what there is. Most builds are up in 5-17 min (median by distance), so 30 min without one finished job is far outside the usual. Agent value, approved by the user in-session 2026-12-27 | yes |
 | Raw ore's worth of spare stock in a mall chest for a rarely used item (P112) | `rival-engineers-mall-spare-ore` | 0 (off); 1000 in the comparison run | the spare is at most as much again as the most ever needed at once; 1,000 ore cuts it to 37 assemblers or 36 drills, so each fills 2 stacks at the peaks seen (46 and 64) instead of 32. Agent guess; the rule (need and cost) is the user's, 2026-12-24 | yes |
 | The mall items that keep a whole chest (P112) | `strategy/mall-stock.ts` `COMMON` | belts, underground belts, pipes, underground pipes, inserters, gears | placed by the hundred at once (181 or more; the others at most 64), or crafted with. Agent's reading of "used commonly" | no |
 | Share of the one-feed ports' need that the mines inheriting a belt must bring together (B511) | `strategy/retire.ts` `HEIR_MIN_SHARE` | 0.5 | in the traced case the mines could bring at most 13% of the need. Below half, a new feed is worth the gap while it is built. Agent guess | no |
@@ -2608,14 +2608,17 @@ and pipe pieces) and B574 (entry 12, one rule for handing over a mine). No new n
 built before the old one goes; the P97 trial (science before stock on shared belts) is deleted with its setting and configs. B576 (entry 4): each oil consumer takes what a built complex has free. B577-B579 (entries 18-20): one check for walled-in modules, required solar's chain pinned as priority, one rule for taking from
 machines (offered: a stack for each crew member per item, not a tuned number; `supply-module-furnaces` removed). No new number.
 
-**P101 and P130, first comparison** (6b38be1; five game-hours from one save each, minutes 420-721; `out/checks/p101/compare.py`). Blue packs used:
+**P101 and P130 (since deleted, replaced by P131), first comparison** (6b38be1; five game-hours from one save each, minutes 420-721; `out/checks/p101/compare.py`). Blue packs used:
 
 | Seed | One tier for a shared belt | P101 (tier per line) | P101 and P130 |
 |---|---|---|---|
 | 222 | 3,245 | 3,535 | 3,215 |
 | 3891760 | 3,721 | 5,182 | 2,336 |
+| 1212121 | 3,256 | 4,123 | 3,474 |
 
 One game each, and a small change can send a game another way, so neither is decided by this.
+
+Reviewed (DeepSeek, two rounds): B577-B580, then P131 with the last B580 fixes. Not acted on: a pump that finds its near shores built out plans again on a wider region before it counts as dry; any pump that finds water lets the next power be steam again.
 
 **Reviewed (DeepSeek V4.1 Flash; Codex is out of quota):** the P101/B558-B560 diff; B561, P130 and B562; then B563-B566, before their
 commit; B567-B570; B571; B572-B574; B575. Acted on: the build's name limit, B564, P130's preemption filter (own priority on both sides), coal as an ingredient (B563), ports of

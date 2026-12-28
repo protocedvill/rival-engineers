@@ -1263,6 +1263,66 @@ describe("job board", () => {
     })
   })
 
+  test("P131: one member takes a load to a build nobody worked on for long; the other goes on, power work comes first", () => {
+    const lab = createLab(64)
+    const faction = createFaction(newFactionName("turn"), { position: at(lab, 0, 0), crew: 2 })
+    faction.depositBetweenJobs = true
+    addStockpile(faction, lab.surface.create_entity({ name: "wooden-chest", position: at(lab, 0.5, 2.5), force: faction.force })!)
+    const belt = (x: number, y: number): LuaEntity => lab.surface.create_entity({ name: "transport-belt", position: at(lab, x, y), force: faction.force })!
+    // Plain work far out, more urgent work without end near the crew, and one power job.
+    const far = [belt(-40.5, 0.5), belt(-40.5, 1.5), belt(-40.5, 2.5)]
+    const jobs = far.map((e) => addClearJob(faction, e, 90)!)
+    const near: LuaEntity[] = []
+    for (let x = 0; x < 16; x++) for (let y = 0; y < 12; y++) near.push(belt(10.5 + x * 2, -11.5 + y * 2))
+    for (const e of near) addClearJob(faction, e, 95)
+    const power = belt(20.5, 30.5)
+    addClearJob(faction, power, 100)
+    faction.neglected = [{ goal: "g1", since: 0, jobs }]
+    let most = 0
+    async(7200)
+    on_tick(() => {
+      let turns = 0
+      for (const id of faction.crew) if (storage.crew[id].turn !== undefined) turns++
+      most = math.max(most, turns)
+      if (far.some((e) => e.valid) || faction.turnEnded?.g1 === undefined) return
+      assert(near.some((e) => e.valid), "the far build did not wait for the end of the more urgent work")
+      assert(!power.valid, "the power work went before it")
+      assert(most === 1, `${most} members had a turn at once (want 1)`)
+      let took = 0
+      for (const id of faction.crew) took += storage.crew[id].stats.turns ?? 0
+      assert(took === 1, `${took} loads for one turn`)
+      // Review: until the next look the ended turn's build is still listed; it gets no second turn.
+      for (const id of faction.crew) assert(storage.crew[id].turn === undefined, "a second turn at once")
+      done()
+      return false
+    })
+  })
+
+  test("P131: the member whose turn it is makes the missing parts first, then places them", () => {
+    const lab = createLab(64)
+    const faction = createFaction(newFactionName("turnparts"), { position: at(lab, 0, 0), crew: 1 })
+    faction.depositBetweenJobs = true
+    const pile = lab.surface.create_entity({ name: "wooden-chest", position: at(lab, 0.5, 2.5), force: faction.force })!
+    pile.insert({ name: "iron-plate", count: 40 })
+    addStockpile(faction, pile)
+    const near: LuaEntity[] = []
+    for (let x = 0; x < 16; x++) for (let y = 0; y < 12; y++) near.push(lab.surface.create_entity({ name: "transport-belt", position: at(lab, 10.5 + x * 2, -11.5 + y * 2), force: faction.force })!)
+    for (const e of near) addClearJob(faction, e, 95)
+    lab.surface.create_entity({ name: "entity-ghost", inner_name: "iron-chest", position: at(lab, -30.5, 0.5), force: faction.force })
+    planGhosts(faction)
+    const place = faction.board.active.filter((id) => faction.board.jobs[id].kind === "place")
+    assert(place.length === 1, "one chest to place")
+    addJob(faction.board, { kind: "craft", pos: pile.position, priority: 50, materials: [{ item: "iron-plate", count: 8 }], payload: { kind: "craft", recipe: "iron-chest", count: 1, item: "iron-chest", deliverTo: pile } }, game.tick)
+    faction.neglected = [{ goal: "g1", since: 0, jobs: [...place] }]
+    async(7200)
+    on_tick(() => {
+      if (lab.surface.count_entities_filtered({ name: "iron-chest", force: faction.force }) === 0) return
+      assert(near.some((e) => e.valid), "before the more urgent work was over")
+      done()
+      return false
+    })
+  })
+
   test("B429: a member waiting for its hand-crafts does ready work above their priority, then collects and delivers them", () => {
     // Crew of 1, priority-50 craft of 80 gears (40 s) and nothing else. Once it waits: a pick-up at 90 and one at 40.
     const lab = createLab(32)

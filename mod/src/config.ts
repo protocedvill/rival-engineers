@@ -318,8 +318,8 @@ export interface Config {
   preemptFuelSeconds: number
   /** B374: a waiting job counts as this many tiles nearer per game-minute it has waited, so far jobs are not starved (0 = nearest only; proposed). */
   crewJobAgingTilesPerMinute: number
-  /** P130: a waiting job goes up one priority step (5) for each this many game-minutes it has waited (0 = never). */
-  crewJobRiseMinutes: number
+  /** P131: a build nobody has worked on for this many game-minutes gets a turn of one crew member (0 = never). */
+  crewNeglectedBuildMinutes: number
   /** B32: supply points (furnace outputs, chests, buffers, the mall) farther than this from the hub are not taken from (0 = any distance). */
   supplyRadius: number
   /** B32: a supply point holding fewer of an item than this is not worth the walk (stockpiles always count). */

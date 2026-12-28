@@ -2,6 +2,7 @@ import { LuaEntity, MapPosition } from "factorio:runtime"
 import { BrainState } from "../strategy/types"
 import { Board, ItemCount, Pos } from "./board"
 import type { SupplyPoint } from "./supply"
+import type { NeglectedBuild, Turn } from "./neglected"
 import type { DiagnosticEventStore } from "../diagnostic-events"
 import type { JobId } from "../shared/ids"
 
@@ -82,6 +83,10 @@ export interface FactionState {
   reservedAt?: Record<number, Record<string, number>>
   /** Empty the crew's pockets into the depot between jobs, as brain-driven factions always do (tests). */
   depositBetweenJobs?: boolean
+  /** P131: see `jobs/neglected.ts`. */
+  neglected?: NeglectedBuild[]
+  repairJobs?: number[]
+  turnEnded?: Record<string, number>
   /** The strategy layer (M3 burner bootstrap). Factions without one only work jobs added from outside. */
   brain?: BrainState
   /** Bounded structured history for explaining why the crew and planners chose or rejected work. */
@@ -125,8 +130,8 @@ export interface CrewStats {
   craftsCarried?: number
   /** D38: craft jobs queued in the background of another batch. */
   backgroundCrafts?: number
-  /** P130: jobs picked only because they had waited long enough to rise in priority, by kind. */
-  risenPicks?: Record<string, number>
+  /** P131: loads taken to a build nobody had worked on for long. */
+  turns?: number
   /** M6: times the member cleared a way out of an enclosure (picked an entity up — re-placed from a ghost — or mined a tree/rock). */
   unboxed?: number
   /** Mining trips of more than one job (B3). */
@@ -179,4 +184,6 @@ export interface CrewMember {
   planSeen?: number[]
   /** B31: the urgent job this member just dropped its batch for; its next plan takes it first. */
   preemptFor?: number
+  /** P131: the neglected build this member has its turn on. */
+  turn?: Turn
 }

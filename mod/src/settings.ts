@@ -1342,11 +1342,11 @@ data.extend([
     order: "m-ga",
   },
   {
-    // P130 (user, 2026-12-27): off while it is compared with the present behaviour.
+    // P131 (user, in-session 2026-12-27: 30 minutes, one crew member).
     type: "double-setting",
-    name: Settings.crewJobRiseMinutes,
+    name: Settings.crewNeglectedBuildMinutes,
     setting_type: "runtime-global",
-    default_value: 0,
+    default_value: 30,
     minimum_value: 0,
     maximum_value: 1000,
     order: "m-gb",
