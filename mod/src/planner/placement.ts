@@ -2065,7 +2065,7 @@ export function confirmUnits(state: LayoutState, terrain: TerrainView, facts: Pr
   for (const end of ["head", "tail"] as const) {
     const fits = (k: number): boolean => {
       const g = grownGeometry(m, k, end, facts)
-      return typeof g !== "string" && grownBlocker(bare, view, facts, policy, m, g, k, end) === undefined
+      return g !== undefined && typeof g !== "string" && grownBlocker(bare, view, facts, policy, m, g, k, end) === undefined
     }
     let no = ground[end] + 1
     let k = ground[end]
@@ -2140,12 +2140,16 @@ function axisCoord(e: ModuleEntity, axis: "x" | "y"): number {
   return axis === "x" ? e.x : e.y
 }
 
-/** B25: `tryExpand(..., "head")` refused because the grown layout would run a belt out of the module (`expandHeadModule`). */
-export const HEAD_GROWTH_OPENS_BELT = "head growth would leave a belt open at the module edge (B25)"
+/**
+ * What refused an expansion, where a caller decides by it (B597): `opens-belt` (B25), the grown layout would run a belt out
+ * of the module at its head (`expandHeadModule`); `ore`, another ore in a drill's reach or none of its own under it.
+ */
+export type RefusedBy = "opens-belt" | "ore"
 
 export interface ExpansionResult {
   ok: boolean
   reason?: string
+  by?: RefusedBy
   /** Ports whose world tile changed: their routes must be rerouted. */
   movedPorts: string[]
   /** Entities removed and re-placed (canonical, pre-growth): see `expandMoves`. */
@@ -2250,10 +2254,14 @@ function fromMine(state: LayoutState, rid: string, mine: string): boolean {
 }
 
 /** Why module `m` cannot take the ground of its grown shape `g` (undefined: it can). Reads only. */
-export function grownBlocker(state: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, m: PlacedModule, g: GrownGeometry, k: number, end: "auto" | "head" | "tail"): string | undefined {
-  return newGroundBlocker(state, terrain, policy, m, g.rect) ?? growthOreBlocker(terrain, facts, m, g, k, end) ??
-    growthRingBlocker(state, m, g.rect, policy.corridor.min) ?? grownPortBlocker(state, terrain, m, g) ?? moduleFluidBlocker(state, g.placed, g.origin, terrain, m.id) ??
+export function grownBlocker(state: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, m: PlacedModule, g: GrownGeometry, k: number, end: "auto" | "head" | "tail"): { reason: string; by?: RefusedBy } | undefined {
+  const ground = newGroundBlocker(state, terrain, policy, m, g.rect)
+  if (ground !== undefined) return { reason: ground }
+  const ore = growthOreBlocker(terrain, facts, m, g, k, end)
+  if (ore !== undefined) return { reason: ore, by: "ore" }
+  const why = growthRingBlocker(state, m, g.rect, policy.corridor.min) ?? grownPortBlocker(state, terrain, m, g) ?? moduleFluidBlocker(state, g.placed, g.origin, terrain, m.id) ??
     moduleTunnelBlocker(state, g.placed, g.origin)
+  return why !== undefined ? { reason: why } : undefined
 }
 
 /**
@@ -2283,9 +2291,10 @@ export function tryExpand(state: LayoutState, terrain: TerrainView, facts: Proto
   const spec = canon.expand
   if (spec === undefined || k < 1 || k > spec.maxUnits) return refused("cannot expand by that much")
   const g = grownGeometry(m, k, end, facts)
+  if (g === undefined) return refused("head growth would leave a belt open at the module edge (B25)", "opens-belt")
   if (typeof g === "string") return refused(g)
   const why = grownBlocker(state, terrain, facts, policy, m, g, k, end)
-  if (why !== undefined) return refused(why)
+  if (why !== undefined) return refused(why.reason, why.by)
   const before: Record<string, Vec> = {}
   for (const p of m.def.ports) before[p.id] = portTile(m, p)
   unmarkModule(state, m, facts)
@@ -2319,7 +2328,7 @@ export function growthRouteBlockers(state: LayoutState, m: PlacedModule, k: numb
   const spec = m.canonical.expand
   if (spec === undefined || k < 1 || k > spec.maxUnits) return hits
   const g = grownGeometry(m, k, end, facts)
-  if (typeof g === "string") return hits
+  if (g === undefined || typeof g === "string") return hits
   for (let x = g.rect.x; x < g.rect.x + g.rect.w; x++) {
     for (let y = g.rect.y; y < g.rect.y + g.rect.h; y++) {
       if (!rectContains(m.rect, x, y)) hit(state.routeOcc[tkey(x, y)])
@@ -2359,8 +2368,8 @@ function routeAtPort(route: Route | undefined, m: PlacedModule, p: Port, outside
     ((route.from?.module === m.id && route.from.port === p.id) || (route.to.module === m.id && route.to.port === p.id))
 }
 
-function refused(reason: string): ExpansionResult {
-  return { ok: false, reason, movedPorts: [], moved: [] }
+function refused(reason: string, by?: RefusedBy): ExpansionResult {
+  return { ok: false, reason, by, movedPorts: [], moved: [] }
 }
 
 function entityKey(e: ModuleEntity): string {
@@ -2433,12 +2442,12 @@ export interface GrownGeometry {
   size: number
 }
 
-/** Where module `m` stands grown by k units at `end`, keeping its fixed end in place; or why it cannot grow. */
-function grownGeometry(m: PlacedModule, k: number, end: "auto" | "head" | "tail", facts: ProtoFacts): GrownGeometry | string {
+/** Where module `m` stands grown by k units at `end`, keeping its fixed end in place; or why it cannot grow (undefined: a belt would stay open, B25). */
+function grownGeometry(m: PlacedModule, k: number, end: "auto" | "head" | "tail", facts: ProtoFacts): GrownGeometry | string | undefined {
   const canon = m.canonical
   const spec = canon.expand!
   const grown = end === "head" ? expandHeadModule(canon, k, facts) : expandModule(canon, k, facts)
-  if (grown === undefined) return HEAD_GROWTH_OPENS_BELT
+  if (grown === undefined) return undefined
   const size = spec.axis === "x" ? spec.unit.footprint.w : spec.unit.footprint.h
   // Which end stays put. "head" growth keeps the far end (largest coordinate) in place; otherwise `expandMoves` decides.
   let headMoves: boolean

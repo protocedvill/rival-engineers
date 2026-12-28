@@ -8,7 +8,7 @@ import { routeEntities, splitterTiles } from "../src/planner/build-list"
 import { buildGraph } from "../src/planner/graph"
 import { asciiTerrain, boxTiles, FREE, keyX, keyY, TerrainView, tkey, WATER } from "../src/planner/grid"
 import { rerootInputs } from "../src/planner/orphans"
-import { bumpLayout, checkLayout, checkLayoutIndexes, commitModule, commitRoute, findModule, landsDownstream, layoutRevision, lineKey, LayoutState, newLayout, PlacedModule, pointFeeds, portApproach, rerootTap, ripRoute, Route, unmarkModule } from "../src/planner/layout"
+import { bumpLayout, checkLayout, checkLayoutIndexes, commitModule, commitRoute, findModule, landsDownstream, layoutRevision, lineKey, LayoutState, newLayout, PlacedModule, pointFeeds, portApproach, portOutside, rerootTap, ripRoute, Route, unmarkModule } from "../src/planner/layout"
 import { LANE_HOP, laneWayOut, openPortEnds, placedPatch, placeNow, wholePatchCandidate } from "../src/planner/placement"
 import { preparePlanDelta } from "../src/planner/plan-delta"
 import { cutsOwnTrunk, ripWithJoins } from "../src/planner/move"
@@ -789,6 +789,33 @@ test("router: splitter tap feeds a second consumer from an existing route (split
   const g = buildGraph(state, policy({ topology: "splitter-tap" }), { tiers: TIERS, researched: {} })
   eq(g.physical.edges.length, 2, "two physical edges")
   eq(g.logical.edges[1].physical.length, 2, "the tapped flow maps to trunk + branch")
+})
+
+test("B597: a route whose start is closed says so by a code; the layout check names the routes that break a rule", () => {
+  const a = source("a", EAST)
+  const b = sink("b", EAST)
+  const state = newLayout()
+  const pa = place(state, a, 2, 10)
+  place(state, b, 30, 10)
+  const at = portOutside(pa, pa.def.ports[0])
+  const rows = field(40, 30)
+  const walled = asciiTerrain(rows.map((r, y) => (y === at.y ? `${string.sub(r, 1, at.x)}~${string.sub(r, at.x + 2)}` : r)))
+  const terrain = asciiTerrain(rows)
+  const job = runJob(newRoutingJob(request([a, b], [conn("ab", "a", "b")], 40, 30), YELLOW, state), terrain, F, policy())
+  eq(job.phase, "done", "routed on free ground")
+  eq(checkLayout(job.layout, terrain, () => 5).broken.length, 0, "it breaks no rule")
+  // A second consumer, and water along both sides of that belt: no splitter fits on it anywhere.
+  const c = sink("c", SOUTH)
+  place(state, c, 34, 22)
+  const canal = asciiTerrain(rows.map((r, y) => (y === at.y || y > 20 ? r : string.rep("~", r.length))))
+  const shut = runJob(newRoutingJob(request([a, b, c], [conn("ac", "a", "c")], 40, 30), YELLOW, cloneLayout(state)), canal, F, policy({ topology: "splitter-tap" }))
+  eq(shut.failed?.["ac"]?.cause, "no-start", serpentLine(shut.failures))
+  // Only the ground under its first belt is taken: a problem, but no broken connection.
+  const held = checkLayout(job.layout, walled, () => 5)
+  ok(held.problems.length > 0 && held.broken.length === 0, held.problems.join("; "))
+  const r = job.layout.routes["route:ab"]
+  r.steps = r.steps.slice(1)
+  eq(checkLayout(job.layout, terrain, () => 5).broken[0]?.route, "route:ab", "without its first belt it does")
 })
 
 test("B314: a route another goal is still building is never tapped", () => {

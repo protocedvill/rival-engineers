@@ -331,8 +331,7 @@ function runGoal(spec: GoalSpec, ctx: DesignContext, step: number, index: number
   if (job.phase !== "done") {
     result.dump = writeDump(id, job, trace, false)
     result.untappable = spec.edges.filter((e) => {
-      const failure = job.failures[e.role]
-      return graph.nodeByRole(built, e.from) !== undefined && failure === "no start"
+      return graph.nodeByRole(built, e.from) !== undefined && job.failed?.[e.role]?.cause === "no-start"
     }).map((e) => e.role)
     const reason = result.metrics.failures as string
     return fail(reason !== "" ? reason : `plan ended in ${job.phase}`)

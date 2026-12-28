@@ -188,6 +188,8 @@ export type PlanEvidence =
       kind: "route"
       subject: string
       reason: string
+      /** `RouteFailure.exhausted`. */
+      exhausted?: boolean
       rip: boolean
       windowScale: number
       expansions: number
@@ -484,7 +486,7 @@ function placementEvidence(job: PlanJob, id: string, search: PlacementSearch): v
 
 function routeEvidence(job: PlanJob, conn: string, search: Search, rip: boolean, windowScale?: number, reason?: string): void {
   const sealed = search.sealed
-  const failure: RouteFailure = { kind: sealed !== undefined && !sealed.edge ? "sealed" : "no-path", reason: reason ?? search.reason ?? "route failed", work: search.expansions, sealed }
+  const failure: RouteFailure = { kind: sealed !== undefined && !sealed.edge ? "sealed" : "no-path", reason: reason ?? search.reason ?? "route failed", exhausted: reason === undefined && search.reason === "no path", work: search.expansions, sealed }
   if (reason !== undefined && planTrace.searches !== undefined) planTrace.searches(`belt ${conn} rejected: ${reason}`)
   pushRouteEvidence(job, conn, failure, "belt", rip, windowScale)
 }
@@ -499,7 +501,7 @@ function pushRouteEvidence(job: PlanJob, conn: string, failure: RouteFailure, mo
     const ref = proof.side === "goal" ? c.to : c.from
     if (ref !== undefined) sealed = { side: proof.side, port: resolve(job, ref), edge: proof.edge }
   }
-  job.evidence.push({ kind: "route", subject: conn, reason: failure.reason, mode, rip, windowScale: windowScale ?? 1, expansions: failure.work, sealed, goal: resolve(job, c.to) })
+  job.evidence.push({ kind: "route", subject: conn, reason: failure.reason, exhausted: failure.exhausted, mode, rip, windowScale: windowScale ?? 1, expansions: failure.work, sealed, goal: resolve(job, c.to) })
 }
 
 /** B156/B157: a failed fluid route's evidence, including the goal seal its flood proved (`provePipeSeal`). */
@@ -1084,7 +1086,7 @@ function pipeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy:
     const routeTerrain = pipeTerrain(terrain, f)
     const k = tkey(st.x, st.y)
     const g = s.p.goal
-    fail(job, c.id, planFailure(failure.sealed !== undefined && failure.sealed.side === "start" && failure.sealed.edge !== true ? "start-sealed" : "other", `no pipe path (${failure.reason}, ${failure.work} expansions; start ${st.x},${st.y} raw block ${terrain.block(st.x, st.y)} routed block ${routeTerrain.block(st.x, st.y)} cost ${tileCost(job.layout, routeTerrain, policy, pj.costReq, false, st.x, st.y)} occ ${job.layout.occ[k] ?? "-"} reserve ${job.layout.reserved[k] ?? "-"} route ${job.layout.routeOcc[k] ?? "-"}, goal ${g.x},${g.y}, taps ${s.p.starts?.length ?? 0}${failure.sealed !== undefined ? `, sealed ${failure.sealed.side} ${failure.sealed.tiles} tiles` : ""}; ${pipeFailureNotes(s, cb)})`))
+    fail(job, c.id, planFailure(failure.sealed !== undefined && failure.sealed.side === "start" && failure.sealed.edge !== true ? "start-sealed" : "other", `no pipe path (${failure.reason}, ${failure.work} expansions; start ${st.x},${st.y} raw block ${terrain.block(st.x, st.y)} routed block ${routeTerrain.block(st.x, st.y)} cost ${tileCost(job.layout, routeTerrain, policy, pj.costReq, false, st.x, st.y)} occ ${job.layout.occ[k] ?? "-"} reserve ${job.layout.reserved[k] ?? "-"} route ${job.layout.routeOcc[k] ?? "-"}, goal ${g.x},${g.y}, taps ${s.p.starts?.length ?? 0}${failure.sealed !== undefined ? `, sealed ${failure.sealed.side} ${failure.sealed.tiles} tiles` : ""}; ${pipeFailureNotes(s, cb)})`, undefined, undefined, "no-pipe-path"))
     return used
   }
   const r = s.result!
@@ -1267,13 +1269,16 @@ function tunnelOption(job: PlanJob, policy: LayoutPolicy, maxUnderground: number
  */
 function fail(job: PlanJob, key: string, failure: PlanFailure | string): string {
   let f = typeof failure === "string" ? planFailure("other", failure) : failure
+  // A closed start says something of the provider only when this connection itself failed on it for good: not for the
+  // connection that moved its route, nor when candidates on unbuilt routes were left out.
+  const cause = f.cause === "no-start" ? undefined : f.cause
   const mover = job.movedFor?.[key]
   if (mover !== undefined) {
     if (MV.undoMove(job, key, mover)) return `${f.reason} (the move is undone)`
-    f = planFailure(f.kind, `the built route ${key} it moved could not be routed again (${f.reason})`)
+    f = planFailure(f.kind, `the built route ${key} it moved could not be routed again (${f.reason})`, undefined, undefined, cause)
     key = mover
   }
-  if (job.busyFiltered?.[key] === true && f.kind !== "busy") f = planFailure("busy", `${f.reason} (with candidates on a route another goal is still building left out)`)
+  if (job.busyFiltered?.[key] === true && f.kind !== "busy") f = planFailure("busy", `${f.reason} (with candidates on a route another goal is still building left out)`, undefined, undefined, cause)
   job.failures[key] = f.reason
   ;(job.failed ??= {})[key] = f
   return f.reason
@@ -2311,7 +2316,7 @@ function replaceOrFail(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, po
   const reason = cur.search.reason ?? "no path"
   // Traced before tryReplace changes the layout; a re-placement only retries the connection.
   const t = traceRouteFailure(job.layout, terrain, policy, cur.conn, reason, job.compareProbe ? "compare" : "plan", cur.search)
-  if (!tryReplace(job, c, facts, policy, cur.search.sealed)) fail(job, cur.conn, reason)
+  if (!tryReplace(job, c, facts, policy, cur.search.sealed)) fail(job, cur.conn, planFailure("other", reason, undefined, undefined, cur.search.reason === "no start" ? "no-start" : undefined))
   else if (t !== undefined) t.reason = `${reason} (a module is placed again, then the connection retried)`
   job.current = undefined
 }
@@ -2750,7 +2755,7 @@ function poleStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy:
   if (stepPlanPoles(job, job.request.modules, terrain, facts, policy, budget)) {
     let failed = false
     for (const [owner, why] of pairs(job.poleJob.failures)) {
-      fail(job, `power:${owner}`, why as string)
+      fail(job, `power:${owner}`, planFailure("other", why as string, undefined, undefined, job.poleJob.noPath?.[owner as string] === true ? "no-pole-path" : undefined))
       failed = true
     }
     job.phase = failed ? "failed" : "done"

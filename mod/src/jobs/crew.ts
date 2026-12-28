@@ -887,7 +887,7 @@ function jobFailed(
   member.stats.jobsReleased++
   const reason = action ? `${action.reason ?? status}${action.detail ? ": " + action.detail : ""}` : "action-lost"
   if (status === "cancelled") {
-    release(board, job.id, member.id, tick, { reason, penalize: false, maxAttempts: config.jobMaxAttempts, retryTicks: 0 })
+    release(board, job.id, member.id, tick, { reason, failure: action?.reason, penalize: false, maxAttempts: config.jobMaxAttempts, retryTicks: 0 })
     return
   }
   const payload = job.payload
@@ -936,6 +936,7 @@ function jobFailed(
   const penalize = !blocked || (job.deferrals ?? 0) >= MAX_DEFERRALS
   release(board, job.id, member.id, tick, {
     reason: blocked ? "blocked-by-character" : reason,
+    failure: blocked ? undefined : action?.reason,
     penalize,
     maxAttempts: config.jobMaxAttempts,
     retryTicks: config.jobRetryTicks,

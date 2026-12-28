@@ -52,7 +52,7 @@ export interface FailedPlanFacts {
  * ran out of search steps kept every other consumer off an oil field with 99% of its crude to spare (B491).
  */
 function walledIn(failure: PlanFailure): boolean {
-  return failure.reason === "no start" || failure.kind === "start-sealed"
+  return failure.cause === "no-start" || failure.kind === "start-sealed"
 }
 
 /** A built provider with no route out yet (see `FailedPlanFacts.connected`). */
@@ -177,10 +177,10 @@ export function strongestReplan(added: Replan[]): Replan | undefined {
  * not move between attempts, so the next goal would choose it again; its wells are marked bad instead
  * (`markUnreachableMinePatches`). A connection key reads `<source role>=><consumer role>.<port>`.
  */
-export function unroutableFields(failures: { key: string; failure: { reason: string } }[], fieldRoles: string[]): string[] {
+export function unroutableFields(failures: { key: string; failure: Pick<PlanFailure, "cause"> }[], fieldRoles: string[]): string[] {
   const out: string[] = []
   for (const f of failures) {
-    if (string.find(f.failure.reason, "no pipe path", 1, true)[0] === undefined) continue
+    if (f.failure.cause !== "no-pipe-path") continue
     const [src] = string.match(f.key, "^(.-)=>")
     if (src !== undefined && fieldRoles.indexOf(src) >= 0 && out.indexOf(src) < 0) out.push(src)
   }
@@ -312,14 +312,14 @@ export function escalateWidenedSeals(
  */
 export function unprovenWalledGoals(
   layout: LayoutState,
-  evidence: { kind: string; subject: string; mode?: string; rip?: boolean; reason?: string; sealed?: unknown; goal?: PortRef }[],
+  evidence: { kind: string; subject: string; mode?: string; rip?: boolean; exhausted?: boolean; sealed?: unknown; goal?: PortRef }[],
   failed: Record<string, boolean>,
 ): PortRef[] {
   const out: PortRef[] = []
   const seen: Record<string, boolean> = {}
   for (const ev of evidence) {
     if (ev.kind !== "route" || ev.mode === "pipe" || ev.rip !== true || ev.sealed !== undefined || ev.goal === undefined) continue
-    if (ev.reason !== "no path" || failed[ev.subject] !== true || findModule(layout, ev.goal.module) === undefined) continue
+    if (ev.exhausted !== true || failed[ev.subject] !== true || findModule(layout, ev.goal.module) === undefined) continue
     const key = `${ev.goal.module}.${ev.goal.port}`
     if (seen[key] === true) continue
     seen[key] = true

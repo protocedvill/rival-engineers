@@ -7,7 +7,8 @@ import { rectContains, tkey } from "../planner/grid"
 import { tapTree } from "../planner/layout"
 import * as LG from "../planner/logical"
 import type { GoalId } from "../shared/ids"
-import { limitPriority } from "./bottleneck"
+import type { Config } from "../config"
+import { limitOf, limitPriority } from "./bottleneck"
 import type { GoalSpec } from "./design"
 import type { FactoryGoal, FactoryState } from "./factory"
 import { servesPower } from "./node-facts"
@@ -907,6 +908,17 @@ export function powerPriority(f: { graph: FactoryState["graph"] }, share: number
  */
 export function servingPriority(f: { graph: FactoryState["graph"] }, n: LG.LogicalNode | undefined, role: string, share: number, power: number, other: number): number {
   return servesPower(n, role) ? math.max(other, powerPriority(f, share, other, power)) : other
+}
+
+/**
+ * The priority of the jobs that make built node `n` bigger, by units or by an in-place upgrade alike (B598): how far it
+ * limits science (P95), or P78's when it is small and `n` runs flat out while a consumer lacks its item; power's for power
+ * and its fuel. `pieces`: how many jobs it takes. Asked before `n` counts for its new size.
+ */
+export function growJobPriority(f: FactoryState, n: LG.LogicalNode, pieces: number, c: Pick<Config, "factoryBuildPriority" | "partsFollowRank" | "powerFirstShare">): number {
+  const build = c.factoryBuildPriority
+  const other = math.max(growthPriority(f, n.id, pieces, build, POWER_JOB_PRIORITY), limitPriority(build, c.partsFollowRank ? limitOf(f, n.role) : 0))
+  return servingPriority(f, n, n.role, c.powerFirstShare, POWER_JOB_PRIORITY, other)
 }
 
 /**

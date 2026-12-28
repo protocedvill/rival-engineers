@@ -95,7 +95,7 @@ function switchStarved(ctx: Ctx, d: Design | undefined): void {
     f.research.stuck = { tech: cur.name, progress, tick: ctx.tick }
     return
   }
-  if (ctx.tick - s.tick < ctx.config.stallTicks || (f.research.reason ?? "").startsWith("unblocks")) return
+  if (ctx.tick - s.tick < ctx.config.stallTicks || f.research.unblocks === true) return
   const held = packsInLabs(ctx)
   let missing: string | undefined
   for (const ing of cur.research_unit_ingredients) if (held[ing.name] !== true) missing = ing.name
@@ -106,6 +106,7 @@ function switchStarved(ctx: Ctx, d: Design | undefined): void {
   if (!ctx.force.add_research(pick.tech)) return
   f.research.stuck = undefined
   f.research.current = pick.tech
+  f.research.unblocks = pick.unblocks === true
   f.research.reason = `${pick.reason} (labs hold no ${missing} for ${cur.name})`
   f.research.started[pick.tech] ??= `${ctx.tick}: ${f.research.reason}`
   log(`[rival-engineers] faction ${ctx.faction.name}: research ${pick.tech} (${f.research.reason})`)
@@ -113,6 +114,8 @@ function switchStarved(ctx: Ctx, d: Design | undefined): void {
 
 export function research(ctx: Ctx, d: Design | undefined): void {
   const f = ctx.f
+  // A save from before B597 has only the text, and hand-feeding may be all that ends the research it is on.
+  f.research.unblocks ??= (f.research.reason ?? "").startsWith("unblocks")
   switchStarved(ctx, d)
   const cur = ctx.force.current_research
   f.research.current = cur?.name
@@ -127,6 +130,7 @@ export function research(ctx: Ctx, d: Design | undefined): void {
   if (pick !== undefined) {
     f.research.current = pick.tech
     f.research.reason = pick.reason
+    f.research.unblocks = pick.unblocks === true
     f.research.started[pick.tech] ??= `${ctx.tick}: ${pick.reason}`
     log(`[rival-engineers] faction ${ctx.faction.name}: research ${pick.tech} (${pick.reason})`)
   } else ctx.waiting.push("no researchable technology")
@@ -149,7 +153,7 @@ export function handFeed(ctx: Ctx): void {
   const cur = ctx.force.current_research
   const automated = packsAutomated(f)
   // Hand-feeding serves research that unblocks the factory's goals (the research goal waits for automated packs).
-  const on = ctx.config.factoryHandFeedLabs && cur !== undefined && (f.research.reason ?? "").startsWith("unblocks")
+  const on = ctx.config.factoryHandFeedLabs && cur !== undefined && f.research.unblocks === true
   for (const node of labsBuilt(f)) {
     for (const lab of labEntities(ctx, node)) {
       const inv = lab.get_inventory(defines.inventory.lab_input)

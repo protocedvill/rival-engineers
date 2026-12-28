@@ -683,10 +683,9 @@ describe("M4b routing", () => {
     const ghostAt = (x: number, y: number): LuaEntity => s.create_entity({ name: "entity-ghost", inner_name: "transport-belt", position: { x: x + 0.5, y: y + 0.5 }, force: faction.force })!
     const near = ghostAt(hub.x + 3, hub.y)
     const over = ghostAt(mid.x, mid.y)
-    const noPath = "2 ghosts left (round 1): transport-belt: no-path: pathfinder found no path x1"
-    assert(cutOff(terrainView(t), [near, over], noPath), "a ghost on the island is cut off")
-    assert(!cutOff(terrainView(t), [near], noPath), "one on the mainland is not")
-    assert(!cutOff(terrainView(t), [near, over], "2 ghosts left (round 1): missing-item: transport-belt"), "no failed walk: it waits")
+    assert(cutOff(terrainView(t), [near, over], true), "a ghost on the island is cut off")
+    assert(!cutOff(terrainView(t), [near], true), "one on the mainland is not")
+    assert(!cutOff(terrainView(t), [near, over], false), "no failed walk: it waits")
     near.destroy()
     over.destroy()
     // The crew fills the moat at one place: the island is forgotten once that chunk is scanned.
