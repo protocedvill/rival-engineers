@@ -283,7 +283,7 @@ function think(faction: FactionState, brain: BrainState, config: Config, tick: n
   countStock(ctx)
   advanceGoals(ctx)
   scanJobs(ctx)
-  if (ctx.config.mallSpareOre > 0) FRP.noteDemand(ctx.faction.name, ctx.demand)
+  FRP.noteDemand(ctx.faction.name, ctx.demand)
   maintain(ctx)
   equipCrew(ctx)
   reconcile(ctx)
@@ -1395,7 +1395,7 @@ function registerSupplies(ctx: Ctx): void {
     points.push({ entity, inventory, item, keep, kind })
   }
   for (const c of FRP.supplyChests(ctx.faction.name)) {
-    if (c.mall !== undefined) FRP.limitMallChest(ctx.faction.name, c.entity, c.mall)
+    if (c.mall !== undefined) FRP.limitMallChest(ctx.faction.name, c.entity, c.mall, c.share)
     add(c.entity, defines.inventory.chest, c.temp ? "temp-out" : c.stock ? "stock-out" : "chest-out")
   }
   // B36: buffers of modules the planner stamped were never registered; register any built one that is missing.

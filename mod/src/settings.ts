@@ -871,7 +871,7 @@ data.extend([
     order: "l-kv",
   },
   {
-    // P112 (user, in-session 2026-12-24), on with P135's mall (0 = no limit).
+    // P112 (user, in-session 2026-12-24), for every mall chest since P135 (0 = no spare).
     type: "int-setting",
     name: Settings.mallSpareOre,
     setting_type: "runtime-global",
