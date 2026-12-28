@@ -33,32 +33,27 @@ describe("D42 buffer depots", () => {
     assert(other.get_inventory(defines.inventory.chest)!.get_bar() === other.get_inventory(defines.inventory.chest)!.length + 1, "unrelated chest untouched")
   })
 
-  test("P112: a mall chest for a rarely used item is limited by its need and cost; a common item's is not", () => {
+  test("P112, P135: every mall chest is limited by its item's need and cost, and follows the need", () => {
     const lab = createLab(8)
     const factories = (storage.factories ??= {})
     factories["p112"] = {} as never
-    const bar = (item: string, x: number): number => {
-      const chest = lab.surface.create_entity({ name: "iron-chest", position: at(lab, x, 0.5), force: "player" })!
-      limitMallChest("p112", chest, item)
-      return chest.get_inventory(defines.inventory.chest)!.get_bar()
-    }
-    noteDemand("p112", { "assembling-machine-1": 46, "electric-mining-drill": 64, splitter: 14, "transport-belt": 2000 })
-    noteDemand("p112", { "assembling-machine-1": 3 })
-    setConfigOverride("mallSpareOre", 0)
-    const off = bar("assembling-machine-1", 0.5)
-    const first = lab.surface.find_entity("iron-chest", at(lab, 0.5, 0.5))!
-    const again = (spare: number): number => {
-      setConfigOverride("mallSpareOre", spare)
-      limitMallChest("p112", first, "assembling-machine-1")
-      return first.get_inventory(defines.inventory.chest)!.get_bar()
-    }
-    const toggled = [again(1000), again(0)]
     setConfigOverride("mallSpareOre", 1000)
-    const bars = [bar("assembling-machine-1", 1.5), bar("electric-mining-drill", 2.5), bar("splitter", 3.5), bar("transport-belt", 4.5)]
+    const chest = (x: number): LuaEntity => lab.surface.create_entity({ name: "iron-chest", position: at(lab, x, 0.5), force: "player" })!
+    const slots = (c: LuaEntity, item: string, chests = 1): number => {
+      limitMallChest("p112", c, item, chests)
+      return c.get_inventory(defines.inventory.chest)!.get_bar() - 1
+    }
+    const belts = chest(4.5)
+    const before = slots(belts, "transport-belt", 2)
+    noteDemand("p112", { "assembling-machine-1": 46, "electric-mining-drill": 64, splitter: 14, "transport-belt": 1000 })
+    noteDemand("p112", { "assembling-machine-1": 3 })
+    const all = [slots(chest(0.5), "assembling-machine-1"), slots(chest(1.5), "electric-mining-drill"), slots(chest(2.5), "splitter"), slots(chest(3.5), "transport-belt")]
+    const half = slots(belts, "transport-belt", 2)
     delete factories["p112"]
-    assert(toggled.join(",") === "3,33", `switched on, then off again (${toggled.join(",")})`)
-    assert(off === 33, `off: every slot (${off})`)
-    assert(bars.join(",") === "3,3,2,33", `two stacks of assemblers and drills, one of splitters, a whole chest of belts (${bars.join(",")})`)
+    assert(before === 1, `nothing needed yet: one stack (${before})`)
+    assert(all.slice(0, 3).join(",") === "2,2,1", `assemblers, drills, splitters (${all.join(",")})`)
+    assert(all[3] === 20, `1,000 belts and as many again (${all[3]})`)
+    assert(half === 10, `half in each of two chests (${half})`)
   })
 
   test("validation stamps (D33) bar every slot of a module's buffer chest", () => {

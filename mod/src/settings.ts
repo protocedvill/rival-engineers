@@ -838,11 +838,11 @@ data.extend([
     order: "l-ku",
   },
   {
-    // P112 (user, in-session 2026-12-24): off (0) while it is compared with the present behaviour.
+    // P112 (user, in-session 2026-12-24), for every mall chest (user, in-session 2026-12-28); 0 = no spare.
     type: "int-setting",
     name: Settings.mallSpareOre,
     setting_type: "runtime-global",
-    default_value: 0,
+    default_value: 1000,
     minimum_value: 0,
     order: "l-kw",
   },
