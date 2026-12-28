@@ -10,7 +10,7 @@ import { checkClaimOwners } from "../src/planner/claims"
 import { asciiTerrain, keyX, keyY, rectContains, TerrainView, tkey } from "../src/planner/grid"
 import { checkLayout, commitModule, findModule, growthArea, LayoutState, newLayout, PlacedModule } from "../src/planner/layout"
 import { placeNow, tryExpand } from "../src/planner/placement"
-import { CompareResult, ConnectionRequest, logisticsFirst, newRouteLength, newRoutingJob, PlanJob, PlanRequest, runJob } from "../src/planner/plan"
+import { CompareResult, ConnectionRequest, logisticsFirst, newPlanJob, newRouteLength, newRoutingJob, PlanJob, PlanRequest, runJob } from "../src/planner/plan"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
 import { eq, ok, run, test } from "./harness"
 import { vanillaFacts as F } from "./vanilla-facts"
@@ -212,6 +212,22 @@ test("D50: a module's own partners are exempt from its soft claim at placement (
   const partner = placeNow({ ...req, softExempt: { s: true } }, state, terrain, policy({}, { softClaim: 0.5 }))
   eq(partner.phase, "done", "placed")
   ok(overlaps(partner.result!.rect), "the smelter's partner may sit at its growing end")
+})
+
+test("B575: a module built before its belt can be laid stands where it would with the belt", () => {
+  const state = newLayout()
+  place(state, sink("far", NORTH), 110, 60)
+  const at = (how: "now" | "later" | "never"): string => {
+    const req = request([source("m", NORTH)], how === "now" ? [conn("c", "m", "far")] : [], 120, 120)
+    if (how === "later") req.modules[0].toward = { port: "out", to: { module: "far", port: "in" } }
+    const job = runJob(newPlanJob(req, YELLOW, state), asciiTerrain(field(120, 120)), F, policy())
+    eq((job.failed ?? []).length, 0, "planned")
+    eq(job.layout.routeOrder.length, how === "now" ? 1 : 0, "belts")
+    const r = findModule(job.layout, "m")!.rect
+    return string.format("%g,%g", r.x, r.y)
+  }
+  eq(at("later"), at("now"))
+  ok(at("later") !== at("never"), "and not in the middle of the base")
 })
 
 // --- B26: growth bands stay clear -------------------------------------------------------------------------------

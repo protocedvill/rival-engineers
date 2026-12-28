@@ -7,7 +7,7 @@ import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, elasticF
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
 import { shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor, finalTotals, isMaker } from "../src/strategy/design"
-import { horizon, openSplits, fallbackProducers, parseStages, providerOverdraw, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
+import { freeOutput, horizon, openSplits, fallbackProducers, parseStages, providerOverdraw, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
 import { add as markConstraint } from "../src/strategy/constraints"
 import type { FactoryState } from "../src/strategy/factory"
 import { nodeServes, rolePower as isPowerRole } from "../src/strategy/node-facts"
@@ -2088,6 +2088,26 @@ test("review fix (Layers14): a built provider with no belt edge is offered as sp
   eq(s.spare.coal?.["coal*>smelter"], 2, "the idle built mine's planned output is spare")
   eq(s.spare.coal?.["coal*>other"], undefined, "a provider not built yet is not")
   eq(s.spare.electricity, undefined, "power is not a tap")
+})
+
+test("B575: what a mine built for a port will give it is booked, until another feeds that port", () => {
+  const g = newGraph()
+  const ore = (perSecond: number) => [{ item: "iron-ore", perSecond }]
+  const mine = (id: string, out: number) =>
+    addNode(g, { id: moduleId(id), role: id, kind: "outpost", item: "iron-ore", capacity: { inputs: [], outputs: ore(out) }, planned: { inputs: [], outputs: ore(out) }, powerW: 0, lifecycle: "built" } as never)
+  mine("old", 4)
+  mine("new", 5).feedsNext = [{ port: "out", to: "smelter", toPort: "in-ore", rate: 4 }]
+  addNode(g, { id: moduleId("s"), role: "smelter", kind: "module", item: "iron-plate", capacity: { inputs: ore(4), outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built" } as never)
+  addEdge(g, { id: "e", role: "old=>smelter.in-ore", kind: "belt", item: "iron-ore", from: moduleId("old"), to: moduleId("s"), toPort: "in-ore", plannedRate: 4 } as never)
+  const f = { faction: "x", graph: g, layout: newLayout(), retiring: { old: { role: "old", node: "old", depleting: true } } } as unknown as FactoryState
+  const s = () => sharing({ config: { factorySharedProviders: 1 } as never, force: {} as never }, f, 0, true)!
+  eq(s().next?.["smelter.in-ore"]?.role, "new")
+  near(s().spare["iron-ore"]?.new ?? 0, 1, 1e-9, "4 of its 5/s are booked")
+  near(freeOutput(f, "iron-ore", { "s.in-ore": true }, []).free.new, 5, 1e-9, "all of it counts for the mine it replaces")
+  near(freeOutput(f, "iron-ore", { "other.in-ore": true }, []).free.new, 1, 1e-9, "not for another")
+  f.retiring = undefined
+  eq(s().next?.["smelter.in-ore"], undefined, "the old mine stays after all: it is for anyone")
+  near(s().spare["iron-ore"]?.new ?? 0, 5, 1e-9)
 })
 
 test("P96 (rr68 seed 4819313): a row planned to give more than it makes gets no new consumers until it has grown", () => {

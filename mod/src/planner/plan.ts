@@ -51,6 +51,8 @@ export interface ModuleRequest {
    * its wells). It is never moved by a re-placement.
    */
   at?: Vec
+  /** B575: a port that is connected by a later plan, and to what: placed as if it were connected now. */
+  toward?: { port: string; to: PortRef }
 }
 
 export interface ConnectionRequest {
@@ -524,21 +526,27 @@ function partnersOf(job: PlanJob, id: string): Record<string, boolean> {
     const other = c.from?.module === id ? c.to : c.from
     if (other !== undefined) out[resolve(job, other).module] = true
   }
+  const later = job.request.modules.find((m) => m.id === id)?.toward
+  if (later !== undefined) out[resolve(job, later.to).module] = true
   return out
 }
 
 /** Where each belt port of module `id` should face: the partner port's outside tile, if placed. */
 function targetsFor(job: PlanJob, id: string): Record<string, Vec> {
   const out: Record<string, Vec> = {}
+  const aim = (port: string, at: PortRef): void => {
+    const r = resolve(job, at)
+    const m = findModule(job.layout, r.module)
+    const p = m ? findPort(m, r.port) : undefined
+    if (m && p) out[port] = portOutside(m, p)
+  }
   for (const c of connectionsOf(job.request, id)) {
     const mine = c.from?.module === id ? c.from : c.to
     const other = c.from?.module === id ? c.to : c.from
-    if (other === undefined) continue
-    const r = resolve(job, other)
-    const m = findModule(job.layout, r.module)
-    const p = m ? findPort(m, r.port) : undefined
-    if (m && p) out[mine.port] = portOutside(m, p)
+    if (other !== undefined) aim(mine.port, other)
   }
+  const later = job.request.modules.find((m) => m.id === id)?.toward
+  if (later !== undefined) aim(later.port, later.to)
   return out
 }
 

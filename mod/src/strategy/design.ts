@@ -22,7 +22,7 @@ import { encodeWells } from "../modules/generators"
 import { CHEM_ROW_MAX_PLANTS, ENGINE_CELL_MAX_COUNT, GeneratorName, SOLAR_MAX_UNITS, smelterMaxFurnaces } from "../modules/generators"
 import { ModuleDef, Rate } from "../modules/types"
 import { availableTiers, BeltTier, decideOverflow, OverflowDecision, tierByBelt } from "../planner/capacity"
-import { edgeByRole, LogicalGraph, nodeByRole, NodeKind, rateIn } from "../planner/logical"
+import { edgeByRole, FeedNext, LogicalGraph, nodeByRole, NodeKind, rateIn } from "../planner/logical"
 import { requiredRates, SupplyEdge, SupplyNode } from "./growth-plan"
 import { LayoutPolicy } from "../planner/policy"
 import { familyOfRole as roleFamily, nodeServes, rolePower, stampNodeFacts } from "./node-facts"
@@ -62,6 +62,11 @@ export interface DesignContext {
    * and the replacement's edge is routed again).
    */
   retiring?: Record<string, boolean>
+  /**
+   * B575: those of `retiring` that run out of ore. A port that takes one belt only gets their replacement's belt once they
+   * are gone, so that mine is planned and built before (`FeedNext`).
+   */
+  runningOut?: Record<string, boolean>
   rebuilds?: Rebuild[]
   /** Runtime opt-in to collect oil demand that bypasses the normal provider growth diff. */
   trackOilRebuilds?: boolean
@@ -203,7 +208,7 @@ export interface DesignContext {
    * a demand counts at least that (consumers with room take what they can, not what was planned).
    * `at` (B552): where each placed module stands, by role, and `center` the base's: spare is taken from the nearest provider.
    */
-  sharing?: { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; draw?: Record<string, number>; at?: Record<string, { x: number; y: number }>; center?: { x: number; y: number } }
+  sharing?: { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; draw?: Record<string, number>; at?: Record<string, { x: number; y: number }>; next?: Record<string, { role: string; rate: number; built: boolean }>; center?: { x: number; y: number } }
   /**
    * M6/B66: built steam blocks that can't grow any more (their expansion keeps failing, e.g. the shore is taken), in
    * role order from `power` (`power`, `power#2`, ...), with what each can supply. Each keeps that capacity and the
@@ -539,6 +544,8 @@ export interface DesignNode {
   newSite?: boolean
   /** M7d.6: a generated-mall stock row (`buildStock`): planned in the last production layer. */
   generatedStock?: boolean
+  /** B575: the ports this mine is for once the one it replaces is gone. */
+  feedsNext?: FeedNext[]
   /** D69: facts minted with the role (`node-facts.ts`), set once the design is complete. */
   homeCluster?: number
   family?: string
@@ -938,7 +945,7 @@ export function isMaker(generator: string | undefined): boolean {
 export function finalTotals(ctx: DesignContext, target: DesignTarget, recipes: Record<string, boolean>): Record<string, number> | undefined {
   // Tables spread in Lua keep a key set to undefined: copy, then clear what the map and the built factory add.
   const c: DesignContext = { ...ctx, enabled: recipes, sharing: ctx.sharing !== undefined ? { keep: {}, spare: {} } : undefined }
-  for (const k of ["horizon", "providerShort", "untappable", "retiring", "rebuilds", "trackOilRebuilds", "providerCaps", "providerOverdraw", "labCounts", "labPacks", "installedSteam",
+  for (const k of ["horizon", "providerShort", "untappable", "retiring", "runningOut", "rebuilds", "trackOilRebuilds", "providerCaps", "providerOverdraw", "labCounts", "labPacks", "installedSteam",
     "providerFeeds", "noMerge", "ownSite", "oilLube", "oilCaps", "depotDraw", "builtGenerators", "taps", "powerCaps", "cluster1Max", "inlandPower", "solarPower", "steamCaps", "blockedSteam",
     "coalDistance", "feedAsks", "noFeed"]) (c as unknown as Record<string, undefined>)[k] = undefined
   const d = design(c, target)
@@ -1579,15 +1586,30 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
   const mergePorts: Record<string, boolean> = {}
   // M7 (B, user request in-session 2026-11-03): which retiring provider fed each such port.
   const heirOf: Record<string, string> = {}
+  const waiting: { d: Demand; from: string }[] = []
   for (const d of mine) {
-    let p: string | undefined = shared.keep[`${item}@${d.to}@${d.toPort}`] ?? shared.keep[`${item}@${d.to}`]
+    // B575: a port without a feed belongs to the mine built for it.
+    let p: string | undefined = shared.keep[`${item}@${d.to}@${d.toPort}`] ?? shared.next?.[`${d.to}.${d.toPort}`]?.role ?? shared.keep[`${item}@${d.to}`]
     if (p !== undefined && shared.blocked?.[`${p}=>${d.to}.${d.toPort}`] === true) p = undefined
     // D76: the provider is retiring. Its consumer needs a replacement that side-loads into the belt it still feeds.
     if (p !== undefined && w.ctx.retiring?.[p] === true) {
       // B260 (bench19 seed 3333): a port that takes no merge keeps the retiring provider's belt until that provider
       // is gone (see the heirs below). Dropped here, before the spare taps and the fallback: handed to a built
       // provider's spare, the sealed port got parallel mines routed into it, and every plan failed "no path".
-      if (w.ctx.noMerge?.[`${d.to}.${d.toPort}`] === true) continue
+      if (w.ctx.noMerge?.[`${d.to}.${d.toPort}`] === true) {
+        if (w.ctx.runningOut?.[p] === true) waiting.push({ d, from: p })
+        continue
+      }
+      // B575: a mine built for a port that takes a second belt after all (a new stage forgets what failed) joins it now.
+      const own = shared.next?.[`${d.to}.${d.toPort}`]?.role
+      if (own !== undefined) {
+        if (byProducer[own] === undefined) {
+          byProducer[own] = []
+          producers.push(own)
+        }
+        byProducer[own].push({ ...d, merge: true })
+        continue
+      }
       mergePorts[`${d.to}.${d.toPort}`] = true
       heirOf[`${d.to}.${d.toPort}`] = p
       p = undefined
@@ -1622,6 +1644,7 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
       producers.push(p)
     }
   }
+  const early = waiting.filter((x) => shared.next?.[`${x.d.to}.${x.d.toPort}`] !== undefined || !bookAhead(w, x.d, assign, left, shared))
   const rest: Demand[] = []
   for (const d of fresh) {
     let taken = false
@@ -1738,16 +1761,8 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
   const heirs: Record<string, Demand[]> = {}
   const heirRoles: string[] = []
   for (let i = 0; i < fresh.length; i++) {
-    const port = `${fresh[i].to}.${fresh[i].toPort}`
-    const p = heirOf[port]
+    const p = heirOf[`${fresh[i].to}.${fresh[i].toPort}`]
     if (p === undefined) continue
-    // A port that took no merge (B71, learned from a failed plan: seed 11 g111's sealed copper-smelter fuel line) keeps
-    // the retiring provider's belt until that provider is gone; then it is fed again like any consumer.
-    if (w.ctx.noMerge?.[port] === true) {
-      fresh.splice(i, 1)
-      i--
-      continue
-    }
     if (heirs[p] === undefined) {
       heirs[p] = []
       heirRoles.push(p)
@@ -1817,6 +1832,65 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
     }
   } else for (const d of fresh) alone.push(d)
   for (const d of alone) addProducer(w, item, d.rate, [d], false, undefined, undefined, mergePorts, mergePorts[`${d.to}.${d.toPort}`] === true)
+  addEarly(w, item, early, shared)
+}
+
+/**
+ * B575: whether what stands covers `d`, whose port takes one belt only and gets a new one when the mine that feeds it is
+ * gone. Books it if so, before any new consumer. Several may cover it together, as in `takeOver` (retire.ts), which lets
+ * the old mine go.
+ */
+function bookAhead(w: Walk, d: Demand, assign: string[], left: Record<string, number>, shared: NonNullable<DesignContext["sharing"]>): boolean {
+  const from = nearestFirst(w, d, assign).filter((p) => w.ctx.retiring?.[p] !== true && shared.blocked?.[`${p}=>${d.to}.${d.toPort}`] !== true)
+  let room = 0
+  for (const p of from) room += left[p]
+  if (room < d.rate - EPS) return false
+  // One that holds all of it first: the port takes one belt.
+  const whole = from.find((p) => left[p] >= d.rate - EPS)
+  let need = d.rate
+  for (const p of whole !== undefined ? [whole] : from) {
+    const take = math.min(need, left[p])
+    left[p] -= take
+    need -= take
+  }
+  return true
+}
+
+/**
+ * B575 (user, in-session 2026-12-27: "Yes, ordering a replacement is fine"): the mines that take over the ports of `early`
+ * from the ones that run out of ore. Such a port takes one belt only, so they are built without; the first design after the
+ * old mine is gone connects them (`sharing.next`). Before, nothing was planned until then: of 71 such mines in recorded
+ * games, 31 had less free capacity elsewhere than they still made, and B574 keeps those standing. One mine for all the
+ * ports an old one held, as far as it can make enough; one under way keeps its role and its ports.
+ */
+function addEarly(w: Walk, item: string, early: { d: Demand; from: string }[], shared: NonNullable<DesignContext["sharing"]>): void {
+  const gen = producerFor(w.ctx, item)
+  if (gen === undefined || early.length === 0) return
+  const most = maximumModuleRate(w.ctx, gen, item)
+  const groups: { from: string; role?: string; rate: number; list: Demand[] }[] = []
+  for (const x of early) {
+    const next = shared.next?.[`${x.d.to}.${x.d.toPort}`]
+    let g = groups.find((o) => o.role === next?.role && o.from === x.from && (next !== undefined || o.rate + x.d.rate <= most + EPS))
+    if (g === undefined) {
+      g = { from: x.from, role: next?.role, rate: 0, list: [] }
+      groups.push(g)
+    }
+    g.rate += x.d.rate
+    g.list.push(x.d)
+  }
+  // Those under way first: a new one must not take their names.
+  for (const g of [...groups.filter((o) => o.role !== undefined), ...groups.filter((o) => o.role === undefined)]) {
+    // One that stands is only asked for again when it must grow.
+    if (g.role !== undefined && (w.ctx.providerCaps?.[g.role] ?? 0) >= g.rate - EPS) continue
+    const edges = w.edges.length
+    addProducer(w, item, g.rate, g.list, true, g.role ?? parallelRole(w, g.from, true), undefined, undefined, true)
+    w.edges = w.edges.filter((e, i) => {
+      if (i < edges || !g.list.some((d) => d.to === e.to && d.toPort === e.toPort)) return true
+      const n = w.nodes.find((x) => x.role === e.from)
+      if (n !== undefined) (n.feedsNext ??= []).push({ port: e.fromPort, to: e.to, toPort: e.toPort, rate: e.rate })
+      return false
+    })
+  }
 }
 
 /** Expands every pending demand for `item` (point-to-point: one producer each; splitter-tap: one for all). */
@@ -3249,6 +3323,7 @@ export function servesByFeeds(nodes: DesignNode[], edges: DesignEdge[]): void {
   for (const n of nodes) if (n.kind === "power") power[n.role] = true
   const feedsPower: Record<string, boolean> = {}
   for (const e of edges) if (power[e.to] === true) feedsPower[e.from] = true
+  for (const n of nodes) for (const x of n.feedsNext ?? []) if (power[x.to] === true) feedsPower[n.role] = true
   for (const n of nodes) {
     if (n.serves !== "power" || n.kind === "power" || feedsPower[n.role] === true) continue
     n.serves = undefined

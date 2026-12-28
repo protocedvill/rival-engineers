@@ -191,6 +191,8 @@ test("B330 / D92 (c4 seed 3333): a goal restoring a built input fed only by reti
   const f = { graph: g, goals: [], retiring: { ore: { node: "n18" } } } as unknown as FactoryState
   const mine = { kind: "production", nodes: [{ role: "ore~3" }], edges: [{ from: "ore~3", to: "plates", toPort: "in-ore" }], techs: [] } as unknown as GoalSpec
   eq(restoresSupplyAll(f, [mine]).join(","), "true", "only the retiring mine feeds the port")
+  const ahead = { kind: "production", nodes: [{ role: "ore~3", item: "ore", feedsNext: [{ port: "out", to: "plates", toPort: "in-ore", rate: 1 }] }], edges: [], techs: [] } as unknown as GoalSpec
+  eq(restoresSupplyAll(f, [ahead]).join(","), "true", "B575: so does the mine built before the port is free")
   // B259: a port that takes no merge loses its retiring feed before the heir is planned: nothing feeds it now.
   const wire = { kind: "production", nodes: [{ role: "cable" }], edges: [{ from: "cable", to: "wire", toPort: "in-cable" }], techs: [] } as unknown as GoalSpec
   eq(restoresSupplyAll(f, [wire]).join(","), "false", "a built input that never had a feed (hand-fed labs, D49) is not a lost supply")

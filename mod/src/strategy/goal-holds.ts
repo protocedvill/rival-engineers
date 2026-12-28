@@ -111,6 +111,15 @@ function roomFor(f: FactoryState, from: LG.LogicalNode, e: LG.LogicalEdge): numb
   return math.max(0, room)
 }
 
+/** B575: the belts a goal's mines will be given once the mines they replace are gone: as urgent as if they were laid now. */
+function laterEdges(spec: GoalSpec): GoalSpec["edges"] {
+  const out: GoalSpec["edges"] = []
+  for (const n of spec.nodes) for (const x of n.feedsNext ?? []) {
+    out.push({ role: `${n.role}=>${x.to}.${x.toPort}`, item: n.item, from: n.role, fromPort: x.port, to: x.to, toPort: x.toPort, rate: x.rate, headroomRate: x.rate, belt: "", decision: { action: "none" } })
+  }
+  return out
+}
+
 /**
  * B330 / D92 (user, 2026-12-05: "restore supply first"): the spec edges that restore a built module's input: a port fed
  * only by retiring providers (worked out, D55/D76: they keep producing until replaced), or fed by nothing after losing
@@ -123,7 +132,7 @@ function roomFor(f: FactoryState, from: LG.LogicalNode, e: LG.LogicalEdge): numb
  */
 export function restoringEdges(f: FactoryState, spec: GoalSpec, chain: { labs?: Record<string, boolean> } = {}, lostOnly = false): GoalSpec["edges"] {
   const out: GoalSpec["edges"] = []
-  for (const e of spec.edges) {
+  for (const e of [...spec.edges, ...laterEdges(spec)]) {
     const to = LG.nodeByRole(f.graph, e.to)
     if (to === undefined || to.lifecycle !== "built") continue
     let live = false

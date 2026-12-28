@@ -108,6 +108,26 @@ function bookings(f: FactoryState): Record<string, number> {
     const asked = drawn[f.graph.nodes[id].role] ?? 0
     if (asked > (out[id] ?? 0)) out[id] = asked
   }
+  for (const x of nextFeeds(f)) out[x.node] = (out[x.node] ?? 0) + x.rate
+  return out
+}
+
+/**
+ * B575: the ports mines were built for that they are not connected to yet: those nobody but a retiring mine feeds. One that
+ * got its belt from another mine, or whose feed from this one has no path, is no longer meant for it. `port`: by node id.
+ */
+export function nextFeeds(f: FactoryState): { node: string; role: string; port: string; key: string; rate: number; built: boolean }[] {
+  const out: { node: string; role: string; port: string; key: string; rate: number; built: boolean }[] = []
+  for (const id of f.graph.nodeOrder) {
+    const n = f.graph.nodes[id]
+    if (n.feedsNext === undefined || f.retiring?.[n.role] !== undefined) continue
+    for (const x of n.feedsNext) {
+      const to = nodeByRole(f.graph, x.to)
+      if (to === undefined || CS.has(f.constraints, "providerNoTap", CS.feedKey(n.role, x.to, x.toPort))) continue
+      const fed = edgesInto(f.graph, to.id).some((e) => e.kind === "belt" && e.toPort === x.toPort && e.from !== undefined && f.retiring?.[f.graph.nodes[e.from]?.role ?? ""] === undefined)
+      if (!fed) out.push({ node: id, role: n.role, port: `${to.id}.${x.toPort}`, key: `${x.to}.${x.toPort}`, rate: x.rate, built: n.lifecycle === "built" })
+    }
+  }
   return out
 }
 
@@ -163,6 +183,7 @@ export function freeOutput(f: FactoryState, item: string, ports: Record<string, 
     const e = f.graph.edges[id]
     if (e.kind === "belt" && e.from !== undefined && e.toPort !== undefined && ports[`${e.to}.${e.toPort}`] === true && had.indexOf(`${f.graph.nodes[e.from]?.role}@${e.to}.${e.toPort}`) < 0) there[e.from] = (there[e.from] ?? 0) + edgeDraw(e, f.graph)
   }
+  for (const x of nextFeeds(f)) if (ports[x.port] === true) there[x.node] = (there[x.node] ?? 0) + x.rate
   const free: Record<string, number> = {}
   const growth: Record<string, number> = {}
   for (const id of f.graph.nodeOrder) {
@@ -216,7 +237,7 @@ export function openSplits(f: Pick<FactoryState, "graph" | "constraints"> | unde
  * shared (design.ts `DesignContext.sharing`): consumers already fed keep their producer; a producer's spare capacity
  * (planned output minus what its edges carry) is offered to new consumers of its item.
  */
-export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryState | undefined, stage: number, force = false): { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; draw?: Record<string, number>; at?: Record<string, MapPosition>; center?: MapPosition } | undefined {
+export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryState | undefined, stage: number, force = false): { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; draw?: Record<string, number>; next?: Record<string, { role: string; rate: number; built: boolean }>; at?: Record<string, MapPosition>; center?: MapPosition } | undefined {
   const from = ctx.config.factorySharedProviders
   if (from <= 0 || stage + 1 < from || (!force && !splittersEnabled(ctx.force))) return undefined
   const keep: Record<string, string> = {}
@@ -261,8 +282,10 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
       ;(spare[p.item] ??= {})[p.role] = room
     }
   }
+  const next: Record<string, { role: string; rate: number; built: boolean }> = {}
+  if (f !== undefined) for (const x of nextFeeds(f)) next[x.key] = { role: x.role, rate: x.rate, built: x.built }
   const fallback = fallbackProducers(f)
-  return { keep, spare, fallback, fallbackRoom: fallbackRoom(f, fallback), split: openSplits(f), blocked: CS.flags(f?.constraints, "providerNoTap"), draw, at: f !== undefined ? placedAt(f) : undefined, center: f?.center }
+  return { keep, spare, fallback, fallbackRoom: fallbackRoom(f, fallback), split: openSplits(f), blocked: CS.flags(f?.constraints, "providerNoTap"), draw, next, at: f !== undefined ? placedAt(f) : undefined, center: f?.center }
 }
 
 /**
@@ -788,6 +811,13 @@ export function retiringRoles(f: FactoryState | undefined): Record<string, boole
     out ??= {}
     out[role as string] = true
   }
+  return out
+}
+
+/** B575: the retiring mines whose ore runs out (the design's `runningOut`): `replacement` lets go of those only while a port they feed takes no second belt. */
+export function runningOut(f: FactoryState | undefined): Record<string, boolean> | undefined {
+  let out: Record<string, boolean> | undefined
+  for (const [role, rec] of pairs(f?.retiring ?? {})) if (rec.depleting === true) (out ??= {})[role as string] = true
   return out
 }
 

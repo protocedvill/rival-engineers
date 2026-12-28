@@ -120,6 +120,21 @@ export interface LogicalNode {
   serves?: "power" | "mall"
   /** M7d.6: a generated-mall stock row; absent on older saves and every other node. */
   generatedStock?: boolean
+  feedsNext?: FeedNext[]
+}
+
+/**
+ * B575: a consumer port a mine is built for but not connected to yet: the port takes one belt only, and the mine that runs
+ * out of ore still holds it. Counts as booked (`stage.ts` `bookings`).
+ */
+export interface FeedNext {
+  /** The mine's own port. */
+  port: string
+  /** The consumer's role and port. */
+  to: string
+  toPort: string
+  /** Items/s. */
+  rate: number
 }
 
 export type EdgeKind = "belt" | "power" | "crew"

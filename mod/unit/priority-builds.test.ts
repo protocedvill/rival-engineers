@@ -45,6 +45,15 @@ test("B572: a standing supplier others share is no priority build, one that only
   eq(names(priorityRoles(g, [mine, parallel, both])), "gears gears~2 stock:construction-robot")
 })
 
+test("B575: a mine built for a priority row before its belt can be laid is a priority build", () => {
+  const g = newGraph()
+  node(g, "gears")
+  node(g, "stock:roboport")
+  edge(g, "gears", "stock:roboport")
+  const mine = { kind: "production", nodes: [{ role: "ore~2", feedsNext: [{ port: "out", to: "gears", toPort: "in", rate: 1 }] }], edges: [], techs: [] } as unknown as GoalSpec
+  eq(names(priorityRoles(g, [mine])), "gears ore~2 stock:roboport")
+})
+
 test("B572: a new kind of priority build is one more target, and its whole chain follows", () => {
   const g = newGraph()
   node(g, "iron")

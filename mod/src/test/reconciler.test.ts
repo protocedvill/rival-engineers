@@ -29,7 +29,7 @@ import { beginRetire, checkMineOre, powerFuelled, serviceRetiring } from "../str
 import { FactoryGoal, FactoryState, getFactory, growNow, reconcileNow, refuelBoilers, remedyNow, replanGhostsNow, startFactory } from "../strategy/factory"
 import { describeMachines, newMeter, sampleNodes } from "../strategy/measure"
 import { reservePoints, selfFuelled, updateFuelReserve } from "../strategy/fuel-reserve"
-import { feedAsks } from "../strategy/stage"
+import { feedAsks, nextFeeds } from "../strategy/stage"
 import { sameItemChests } from "../jobs/crew"
 import { setSupplies } from "../jobs/supply"
 import { at, createLab, everyTickFor, Lab } from "./lab"
@@ -591,6 +591,39 @@ describe("M5b reconciler", () => {
     assert(faction.brain!.reserved[tkey(poor.rect.x + 1, poor.rect.y + 1)] === undefined, "its tiles are no longer reserved")
     assert(f.fuelRelocations === 1, "counted")
     assert(checkMineOre(ctx, false) === undefined, "the rich one is kept")
+  })
+
+  test("B575: a worn-out mine on a one-belt port goes once the mine built to take over stands, though nothing connects that yet", () => {
+    const lab = createLab(48)
+    const { faction, f } = testFaction(lab, 30, 30)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    for (let x = -20; x < 0; x++) for (let y = 22; y < 40; y++) s.create_entity({ name: "iron-ore", position: at(lab, x + 0.5, y + 0.5), amount: 1000 })
+    scan(lab, faction.force)
+    const layout = newLayout()
+    const old = placeDef(layout, "old", generatedModule("mining-outpost", { resource: "iron-ore", rows: 2, sides: 2 }), { x: ox - 15, y: oy + 24 })
+    const r = stampParts(s, faction.force, layout, { modules: [moduleId("old")], routes: [], poles: [] }, false)
+    assert(r.failed.length === 0, r.failed.join("; "))
+    f.layout = layout
+    const tick = 3600 * 100
+    node(f.graph, old, "outpost", "iron-ore", 2, tick)
+    addNode(f.graph, { id: moduleId("smelt"), role: "smelter", kind: "module", item: "iron-plate", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: tick, builtTick: tick })
+    edge(f.graph, "old=>smelter.in-ore", moduleId("old"), "out", moduleId("smelt"), "in-ore", "iron-ore", 2)
+    f.constraints = {}
+    setConstraint(f.constraints, "noMerge", "smelter.in-ore")
+    const ctx = { faction, f, config: getConfig(), surface: s, tick }
+    assert(beginRetire(ctx, f.graph.nodes["old"], "test", "is worn out", true), "it retires")
+    serviceRetiring(ctx)
+    assert(findModule(f.layout, moduleId("old")) !== undefined, "nothing else makes ore: it stays")
+    const ore = [{ item: "iron-ore", perSecond: 2 }]
+    const next = addNode(f.graph, { id: moduleId("next"), role: "old~2", kind: "outpost", item: "iron-ore", capacity: { inputs: [], outputs: ore }, planned: { inputs: [], outputs: ore }, powerW: 0, lifecycle: "building", status: "unknown", createdTick: tick, feedsNext: [{ port: "out", to: "smelter", toPort: "in-ore", rate: 2 }] })
+    serviceRetiring(ctx)
+    assert(findModule(f.layout, moduleId("old")) !== undefined, "it stays while the new mine is being built")
+    next.lifecycle = "built"
+    serviceRetiring(ctx)
+    assert(findModule(f.layout, moduleId("old")) === undefined && f.graph.nodes["old"] === undefined, "the new mine stands: the old one goes")
+    assert(nextFeeds(f).some((x) => x.node === "next" && x.key === "smelter.in-ore"), "and the port waits for the new one's belt")
   })
 
   test("D67, D76: a science chain's mine with less than factory-mine-lead-minutes of ore left retires; 0 turns it off", () => {

@@ -20,7 +20,7 @@ were good to go or not, in little batches." Nothing below is built before the us
 | 17 | fixed as B569; user, in-session 2026-12-27: yes |
 | 8 | fixed as B572 (user, in-session 2026-12-27): "8 is good, and in fact other things in the future may also be priority, so make it flexible. But yes, priority build counts everything up the chain." |
 | 9 | fixed as B573 (user, in-session 2026-12-27): "9 yes handle those" |
-| 12 | fixed as B574; one gap left, see the row (user, in-session 2026-12-27): "12 go ahead" |
+| 12 | fixed as B574; its gap (nothing planned while the old mine stands) as B575 (user, in-session 2026-12-27): "12 go ahead" |
 | the rest | not started |
 
 **Entry 3, measured** (`out/checks/spare/`; 1,081 hourly graphs of 141 `c*` games, from 4 h). Correction to the audit: P96's approved text says the
@@ -153,7 +153,6 @@ These may be fine. They are listed because the spec text still says "proposed" o
 | `upgradeGoalsAtOnce` | 9 | P93 |
 | `stockHandMadeBelts`, `stockHandMadeBeltParts` | 7 each | |
 | `powerFirstShare` | 7 | P105; 0.8 in the `cand2` test configs |
-| `scienceBeforeStock` | 6 | P97 |
 | `powerGrowsFirstShare`, `mallSpareOre` | 5 each | P117, P112 |
 | `mineOutputKept` | 4 | P92; on in the `cand2` test configs |
 | `logisticsSplitterCompare` | 4 | about 110 lines behind it in `plan.ts` |

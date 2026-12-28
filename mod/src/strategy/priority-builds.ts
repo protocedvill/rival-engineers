@@ -77,6 +77,9 @@ export function priorityRoles(g: LogicalGraph, specs: GoalSpec[]): Record<string
     if (from !== undefined && to !== undefined) link(from.role, to.role)
   }
   for (const s of specs) for (const e of s.edges) link(e.from, e.to)
+  // B575: a mine built before its belt can be laid.
+  for (const id of g.nodeOrder) for (const x of g.nodes[id].feedsNext ?? []) link(g.nodes[id].role, x.to)
+  for (const s of specs) for (const n of s.nodes) for (const x of n.feedsNext ?? []) link(n.role, x.to)
   for (let changed = true; changed; ) {
     changed = false
     for (const from of suppliers) {

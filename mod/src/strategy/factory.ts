@@ -101,6 +101,7 @@ export interface GoalNode {
   powerW: number
   /** Route-reassignment provider: the planner must choose an independent site. */
   newSite?: boolean
+  feedsNext?: DesignNode["feedsNext"]
   /** D69: facts the design minted with the role (`node-facts.ts`). */
   homeCluster?: number
   family?: string
@@ -667,6 +668,7 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     curated: ST.curatedProducers(),
     sharing: ST.sharing(ctx, getFactory(ctx.faction.name), stage, forceSharing),
     retiring: ST.retiringRoles(factory),
+    runningOut: ST.runningOut(factory),
     trackOilRebuilds: factory !== undefined,
     rebuilds: FU.activeRebuilds(factory),
     providerShort: CS.flags(getFactory(ctx.faction.name)?.constraints, "providerShort"),
@@ -738,7 +740,7 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   let short = ""
   for (const role of CS.keys(c, "providerShort")) short += `${role}:${string.format("%.6g", caps[role] ?? 0)};`
   let retiring = ""
-  for (const [role] of pairs(f.retiring ?? {})) retiring += `${role as string};`
+  for (const [role, rec] of pairs(f.retiring ?? {})) retiring += `${role as string}${rec.depleting === true ? "!" : ""};`
   const flagKey = ["fallback", "noTap", "providerSplit", "providerNoTap", "noMerge", "noFeed", "ownSite", "inlandPower", "solarPower", "noUpgrade"].map((k) => CS.keys(c, k as CS.ConstraintKind).join(";")).join("|")
   const key = `${flagKey}|${blocked}|${short}|${retiring}|${ST.designSignals(f)}|${f.needUndergrounds ?? ""}|${f.needSplitters ?? ""}|${taps}|${ctx.faction.brain!.milestones["automated-science"] !== undefined}|${f.stage}|${targetKey}|${researchedCount}|${LG.designGraphKey(f.graph)}|${f.goals.length}|${ctx.faction.brain!.patches.length}|${ctx.config.factoryUpgrades}|${ctx.config.moduleBufferSlots}`
   // m7-b222 (user, 2026-11-14): storage chests and the items the crew has no source for (plastic) are stocked too.
@@ -918,7 +920,7 @@ function lastOf(f: FactoryState, kind: GoalKind): FactoryGoal | undefined {
 function goalNodes(g: GoalSpec, f: FactoryState): GoalNode[] {
   const out: GoalNode[] = []
   for (const n of g.nodes) {
-    out.push({ role: n.role, id: IDS.moduleId(`n${f.graph.nextId++}`), kind: n.kind, generator: n.generator, params: n.params, item: n.item, need: n.need, capacity: n.capacity, inputs: n.inputs, powerW: n.powerW, newSite: n.newSite, homeCluster: n.homeCluster, family: n.family, serves: n.serves, generatedStock: n.generatedStock })
+    out.push({ role: n.role, id: IDS.moduleId(`n${f.graph.nextId++}`), kind: n.kind, generator: n.generator, params: n.params, item: n.item, need: n.need, capacity: n.capacity, inputs: n.inputs, powerW: n.powerW, newSite: n.newSite, feedsNext: n.feedsNext, homeCluster: n.homeCluster, family: n.family, serves: n.serves, generatedStock: n.generatedStock })
   }
   return out
 }
@@ -1935,6 +1937,12 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
   // B78: a node folded into another module (a shared mine) connects through that module's ports. New nodes of this
   // goal are not in the layout yet: they keep their own ids.
   const inLayout = (id: string): boolean => LO.findModule(f.layout, id) !== undefined || g.nodes.some((n) => n.id === id)
+  // B575: a mine built before its belt can be laid stands where that belt will start.
+  g.nodes.forEach((n, i) => {
+    const next = n.feedsNext?.[0]
+    const to = next !== undefined ? roleToId(f, g, next.to) : undefined
+    if (next !== undefined && to !== undefined) modules[i].toward = { port: next.port, to: { module: LG.connectModule(f.graph, to, inLayout) ?? to, port: next.toPort } }
+  })
   for (const e of g.edges) {
     const fromNode = roleToId(f, g, e.from)
     const toNode = roleToId(f, g, e.to)
@@ -2641,6 +2649,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
       family: n.family,
       serves: n.serves,
       generatedStock: n.generatedStock,
+      feedsNext: n.feedsNext,
     }
     LG.addNode(f.graph, node)
   }

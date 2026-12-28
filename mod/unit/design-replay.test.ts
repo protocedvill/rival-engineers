@@ -103,6 +103,77 @@ test("B260: a sealed port of a retiring provider is not handed to another provid
   ok(d.nodes.some((n) => n.role === port), "the smelter stays in the design")
 })
 
+/** A capture whose mine `old` runs out while `smelter`'s one-belt port still hangs on it, with `room` free elsewhere. */
+function runningOut(file: string, smelter: string, ore: string) {
+  const c = load(file)
+  const base = contextOf(c)
+  const old = base.sharing!.keep[`${ore}@${smelter}@in-ore`]
+  ok(base.retiring?.[old] === true, `${file}: the capture's mine is retiring`)
+  return (o: { flagged?: boolean; open?: boolean; room?: Record<string, number>; next?: { role: string; rate: number; built: boolean }; cap?: number; gone?: boolean }) => {
+    const keep = { ...base.sharing!.keep }
+    const ctx = { ...base, retiring: { ...base.retiring }, runningOut: {} as Record<string, boolean>, providerCaps: { ...base.providerCaps }, providerFeeds: { ...base.providerFeeds } }
+    if (o.flagged !== false && o.gone !== true) ctx.runningOut[old] = true
+    if (o.gone === true) {
+      for (const [k, v] of pairs(base.sharing!.keep)) if (v === old) delete keep[k]
+      delete ctx.retiring[old]
+      delete ctx.providerCaps[old]
+      delete ctx.providerFeeds[old]
+    }
+    if (o.open === true) ctx.noMerge = {}
+    if (o.next?.built === true) ctx.providerCaps[o.next.role] = o.cap!
+    ctx.sharing = { ...base.sharing!, keep, spare: { ...base.sharing!.spare, [ore]: o.room ?? {} }, next: o.next !== undefined ? { [`${smelter}.in-ore`]: o.next } : {} }
+    const d = design(ctx, c.target)
+    return {
+      ahead: d.nodes.filter((n) => (n.feedsNext ?? []).some((x) => x.to === smelter)),
+      feeds: d.edges.filter((e) => e.to === smelter && e.toPort === "in-ore").map((e) => e.from).join(", "),
+      from: (role: string): number => d.edges.filter((e) => e.from === role).length,
+      old,
+    }
+  }
+}
+
+const RUNNING_OUT: [string, string, string][] = [
+  ["m7-seed44444-retire-copper", "copper-plate*>logistic-science-pack>labs#2", "copper-ore"],
+  ["m7-seed3333-sealed-iron", "iron-plate*>engine-unit>chemical-science-pack>labs/2~2", "iron-ore"],
+]
+
+test("B575: the mine that takes over a one-belt port is built before the old one goes (seeds 44444 and 3333)", () => {
+  for (const [file, smelter, ore] of RUNNING_OUT) {
+    const at = runningOut(file, smelter, ore)
+    eq(at({ flagged: false }).ahead.length, 0, `${file}: not while the old mine has ore`)
+    const d = at({})
+    eq(d.ahead.length, 1, `${file}: one mine is ordered`)
+    const n = d.ahead[0]
+    eq(n.item, ore, "of its ore")
+    ok(n.role !== d.old && n.newSite === true, "on a site of its own")
+    eq(d.feeds, "", "no belt into the port yet")
+    const next = { role: n.role, rate: n.feedsNext![0].rate, built: false }
+    eq(at({ next }).ahead.map((x) => x.role).join(), n.role, `${file}: under way it keeps its name`)
+    eq(at({ next, gone: true }).feeds, n.role, `${file}: the old one is gone early: its belt is planned to the one under way`)
+  }
+})
+
+test("B575: once built it is not ordered again, and feeds the port when the old mine is gone", () => {
+  for (const [file, smelter, ore] of RUNNING_OUT) {
+    const at = runningOut(file, smelter, ore)
+    const n = at({}).ahead[0]
+    const next = { role: n.role, rate: n.feedsNext![0].rate, built: true }
+    const built = at({ next, cap: n.capacity })
+    eq(built.ahead.length, 0, `${file}: not ordered again`)
+    eq(built.from(n.role), 0, `${file}: nor given to others`)
+    eq(at({ next, cap: n.capacity, gone: true }).feeds, n.role, `${file}: it feeds the port`)
+    eq(at({ next, cap: n.capacity, open: true }).feeds, n.role, `${file}: a port that takes a second belt after all gets this mine's, no other`)
+    eq(at({ next, cap: next.rate / 2 }).ahead.map((x) => x.role).join(), n.role, `${file}: too small, it is asked to grow`)
+  }
+})
+
+test("B575: room that stands elsewhere covers the port, several mines together too", () => {
+  const at = runningOut(...RUNNING_OUT[0])
+  eq(at({ room: { far: 500 } }).ahead.length, 0, "one with room")
+  eq(at({ room: { a: 250, b: 250 } }).ahead.length, 0, "two with room")
+  eq(at({ room: { a: 0.01 } }).ahead.length, 1, "too little")
+})
+
 test("B264: a coal mine of the power group that feeds no power node is no power supply (seed 3333, min 323)", () => {
   // bench22 seed 3333: per-consumer coal mines for stock rows and smelters, named `coal>power~N` after the shared group,
   // went into power goals before their consumers and were built with no connections; 25 such mines in a loop.

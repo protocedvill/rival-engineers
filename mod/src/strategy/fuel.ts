@@ -610,7 +610,9 @@ export function serviceRetiring(ctx: FuelCtx): void {
         rec.kept = true
         continue
       }
-      for (const t of cover) f.takeovers.push(t)
+      // What a mine was built for is booked already (B575).
+      const next = ST.nextFeeds(f)
+      for (const t of cover) if (!next.some((x) => x.role === t.role && x.port === t.port)) f.takeovers.push(t)
     }
     delete f.retiring[role as string]
     const sealed = heir === "" && RE.replacement(rec, feeds) !== "" ? ": the ports it feeds take no merge, so their new feed waits for it to go (B259)" : ""
