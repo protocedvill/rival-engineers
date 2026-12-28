@@ -3,7 +3,7 @@ import { Config } from "../config"
 import { FactionState } from "../jobs/types"
 import { curatedIds, curatedModule } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
-import { edgeDraw, edgesFrom, edgesInto, elasticConsumer, inputCapacity, nodeByRole, rateIn } from "../planner/logical"
+import { edgeDraw, edgesFrom, edgesInto, elasticConsumer, inputCapacity, labsStanding, nodeByRole, rateIn } from "../planner/logical"
 import type { LogicalGraph, LogicalNode } from "../planner/logical"
 import { findModule, growthDef } from "../planner/layout"
 import { tiers } from "../planner/runtime"
@@ -625,7 +625,8 @@ export function providerCaps(f: FactoryState | undefined): Record<string, number
     const n = f.graph.nodes[id]
     if (n.lifecycle !== "built" || n.item === undefined) continue
     const cap = rateIn(n.capacity.outputs, n.item)
-    if (cap > 0) out[n.role] = math.max(out[n.role] ?? 0, cap)
+    // B596: a module left without a machine (`builtShare` 0) gives nothing; left out, it would read as not built yet.
+    if (cap > 0 || n.builtShare !== undefined) out[n.role] = math.max(out[n.role] ?? 0, cap)
   }
   // B262: a module whose sealed input is fed only by unexpandable providers makes what that input carries.
   for (const [role, lim] of pairs(SS.sealedLimits(f.graph, CS.flags(f.constraints, "noMerge"), CS.flags(f.constraints, "providerShort"), out))) {
@@ -698,7 +699,7 @@ export function builtLabCounts(f: FactoryState | undefined, lab: string): Record
     if (m === undefined) continue
     let c = 0
     for (const e of m.canonical.entities) if (e.name === lab) c++
-    out[n.role] = c
+    out[n.role] = labsStanding(n, c)
   }
   return out
 }

@@ -149,7 +149,7 @@ export interface FactoryGoal {
   /** Growth goals: the node and units, and their own build (pick up moved entities, then build the new ones). */
   growth?: { node: string; units: number }
   /** A growth or repair build: `poles` (D71 b) stages compatible replacements before the entities in `breakAfter` are picked up. */
-  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; poleWait?: RT.PoleWait; breakAfter?: LuaEntity[]; priority?: number; /** P102: its pick-ups of standing belts, until the first is done (`finishCut`). */ cutJobs?: IDS.JobId[]; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
+  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; poleWait?: RT.PoleWait; breakAfter?: LuaEntity[]; priority?: number; /** B596: what its module counted for before a growth raised it. */ before?: LogicalNode["capacity"]; /** P102: its pick-ups of standing belts, until the first is done (`finishCut`). */ cutJobs?: IDS.JobId[]; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
   /** Conflict repairs (M5a.2): reroutes and relocations so far, and a reroute waiting for its pick-ups. */
   repairs?: number
   /** D36 / B2: given up because undergrounds or splitters were worth researching first (planned again after it). */
@@ -1355,7 +1355,7 @@ function startUpgrade(ctx: Ctx, gr: NonNullable<GoalSpec["growth"]>): boolean {
   f.goals.push(g)
   f.layout = plan.layout
   const m = LO.findModule(f.layout, gr.node)!
-  setNodeDef(node, m.canonical)
+  LG.setNodeDef(node, m.canonical)
   node.lifecycle = "building"
   node.goal = g.id
   const priority = GH.servingPriority(f, node, gr.role, ctx.config.powerFirstShare, GH.POWER_JOB_PRIORITY, GH.limitPriority(ctx.config.factoryBuildPriority, ctx.config.partsFollowRank ? GH.limitOf(f, gr.role) : 0))
@@ -1371,13 +1371,6 @@ function startUpgrade(ctx: Ctx, gr: NonNullable<GoalSpec["growth"]>): boolean {
   g.growBuild = { phase: "clear", clearJobs: jobs, add: [], ghosts: [], placeJobs: [], poleJobs: [], priority, upgrade: { prev: plan.prev, swaps: plan.swaps } }
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} upgrades ${gr.role} in place (D82 a): ${plan.swaps.length} entities swapped, ${plan.remove.length} picked up (short: ${string.format("%.3g", gr.have)}/${string.format("%.3g", gr.need)})`)
   return true
-}
-
-/** D82 a: the graph node's capacity and module follow its (upgraded or rolled-back) definition. */
-function setNodeDef(node: LG.LogicalNode, def: ModuleDef): void {
-  node.capacity = { inputs: def.rates.inputs, outputs: def.rates.outputs }
-  if (node.kind === "power") node.powerW = LG.rateIn(node.capacity.outputs, "electricity")
-  node.module = def.id
 }
 
 /**
@@ -1432,7 +1425,7 @@ export function upgradeUnfinished(ctx: Ctx, g: FactoryGoal, stalled = false): bo
     const node = ctx.f.graph.nodes[g.growth?.node ?? ""]
     GROW.setModuleDef(ctx.f.layout, g.growth?.node ?? "", up.prev, prototypeFacts, policyFor(ctx.config).corridor.preferred)
     if (node !== undefined) {
-      setNodeDef(node, up.prev)
+      LG.setNodeDef(node, up.prev)
       CS.setValue((ctx.f.constraints ??= {}), "noUpgrade", node.id, 1)
     }
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} upgrade rolled back: ${g.reason}`)
@@ -1458,15 +1451,9 @@ export function upgradeUnfinished(ctx: Ctx, g: FactoryGoal, stalled = false): bo
 /** B338: a rolled-back upgrade's restore is over: the module is built again (old definition) and the goal fails. */
 function endRestore(ctx: Ctx, g: FactoryGoal, how: string): void {
   const b = g.growBuild!
-  const node = ctx.f.graph.nodes[g.growth?.node ?? ""]
-  if (node !== undefined) {
-    node.lifecycle = "built"
-    node.builtTick = ctx.tick
-  }
   b.upgrade = undefined
   b.retryAt = undefined
-  b.phase = "done"
-  transitionGoal(g, "failed")
+  EX.giveUpGrowth(ctx, g, (x) => transitionGoal(x, "failed"), "upgrade")
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} upgrade rollback ${how} (B338)`)
 }
 
@@ -1571,6 +1558,8 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role} cannot grow by ${gr.units} units (failure ${fails}): ${plan.reason}`)
     return false
   }
+  // B596: what an earlier growth of it left out is built now, so all of it counts again.
+  if (node.builtShare !== undefined) for (const e of EX.unbuiltPieces(ctx, plan.layout, gr.node, plan.add)) plan.add.push(e)
   // B293: a planned growth starts the repeat check afresh.
   if (f.growthDiagnostics !== undefined) delete f.growthDiagnostics[gr.node]
   // B52 (seed 3333): a growth that reroutes a connection still being built (its producer or consumer under
@@ -1655,10 +1644,9 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   f.layout.evictedPoles = undefined
   powerEdges(f)
   const m = LO.findModule(f.layout, gr.node)!
-  node.capacity = { inputs: m.canonical.rates.inputs, outputs: m.canonical.rates.outputs }
-  // B52: a power node's supply grows with it (graph power balance, measured load).
-  if (node.kind === "power") node.powerW = LG.rateIn(node.capacity.outputs, "electricity")
-  node.module = m.canonical.id
+  const before = node.capacity
+  node.builtShare = undefined
+  LG.setNodeDef(node, m.canonical)
   node.lifecycle = "building"
   node.goal = g.id
   // Their new routes (a splitter tap: its root's too; B503: a covered merge, those of the connection it rides on).
@@ -1699,7 +1687,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     : RT.placeReplacementPoles(ctx.surface, ctx.faction, plan.add, clearJobs, buildOpts, poleWait)
   const staged = poleJobs.length > 0 || poleWait.specs.length > 0
   if (!staged) for (const e of breakAfter) pickUp(e)
-  g.growBuild = { phase: staged ? "poles" : "clear", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs, poleWait, breakAfter: staged ? breakAfter : undefined, priority, cutJobs }
+  g.growBuild = { phase: staged ? "poles" : "clear", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs, poleWait, breakAfter: staged ? breakAfter : undefined, priority, cutJobs, before }
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} grows ${gr.role} by ${gr.units} units${priority > ctx.config.factoryBuildPriority ? " ahead of other builds (P78)" : ""}: ${plan.remove.length} entities to pick up, ${plan.add.length} to build, rerouted ${plan.rerouted.join(", ")}${plan.keptWhy !== undefined ? ` (routes not kept: ${plan.keptWhy})` : ""}`)
   return true
 }
@@ -1801,18 +1789,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
       if (hard?.unnamed === true) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} retries: ${hard.reason}`)
       if (hard !== undefined && !hard.unnamed) {
         EX.recordBadBuild(ctx.faction, g.nodes.map((n) => n.role), hard.tiles, ctx.tick, `grow: ${hard.reason}`)
-        for (const gh of b.ghosts) if (gh.valid) destroyEntity(gh)
-        b.phase = "done"
-        transitionGoal(g, "failed")
-        const node = ctx.f.graph.nodes[g.growth?.node ?? ""]
-        if (node !== undefined) {
-          node.lifecycle = "built"
-          node.builtTick = ctx.tick
-        }
-        // A repair goal reuses `growBuild` without `growth` (rerouteInPlace): only a real growth has a node to cap.
-        // B512: keyed by role, as every reader looks it up. Under the node's id nothing saw it, and the next growth was
-        // built past the unit this one never placed: its machines got no inputs for the rest of the run.
-        if (node !== undefined) CS.setValue((ctx.f.constraints ??= {}), "growFails", node.role, ST.GROW_MAX_FAILS)
+        EX.giveUpGrowth(ctx, g, (x) => transitionGoal(x, "failed"))
         log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} growth blocked: ${hard.reason}`)
         return
       }
@@ -1830,17 +1807,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
       const under: Record<number, boolean> = {}
       for (const e of d.failedSpecs ?? []) for (const k of EX.specTiles(e)) under[k] = true
       for (const e of evictSites(ctx.faction, ctx.surface, under, `goal ${g.id}'s unplaced pieces`)) b.clearJobs.push(JF.claimClearJob(ctx.faction, e, b.priority ?? ctx.config.factoryBuildPriority))
-      if (stuckRound(ctx, g, d.failed.length)) {
-        for (const gh of b.ghosts) if (gh.valid) destroyEntity(gh)
-        b.phase = "done"
-        transitionGoal(g, "failed")
-        const node = ctx.f.graph.nodes[g.growth?.node ?? ""]
-        if (node !== undefined) {
-          node.lifecycle = "built"
-          node.builtTick = ctx.tick
-          CS.setValue((ctx.f.constraints ??= {}), "growFails", node.role, ST.GROW_MAX_FAILS)
-        }
-      }
+      if (stuckRound(ctx, g, d.failed.length)) EX.giveUpGrowth(ctx, g, (x) => transitionGoal(x, "failed"))
       return
     }
     b.retryAt = undefined
@@ -1871,15 +1838,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     if (stuckRound(ctx, g, left.length)) {
       // B20: a growth that keeps failing to place is abandoned: its leftover ghosts go, the module counts as built with
       // what stands, and it is not grown again this stage.
-      for (const gh of left) if (gh.valid) destroyEntity(gh)
-      b.phase = "done"
-      transitionGoal(g, "failed")
-      const node = ctx.f.graph.nodes[g.growth?.node ?? ""]
-      if (node !== undefined) {
-        node.lifecycle = "built"
-        node.builtTick = ctx.tick
-        CS.setValue((ctx.f.constraints ??= {}), "growFails", node.role, ST.GROW_MAX_FAILS)
-      }
+      EX.giveUpGrowth(ctx, g, (x) => transitionGoal(x, "failed"))
       return
     }
     const fake = { placeJobs: [] as IDS.JobId[], fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority ?? ctx.config.factoryBuildPriority, phase: "place" }

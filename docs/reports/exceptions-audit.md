@@ -27,6 +27,7 @@ were good to go or not, in little batches." Nothing below is built before the us
 | 14 | fixed as B583 (user, in-session 2026-12-27): "Yes on 14, 15, 22"; plans on saved games unchanged |
 | 15 | fixed as B581 (user, in-session 2026-12-27): "Yes on 14, 15, 22"; the sharing part had gone with B571 |
 | 22 | fixed as B582 (user, in-session 2026-12-27): "Yes on 14, 15, 22" |
+| 28 | fixed as B596 (approved: user, in-session 2026-12-28); the rolled-back upgrade had a fourth copy |
 | the rest | not started |
 
 **Entry 3, measured** (`out/checks/spare/`; 1,081 hourly graphs of 141 `c*` games, from 4 h). Correction to the audit: P96's approved text says the

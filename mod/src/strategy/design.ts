@@ -22,7 +22,7 @@ import { encodeWells } from "../modules/generators"
 import { CHEM_ROW_MAX_PLANTS, ENGINE_CELL_MAX_COUNT, GeneratorName, SOLAR_MAX_UNITS, smelterMaxFurnaces } from "../modules/generators"
 import { ModuleDef, Rate } from "../modules/types"
 import { availableTiers, BeltTier, decideOverflow, OverflowDecision, tierByBelt } from "../planner/capacity"
-import { edgeByRole, FeedNext, LogicalGraph, nodeByRole, NodeKind, rateIn } from "../planner/logical"
+import { edgeByRole, FeedNext, labsStanding, LogicalGraph, nodeByRole, NodeKind, rateIn } from "../planner/logical"
 import { requiredRates, SupplyEdge, SupplyNode } from "./growth-plan"
 import { LayoutPolicy } from "../planner/policy"
 import { familyOfRole as roleFamily, nodeServes, rolePower, stampNodeFacts } from "./node-facts"
@@ -3442,8 +3442,10 @@ export function diffDesign(d: Design, g: LogicalGraph, canonical: (this: void, n
       // Labs by count (their declared rate depends on the unit time they were sized for): grow by pairs (expand units).
       const want = (n.params.labs as number | undefined) ?? 0
       const lab = (n.params.lab as string | undefined) ?? "lab"
-      const got = labCount(def, lab)
-      if (got === undefined || got >= want) continue
+      const planned = labCount(def, lab)
+      if (planned === undefined) continue
+      const got = labsStanding(have, planned)
+      if (got >= want) continue
       const per = def?.expand !== undefined ? labCount({ ...def, entities: def.expand.unit.entities } as ModuleDef, lab) ?? 0 : 0
       const k = per > 0 ? math.ceil((want - got) / per - EPS) : -1
       grow.push({ role: n.role, node: have.id, units: def?.expand !== undefined && k >= 1 && k <= def.expand.maxUnits ? k : -1, need: want, have: got })

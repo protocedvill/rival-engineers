@@ -25,6 +25,7 @@ export { hardGhostFailure, lazyPlanned, specTiles } from "../planner/conflicts"
 // M7d.5/B67: planned pole ghosts whose place jobs were lost, through the same namespace for the factory local budget.
 export { adoptPlannedPoles, dropEvictedPoleGhosts, dropPolesFromBuilding } from "./ghost-adopt"
 export { handOverStalled } from "./hand-over"
+export { giveUpGrowth, unbuiltPieces } from "./give-up"
 import { exploreNeed, ExploreNeed, needsNewSource, Producer, SourceNode } from "../shared/explore-need"
 
 /** D56: radar goals that may fail before the faction stops trying. */

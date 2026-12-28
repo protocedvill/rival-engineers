@@ -33,6 +33,7 @@ import { openJobStocked } from "../strategy/upgrade-wait"
 import { goalId } from "../shared/ids"
 import { addClearJob, addPlaceJob, addStockpile, addUpgradeJob } from "../jobs/faction"
 import { failJob, getJob } from "../jobs/board"
+import * as CS from "../strategy/constraints"
 
 // M5a.2: factions sharing ground. A faction never plans on another faction's claim (its reserved tiles) or ghosts; a
 // route blocked by something the faction doesn't own is rerouted (old pieces picked up); a module whose ground was
@@ -460,6 +461,87 @@ describe("faction conflicts", () => {
     for (const id of b.placeJobs) assert(a.board.jobs[id].priority >= want, `place job at ${a.board.jobs[id].priority}`)
   })
 
+  /** B596: a built smelter column of 4 furnaces as graph node "iron", and what drives its growth goals without a crew. */
+  function growingColumn(tag: string) {
+    const lab = createLab(64)
+    const a = faction(lab, tag, 40, 0)
+    const f = startFactory(a)
+    const m = place(f.layout, "iron", "smelter-column", { recipe: "iron-plate", furnaces: 4, headFed: 1 }, { x: math.floor(lab.origin.x) - 5, y: math.floor(lab.origin.y) - 12 })
+    const stamp = stampParts(lab.surface, a.force, f.layout, allParts(f.layout), false)
+    assert(stamp.failed.length === 0, stamp.failed.join("; "))
+    scan(lab, f.terrain, a.force)
+    const node = addNode(f.graph, { id: m.id, role: "iron", kind: "module", item: "iron-plate", capacity: m.canonical.rates, planned: m.canonical.rates, powerW: 0, lifecycle: "built", status: "ok", createdTick: game.tick })
+    const made = (): number => node.capacity.outputs[0].perSecond
+    const grow = (): FactoryGoal => {
+      assert(growNow(a, f, { node: m.id, role: "iron", units: 1, have: 1, need: 2 }) === true, f.waiting.join("; "))
+      return f.goals[f.goals.length - 1]
+    }
+    let tick = game.tick
+    const look = (g: FactoryGoal): void => {
+      tick += 3600
+      updateGrowing({ faction: a, f, force: game.forces[a.force], config: getConfig(), surface: lab.surface, tick, entities: {}, waiting: [] } as never, g)
+    }
+    /** The crew's work: everything to pick up goes, every ghost but `skip` is built. */
+    const work = (g: FactoryGoal, skip?: (this: void, gh: LuaEntity) => boolean): void => {
+      const b = g.growBuild!
+      for (const id of [...b.clearJobs, ...b.placeJobs, ...(b.poleJobs ?? [])]) {
+        const job = a.board.jobs[id]
+        if (job?.payload.kind === "clear" && job.payload.target.valid) job.payload.target.destroy()
+        if (job !== undefined && job.status !== "failed" && job.status !== "done") failJob(a.board, id, "test", tick)
+      }
+      for (const gh of lab.surface.find_entities_filtered({ type: "entity-ghost", force: a.force })) if (skip === undefined || !skip(gh)) gh.revive()
+    }
+    const lacks = (): number => checkBuild(lab.surface, a.force, f.layout, { modules: [m.id], routes: [], poles: [] }).missing.length
+    return { lab, a, f, m, node, made, grow, look, work, lacks }
+  }
+
+  test("B596: a growth given up at a blocked tile no longer counts, and the next growth builds what it left out", () => {
+    // B512, ch10fix seed 6666666, 11.1 h: the advanced-circuit row kept 15 machines, the graph counted 20 for good.
+    const c = growingColumn("b596a")
+    const before = c.made()
+    const g = c.grow()
+    assert(c.made() > before, "while it is built the growth counts")
+    const spot = g.growBuild!.add.find((e) => prototypes.entity[e.name].type === "furnace")!
+    const wall = c.lab.surface.create_entity({ name: "stone-wall", position: { x: spot.x + 0.5, y: spot.y + 0.5 }, force: FOREIGN_FORCE })!
+    for (let i = 0; i < 4 && g.status === "building"; i++) {
+      c.work(g)
+      c.look(g)
+    }
+    assert(g.status === "failed", `given up (${g.status}, ${g.growBuild!.phase}: ${g.reason})`)
+    assert(c.node.lifecycle === "built", "the module counts as built")
+    assert(c.made() <= before + 1e-6, `it counts ${c.made()}/s, not the new unit's (${before}/s before)`)
+    assert(c.lacks() > 0, "the new unit was never built")
+    // The rest goes to a parallel provider, as after any growth that failed for good (D64).
+    assert(CS.has(c.f.constraints, "providerShort", "iron"), "marked a short provider")
+    // The next stage lets it grow again: the unit left out is built with the new one, and both count.
+    wall.destroy()
+    CS.newStage(c.f.constraints)
+    scan(c.lab, c.f.terrain, c.a.force)
+    const next = c.grow()
+    for (let i = 0; i < 8 && next.status === "building"; i++) {
+      c.look(next)
+      c.work(next)
+    }
+    assert(next.status === "done", `the second growth is built (${next.status}, ${next.growBuild!.phase}: ${next.reason})`)
+    assert(c.lacks() === 0, `every piece stands (${c.lacks()} missing)`)
+    const full = findModule(c.f.layout, c.m.id)!.canonical.rates.outputs[0].perSecond
+    assert(math.abs(c.made() - full) < 1e-6 && full > before, `and all of it counts (${c.made()} of ${full})`)
+  })
+
+  test("B596: a growth given up with one ghost left no longer counts", () => {
+    const c = growingColumn("b596b")
+    const before = c.made()
+    const g = c.grow()
+    const spot = g.growBuild!.add.find((e) => prototypes.entity[e.name].type === "furnace")!
+    for (let i = 0; i < 40 && g.status === "building"; i++) {
+      c.look(g)
+      c.work(g, (gh) => gh.position.x === spot.x && gh.position.y === spot.y)
+    }
+    assert(g.status === "failed", `given up (${g.status}, ${g.growBuild!.phase}: ${g.reason})`)
+    assert(c.lacks() === 1, `one piece missing (${c.lacks()})`)
+    assert(c.made() <= before + 1e-6, `it counts ${c.made()}/s (${before}/s before)`)
+  })
+
   test("B365: a mine whose growth area is blocked (ore left) counts failed growths and gets a parallel provider", () => {
     // b363full seed 3333, 8-11 h: the 2-drill coal mine n30 fed 16 consumers; its growth area was blocked by other ground,
     // so `growNode` said "cannot grow" and returned 20 times without counting a failure, and no parallel mine came.
@@ -544,8 +626,14 @@ describe("faction conflicts", () => {
     assert(jobs.length === 3 && jobs.every((x) => x === `${swaps[0].to}>${swaps[0].from}`), `the 3 swapped furnaces get jobs back (${jobs.join(", ")})`)
     for (let k = 0; k < 3; k++) swap(k, swaps[k].to, swaps[k].from)
     for (const id of g.growBuild!.clearJobs) failJob(a.board, id, "test", game.tick)
+    // B596: an upgrade picks up what it no longer needs (a faster inserter does the work of two); a rollback does not put
+    // it back, so the module counts for less until its next growth does.
+    const inserters = s.find_entities_filtered({ type: "inserter", force: a.force })
+    inserters[0].destroy()
     upgradeUnfinished(ctx, g)
     assert(g.status === "failed" && g.growBuild!.upgrade === undefined, `the restore ends and the goal fails (${g.status})`)
+    const share = (node as { builtShare?: number }).builtShare
+    assert(share !== undefined && share < 1 && share >= 0.5, `an inserter short, it counts for less (${share})`)
     assert((node as { lifecycle: string }).lifecycle === "built", "the module is built again")
   })
 
