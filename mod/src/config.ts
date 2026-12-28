@@ -243,12 +243,8 @@ export interface Config {
   partsFollowRank: boolean
   /** P101: each belt line gets the tier its own load needs, not that of the fastest line it is joined to. */
   beltPerLine: boolean
-  /** P93: an in-place upgrade starts beside other builds while no more than this many goals run, itself included (0: it waits for all). */
-  upgradeGoalsAtOnce: number
   /** P105: power builds go before all others only while at least this share of the built power is in use (0: always). */
   powerFirstShare: number
-  /** P117: a pending growth of a power plant or its fuel holds other goals only while at least this share of the built power is in use (0: always). */
-  powerGrowsFirstShare: number
   /** D38: temporary chest-fed assembler cells per product (item=count, empty = none). */
   bootstrapFactories: string
   /** D38: seconds of a temporary factory's output the economy waits for before hand-crafting the rest. */

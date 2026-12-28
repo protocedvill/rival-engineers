@@ -196,10 +196,6 @@ export interface FactoryState extends LatePoleState {
   stage: number
   /** B272: tick the current stage's packs were first all automated (cleared on each stage change). */
   stageReadyTick?: number
-  /** B277: tick the current stage began (undefined: before B277, counts as tick 0). */
-  stageStartTick?: number
-  /** B288: since when a growth has been pending without one starting (reset when one starts). */
-  growWaitSince?: number
   goals: FactoryGoal[]
   /** Last failed in-place growth plan by layout node, for diagnostics and the growth overlay. */
   growthDiagnostics?: Record<string, { tick: number; reason: string; units: number }>
@@ -942,21 +938,10 @@ export interface FactoryGoalSelectionSnapshot {
  * wrong next goal, then paste it into a T1 fixture: replay does not need the save or any Factorio object.
  */
 function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], researched: Record<string, boolean>): FactoryGoalSelectionSnapshot {
-  const active: Partial<Record<GoalKind, boolean>> = {}
-  const stalled: Partial<Record<GoalKind, boolean>> = {}
-  const completed: Partial<Record<GoalKind, boolean>> = {}
-  // M7c: a stalled building goal still holds its kind's lock here. Released, it let the next blue cluster plan a second
-  // copy of the stalled chain (seed 11, two oil modules on one field). Its feeders pass by `feedsBuilding`; the
-  // growth waits (B52/B98, `startGrow`) skip it.
-  for (const kind of ["power", "labs", "production", "mall", "grow", "repair", "temp", "radar", "robots"] as GoalKind[]) {
-    active[kind] = f.goals.some((g) => g.kind === kind && (g.status === "planning" || g.status === "building"))
-    stalled[kind] = active[kind] && !f.goals.some((g) => g.kind === kind && (g.status === "planning" || g.status === "building") && !GH.goalStalled(game.tick, getConfig().stallTicks, g))
-    completed[kind] = built(f, kind)
-  }
-  const activeGrowth = activeGoal(f, "grow")
-  // B321: any stalled goal (labs, radar: their pole crafts waited for steel), not only production.
-  const feeds = GH.feedsBuildingAll(f, specs, f.goals.some((g) => GH.goalStalled(game.tick, getConfig().stallTicks, g)))
-  const forPower = GH.feedsStalledPower(f, specs, game.tick, getConfig().stallTicks, (e) => prototypeFacts.itemToPlace(e) ?? e)
+  const stalled = (g: FactoryGoal): boolean => GH.goalStalled(game.tick, getConfig().stallTicks, g)
+  // P137: a stalled build places nothing and holds nobody.
+  const busy: GoalSelectionState["busy"] = {}
+  for (const g of f.goals) if ((g.status === "planning" || g.status === "building") && !stalled(g)) busy[g.growBuild?.upgrade !== undefined && g.kind === "grow" ? "upgrade" : g.kind] = true
   const priority = GH.priorityGoals(f.graph, f.goals, specs)
   const restoring = GH.restoresSupplyAll(f, specs)
   const limits = getConfig().rankByLimit || getConfig().partsFollowRank ? GH.limitScores(f, specs) : undefined
@@ -965,7 +950,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
   // are built first, they also have the priority of the robots").
   // Nor for the growth of a module whose own build is stalled: that may wait for this very goal (B571 review).
   const growFails = (r: string): number => (GH.nodeGoalStalled(f, game.tick, getConfig().stallTicks, LG.nodeByRole(f.graph, r)?.id ?? "") ? ST.GROW_MAX_FAILS : CS.value(f.constraints, "growFails", r) ?? 0)
-  const first = GH.growthFirst(f, specs, growFails, ST.GROW_MAX_FAILS, limits, priority, specs.map((_s, i) => restoring[i] || feeds[i] || forPower[i]))
+  const first = GH.growthFirst(f, specs, growFails, ST.GROW_MAX_FAILS, limits, priority, restoring)
   return {
     version: 1,
     faction,
@@ -975,7 +960,6 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       cluster: spec.cluster,
       techs: spec.techs,
       roles: spec.nodes.length > 0 ? spec.nodes.slice(0, 4).map((n) => n.role) : undefined,
-      feedsBuilding: spec.kind === "production" ? feeds[i] || forPower[i] : undefined,
       // A growth such a goal waits for takes its turn; the goal itself keeps its own mark.
       restoresSupply: restoring[i] || (spec.kind === "grow" && first.restoring[i]) ? true : undefined,
       priority: first.priority[i] ? true : undefined,
@@ -990,23 +974,20 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
         power: NF.servesPower(f.graph.nodes[spec.growth.node], spec.growth.role),
         failed: CS.value(f.constraints, "growFails", spec.growth.role) ?? 0,
         upgrade: spec.growth.upgrade,
+        flatOut: (f.graph.nodes[spec.growth.node] !== undefined && GH.flatOut(f.graph.nodes[spec.growth.node])) || undefined,
       },
     })),
     state: {
-      active,
-      stalled,
-      built: completed,
+      busy,
       planning: planning(f) !== undefined,
-      powerNodeExists: LG.nodeByRole(f.graph, "power") !== undefined,
-      growingPower: activeGrowth?.growth !== undefined && NF.servesPower(f.graph.nodes[activeGrowth.growth.node], ""),
+      noPower: (LG.nodeByRole(f.graph, "power") === undefined && busy.power !== true && !built(f, "power")) || undefined,
+      firstPower: !LG.nodesOf(f.graph).some((n) => n.kind === "power" && n.lifecycle === "built") || undefined,
+      powerShort: GH.powerShort(f, getConfig().powerFirstShare),
+      growingPower: f.goals.some((g) => g.kind === "grow" && (g.status === "planning" || g.status === "building") && g.growth !== undefined && g.growBuild?.upgrade === undefined && NF.servesPower(f.graph.nodes[g.growth.node], "")),
       researched,
       growMaxFails: ST.GROW_MAX_FAILS,
-      holdsExpired: getConfig().factoryStageMaxMinutes > 0 && game.tick - (f.stageStartTick ?? 0) >= getConfig().factoryStageMaxMinutes * 3600,
-      growsStarved: GH.growsStarved(f.growWaitSince, game.tick, getConfig().stallTicks),
-      restoring: f.goals.some((g) => g.restores === true && (g.status === "planning" || g.status === "building")) || undefined,
+      restoring: f.goals.some((g) => g.restores === true && (g.status === "planning" || g.status === "building") && !stalled(g)) || undefined,
       rankByLimit: getConfig().rankByLimit || undefined,
-      powerToSpare: !GH.powerShort(f, getConfig().powerGrowsFirstShare) || undefined,
-      ...(getConfig().upgradeGoalsAtOnce > 0 ? GH.upgradeRoom(f, game.tick, getConfig().stallTicks, getConfig().upgradeGoalsAtOnce) : {}),
     },
   }
 }
@@ -1166,7 +1147,6 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   const snapshot = selectionSnapshot(ctx.faction.name, f, specs, researchedTechs(ctx.force))
   const selection = selectGoals(snapshot.specs, snapshot.state)
   for (const reason of selection.waiting) ctx.waiting.push(reason)
-  f.growWaitSince = GH.nextGrowWait(f.growWaitSince, selection.growPending === true, ctx.tick, ctx.config.stallTicks)
   f.idle = false
   // B272: a stage whose packs are all automated ends after `factory-stage-max-minutes`, pending upkeep or not.
   const due = ST.stageOverdue(ST.parseStages(ctx.config.factoryTargets), f.stage, LF.packsAutomated(f), f.stageReadyTick, ctx.tick, ctx.config.factoryStageMaxMinutes, ctx.config.factoryRobots && LF.robotTechs(ctx).length === 0)
@@ -1175,7 +1155,6 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   if (due.overdue && selection.pending > 0) {
     f.stage++
     f.stageReadyTick = undefined
-    f.stageStartTick = ctx.tick
     CS.newStage(f.constraints)
     mark(ctx.faction, `stage-${f.stage + 1}`)
     log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${ST.parseStages(ctx.config.factoryTargets).length} (${due.robots === true ? "D93: the robot technologies are researched" : `B272: the last stage's packs were automated ${ctx.config.factoryStageMaxMinutes} game-min ago`}; ${selection.pending} goals still pending)`)
@@ -1192,7 +1171,6 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     if (allBuilt && f.stage + 1 < stages.length) {
       f.stage++
       f.stageReadyTick = undefined
-      f.stageStartTick = ctx.tick
       CS.newStage(f.constraints)
       mark(ctx.faction, `stage-${f.stage + 1}`)
       log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${stages.length}`)
@@ -1218,7 +1196,6 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
       continue
     }
     if (spec.kind === "grow") {
-      f.growWaitSince = ctx.tick
       if (startGrow(ctx, spec) === true) {
         // B571: a growth that a robot build or a supply repair waits for has their priority, its jobs too.
         const g = f.goals[f.goals.length - 1]
@@ -3669,8 +3646,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
   grow: (ctx, r, say) => {
     const f = ctx.f
     // A plan in flight works on a copy of the layout and replaces it when adopted: grow after it.
-    const busyGrow = activeGoal(f, "grow")
-    if (planning(f) !== undefined || (busyGrow !== undefined && busyGrow.growth?.node === r.node)) return
+    if (planning(f) !== undefined || GH.growingNode(f, r.node)) return
     const n = f.graph.nodes[r.node!]
     const m = n !== undefined ? LO.findModule(f.layout, n.id) : undefined
     if (n === undefined || m === undefined || LO.growthDef(m).expand === undefined) {
@@ -3694,8 +3670,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
   // a depleted outpost expands even while other goals plan or grow).
   deplete: (ctx, r, say) => {
     const f = ctx.f
-    const busyGrow = activeGoal(f, "grow")
-    if (busyGrow !== undefined && busyGrow.growth?.node === r.node) return
+    if (GH.growingNode(f, r.node)) return
     const n = f.graph.nodes[r.node!]
     const m = n !== undefined ? LO.findModule(f.layout, n.id) : undefined
     if (n === undefined || m === undefined) {
