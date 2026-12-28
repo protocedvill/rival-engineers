@@ -118,7 +118,6 @@ export const Settings = {
   partsFollowRank: "rival-engineers-parts-follow-rank",
   beltPerLine: "rival-engineers-belt-per-line",
   upgradeGoalsAtOnce: "rival-engineers-upgrade-goals-at-once",
-  banFailedFeedOnly: "rival-engineers-ban-failed-feed-only",
   powerFirstShare: "rival-engineers-power-first-share",
   powerGrowsFirstShare: "rival-engineers-power-grows-first-share",
   bootstrapFactories: "rival-engineers-bootstrap-factories",

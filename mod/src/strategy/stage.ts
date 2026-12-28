@@ -161,15 +161,23 @@ function roomLeft(f: FactoryState, id: string, booked: Record<string, number>): 
   const m = findModule(f.layout, (p.alias ?? p.id) as never)
   const room = spareForNode(p, used, wellsGive(f, p))
   if (room < -1e-6) return 0
-  // B265 (Codex review): a short provider is offered only while idle (no belt edge out: the Layers14 case), with no
-  // sealed input of its own. A short mark can also mean a full belt (`reconcile.ts`), whose route a tap would join
-  // without more throughput; and a sealed input can cap it without a `sealedShort` mark (another rule marked it first).
-  // B318 (b317r222 seed 222, 10.7 h): not what comes by pipe: a pipe has no full belt to join. A field marked short kept 26 of
-  // 50.7 crude/s unbooked while new sulfur and plastic rows waited. A short one offers what it makes, never growth.
-  const short = CS.has(f.constraints, "providerShort", p.role)
-  if (!short) return math.max(0, room) + growableInPlace(f, id, p.item)
-  const piped = m !== undefined && m.def.ports.some((x) => x.kind === "pipe-out" && x.item === p.item)
-  return piped || !(used > 0 || hasBeltOut(f, id) || sealedInput(f, p.role)) ? math.max(0, room) : 0
+  // B599 (user, in-session 2026-12-28: "that needs to be tackled and simplified"): `providerShort` says it cannot grow, no
+  // more. Before (B265) one with a belt out offered nothing, as the mark can also stand for a full belt: a smelter once
+  // asked for 15.2 of its 15 plates/s then stood 82% idle for hours while new ones were built (rand20 seed 7587711, 9 h).
+  // The belt is counted itself instead (`beltsCarry`).
+  if (CS.has(f.constraints, "providerShort", p.role)) return sealedInput(f, p.role) && used > 0 ? 0 : math.max(0, math.min(room, beltsCarry(f, id, m) - used))
+  return math.max(0, room) + growableInPlace(f, id, p.item)
+}
+
+/** B599: what the belts out of producer `id` can carry of its item; no limit for a pipe, or while no belt of it was measured. */
+function beltsCarry(f: FactoryState, id: string, m: ReturnType<typeof findModule>): number {
+  const item = f.graph.nodes[id].item
+  let ports = 0
+  if (m !== undefined) for (const x of m.def.ports) if (x.kind === "belt-out" && x.item === item) ports++
+  if (ports === 0) return math.huge
+  let carries = 0
+  for (const e of edgesFrom(f.graph, id)) if (e.kind === "belt" && e.item === item) carries = math.max(carries, e.capacityRate ?? 0)
+  return carries > 0 ? carries * ports : math.huge
 }
 
 /** `roomLeft` of one producer. */
@@ -356,15 +364,6 @@ function placedAt(f: FactoryState): Record<string, MapPosition> {
     if (m !== undefined) out[f.graph.nodes[id].role] = { x: m.rect.x + m.rect.w / 2, y: m.rect.y + m.rect.h / 2 }
   }
   return out
-}
-
-/** B265: whether node `id` has a belt edge out (any consumer, built or planned). */
-function hasBeltOut(f: FactoryState, id: string): boolean {
-  for (const eid of f.graph.edgeOrder) {
-    const e = f.graph.edges[eid]
-    if (e !== undefined && e.kind === "belt" && e.from === id) return true
-  }
-  return false
 }
 
 /** B265: whether one of `role`'s own input ports takes no merge (`noMerge`, keyed `role.port`). */

@@ -248,8 +248,6 @@ export interface Config {
   beltPerLine: boolean
   /** P93: an in-place upgrade starts beside other builds while no more than this many goals run, itself included (0: it waits for all). */
   upgradeGoalsAtOnce: number
-  /** P98: a route that cannot be found rules out that feed, not its whole provider. */
-  banFailedFeedOnly: boolean
   /** P105: power builds go before all others only while at least this share of the built power is in use (0: always). */
   powerFirstShare: number
   /** P117: a pending growth of a power plant or its fuel holds other goals only while at least this share of the built power is in use (0: always). */

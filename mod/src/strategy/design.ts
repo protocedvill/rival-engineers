@@ -1170,23 +1170,32 @@ function builtLeft(w: Walk, role: string): number | undefined {
  * marked `merge`, so the router side-loads it into the existing route instead of competing for the input port.
  */
 /**
- * B60/B301: how a short provider's demand divides, or undefined when it needs no parallel provider. It keeps the
- * consumers it already feeds (`feeds`), up to its capacity; every other consumer, and what is over its capacity, goes to
- * the parallel provider. A provider feeding none of them keeps the old capacity-only split (its own consumers are not in
- * this list; B97 keeps a built provider in the design).
- * B475: unless its port is taken by a belt that is not tapped again (`untappable`: `noTap`): then it can serve no one new.
+ * B60: how the demand on a built provider that cannot grow divides, or undefined when it needs no parallel provider: the
+ * consumers it feeds already (`feeds`) come first, then the new ones that fit whole in what is left of its capacity; the rest
+ * goes to the parallel provider. B599: before (B301), every new consumer went there, however much the provider had free.
+ * `untappable` (`noTap`: its port is walled in, B475) with a belt on that port: it can serve no one new.
  */
 export function shortSplit(consumers: Demand[], capacity: number, feeds: Record<string, boolean> | undefined, untappable = false): { keep: Demand[]; rest: Demand[] } | undefined {
   let rate = 0
   for (const c of consumers) rate += c.rate
-  const unfed = feeds !== undefined ? consumers.filter((c) => feeds[`${c.to}.${c.toPort}`] !== true) : []
+  const isNew = (c: Demand): boolean => feeds !== undefined && feeds[`${c.to}.${c.toPort}`] !== true
+  const fresh = consumers.filter((c) => isNew(c))
   // `fa60` seed 11 (3.6 h): the plastic row fed only its stock chest, which is no consumer in this list, over a belt with
   // no room for a splitter; the circuit row was given to it again after every "no start" (8 in a row, fail fast).
-  if (untappable && feeds !== undefined && unfed.length === consumers.length && next(feeds)[0] !== undefined) return { keep: [], rest: [...consumers] }
-  const moved = unfed.length > 0 && unfed.length < consumers.length
-  if (rate <= capacity + EPS && !moved) return undefined
-  const split = splitDemand(moved ? consumers.filter((c) => unfed.indexOf(c) < 0) : consumers, capacity)
-  if (moved) for (const c of unfed) split.rest.push(c)
+  const closed = untappable && feeds !== undefined && next(feeds)[0] !== undefined
+  if (rate <= capacity + EPS && !(closed && fresh.length > 0)) return undefined
+  if (fresh.length === consumers.length && !closed) return splitDemand(consumers, capacity)
+  const split = splitDemand(consumers.filter((c) => !isNew(c)), capacity)
+  let left = closed ? 0 : capacity
+  for (const c of split.keep) left -= c.rate
+  for (const c of fresh) {
+    if (c.rate > left + EPS) {
+      split.rest.push(c)
+      continue
+    }
+    split.keep.push(c)
+    left -= c.rate
+  }
   return split
 }
 
@@ -1374,10 +1383,7 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   // distinct parallel role, rather than one oversized node that can never be satisfied.
   // B199: another cluster's walk may have used all of it; then everything goes to the parallel role, merging into the
   // belts the provider feeds.
-  // B301 (`v299` seed 3333, 7.4-11 h): B299 marked the walled-in oil complex `providerShort` ("cannot be tapped and its
-  // port is taken"), but it had petroleum to spare, so `rate > capacity` never held: three more plans drew the battery
-  // chain from the same port and failed, and the output-seal remedy finally relocated the whole complex (397 entities).
-  // A short provider serves only the consumers it already feeds; every new one goes to the parallel provider.
+  // B599: a new consumer goes to the parallel one only when it does not fit, or when nothing can start at this one's port.
   const feeds = ctx.providerFeeds?.[role]
   const short = fixedCapacity === undefined && capacity !== undefined && ctx.providerCaps?.[role] !== undefined && ctx.providerShort?.[role] === true
   const split = short ? shortSplit(consumers, capacity!, feeds, ctx.untappable?.[role] === true) : undefined
@@ -1499,7 +1505,7 @@ function shortToSpare(w: Walk, byProducer: Record<string, Demand[]>, producers: 
     for (const d of group) over += d.rate
     for (const q of group.length > 0 ? nearestFirst(w, group[group.length - 1], assign) : assign) {
       if (over <= EPS) break
-      if (q === p || w.ctx.providerShort?.[q] === true || w.ctx.retiring?.[q] === true) continue
+      if (q === p || w.ctx.retiring?.[q] === true) continue
       let room = left[q] ?? 0
       // The group's last demands move first: the first ones are what the short provider keeps (`splitDemand` order).
       for (let i = group.length - 1; i >= 0 && over > EPS && room > EPS; i--) {
@@ -2008,11 +2014,11 @@ function oilOutside(w: Walk, role: string, item: string, mine: Demand[]): number
 
 /**
  * B576: whether built complex `role` can take `d`: what it makes of the fluid less all that is asked of it. Never one that is
- * making way or cannot take more (`providerShort`, `noTap`). A complex cannot grow: more than this is a rebuild (D103).
+ * making way or whose port is walled in (`noTap`). A complex cannot grow: more than this is a rebuild (D103).
  */
 function oilFits(w: Walk, role: string, d: Demand): boolean {
   const ctx = w.ctx
-  if (ctx.retiring?.[role] === true || ctx.providerShort?.[role] === true || ctx.untappable?.[role] === true) return false
+  if (ctx.retiring?.[role] === true || ctx.untappable?.[role] === true) return false
   const main = (ctx.oilComplexOutputs ?? OIL_COMPLEX_OUTPUTS)[0]
   const makes = ctx.oilCaps?.[role]?.[d.item] ?? (d.item === main ? ctx.providerCaps?.[role] ?? 0 : ctx.oilLube?.[role] === true ? math.huge : 0)
   const asked = w.bookedRates[`oil-port:${role}:${d.item}:${d.to}.${d.toPort}`] ?? 0
