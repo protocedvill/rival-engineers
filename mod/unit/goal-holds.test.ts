@@ -1,4 +1,4 @@
-import { growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, plainEdges, foundSource, finishCut, powerPriority, powerShort, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { feederGoals, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, plainEdges, foundSource, finishCut, powerPriority, powerShort, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
 import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
@@ -7,6 +7,19 @@ import { eq, run, test } from "./harness"
 function goal(status: FactoryGoal["status"], extra: Partial<FactoryGoal> = {}): FactoryGoal {
   return { id: "g1", kind: "production", status, nodes: [], edges: [], techs: [], attempts: 1, radius: 112, createdTick: 0, placed: 0, rounds: 0, ...extra } as unknown as FactoryGoal
 }
+
+test("B558: an urgent goal's unbuilt feeders go with it, through any depth", () => {
+  const node = (role: string): FactoryGoal["nodes"] => [{ role }] as unknown as FactoryGoal["nodes"]
+  const edge = (from: string, to: string): FactoryGoal["edges"] => [{ role: `${from}=>${to}`, from, to }] as unknown as FactoryGoal["edges"]
+  const oil = goal("building", { id: "g1" as FactoryGoal["id"], nodes: node("crude"), edges: edge("pump", "crude") })
+  const pump = goal("planning", { id: "g2" as FactoryGoal["id"], nodes: node("pump"), edges: edge("crude", "pump") })
+  const other = goal("building", { id: "g3" as FactoryGoal["id"], nodes: node("iron") })
+  const complex = goal("planning", { id: "g4" as FactoryGoal["id"], nodes: node("complex"), edges: edge("crude", "complex"), robots: true })
+  const ids = (l: FactoryGoal[]): string => l.map((g) => g.id as string).join(",")
+  eq(ids(feederGoals([oil, pump, other, complex], complex)), "g1,g2", "the oil field and its pump, once each; not the iron mine")
+  eq(ids(feederGoals([{ ...oil, robots: true }, pump, complex], complex)), "g2", "one already ahead is left as it is, its own feeder is not")
+  eq(ids(feederGoals([{ ...oil, status: "done" }, { ...pump, kind: "power" }, complex], complex)), "", "a built one needs nothing, power is above them")
+})
 
 test("B547: an edge without a route of its own waits for the goal laying a line to its port", () => {
   const to = (module: string, port: string): { to: { module: string; port: string } } => ({ to: { module, port } })

@@ -468,6 +468,29 @@ export function buildsRobotsAll(f: FactoryState, specs: GoalSpec[], robotRole: s
 
 
 /**
+ * B558 (`c10fix` seed 222, 7.8-10.3 h): the goals still planning or building what `g` takes its inputs from, through any
+ * depth, that do not go ahead of other builds yet. The oil complex of the robots' lubricant was urgent, the far oil field
+ * that feeds it was not: its last seven trees waited 77 min and its pipes 66 more behind nearer jobs of equal priority,
+ * with the whole robot chain built and idle.
+ */
+export function feederGoals(goals: FactoryGoal[], g: FactoryGoal): FactoryGoal[] {
+  const out: FactoryGoal[] = []
+  const seen: Record<string, boolean> = { [g.id]: true }
+  const todo = [g]
+  for (let i = 0; i < todo.length; i++) {
+    for (const e of todo[i].edges) {
+      for (const o of goals) {
+        if (seen[o.id] || (o.status !== "planning" && o.status !== "building") || !o.nodes.some((n) => n.role === e.from)) continue
+        seen[o.id] = true
+        todo.push(o)
+        if (o.kind !== "power" && o.restores !== true && o.robots !== true && o.hurried !== true) out.push(o)
+      }
+    }
+  }
+  return out
+}
+
+/**
  * B285 (`acc8` seed 222): an in-place upgrade whose swap jobs are still open and that has made no progress (no swap or
  * clear finished) for `stallTicks` is stuck: its jobs wait for an item nobody makes, and as the active growth it holds
  * every other growth. The factory rolls it back.

@@ -1229,6 +1229,12 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
       // D92/D94 (Codex review): an urgent goal upstream of a restoration holds the one-at-a-time urgent turn too.
       if (snapshot.specs[decision.index].restoresSupply === true) f.goals[f.goals.length - 1].restores = true
       if (f.goals[f.goals.length - 1].restores === true) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${f.goals[f.goals.length - 1].id} is urgent (D92/D94)`)
+      // B558: what an urgent goal or one of the robot chain (D88) takes its inputs from goes ahead of other builds with it.
+      // Every such goal, not only the one just started: that may be a feeder of one started before it.
+      for (const first of f.goals) if ((first.status === "planning" || first.status === "building") && (first.restores === true || first.robots === true)) for (const by of GH.feederGoals(f.goals, first)) {
+        const n = GH.hurryGoal(ctx.faction.board.jobs, by, GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, POWER_JOB_PRIORITY), by.plan !== undefined ? RT.getPlannerEntry(by.plan)?.build : undefined, by.growBuild)
+        log(`[rival-engineers] faction ${ctx.faction.name}: goal ${by.id} goes ahead of other builds: goal ${first.id} takes its output (B558, ${n} jobs raised)`)
+      }
       return
     }
   }
