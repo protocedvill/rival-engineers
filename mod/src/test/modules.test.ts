@@ -5,6 +5,7 @@ import { expandModule } from "../modules/build"
 import { ModuleDef } from "../modules/types"
 import { portOutsideTile } from "../modules/geometry"
 import { stampModule, worldPos } from "../modules/stamp"
+import { wireModule } from "../modules/circuits"
 import { createLab } from "./lab"
 import { DesignContext, producerFor } from "../strategy/design"
 import { LabOptions, LabResult, labForce, runModuleLab } from "./module-lab"
@@ -518,6 +519,76 @@ function oilPlantLab(units: number, more: number): void {
     })
   })
 }
+
+/** P143, a measurement: one-block plants side by side, by how the cracking pumps are controlled and what is drawn. */
+test("oil control comparison", () => {
+  async(60 * 60 * 45)
+  const base = generatedModule("oil-plant", { units: 1 })
+  const controls: [string, (this: void, e: ModuleDef["entities"][0]) => ModuleDef["entities"][0]][] = [
+    ["none", (e) => { const o = { ...e }; o.runsWhen = undefined; return o }],
+    ["80%", (e) => e],
+    ["80%+lube first", (e) => (e.runsWhen?.less === "light-oil" ? { ...e, runsWhen: { less: "light-oil", than: "lubricant" } } : e)],
+  ]
+  // Petroleum and lubricant drawn a second at most.
+  const draws: [number, number][] = [[1000, 1000], [1000, 3.33], [18, 3.33], [5, 8], [1000, 0]]
+  const lab = createLab(110)
+  const surface = lab.surface
+  const force = labForce()
+  const rows: { name: string; drains: { item: string; most: number; pipe: LuaEntity; got: number }[]; refineries: LuaEntity[]; run: number; tanks: LuaEntity[] }[] = []
+  for (let c = 0; c < controls.length; c++) {
+    for (let k = 0; k < draws.length; k++) {
+      const def = { ...base, entities: base.entities.map((e) => controls[c][1](e)) }
+      const ox = math.floor(lab.origin.x) - 95 + c * 40
+      const oy = math.floor(lab.origin.y) - 95 + k * 36
+      const origin = { x: ox, y: oy }
+      const placed = stampModule(surface, force, def, origin)
+      const all: LuaEntity[] = []
+      for (let i = 0; i < def.entities.length; i++) {
+        assert(placed[i] !== undefined, `not placed: ${def.entities[i].name}@${def.entities[i].x},${def.entities[i].y}`)
+        all.push(placed[i]!)
+      }
+      const first = wireModule(surface, force, def, origin)
+      const again = wireModule(surface, force, def, origin)
+      if (k === 0) log(`[P143] ${controls[c][0]}: ${first} wires and conditions set, then ${again}`)
+      const drains: { item: string; most: number; pipe: LuaEntity; got: number }[] = []
+      for (const port of def.ports) {
+        if (port.kind === "pipe-in") surface.create_entity({ name: "infinity-pipe", position: worldPos(origin, portOutsideTile(port)), force })!.set_infinity_pipe_filter({ name: port.item!, percentage: 1, mode: "at-least" })
+        if (port.kind !== "pipe-out") continue
+        const y = oy + math.floor(port.pos.y) + 0.5
+        surface.create_entity({ name: "pump", position: { x: ox - 1, y }, direction: defines.direction.west, force })
+        drains.push({ item: port.item!, most: draws[k][port.item === "lubricant" ? 1 : 0] / 60, pipe: surface.create_entity({ name: "pipe", position: { x: ox - 2.5, y }, force })!, got: 0 })
+      }
+      const power = def.ports.find((p) => p.kind === "power")!
+      surface.create_entity({ name: "small-electric-pole", position: { x: ox - 0.5, y: oy + power.pos.y }, force })
+      const e = surface.create_entity({ name: "electric-energy-interface", position: { x: ox - 2, y: oy + power.pos.y + 0.5 }, force })!
+      e.electric_buffer_size = 1e8
+      e.power_production = 1e7
+      rows.push({ name: `${controls[c][0]} | draw ${draws[k][0]}/${draws[k][1]}`, drains, refineries: all.filter((x) => x.name === "oil-refinery"), run: 0, tanks: all.filter((x) => x.type === "storage-tank") })
+    }
+  }
+  const start = game.tick
+  const from = 60 * 60 * 25
+  const end = 60 * 60 * 40
+  on_tick(() => {
+    const t = game.tick - start
+    for (const r of rows) {
+      for (const d of r.drains) {
+        if (d.most <= 0) continue
+        const n = d.pipe.remove_fluid({ name: d.item, amount: d.most })
+        if (t > from) d.got += n
+      }
+      if (t > from && t % 60 === 0) for (const x of r.refineries) if (x.status === defines.entity_status.working) r.run++
+    }
+    if (t < end) return true
+    for (const r of rows) {
+      const parts = r.drains.map((d) => `${d.item} ${string.format("%.2f", d.got / ((end - from) / 60))}`)
+      const tanks = r.tanks.map((x) => { for (const [n, a] of pairs(x.get_fluid_contents())) return `${n as string} ${math.floor((a as number) / 250)}%`; return "empty" })
+      log(`[P143] ${r.name}: ${parts.join(", ")}; refineries ${math.floor((100 * r.run) / (2 * ((end - from) / 60)))}%; tanks ${tanks.join(", ")}`)
+    }
+    done()
+    return false
+  })
+})
 
 describe("oil complex validation", () => {
   oilPlantLab(2, 0)

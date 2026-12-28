@@ -138,6 +138,9 @@ export function miningAreas(entities: ModuleEntity[], facts: ProtoFacts): Rect[]
   return out
 }
 
+/** The technology that lets a player lay circuit wires (2.0: they cost no items). */
+const CIRCUIT_TECH = "circuit-network"
+
 /** Technologies needed to build a layout: unlocks of the machines' recipes and of every placed item's recipe. */
 export function requiredTech(entities: ModuleEntity[], facts: ProtoFacts): string[] {
   const techs: Record<string, boolean> = {}
@@ -153,6 +156,8 @@ export function requiredTech(entities: ModuleEntity[], facts: ProtoFacts): strin
     const item = facts.itemToPlace(e.name)
     if (item !== undefined) need(facts.recipeForItem(item))
   }
+  // P143: circuit wires.
+  if (entities.some((e) => e.wire !== undefined)) techs[CIRCUIT_TECH] = true
   const out: string[] = []
   for (const [t] of pairs(techs)) out.push(t)
   out.sort()

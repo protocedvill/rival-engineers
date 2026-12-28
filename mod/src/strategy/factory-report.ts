@@ -8,6 +8,7 @@ import { entryPolicy, tiers } from "../planner/runtime"
 import { statusCounts } from "./reconcile"
 import { isTempRole } from "./stage"
 import { findEntities } from "../work"
+import { wireModule } from "../modules/circuits"
 import { bufferAt, bufferSlotsFor, registerBuffer, setBufferProduction, setBufferSlots } from "../modules/buffers"
 import { servesMall } from "../jobs/take-rank"
 import { mallSlots, notePeaks, stockChestSlots } from "./mall-stock"
@@ -143,6 +144,8 @@ export function repairBuffers(factionName: string): void {
     if (n.lifecycle !== "built") continue
     const m = findModule(f.layout, n.id)
     if (m === undefined) continue
+    // P143: a module's circuit wires, also those of a pump or tank rebuilt since.
+    if (m.def.entities.some((e) => e.wire !== undefined)) wireModule(surface, faction.force, m.def, m.origin)
     // D51 (user, 2026-11-26): a production module's buffer holds a few minutes of its output. Stock rows (robots,
     // roboports) are stockpiles: they keep the full slots, the roboport row one stack in each chest (P118).
     let slots = cfg.moduleBufferSlots

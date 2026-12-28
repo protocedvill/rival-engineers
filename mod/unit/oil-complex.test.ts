@@ -59,6 +59,18 @@ function networks(def: ModuleDef): Net {
     return t.name === "pipe" ? [0, 1, 2, 3] : [t.dir]
   }
   const unpaired: string[] = []
+  // A tank joins its four connection tiles (2.0: by its north-west and south-east corners, turned with it).
+  for (const e of def.entities) {
+    if (e.name !== "storage-tank") continue
+    const s = (e.dir ?? 0) === 4 ? 1 : -1
+    const hub = `tank ${e.x},${e.y}`
+    parent[hub] = hub
+    // Tile, and the side of it that faces the tank.
+    for (const [dx, dy, side] of [[s, -2, 2], [-s, 2, 0], [2, -s, 3], [-2, s, 1]]) {
+      const n = key(math.floor(e.x) + dx, math.floor(e.y) + dy)
+      if (sides(n).indexOf(side) >= 0) union(hub, n)
+    }
+  }
   for (const [k, t] of pairs(kind)) {
     parent[k] ??= k
     const [xs, ys] = string.match(k, "^(-?%d+),(-?%d+)$")
@@ -127,6 +139,14 @@ function networks(def: ModuleDef): Net {
     const r = find(t)
     ;(labels[r] ??= {})[p.item] = true
     ;(fluids[p.item] ??= {})[r] = true
+  }
+  // A pump keeps its two sides apart; both must hold the same fluid.
+  for (const e of def.entities) {
+    if (e.name !== "pump") continue
+    const d = (e.dir ?? 0) / 4
+    const ends = [1, -1].map((s) => key(math.floor(e.x + DX[d] * s * 1.5), math.floor(e.y + DY[d] * s * 1.5)))
+    const on = ends.map((k, i) => sides(k).indexOf(i === 0 ? (d + 2) % 4 : d) < 0 ? "nothing" : Object.keys(labels[find(k)] ?? {}).join("+"))
+    if (on[0] !== on[1] || find(ends[0]) === find(ends[1])) unusedTouched.push(`pump ${e.x},${e.y}: ${on.join(" / ")}`)
   }
   const mixed: string[] = []
   for (const [r, set] of pairs(labels)) {
@@ -203,7 +223,7 @@ test("P143: an oil plant of 1 to 6 blocks: one fluid per network, all powered, e
     eq(net.unpaired.join(" "), "", `${tag}: pairs`)
     eq(net.mixed.join("; "), "", `${tag}: one fluid per network`)
     eq(net.unusedTouched.join(" "), "", `${tag}: unused boxes`)
-    for (const fl of ["crude-oil", "water", "heavy-oil", "light-oil", "petroleum-gas", "lubricant"]) eq(components(net.fluids[fl]).length, 1, `${tag}: ${fl} connected (${components(net.fluids[fl]).join(" ")})`)
+    for (const fl of ["crude-oil", "water", "heavy-oil", "light-oil", "petroleum-gas", "lubricant"]) eq(components(net.fluids[fl]).length, fl === "heavy-oil" || fl === "light-oil" ? 2 : 1, `${tag}: ${fl} connected (${components(net.fluids[fl]).join(" ")})`)
     const power = powerCheck(def.entities, F)
     eq(power.unpowered.join(", "), "", `${tag}: powered`)
     eq(power.networks, 1, `${tag}: one pole network`)
