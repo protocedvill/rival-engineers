@@ -13,6 +13,14 @@ the milestones, and §9 is the operating model (stacked PRs, `proto/*` branches,
 
 ## Working rules
 
+- **No special rules for parts of the base** (user, 2026-12-27: "Stop building rules for specific parts of the base").
+  A rule or fix applies to every item, belt, module and job alike. Never fix only the case that was reported (B555 took
+  the belt margin off ore lines only, so smelter plate lines went on being upgraded for a 0.2% overshoot). **Ask the
+  user before adding any exception**, and say what it exempts and why.
+- **What the user flags is a class of bug, not one case** (same message: "If I flag it, then bugs in that class shouldn't
+  be slipping by"). Search the whole code base for the same pattern, check it on the data of many games, fix all of it at
+  its shared source, and report what was searched and what is left. A concern the user raises about a proposal (P93:
+  "distant work will be forgotten about") is a requirement: solve it or bring it back to them, never only note it down.
 - Work milestone by milestone on `mN-<slug>` branches, stacked on the previous milestone branch. One PR per
   milestone, with a report at `docs/reports/MN-report.md`.
 - Throwaway experiments go on `proto/<topic>` branches. No PRs for them.
