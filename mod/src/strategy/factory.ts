@@ -2026,7 +2026,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
     if (m.def.generator !== "pumpjack-field") continue
     const n = g.nodes.find((x) => x.id === m.id)!
     const resource = (n.params.resource as string | undefined) ?? "crude-oil"
-    const field = OIL.fieldModule(ctx.surface, region, EX.chunkKnownFor(ctx, g), center, resource, n.need, (n.params.pumpjack as string | undefined) ?? "pumpjack", (params) => makeModule("pumpjack-field", { ...params, pole: n.params.pole }), takenWells, [...moduleRects, ...fieldBoxes, ...EX.badBuildRects(ctx.faction, [n.role], ctx.tick)], claimed)
+    const field = OIL.fieldModule(ctx.surface, ctx.faction.force, region, EX.chunkKnownFor(ctx, g), center, resource, n.need, (n.params.pumpjack as string | undefined) ?? "pumpjack", (params) => makeModule("pumpjack-field", { ...params, pole: n.params.pole }), takenWells, [...moduleRects, ...fieldBoxes, ...EX.badBuildRects(ctx.faction, [n.role], ctx.tick)], claimed)
     if (field === undefined) {
       transitionGoal(g, "failed")
       g.deferred = true

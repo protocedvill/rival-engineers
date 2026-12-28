@@ -104,7 +104,7 @@ describe("oil fields", () => {
     const wells = [at(lab, -6.5, 0.5), at(lab, 0.5, 0.5), at(lab, 7.5, 0.5)]
     for (const w of wells) s.create_entity({ name: "crude-oil", position: w, amount: 300000 })
     const region = { x: math.floor(lab.origin.x) - 24, y: math.floor(lab.origin.y) - 24, w: 48, h: 48 }
-    const find = () => fieldModule(s, region, () => true, lab.origin, "crude-oil", 1, "pumpjack", (params) => generatedModule("pumpjack-field", params))
+    const find = () => fieldModule(s, "player", region, () => true, lab.origin, "crude-oil", 1, "pumpjack", (params) => generatedModule("pumpjack-field", params))
     assert(wellCount(find()) === 3, `a field of three wells (${wellCount(find())})`)
     s.create_entity({ name: "pumpjack", position: wells[0], force: "player" })
     assert(wellCount(find()) === 2, `a built pumpjack's well is left out (${wellCount(find())})`)
@@ -122,7 +122,7 @@ describe("oil fields", () => {
     for (const w of [at(lab, -6.5, 0.5), at(lab, 0.5, 0.5)]) s.create_entity({ name: "crude-oil", position: w, amount: 300000 })
     const region = { x: math.floor(lab.origin.x) - 24, y: math.floor(lab.origin.y) - 24, w: 48, h: 48 }
     const taken: Record<string, boolean> = {}
-    const find = () => fieldModule(s, region, () => true, lab.origin, "crude-oil", 1, "pumpjack", (params) => generatedModule("pumpjack-field", params), taken)
+    const find = () => fieldModule(s, "player", region, () => true, lab.origin, "crude-oil", 1, "pumpjack", (params) => generatedModule("pumpjack-field", params), taken)
     const first = find()
     assert(wellCount(first) === 2, `a field of two wells (${wellCount(first)})`)
     moduleWells([first!.def], taken)
@@ -136,7 +136,7 @@ describe("oil fields", () => {
     const s = lab.surface
     for (const w of [at(lab, 0.5, 0.5), at(lab, 0.5, 6.5)]) s.create_entity({ name: "crude-oil", position: w, amount: 300000 })
     const region = { x: math.floor(lab.origin.x) - 24, y: math.floor(lab.origin.y) - 24, w: 48, h: 48 }
-    const find = (avoid?: Rect[]) => fieldModule(s, region, () => true, lab.origin, "crude-oil", 1, "pumpjack", (params) => generatedModule("pumpjack-field", params), undefined, avoid)
+    const find = (avoid?: Rect[]) => fieldModule(s, "player", region, () => true, lab.origin, "crude-oil", 1, "pumpjack", (params) => generatedModule("pumpjack-field", params), undefined, avoid)
     assert(wellCount(find()) === 2, `a field of two wells (${wellCount(find())})`)
     const ox = math.floor(lab.origin.x)
     const oy = math.floor(lab.origin.y)
@@ -162,7 +162,7 @@ describe("oil fields", () => {
     const region = { x: math.floor(lab.origin.x) - 24, y: math.floor(lab.origin.y) - 24, w: 48, h: 48 }
     const claimedTile = { x: math.floor(lab.origin.x) - 6, y: math.floor(lab.origin.y) }
     const claimed = (x: number, y: number): boolean => x === claimedTile.x && y === claimedTile.y
-    const find = (c?: (this: void, x: number, y: number) => boolean) => fieldModule(s, region, () => true, lab.origin, "crude-oil", 1, "pumpjack", (params) => generatedModule("pumpjack-field", params), undefined, [], c)
+    const find = (c?: (this: void, x: number, y: number) => boolean) => fieldModule(s, "player", region, () => true, lab.origin, "crude-oil", 1, "pumpjack", (params) => generatedModule("pumpjack-field", params), undefined, [], c)
     assert(wellCount(find()) === 2, "without the claim both wells are in the field")
     const f = find(claimed)
     assert(wellCount(f) === 1, `the well next to the claim is left out (${wellCount(f)})`)
@@ -177,7 +177,7 @@ describe("oil fields", () => {
     const s = lab.surface
     for (const w of [at(lab, 0.5, 0.5), at(lab, 0.5, 6.5)]) s.create_entity({ name: "crude-oil", position: w, amount: 300000 })
     const region = { x: math.floor(lab.origin.x) - 24, y: math.floor(lab.origin.y) - 24, w: 48, h: 48 }
-    const find = (taken?: Record<string, boolean>, avoid?: Rect[]) => fieldModule(s, region, () => true, lab.origin, "crude-oil", 1, "pumpjack", (params) => generatedModule("pumpjack-field", params), taken, avoid)
+    const find = (taken?: Record<string, boolean>, avoid?: Rect[]) => fieldModule(s, "player", region, () => true, lab.origin, "crude-oil", 1, "pumpjack", (params) => generatedModule("pumpjack-field", params), taken, avoid)
     const first = find()
     assert(wellCount(first) === 2, "the first field takes both wells")
     const firstRect: Rect = { x: first!.at.x, y: first!.at.y, w: first!.def.footprint.w, h: first!.def.footprint.h }
@@ -202,7 +202,7 @@ describe("oil fields", () => {
     // The top row of a ring around a module just south of the field: on the field box's last row (oy + 9).
     for (let x = ox - 12; x <= ox + 12; x++) reserved[tkey(x, oy + 9)] = true
     storage.factions[name] = { surface: s.name, brain: { reserved, sites: [] } } as never
-    const find = (c?: (this: void, x: number, y: number) => boolean) => fieldModule(s, region, () => true, lab.origin, "crude-oil", 1, "pumpjack", (params) => generatedModule("pumpjack-field", params), undefined, [], c)
+    const find = (c?: (this: void, x: number, y: number) => boolean) => fieldModule(s, "player", region, () => true, lab.origin, "crude-oil", 1, "pumpjack", (params) => generatedModule("pumpjack-field", params), undefined, [], c)
     try {
       assert(wellCount(find()) === 2, "without the claims both wells are in the field")
       const f = find(claimBlocked(name, s.name))
@@ -222,7 +222,7 @@ describe("oil fields", () => {
     const wells = [at(lab, 0.5, 0.5), at(lab, 0.5, 6.5)]
     for (const w of wells) s.create_entity({ name: "crude-oil", position: w, amount: 300000 })
     const region = { x: math.floor(lab.origin.x) - 24, y: math.floor(lab.origin.y) - 24, w: 48, h: 48 }
-    const find = (avoid: Rect[]) => fieldModule(s, region, () => true, lab.origin, "crude-oil", 1, "pumpjack", (params) => generatedModule("pumpjack-field", params), undefined, avoid)
+    const find = (avoid: Rect[]) => fieldModule(s, "player", region, () => true, lab.origin, "crude-oil", 1, "pumpjack", (params) => generatedModule("pumpjack-field", params), undefined, avoid)
     const first = find([])
     assert(wellCount(first) === 2, "both wells at first")
     const host: BadBuildHost = {}

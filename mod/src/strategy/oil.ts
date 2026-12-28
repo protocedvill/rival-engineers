@@ -34,19 +34,23 @@ interface Well {
   perSecond: number
 }
 
-/** Crude per second a pumpjack makes on a well (its product per cycle × mining speed / time × the well's yield). */
-function wellRate(resource: string, amount: number, pumpjack: string): number {
+/**
+ * Fluid per second drill `pumpjack` makes on a well: its product per cycle x mining speed / time x the well's yield, with the
+ * force's mining productivity. B581 (user, in-session 2026-12-27: "Yes on 14, 15, 22"): the one formula, for a field being
+ * chosen, what a built one can still give, and its measured capacity (B355); the first two left productivity out.
+ */
+export function wellRate(resource: string, item: string, amount: number, pumpjack: string, force: string): number {
   const p = prototypes.entity[resource]
-  const product = p?.mineable_properties.products?.[0]
+  const props = p?.mineable_properties
   const normal = p?.normal_resource_amount ?? 0
-  const time = p?.mineable_properties.mining_time ?? 1
-  const speed = prototypes.entity[pumpjack]?.mining_speed ?? 1
-  if (product === undefined || normal <= 0) return 0
-  return ((product.amount ?? 10) * speed * (amount / normal)) / time
+  if (props === undefined || normal <= 0 || props.mining_time <= 0) return 0
+  let per = 0
+  for (const x of props.products ?? []) if (x.name === item) per += (x as { amount?: number }).amount ?? 0
+  return (per * (prototypes.entity[pumpjack]?.mining_speed ?? 1) * (amount / normal) * (1 + (game.forces[force]?.mining_drill_productivity_bonus ?? 0))) / props.mining_time
 }
 
 /**
- * B155: a built pumpjack field's **potential** output now: the sum of `wellRateOf` over its built pumpjacks' current
+ * B155: a built pumpjack field's **potential** output now: the sum of `wellRate` over its built pumpjacks' current
  * remaining wells. This is a potential, not produced items: a full output belt backs a pumpjack up and it makes nothing
  * while still being able to make its well rate. Unbuilt pumpjacks and depleted wells count zero.
  */
@@ -62,7 +66,7 @@ export function fieldPotential(surface: LuaSurface, force: string, m: PlacedModu
     for (const r of surface.find_entities_filtered({ area: built.bounding_box, type: "resource", name: resource })) {
       if (math.floor(r.position.x) === x && math.floor(r.position.y) === y) amount = r.amount
     }
-    total += wellRate(resource, amount, e.name)
+    total += wellRate(resource, resource, amount, e.name, force)
   }
   return total
 }
@@ -83,7 +87,7 @@ function wellTaken(surface: LuaSurface, at: Vec): boolean {
   return findEntities(surface, { type: "mining-drill", area, limit: 1 }).length > 0 || findEntities(surface, { ghost_type: "mining-drill", area, limit: 1 }).length > 0
 }
 
-export function fieldModule(surface: LuaSurface, region: Rect, known: (this: void, cx: number, cy: number) => boolean, center: Vec, resource: string, need: number, pumpjack: string, make: (this: void, params: Record<string, unknown>) => ModuleDef, taken?: Record<string, boolean>, avoid: Rect[] = [], claimed?: (this: void, x: number, y: number) => boolean): { def: ModuleDef; at: Vec } | undefined {
+export function fieldModule(surface: LuaSurface, force: string, region: Rect, known: (this: void, cx: number, cy: number) => boolean, center: Vec, resource: string, need: number, pumpjack: string, make: (this: void, params: Record<string, unknown>) => ModuleDef, taken?: Record<string, boolean>, avoid: Rect[] = [], claimed?: (this: void, x: number, y: number) => boolean): { def: ModuleDef; at: Vec } | undefined {
   // B115: only known ground (the plan's chunk rule), generated now if it is not yet: a mine's patch search generates its
   // chunks through the planner's terrain scan, this search reads the surface directly.
   const chunks: Vec[] = []
@@ -106,7 +110,7 @@ export function fieldModule(surface: LuaSurface, region: Rect, known: (this: voi
       // B118: an area search matches boxes that overlap it: a well on a chunk border was found in both chunks.
       if (math.floor(e.position.x / 32) !== c.x || math.floor(e.position.y / 32) !== c.y) continue
       if (wellTaken(surface, e.position) || taken?.[`${math.floor(e.position.x)},${math.floor(e.position.y)}`] === true) continue
-      wells.push({ x: math.floor(e.position.x), y: math.floor(e.position.y), perSecond: wellRate(resource, e.amount, pumpjack) })
+      wells.push({ x: math.floor(e.position.x), y: math.floor(e.position.y), perSecond: wellRate(resource, resource, e.amount, pumpjack, force) })
     }
   }
   if (wells.length === 0) return undefined

@@ -433,7 +433,7 @@ export function buildStock(ctx: DesignContext, d: Design, target: DesignTarget, 
     let per = 0
     for (const p of ctx.facts.recipe(recipe)?.products ?? []) if (p.name === item) per += p.amount
     const hand = crafts !== undefined ? crafts * math.max(1, per) : undefined
-    if (!chainProducible(ctx, item, 0, ctx.rowInputs ?? 2)) continue
+    if (!makeable(ctx, item, false)) continue
     // B326: at least the rate the crew hand-crafted it at, so the row takes over that work.
     out.push({ item, perSecond: math.max(BUILD_STOCK / STOCK_FILL_SECONDS, hand ?? 0), generated: true })
   }
@@ -449,7 +449,7 @@ export const POWER_STOCK = 25
  * medium poles since the user's 2026-11-12 decision).
  */
 function machineMade(ctx: DesignContext, entity: string): boolean {
-  return chainProducible(ctx, ctx.facts.itemToPlace(entity) ?? entity, 0, ctx.rowInputs ?? 2)
+  return makeable(ctx, ctx.facts.itemToPlace(entity) ?? entity, false)
 }
 
 /**
@@ -631,34 +631,27 @@ export function generatorFor(ctx: DesignContext, item: string): GeneratorName | 
 export function producerFor(ctx: DesignContext, item: string): ModuleKind | undefined {
   const gen = generatorRule(ctx, item)
   const curated = ctx.curated?.[item]
-  if (gen !== undefined && (curated === undefined || chainProducible(ctx, item, 0))) return gen
+  // M7c: judged with two-ingredient rows, so a validated curated module (v1's green line) keeps its item even when
+  // three-ingredient rows are on; those serve only items no curated module covers. The first M7 soak (`m7x-11`) replaced
+  // the green line with a generated inserter row whose circuit route could not be placed.
+  if (gen !== undefined && (curated === undefined || makeable({ ...ctx, rowInputs: 2 }, item, false))) return gen
   return curated !== undefined ? "curated" : gen
 }
 
 /**
- * Whether every ingredient of `item`'s recipe has a generator (down to raw resources). M7c: judged with two-ingredient
- * rows, so a validated curated module (v1's green line) keeps its item even when three-ingredient rows are on; those
- * serve only items no curated module covers (engines, advanced circuits, blue packs). The first M7 soak (`m7x-11`)
- * replaced the green line with a generated inserter row whose circuit route could not be placed.
+ * B582 (user, in-session 2026-12-27: "Yes on 14, 15, 22"): whether modules can make `item` down to raw resources, the one check for
+ * production and stock rows. A water pump needs nothing; the oil complex takes crude oil and water, and a fluid chain
+ * makes its own petroleum (B194, B334: neither's fluids have a producer of their own). `curated`: a hand-made module
+ * counts as able to make its item; not when asking whether generators can replace it.
  */
-function chainProducible(ctx: DesignContext, item: string, depth: number, rowInputs = 2): boolean {
+function makeable(ctx: DesignContext, item: string, curated: boolean, depth = 0): boolean {
   if (depth > 8) return false
   if (resourceFor(ctx, item) !== undefined) return true
-  const cell = CELLS[item]
-  if (cell !== undefined) {
-    for (const ing of cell.inputs) if (!chainProducible(ctx, ing, depth + 1, rowInputs)) return false
-    return true
-  }
-  const gen = generatorRule({ ...ctx, rowInputs }, item)
+  const gen = curated ? producerFor(ctx, item) : generatorRule(ctx, item)
   if (gen === undefined) return false
-  // B194: a pumped fluid (water) has no recipe, the pump needs nothing; the oil complex (only once advanced oil
-  // processing is enabled) takes crude oil and water, and its products' recipes are not named after them.
-  if (gen === "water-pump" || gen === "oil-complex") return true
-  const rn = ctx.facts.recipeForItem(item)
-  const r = rn !== undefined ? ctx.facts.recipe(rn) : undefined
-  if (r === undefined) return false
-  for (const ing of r.ingredients) if (!chainProducible(ctx, ing.name, depth + 1, rowInputs)) return false
-  return true
+  if (gen === "curated" || gen === "fluid-chain" || gen === "water-pump" || gen === "oil-complex") return true
+  const inputs = CELLS[item]?.inputs ?? recipeOf(ctx, item)?.ingredients.map((g) => g.name)
+  return inputs !== undefined && inputs.every((ing) => makeable(ctx, ing, curated, depth + 1))
 }
 
 /**
@@ -3149,27 +3142,10 @@ export function mergeSharedEdges(edges: DesignEdge[]): void {
  */
 export function stockMakeable(ctx: DesignContext, item: string): boolean {
   if (ctx.builtGenerators?.[stockRole(item)] !== undefined) return true
-  if (producerFor(ctx, item) === undefined) {
-    const r = recipeOf(ctx, item)
-    if (r === undefined || machineFor(ctx, r.category) === undefined) return false
-  }
-  return ingredientsMakeable(ctx, item, 0)
-}
-
-/**
- * B405 (review of B401): whether the design has a producer for every ingredient of `item`, down to raw resources. An
- * accumulator row has its assembler long before batteries can be made, and "no module makes battery" failed the whole
- * design. A curated module, and a fluid chain (it makes its own petroleum), are taken to bring what they need: unlike
- * `chainProducible`, which has no producer for a chain's petroleum and would drop the plastic stock (B334).
- */
-function ingredientsMakeable(ctx: DesignContext, item: string, depth: number): boolean {
-  if (depth > 8) return false
-  if (resourceFor(ctx, item) !== undefined) return true
-  const gen = producerFor(ctx, item)
-  if (gen === "curated" || gen === "fluid-chain" || gen === "water-pump" || gen === "oil-complex") return true
-  const inputs = CELLS[item]?.inputs ?? recipeOf(ctx, item)?.ingredients.map((g) => g.name) ?? []
-  for (const ing of inputs) if (producerFor(ctx, ing) === undefined || !ingredientsMakeable(ctx, ing, depth + 1)) return false
-  return true
+  if (producerFor(ctx, item) !== undefined) return makeable(ctx, item, true)
+  const r = recipeOf(ctx, item)
+  // B405: and its ingredients (an accumulator row has its assembler long before batteries can be made).
+  return r !== undefined && machineFor(ctx, r.category) !== undefined && r.ingredients.every((g) => makeable(ctx, g.name, true))
 }
 
 /** Solves and designs the factory for a stage target. */

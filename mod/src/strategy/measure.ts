@@ -7,6 +7,7 @@ import { findModule, findPort, LayoutState, portOutside, portTile } from "../pla
 import { LogicalEdge, LogicalGraph, LogicalNode, portShare, rateIn, StateShares } from "../planner/logical"
 import * as PP from "./probe-pick"
 import * as FD from "./fluid-draw"
+import { wellRate } from "./oil"
 export { expireReadings, probeableCount, probeMaxAgeFor } from "./probe-pick"
 import { findEntities } from "../work"
 
@@ -574,13 +575,7 @@ function fluidDrillCapacity(n: LogicalNode, machines: Machine[]): void {
     // `mining_target` is set once the drill has mined (empty on an unpowered or new pumpjack): the well under it.
     const t = e.mining_target ?? e.surface.find_entities_filtered({ position: e.position, type: "resource", limit: 1 })[0]
     if (t === undefined || !t.valid) continue
-    const rp = t.prototype
-    const props = rp.mineable_properties
-    const normal = rp.normal_resource_amount ?? 0
-    if (normal <= 0 || props.mining_time <= 0) continue
-    let per = 0
-    for (const p of props.products ?? []) if (p.name === item) per += (p as { amount?: number }).amount ?? 0
-    rate += (per * (t.amount / normal) * (e.prototype.mining_speed ?? 1) * (1 + (e.force as LuaForce).mining_drill_productivity_bonus)) / props.mining_time
+    rate += wellRate(t.name, item, t.amount, e.name, (e.force as LuaForce).name)
   }
   const old = n.capacity.outputs[0].perSecond
   if (old > 0 && math.abs(rate - old) < DRILL_CAPACITY_STEP * old) return

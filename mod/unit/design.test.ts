@@ -6,7 +6,7 @@ import { beltTiers } from "../src/planner/capacity"
 import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, elasticFed, newGraph, sharersOf, spareCapacity } from "../src/planner/logical"
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
-import { shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor, finalTotals, isMaker } from "../src/strategy/design"
+import { solarBuildable, stockMakeable, shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor, finalTotals, isMaker } from "../src/strategy/design"
 import { freeOutput, horizon, openSplits, fallbackProducers, parseStages, providerOverdraw, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
 import { add as markConstraint } from "../src/strategy/constraints"
 import type { FactoryState } from "../src/strategy/factory"
@@ -1385,6 +1385,17 @@ test("B401: a stock row its machines cannot make yet waits instead of failing th
   })
   const later = design(adv, { item: RED, perSecond: 0.1, stock })
   eq(later.nodes.find((n) => n.role === "stock:battery")?.generator, "chem-row", `a chemistry row then (${later.errors.join("; ")})`)
+})
+
+test("B582: one check for whether modules can make an item: production and stock rows agree", () => {
+  // Plastic before advanced oil: a fluid chain makes its own petroleum. The stock check knew, the other said nothing makes it.
+  const basic = { ...OIL_CHAIN.enabled, "advanced-oil-processing": false, "sulfuric-acid": false, battery: false }
+  const early = ctx({ ...OIL_CHAIN, enabled: basic })
+  eq(stockMakeable(early, "plastic-bar"), true, "plastic from a fluid chain")
+  eq(stockMakeable(early, "accumulator"), false, "no batteries yet")
+  eq(stockMakeable(ctx(OIL_CHAIN), "accumulator"), true, "with advanced oil")
+  eq(solarBuildable(early), false, "solar waits for batteries too")
+  eq(solarBuildable(ctx(OIL_CHAIN)), true)
 })
 
 test("B405: a stock row whose ingredient cannot be made yet waits too (an accumulator before batteries can be made)", () => {

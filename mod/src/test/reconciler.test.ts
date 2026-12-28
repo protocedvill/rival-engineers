@@ -1,3 +1,4 @@
+import { fieldPotential, wellRate } from "../strategy/oil"
 import { LuaEntity, LuaForce, LuaSurface } from "factorio:runtime"
 import { getJob } from "../jobs/board"
 import { clearConfigOverrides, getConfig, setConfigOverride } from "../config"
@@ -1192,6 +1193,15 @@ describe("M5b reconciler", () => {
     assert(meter.nodes["field"].machines.length === 3, `three pumpjacks measured (${meter.nodes["field"].machines.length})`)
     const cap = f.graph.nodes["field"].capacity.outputs[0].perSecond
     assert(math.abs(cap - 7.5) < 0.1, `three wells at 25%: 7.5/s, read ${cap}`)
+    // B581: with mining productivity, the same for what the field can still give and for a field being chosen.
+    const force = game.forces[faction.force]
+    force.mining_drill_productivity_bonus = 0.2
+    sampleNodes(meter, f.graph, layout, s, faction.force, game.tick, 5)
+    const more = f.graph.nodes["field"].capacity.outputs[0].perSecond
+    const left = fieldPotential(s, faction.force, field, "crude-oil")
+    assert(math.abs(more - 9) < 0.1 && math.abs(left - 9) < 0.1, `+20%: 9/s measured (${more}) and left (${left})`)
+    assert(math.abs(wellRate("crude-oil", "crude-oil", normal, "pumpjack", faction.force) - 12) < 0.1, "a full well for a new field")
+    force.mining_drill_productivity_bonus = 0
   })
 
   // B353 (b350r seed 3333): an oil complex whose petroleum could not leave read "starved, lacks heavy-oil" (its crackers
