@@ -1674,7 +1674,9 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
   // rest (returned) stays a demand for a new producer, whose belt merges into the tap's (B60). Before, a built producer
   // with spare below the demand was skipped and its capacity idled. A port that takes no merge is never split.
   const fallbackTake = (d: Demand): Demand | undefined => {
-    for (const p of fallbacks) {
+    // B601: not one whose feed to this port failed (`providerNoTap`): it was handed straight back and failed again.
+    const open = fallbacks.filter((p) => shared.blocked?.[`${p}=>${d.to}.${d.toPort}`] !== true)
+    for (const p of open) {
       const cap = shared.fallbackRoom?.[p]
       const booked = w.bookedRates[spareKey(item, p)] ?? 0
       if (cap !== undefined && d.rate > cap - booked + EPS) continue
@@ -1685,7 +1687,7 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
     if (w.ctx.noMerge?.[`${d.to}.${d.toPort}`] === true) return d
     const minPart = math.max(w.ctx.minTopUp ?? 0, EPS)
     let rest = d
-    for (const p of fallbacks) {
+    for (const p of open) {
       const cap = shared.fallbackRoom?.[p]
       if (cap === undefined) continue
       const booked = w.bookedRates[spareKey(item, p)] ?? 0
@@ -1921,7 +1923,7 @@ function expandOilComplex(w: Walk): void {
       if (ctx.trackOilRebuilds === true && ctx.providerShort?.[kept] === true) {
         const key = `oil-short:${kept}:${d.item}`
         const used = w.bookedRates[key] ?? 0
-        const room = math.max(0, (ctx.oilCaps?.[kept]?.[d.item] ?? 0) - oilOutside(w, kept, d.item, mine) - used)
+        const room = math.max(0, (oilMakes(ctx, kept, d.item) ?? 0) - oilOutside(w, kept, d.item, mine) - used)
         keptRate = math.min(d.rate, room)
         w.bookedRates[key] = used + keptRate
         if (d.rate > keptRate + EPS && ctx.noMerge?.[`${d.to}.${d.toPort}`] !== true) fresh.push({ ...d, rate: d.rate - keptRate, merge: true })
@@ -2012,6 +2014,16 @@ function oilOutside(w: Walk, role: string, item: string, mine: Demand[]): number
   return sum
 }
 
+/** B601: what built complex `role` makes of `item`; one capped by a sealed crude input (B262) makes that share of each fluid. */
+function oilMakes(ctx: DesignContext, role: string, item: string): number | undefined {
+  const caps = ctx.oilCaps?.[role]
+  const makes = caps?.[item]
+  if (caps === undefined || makes === undefined) return undefined
+  const full = caps[(ctx.oilComplexOutputs ?? OIL_COMPLEX_OUTPUTS)[0]] ?? 0
+  const cap = ctx.providerCaps?.[role]
+  return full > EPS && cap !== undefined && cap < full ? (makes * cap) / full : makes
+}
+
 /**
  * B576: whether built complex `role` can take `d`: what it makes of the fluid less all that is asked of it. Never one that is
  * making way or whose port is walled in (`noTap`). A complex cannot grow: more than this is a rebuild (D103).
@@ -2020,7 +2032,7 @@ function oilFits(w: Walk, role: string, d: Demand): boolean {
   const ctx = w.ctx
   if (ctx.retiring?.[role] === true || ctx.untappable?.[role] === true) return false
   const main = (ctx.oilComplexOutputs ?? OIL_COMPLEX_OUTPUTS)[0]
-  const makes = ctx.oilCaps?.[role]?.[d.item] ?? (d.item === main ? ctx.providerCaps?.[role] ?? 0 : ctx.oilLube?.[role] === true ? math.huge : 0)
+  const makes = oilMakes(ctx, role, d.item) ?? (d.item === main ? ctx.providerCaps?.[role] ?? 0 : ctx.oilLube?.[role] === true ? math.huge : 0)
   const asked = w.bookedRates[`oil-port:${role}:${d.item}:${d.to}.${d.toPort}`] ?? 0
   const more = math.max(0, asked + d.rate - oilAsked(w, role, d))
   return makes - oilUsed(ctx, w.bookedRates, role, d.item) >= more - EPS

@@ -630,6 +630,11 @@ export function providerCaps(f: FactoryState | undefined): Record<string, number
   for (const [role, lim] of pairs(SS.sealedLimits(f.graph, CS.flags(f.constraints, "noMerge"), CS.flags(f.constraints, "providerShort"), out))) {
     out[role as string] = math.min(out[role as string] ?? lim.cap, lim.cap)
   }
+  // B601: one that cannot grow gives no more than its belts out carry, for the consumers it has too.
+  for (const role of CS.keys(f.constraints, "providerShort")) {
+    const n = nodeByRole(f.graph, role)
+    if (n !== undefined && out[role] !== undefined) out[role] = math.min(out[role], beltsCarry(f, n.id, findModule(f.layout, (n.alias ?? n.id) as never)))
+  }
   return out
 }
 
