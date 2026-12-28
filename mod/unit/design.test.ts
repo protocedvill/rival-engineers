@@ -2930,6 +2930,20 @@ test("round 3: reservation includes the planned portion of a retained feed", () 
   near(providerOverdraw(state).old["iron-plate@offline@in"], 2, 1e-6)
 })
 
+test("B604: a boiler row built as an assembler row keeps its inputs; a new one makes one of its parts itself", () => {
+  const c = ctx({ buffer: "iron-chest", enabled: { ...ELECTRIC, boiler: true, pipe: true, "stone-furnace": true }, resources: ["iron-ore", "copper-ore", "coal", "stone"], assemblers: ["assembling-machine-1"] })
+  const goal = { item: RED, perSecond: 0.5, stock: [{ item: "boiler", perSecond: 0.01 }] }
+  const row = (builtGenerators?: Record<string, string>): string => {
+    const d = design({ ...c, builtGenerators }, goal)
+    eq(d.errors.join("; "), "", "no design error")
+    const n = byRole(d.nodes, "stock:boiler")!
+    return `${n.generator}: ${n.inputs.map((p) => p.item).sort().join(", ")}`
+  }
+  eq(row(), "red-line: pipe, stone", "new")
+  eq(row({ "stock:boiler": "assembler-row" }), "assembler-row: pipe, stone-furnace", "from an older save")
+  eq(row({ "stock:boiler": "red-line" }), "red-line: pipe, stone", "built as a red line")
+})
+
 test("P136: the crew's stock is a demand on a producer with a chest, and its row feeds whoever comes later", () => {
   const blue = ctx({
     buffer: "iron-chest",
