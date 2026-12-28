@@ -462,6 +462,29 @@ describe("faction conflicts", () => {
     for (const id of b.placeJobs) assert(a.board.jobs[id].priority >= want, `place job at ${a.board.jobs[id].priority}`)
   })
 
+  test("B598: an in-place upgrade of a module running flat out goes ahead of other builds, as a small growth does", () => {
+    const lab = createLab(64)
+    const a = faction(lab, "b598", 40, 0)
+    const f = startFactory(a)
+    const m = place(f.layout, "iron", "smelter-column", { recipe: "iron-plate", furnaces: 4 }, { x: math.floor(lab.origin.x) - 5, y: math.floor(lab.origin.y) - 12 })
+    const stamp = stampParts(lab.surface, a.force, f.layout, allParts(f.layout), false)
+    assert(stamp.failed.length === 0, stamp.failed.join("; "))
+    game.forces[a.force].recipes["steel-furnace"].enabled = true
+    const capacity = m.canonical.rates
+    const shares = { starved: 0, blocked: 0, unpowered: 0, unfuelled: 0, idle: 0 }
+    const node = { kind: "module", capacity, planned: capacity, powerW: 0, lifecycle: "built", status: "ok", createdTick: game.tick }
+    // Its machines pause between two plates, but it makes its full rate.
+    addNode(f.graph, { ...node, id: m.id, role: "iron", item: "iron-plate", measured: { states: { ...shares, working: 0.7, idle: 0.3 }, outputs: capacity.outputs, missing: {} } } as never)
+    addNode(f.graph, { ...node, id: moduleId("starved"), role: "starved", measured: { states: { ...shares, working: 0.4, starved: 0.6 }, outputs: [], missing: { "iron-plate": 0.6 } } } as never)
+    addEdge(f.graph, { id: "relief", role: connectionId("relief"), kind: "belt", from: m.id, fromPort: "out", to: moduleId("starved"), toPort: "in", item: "iron-plate", plannedRate: 1, physical: [] })
+    assert(growNow(a, f, { node: m.id, role: "iron", units: 0, have: 1, need: 2, upgrade: true }) === true, f.waiting.join("; "))
+    const want = getConfig().factoryBuildPriority + 5
+    const b = f.goals[0].growBuild!
+    assert(b.upgrade !== undefined && b.clearJobs.length > 0, "an upgrade with jobs")
+    assert(b.priority === want, `its jobs go first (${b.priority}; want ${want})`)
+    for (const id of b.clearJobs) assert(a.board.jobs[id]!.priority === want, `job at ${a.board.jobs[id]!.priority}`)
+  })
+
   /** B596: a built smelter column of 4 furnaces as graph node "iron", and what drives its growth goals without a crew. */
   function growingColumn(tag: string) {
     const lab = createLab(64)

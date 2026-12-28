@@ -1357,13 +1357,14 @@ function startUpgrade(ctx: Ctx, gr: NonNullable<GoalSpec["growth"]>): boolean {
     rounds: 0,
     growth: { node: gr.node, units: 0 },
   }
+  // Before the node counts for its new size: whether it runs flat out is measured against what stands. A swap is one job.
+  const priority = GH.growJobPriority(f, node, plan.swaps.length + plan.remove.length, ctx.config)
   f.goals.push(g)
   f.layout = plan.layout
   const m = LO.findModule(f.layout, gr.node)!
   LG.setNodeDef(node, m.canonical)
   node.lifecycle = "building"
   node.goal = g.id
-  const priority = GH.servingPriority(f, node, gr.role, ctx.config.powerFirstShare, GH.POWER_JOB_PRIORITY, GH.limitPriority(ctx.config.factoryBuildPriority, ctx.config.partsFollowRank ? GH.limitOf(f, gr.role) : 0))
   const jobs: IDS.JobId[] = []
   for (let k = 0; k < plan.swaps.length; k++) {
     const id = JF.addUpgradeJob(ctx.faction, olds[k], plan.swaps[k].to, priority)
@@ -1374,7 +1375,7 @@ function startUpgrade(ctx: Ctx, gr: NonNullable<GoalSpec["growth"]>): boolean {
     if (found !== undefined) jobs.push(JF.addClearJob(ctx.faction, found, priority))
   }
   g.growBuild = { phase: "clear", clearJobs: jobs, add: [], ghosts: [], placeJobs: [], poleJobs: [], priority, upgrade: { prev: plan.prev, swaps: plan.swaps } }
-  log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} upgrades ${gr.role} in place (D82 a): ${plan.swaps.length} entities swapped, ${plan.remove.length} picked up (short: ${string.format("%.3g", gr.have)}/${string.format("%.3g", gr.need)})`)
+  log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} upgrades ${gr.role} in place (D82 a)${priority > ctx.config.factoryBuildPriority ? " ahead of other builds (P78)" : ""}: ${plan.swaps.length} entities swapped, ${plan.remove.length} picked up (short: ${string.format("%.3g", gr.have)}/${string.format("%.3g", gr.need)})`)
   return true
 }
 
@@ -1624,7 +1625,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role} growth by ${gr.units} units would pick up ${plan.remove.length} entities, ${interrupts} of other flows (cap ${maxPickup}); planning a parallel provider instead (B242, B342)`)
     return false
   }
-  const priority = GH.servingPriority(f, node, gr.role, ctx.config.powerFirstShare, GH.POWER_JOB_PRIORITY, math.max(GH.growthPriority(f, gr.node, plan.remove.length + plan.add.length, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY), GH.limitPriority(ctx.config.factoryBuildPriority, ctx.config.partsFollowRank ? GH.limitOf(f, gr.role) : 0)))
+  const priority = GH.growJobPriority(f, node, plan.remove.length + plan.add.length, ctx.config)
   const g: FactoryGoal = {
     id: IDS.goalId(`g${f.nextGoal++}`),
     kind: "grow",
