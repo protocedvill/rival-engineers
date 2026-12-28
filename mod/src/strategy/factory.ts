@@ -310,7 +310,7 @@ export interface FactoryState extends LatePoleState {
    * instead of failing plan after plan.
    */
   sealHolds?: Record<string, { goal: string; tick: number }>
-  /** Telemetry: construction robots in the hub's network when the crew last checked it (`strategy/robots.ts`). */
+  /** Construction robots in the hub's network when the crew last checked it (`strategy/robots.ts`); none: no second roboport (P133). */
   networkRobots?: number
   /** B256: relocations per role by the sealed-port safety net (`fuel.ts` `relocateNoFeed`). */
   noFeedMoves?: Record<string, number>

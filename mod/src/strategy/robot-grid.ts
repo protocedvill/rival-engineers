@@ -104,6 +104,11 @@ export function cellHasRoom(q: { x: number; y: number }, room: { w: number; h: n
   return false
 }
 
+/** P133 (user, in-session 2026-12-28): whether the network stays at its hub: no robot has reached it yet. */
+export function hubOnly(roboports: number, robots: number | undefined): boolean {
+  return roboports > 0 && (robots ?? 0) === 0
+}
+
 /** The next cell to place a roboport in, or undefined when the base is covered (or the network is full). */
 export function nextCell(p: NextCellInput): GridCell | undefined {
   if (p.cells.length >= p.max) return undefined

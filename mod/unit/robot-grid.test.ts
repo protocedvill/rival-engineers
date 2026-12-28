@@ -1,4 +1,4 @@
-import { cellHasRoom, cellKey, cellPoint, cellRole, nextCell, parseCellRole, stepAnchor } from "../src/strategy/robot-grid"
+import { cellHasRoom, cellKey, cellPoint, cellRole, hubOnly, nextCell, parseCellRole, stepAnchor } from "../src/strategy/robot-grid"
 import { eq, ok, run, test } from "./harness"
 
 const O = { x: 10, y: 20 }
@@ -102,6 +102,14 @@ test("B226: the network bridges ground with no module until the whole base is co
   eq(nextCell({ ...input, cells }), undefined, "covered: the network stops")
   // A step that comes no nearer is never taken (a module behind a failed cell does not pull the network sideways).
   eq(nextCell({ ...input, cells: [{ i: 0, j: 0 }], failed: { "1,0": true } }), undefined, "no cell comes nearer")
+})
+
+test("P133: only the hub until the network has a robot", () => {
+  eq(hubOnly(0, undefined), false, "the hub itself does not wait")
+  eq(hubOnly(1, undefined), true, "never counted yet")
+  eq(hubOnly(1, 0), true, "no robot")
+  eq(hubOnly(1, 1), false, "one robot is enough")
+  eq(hubOnly(12, 0), true, "a network that lost its robots stops growing too")
 })
 
 run("robot-grid")

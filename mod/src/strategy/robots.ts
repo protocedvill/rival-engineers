@@ -249,6 +249,12 @@ function robotsStepInner(ctx: ExploreCtx, hooks: RobotsHooks): void {
     ctx.waiting.push(`robots: wait for the ${roboport} stock row (${stock?.lifecycle ?? "not planned"})`)
     return
   }
+  // P133 (user, in-session 2026-12-28): only the hub until the network has a robot. `rand20` seed 3891760 never made a
+  // battery, so no robot, and made 201 roboports from 39% of its advanced circuits while blue science missed its rate.
+  if (RG.hubOnly(cells.length, f.networkRobots)) {
+    ctx.waiting.push("robots: wait for the network's first robot")
+    return
+  }
   let origin: Vec = f.center
   if (cells.length > 0) {
     const m = hub !== undefined ? findModule(f.layout, hub.node.id) : undefined
