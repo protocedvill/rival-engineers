@@ -47,6 +47,8 @@ export interface LabOptions {
    * full chests stop their assemblers and the rest of the mall gets the intermediates. Measures what each chest got.
    */
   chestBar?: number
+  /** With `chestBar`: this item's chests are emptied every second, as if the crew took all of it. */
+  takeAll?: string
   /**
    * Coal put into every burner machine's fuel slot before the run. Burner furnaces fed exactly their declared coal
    * rate take 15–23 game-min to reach it from empty (the first ones hoard the thin fuel lane); primed, they start at
@@ -378,8 +380,9 @@ export function runModuleLab(def: ModuleDef, opts: LabOptions, onDone: (this: vo
       add(d.item, d.pipe.get_fluid_contents()[d.item] ?? 0)
       d.pipe.clear_fluid_inside()
     }
-    if (opts.chestBar === undefined && tick % 60 === 0) {
+    if ((opts.chestBar === undefined || opts.takeAll !== undefined) && tick % 60 === 0) {
       for (const c of chests) {
+        if (opts.takeAll !== undefined && c.get_inventory(defines.inventory.chest)!.get_item_count(opts.takeAll) === 0) continue
         const inv = c.get_inventory(defines.inventory.chest)!
         for (const it of inv.get_contents()) add(it.name, it.count)
         inv.clear()

@@ -777,8 +777,6 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   const mall = mallId !== "" && ctx.faction.brain!.milestones["automated-science"] !== undefined ? { id: mallId, utilization: ctx.config.factoryMallUtilization } : undefined
   const dctx = designContext(ctx, stageIndex)
   dctx.handMade = handMade
-  dctx.stockHandMadeBelts = ctx.config.stockHandMadeBelts
-  dctx.stockHandMadeBeltParts = ctx.config.stockHandMadeBeltParts
   if (ctx.config.planForFinal) {
     const end = stages[stages.length - 1].map((t) => ({ item: t.item, perSecond: (t.perMinute / 60) * margin }))
     // The robot stock counts before its technology is researched: it always comes.
@@ -3526,6 +3524,12 @@ function measureAndReconcile(ctx: Ctx): void {
     // B125: built merge splitters get their filter and trunk-side priority (the crew sets them like a player would).
     const tuned = RT.tuneMergeSplitters(ctx.surface, ctx.faction.force, f.layout)
     if (tuned > 0) log(`[rival-engineers] faction ${ctx.faction.name}: ${tuned} merge splitter(s) set to their item, trunk side first (B125)`)
+    // P135: where a belt splits, the mall and the rows that make belts go first.
+    const beltRows: string[] = []
+    for (const t of RT.tiers()) for (const part of [t.belt, t.underground, t.splitter]) beltRows.push(`stock:${part}`)
+    const taps = GH.tapSplitters(f.layout, GH.uses(f.graph, beltRows))
+    const turned = RT.tuneTapSplitters(ctx.surface, ctx.faction.force, taps)
+    if (turned > 0) log(`[rival-engineers] faction ${ctx.faction.name}: ${turned} tap splitter(s) set, ${taps.filter((t) => t.first !== undefined).length} of ${taps.length} serve the mall first (P135)`)
     f.reconciler ??= newReconcileState()
     // D49: labs are hand-fed by the crew until a built producer belts their pack in. B329 (Codex review): so is a sink's
     // item that no built belt brings (a temp chest cell's crew-filled chest, the mall's internal intermediates).

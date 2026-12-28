@@ -242,10 +242,6 @@ export interface Config {
   factoryBesideItems: string
   /** P90: a goal's belt swaps rank just below its new pieces, and the parts for new pieces are crafted first. */
   newPiecesFirst: boolean
-  /** P91: belt tiers the crew keeps hand-crafting get a stock row also when only the route planner chose them. */
-  stockHandMadeBelts: boolean
-  /** P121: underground belts and splitters the crew keeps hand-crafting get a stock row. */
-  stockHandMadeBeltParts: boolean
   /** P94: production, mall and growth goals start in the order of how far they hold science back. */
   rankByLimit: boolean
   /** P95: that rank also orders the crew's build jobs, and a build's rank the crafts and gathers for its parts. */

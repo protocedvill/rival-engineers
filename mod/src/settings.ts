@@ -524,7 +524,7 @@ data.extend([
     type: "string-setting",
     name: Settings.factoryMall,
     setting_type: "runtime-global",
-    default_value: "mall-polse",
+    default_value: "mall-full",
     allow_blank: true,
     order: "j-h",
   },
@@ -532,7 +532,7 @@ data.extend([
     type: "double-setting",
     name: Settings.factoryMallUtilization,
     setting_type: "runtime-global",
-    default_value: 0.25,
+    default_value: 1,
     minimum_value: 0.01,
     maximum_value: 1,
     order: "j-i",
@@ -871,11 +871,11 @@ data.extend([
     order: "l-kv",
   },
   {
-    // P112 (user, in-session 2026-12-24): off (0) while it is compared with the present behaviour.
+    // P112 (user, in-session 2026-12-24), on with P135's mall (0 = no limit).
     type: "int-setting",
     name: Settings.mallSpareOre,
     setting_type: "runtime-global",
-    default_value: 0,
+    default_value: 1000,
     minimum_value: 0,
     order: "l-kw",
   },
@@ -995,28 +995,12 @@ data.extend([
     order: "l-kg",
   },
   {
-    // P91 (user, 2026-12-23): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.stockHandMadeBelts,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-kh",
-  },
-  {
     // P101 (user, 2026-12-27): off while it is compared with the present behaviour.
     type: "bool-setting",
     name: Settings.beltPerLine,
     setting_type: "runtime-global",
     default_value: false,
     order: "l-kza",
-  },
-  {
-    // P121 (user, 2026-12-27): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.stockHandMadeBeltParts,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-ky",
   },
   {
     // P94: on by default (user, in-session 2026-12-24: "BCD on by default is fine").

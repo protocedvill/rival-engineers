@@ -109,8 +109,18 @@ export function miningAreas(entities: ModuleEntity[], facts: ProtoFacts): Rect[]
   return out
 }
 
-/** Technologies needed to build a layout: unlocks of the machines' recipes and of every placed item's recipe. */
-export function requiredTech(entities: ModuleEntity[], facts: ProtoFacts): string[] {
+/**
+ * Technologies needed to build a layout: unlocks of the machines' recipes and of every placed item's recipe. P135: a
+ * mall (a module with several chest products) does not wait for what its products need: each of those machines keeps its
+ * recipe and starts when it is researched (engine-capabilities "P135 finding").
+ */
+export function requiredTech(entities: ModuleEntity[], facts: ProtoFacts, ports: Port[] = []): string[] {
+  const products: Record<string, boolean> = {}
+  let several = 0
+  for (const p of ports) if (p.kind === "chest-out" && p.item !== undefined && products[p.item] === undefined) {
+    products[p.item] = true
+    several++
+  }
   const techs: Record<string, boolean> = {}
   const seenRecipe: Record<string, boolean> = {}
   const need = (recipe: string | undefined): void => {
@@ -120,7 +130,7 @@ export function requiredTech(entities: ModuleEntity[], facts: ProtoFacts): strin
     if (t !== undefined) techs[t] = true
   }
   for (const e of entities) {
-    need(e.recipe)
+    if (several < 2 || e.recipe === undefined || products[facts.recipe(e.recipe)?.products[0]?.name ?? e.recipe] !== true) need(e.recipe)
     const item = facts.itemToPlace(e.name)
     if (item !== undefined) need(facts.recipeForItem(item))
   }
@@ -168,7 +178,7 @@ export function finalizeModule(draft: ModuleDraft, facts: ProtoFacts, checkBelts
     recipes: recipeList,
     machines: report.machines,
     rates: draft.rates !== undefined ? withElectricity(draft.rates, report.rates) : report.rates,
-    requiresTech: requiredTech(draft.entities, facts),
+    requiresTech: requiredTech(draft.entities, facts, draft.ports),
     rotatable: draft.rotatable,
     mirrorable: draft.mirrorable,
     site: draft.site,

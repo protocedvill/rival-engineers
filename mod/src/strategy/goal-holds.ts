@@ -15,6 +15,7 @@ import * as CS from "./constraints"
 import { PRIORITY_MAX_FAILS, priorityRoles } from "./priority-builds"
 import { flatOut, MIN_ACTIVE } from "./reconcile"
 
+export { tapSplitters, uses } from "./mall-first"
 export { priorityGoals } from "./priority-builds"
 export { trackNeglected } from "../jobs/neglected"
 export { byLimit, limitOf, limitPriority, limitScores, trackLimits } from "./bottleneck"

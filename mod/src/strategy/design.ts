@@ -175,10 +175,6 @@ export interface DesignContext {
   builtGenerators?: Record<string, string>
   /** B326 (D91): recipes the crew keeps hand-crafting, with their hand-craft rate (`FactoryState.handMade`). */
   handMade?: Record<string, number>
-  /** P91 (`Config.stockHandMadeBelts`): a hand-made belt tier counts as placed though no design edge uses it. */
-  stockHandMadeBelts?: boolean
-  /** P121 (`Config.stockHandMadeBeltParts`): so do hand-made underground belts and splitters, which only routes use. */
-  stockHandMadeBeltParts?: boolean
   /** Science packs the labs take (one belt port each). */
   packs: string[]
   /** Seconds per research unit the lab count is sized for. */
@@ -401,11 +397,18 @@ export function buildStock(ctx: DesignContext, d: Design, target: DesignTarget, 
     const r = ctx.facts.recipeForItem(ctx.facts.itemToPlace(entity) ?? entity)
     if (r !== undefined && ctx.handMade?.[r] !== undefined) place(entity)
   }
-  if (ctx.stockHandMadeBelts === true) for (const t of ctx.tiers) handPlaced(t.belt)
   // P121 (user, in-session 2026-12-27: "have machine for underground belts and splitters"): no design edge names them.
-  if (ctx.stockHandMadeBeltParts === true) for (const t of ctx.tiers) {
-    handPlaced(t.underground)
-    handPlaced(t.splitter)
+  for (const t of ctx.tiers) for (const part of [t.belt, t.underground, t.splitter]) handPlaced(part)
+  // P135 (user, in-session 2026-12-28: "everything else used commonly should also go in the mall"): the design names
+  // stone furnaces, plain inserters and assembler 1s; the crew upgrades them in place, and made every upgrade by hand.
+  const seen: Record<string, boolean> = {}
+  for (const n of d.nodes) for (const e of n.def.entities) {
+    let next = ctx.facts.entity(e.name)?.nextUpgrade
+    while (next !== undefined && seen[next] !== true) {
+      seen[next] = true
+      handPlaced(next)
+      next = ctx.facts.entity(next)?.nextUpgrade
+    }
   }
   items.sort()
   const out: StockItem[] = []

@@ -1160,3 +1160,23 @@ function tuneFork(surface: LuaSurface, force: string, layout: LayoutState, r: Ro
   }
   return changed
 }
+
+/**
+ * P135: sets each built tap splitter's output priority to the side that goes `first` (both alike when undefined). Returns
+ * how many it changed.
+ */
+export function tuneTapSplitters(surface: LuaSurface, force: string, taps: { x: number; y: number; dir: number; x2: number; y2: number; first?: "trunk" | "tap" }[]): number {
+  let changed = 0
+  for (const t of taps) {
+    const trunk = mergeTrunkSide(t)
+    const want = t.first === undefined ? "none" : t.first === "trunk" ? trunk : trunk === "left" ? "right" : "left"
+    const at = { x: (t.x + t.x2) / 2 + 0.5, y: (t.y + t.y2) / 2 + 0.5 }
+    for (const e of findEntities(surface, { position: at, type: "splitter", force, limit: 1 }) as LuaEntity[]) {
+      // A filter is B125's: a merge splitter, not a tap.
+      if (e.direction !== t.dir * 4 || e.splitter_filter !== undefined || e.splitter_output_priority === want) continue
+      e.splitter_output_priority = want
+      changed++
+    }
+  }
+  return changed
+}

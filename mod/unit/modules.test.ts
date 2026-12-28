@@ -1,4 +1,4 @@
-import { expandHeadModule, expandModule, expandMoves, expandTail, finalizeModule } from "../src/modules/build"
+import { expandHeadModule, expandModule, expandMoves, expandTail, finalizeModule, requiredTech } from "../src/modules/build"
 import { assemblerRow, chemRow, chestCell, circuitBlock, labArray, miningOutpost, oilComplex, radarCell, redLine, roboportCell, smelterColumn, steamBlock } from "../src/modules/generators"
 import { beltLeaks, occupancy, transformDir, transformModule, transformPoint } from "../src/modules/geometry"
 import { placePoles, powerCheck } from "../src/modules/poles"
@@ -546,6 +546,17 @@ test("D51: a buffer chest holds a few minutes of its module's output, in whole s
   eq(bufferSlotsFor(5, 100, 5, 2), 2, "fast product: the setting's slots")
   eq(bufferSlotsFor(1, 50, 0, 2), 2, "minutes 0: the setting's slots")
   eq(bufferSlotsFor(0, 50, 5, 2), 2, "unknown rate: the setting's slots")
+})
+
+test("P135: a mall does not wait for its products' research; a machine row does", () => {
+  const e = (recipe: string) => ({ name: "assembling-machine-1", x: 1.5, y: 1.5, recipe })
+  const out = (item: string) => ({ id: item, kind: "chest-out" as const, pos: { x: 0.5, y: 0.5 }, dir: 0 as const, item })
+  const need = (recipes: string[], items: string[]): string => requiredTech(recipes.map((r) => e(r)), F, items.map((i) => out(i))).join(",")
+  const tech = F.unlockedBy("solar-panel")
+  ok(tech !== undefined, "solar panels are unlocked by a technology")
+  ok(string.find(need(["solar-panel"], ["solar-panel"]), tech!, 1, true)[0] !== undefined, "a row of one product waits")
+  eq(string.find(need(["solar-panel", "iron-chest"], ["solar-panel", "iron-chest"]), tech!, 1, true)[0], undefined, "a mall does not")
+  ok(string.find(need(["solar-panel", "iron-chest"], ["iron-chest", "pipe"]), tech!, 1, true)[0] !== undefined, "it waits for a part it makes for itself")
 })
 
 run("modules")

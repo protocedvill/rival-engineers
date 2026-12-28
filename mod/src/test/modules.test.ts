@@ -347,13 +347,25 @@ describe("module validation lab", () => {
   labTest({ name: "tail-fed lab-array 4 blue", generator: "lab-array", params: { labs: 4, packs: ["automation-science-pack", "logistic-science-pack", "chemical-science-pack"], headFed: 0 }, slow: true })
 
   test("validation slow: the mall makes every product (chests capped, 20 game-min)", () => {
-    const def = catalogModule({ name: "mall", curated: "mall-polse" })
+    const def = catalogModule({ name: "mall", curated: "mall-full" })
     runModuleLab(def, { warmupTicks: 0, measureTicks: 60 * 60 * 20, chestBar: 1 }, (r) => {
       report("mall coverage (chests capped at 1 slot, 20 min)", def, r)
       assert(r.problems.length === 0, r.problems.join(", "))
       const missing: string[] = []
       for (const p of def.ports) if (p.kind === "chest-out" && (r.measured[p.item!] ?? 0) <= 0) missing.push(p.item!)
       assert(missing.length === 0, `never made: ${missing.join(", ")}`)
+    })
+  })
+
+  // P135 (user, in-session 2026-12-28: "Stuff like belts and such should be first in line to get iron"). 74 games placed 41
+  // belts a minute on average and 92 in their busiest tenth of half-hours.
+  test("validation slow: the mall makes the belts a busy base places (20 game-min)", () => {
+    const def = catalogModule({ name: "mall", curated: "mall-full" })
+    runModuleLab(def, { warmupTicks: 0, measureTicks: 60 * 60 * 20, chestBar: 1, takeAll: "transport-belt" }, (r) => {
+      report("mall belts (all taken, other chests capped, 20 min)", def, r)
+      assert(r.problems.length === 0, r.problems.join(", "))
+      const perMinute = (r.measured["transport-belt"] ?? 0) * 60
+      assert(perMinute >= 92, `${string.format("%.0f", perMinute)} belts a minute`)
     })
   })
 })
