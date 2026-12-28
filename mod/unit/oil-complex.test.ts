@@ -1,4 +1,4 @@
-import { assemblerRow, chemRow, oilComplex, oilPlant, OIL_MAX_UNITS } from "../src/modules/generators"
+import { assemblerRow, chemRow, oilComplex, OIL_MAX_UNITS } from "../src/modules/generators"
 import { expandModule, expandMoves } from "../src/modules/build"
 import { portOutsideTile, transformModule } from "../src/modules/geometry"
 import { powerCheck } from "../src/modules/poles"
@@ -164,7 +164,7 @@ function components(set: Record<string, boolean> | undefined): string[] {
 }
 
 test("oil complex: 2 refineries with lubricant: rates, crackers for all the oil, one fluid per network", () => {
-  const def = oilComplex(F, { refineries: 2, lubePlants: 1 })
+  const def = oilComplex(F, { units: 1 })
   // 2 refineries: 0.4 crafts/s → 10 heavy, 18 light, 22 petroleum per s; 40 crude, 20 water.
   near(rateOf(def.rates.inputs, "crude-oil"), 40, 1e-6, "crude")
   // Lubricant and the heavy cracker share the 10 heavy/s by draw (10/s against 20/s): 3.33 heavy → 3.33 lubricant/s.
@@ -188,36 +188,17 @@ test("oil complex: 2 refineries with lubricant: rates, crackers for all the oil,
   eq(net.unusedTouched.join(" "), "", "unused boxes touch nothing")
   for (const fl of ["crude-oil", "water", "heavy-oil", "light-oil", "petroleum-gas", "lubricant"]) {
     const c = components(net.fluids[fl])
-    eq(c.length, 1, `${fl}: one network for every box and port (${c.join(" ")})`)
+    // Heavy and light oil for cracking are behind a pump each (P143).
+    eq(c.length, fl === "heavy-oil" || fl === "light-oil" ? 2 : 1, `${fl}: one network for every box and port (${c.join(" ")})`)
   }
   const power = powerCheck(def.entities, F)
   eq(power.unpowered.join(", "), "", "every machine powered")
   eq(power.networks, 1, "one pole network")
 })
 
-test("oil complex: sizes from 1 to 6 refineries stay one fluid per network; no lubricant plants means no lubricant port", () => {
-  for (let r = 1; r <= 6; r++) {
-    for (const lp of [0, 1, 2]) {
-      const def = oilComplex(F, { refineries: r, lubePlants: lp })
-      const net = networks(def)
-      const tag = `${r} refineries, ${lp} lubricant`
-      eq(net.unpaired.join(" "), "", `${tag}: pairs`)
-      eq(net.mixed.join("; "), "", `${tag}: one fluid per network`)
-      eq(net.unusedTouched.join(" "), "", `${tag}: unused boxes`)
-      for (const fl of ["crude-oil", "water", "heavy-oil", "light-oil", "petroleum-gas"]) eq(components(net.fluids[fl]).length, 1, `${tag}: ${fl} connected`)
-      eq(def.ports.some((p) => p.item === "lubricant"), lp > 0, `${tag}: lubricant port`)
-      const power = powerCheck(def.entities, F)
-      eq(power.unpowered.join(", "), "", `${tag}: powered`)
-      eq(power.networks, 1, `${tag}: one pole network`)
-      // With no lubricant drawn, petroleum is 11/s per refinery plus every cracked drop: 11 + 9 × 2/3 + 5 × 3/4 × 2/3.
-      if (lp === 0) near(rateOf(def.rates.outputs, "petroleum-gas"), r * (11 + 6 + 2.5), 1e-6, `${tag}: petroleum`)
-    }
-  }
-})
-
 test("P143: an oil plant of 1 to 6 blocks: one fluid per network, all powered, equal rates per block", () => {
   for (let n = 1; n <= OIL_MAX_UNITS; n++) {
-    const def = oilPlant(F, { units: n })
+    const def = oilComplex(F, { units: n })
     const net = networks(def)
     const tag = `${n} blocks`
     eq(net.unpaired.join(" "), "", `${tag}: pairs`)
@@ -227,8 +208,7 @@ test("P143: an oil plant of 1 to 6 blocks: one fluid per network, all powered, e
     const power = powerCheck(def.entities, F)
     eq(power.unpowered.join(", "), "", `${tag}: powered`)
     eq(power.networks, 1, `${tag}: one pole network`)
-    // The rates of the two-refinery complex with a lubricant plant, times the blocks.
-    const two = oilComplex(F, { refineries: 2, lubePlants: 1 })
+    const two = oilComplex(F, { units: 1 })
     for (const item of ["petroleum-gas", "lubricant"]) near(rateOf(def.rates.outputs, item), n * rateOf(two.rates.outputs, item), 1e-6, `${tag}: ${item}`)
     for (const item of ["crude-oil", "water"]) near(rateOf(def.rates.inputs, item), n * rateOf(two.rates.inputs, item), 1e-6, `${tag}: ${item}`)
   }
@@ -237,11 +217,11 @@ test("P143: an oil plant of 1 to 6 blocks: one fluid per network, all powered, e
 test("P143: a grown oil plant is the plant built that size at once, and nothing that stands moves", () => {
   const at = (def: ModuleDef): string => def.entities.map((e) => `${e.name}@${e.x},${e.y}/${e.dir ?? 0}/${e.recipe ?? ""}`).sort().join(" ")
   for (const [from, k] of [[1, 1], [1, 5], [2, 1], [3, 2]]) {
-    const base = oilPlant(F, { units: from })
+    const base = oilComplex(F, { units: from })
     const moves = expandMoves(base, k)
     eq(`${moves.moved.length} ${moves.originShift.x} ${moves.originShift.y}`, "0 0 0", `${from}+${k}: nothing moves`)
     const grown = expandModule(base, k, F)
-    const whole = oilPlant(F, { units: from + k })
+    const whole = oilComplex(F, { units: from + k })
     eq(at(grown), at(whole), `${from}+${k}: the same entities`)
     eq(grown.ports.map((p) => `${p.id}@${p.pos.x},${p.pos.y}`).join(" "), base.ports.map((p) => `${p.id}@${p.pos.x},${p.pos.y}`).join(" "), `${from}+${k}: the ports stay`)
     eq(grown.expand!.maxUnits, OIL_MAX_UNITS - from - k, `${from}+${k}: room left`)
@@ -253,15 +233,15 @@ test("P143: a grown oil plant is the plant built that size at once, and nothing 
 })
 
 test("oil complex: the network check catches a cut manifold and a pipe joining two fluids", () => {
-  const def = oilComplex(F, { refineries: 2, lubePlants: 1 })
+  const def = oilComplex(F, { units: 1 })
   // Cut: drop the crude manifold's pipe next to its port.
   const crude = def.ports.find((p) => p.item === "crude-oil")!
-  const cut = { ...def, entities: def.entities.filter((e) => !(e.name === "pipe" && math.floor(e.x) === math.floor(crude.pos.x) - 1 && math.floor(e.y) === math.floor(crude.pos.y))) }
+  const cut = { ...def, entities: def.entities.filter((e) => !(e.name === "pipe" && math.floor(e.x) === math.floor(crude.pos.x) + 9 && math.floor(e.y) === math.floor(crude.pos.y))) }
   ok(cut.entities.length === def.entities.length - 1, "one pipe removed")
   ok(components(networks(cut).fluids["crude-oil"]).length > 1, "a cut crude manifold splits its network")
-  // Join: one pipe between the water connector (column 0) and the heavy-oil manifold's start (2, 2).
-  ok(!def.entities.some((e) => math.floor(e.x) === 1 && math.floor(e.y) === 2), "the join tile is free")
-  const joined = { ...def, entities: [...def.entities, { name: "pipe", x: 1.5, y: 2.5 }] }
+  // Join: one pipe between the water connector (column 1) and the heavy-oil manifold's start (3, 2).
+  ok(!def.entities.some((e) => math.floor(e.x) === 2 && math.floor(e.y) === 2), "the join tile is free")
+  const joined = { ...def, entities: [...def.entities, { name: "pipe", x: 2.5, y: 2.5 }] }
   ok(networks(joined).mixed.length > 0, "a pipe joining water and heavy oil is a mixed network")
 })
 
@@ -332,7 +312,7 @@ test("assembler row with lubricant: electric engines fed by pipe, 2–6 machines
 test("M7d.5 g198: no pipe port's outside tile touches another fluid's port in any rotation", () => {
   // A plan rotates the complex (r3 here). A pipe stands on the port's outside tile and joins every neighbour, so another
   // fluid's port or outside tile next to it makes the port unreachable (B147: Factorio refuses to mix fluids).
-  const def = oilComplex(F, { refineries: 1, lubePlants: 1 })
+  const def = oilComplex(F, { units: 1 })
   const pipePorts = def.ports.filter((p) => (p.kind === "pipe-in" || p.kind === "pipe-out") && p.item !== undefined)
   ok(pipePorts.length >= 4, `${pipePorts.length} pipe ports`)
   for (let rot = 0; rot < 4; rot++) {

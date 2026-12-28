@@ -971,7 +971,7 @@ function rerootFluidTap(state: LayoutState, trunk: Route, tap: Route): RouteId[]
   const j = prefix[at]
   const s0 = tap.steps[0]
   for (let d = 0; d < 4; d++) if (j.x + DX[d] === s0.x && j.y + DY[d] === s0.y) prefix[at] = { ...j, dir: d }
-  return transferFluidRoute(state, trunk, tap, prefix, true)
+  return transferFluidRoute(state, trunk, tap, prefix)
 }
 
 /** Tile a directional fluid endpoint feeds next. A plain pipe connects in every direction. */
@@ -998,19 +998,7 @@ export function fluidJoinIndex(trunk: Route, r: Route): number {
     : outlet !== undefined && st.x === outlet.x && st.y === outlet.y))
 }
 
-/** D103: keep a fluid trunk's downstream pieces under the route of its new provider. */
-export function rerootFluidOutput(state: LayoutState, trunk: Route, heir: Route): void {
-  const at = fluidJoinIndex(trunk, heir)
-  if (at < 0) return
-  const last = heir.steps[heir.steps.length - 1]
-  const join = trunk.steps[at]
-  if (last.kind === "pipe") for (let d = 0; d < 4; d++) if (last.x + DX[d] === join.x && last.y + DY[d] === join.y) {
-    heir.steps = [...heir.steps.slice(0, -1), { ...last, dir: d }]
-  }
-  transferFluidRoute(state, trunk, heir, trunk.steps.slice(at), false)
-}
-
-function transferFluidRoute(state: LayoutState, trunk: Route, branch: Route, steps: RouteStep[], prefix: boolean): RouteId[] {
+function transferFluidRoute(state: LayoutState, trunk: Route, branch: Route, steps: RouteStep[]): RouteId[] {
   const id = trunk.id
   const tapId = branch.id
   const owned: Record<number, boolean> = {}
@@ -1045,8 +1033,7 @@ function transferFluidRoute(state: LayoutState, trunk: Route, branch: Route, ste
   const movedPoles: PoleId[] = []
   for (const p of state.poles ?? []) {
     if (p.line !== oldLine) continue
-    // During provider cutover the poles can also bridge the live power grid. Keep them owned by the new route.
-    let near = !prefix
+    let near = false
     for (let dx = -2; dx <= 2 && !near; dx++) for (let dy = -2; dy <= 2 && !near; dy++) if (pumpTiles[tkey(p.x + dx, p.y + dy)]) near = true
     if (!near) continue
     releasePoleTile(state, tkey(p.x, p.y), oldLine)
@@ -1055,15 +1042,8 @@ function transferFluidRoute(state: LayoutState, trunk: Route, branch: Route, ste
     claimPoleTile(state, tkey(p.x, p.y), newLine)
     movedPoles.push(p.id)
   }
-  if (prefix) branch.tapOf = trunk.tapOf
-  else branch.joins = trunk.joins
+  branch.tapOf = trunk.tapOf
   const removed: RouteId[] = []
-  if (!prefix) {
-    // The joins that still point to the discarded head cannot survive its pickup.
-    for (const rid of dependentRoutes(state, [id]).reverse()) {
-      if (rid !== id) removed.push(...ripRoute(state, rid))
-    }
-  }
   removed.push(...ripRoute(state, id))
   if (movedPoles.length > 0) {
     const line = (state.poleLines ?? []).find((l) => l.id === newLine)
@@ -1082,13 +1062,11 @@ function transferFluidRoute(state: LayoutState, trunk: Route, branch: Route, ste
   }
   for (const k of tiles) claimRouteTile(state, k, tapId)
   for (const sp of spans) (state.spans[sp.line] ??= []).push(sp.span)
-  branch.steps = prefix ? [...steps, ...branch.steps] : [...branch.steps, ...steps]
-  branch.tiles = prefix ? [...tiles, ...branch.tiles] : [...branch.tiles, ...tiles]
-  branch.spans = prefix ? [...spans, ...branch.spans] : [...branch.spans, ...spans]
-  if (prefix) {
-    branch.from = trunk.from
-    branch.startDir = trunk.startDir
-  }
+  branch.steps = [...steps, ...branch.steps]
+  branch.tiles = [...tiles, ...branch.tiles]
+  branch.spans = [...spans, ...branch.spans]
+  branch.from = trunk.from
+  branch.startDir = trunk.startDir
   branch.length += steps.length
   branch.undergrounds += ugs
   branch.cost += trunk.cost * (steps.length / math.max(1, trunk.length))

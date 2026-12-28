@@ -2,7 +2,7 @@
 
 import { routeId } from "../shared/ids"
 import type { ConnectionId, RouteId } from "../shared/ids"
-import { LayoutState, PortRef, Route, routesLand, fluidJoinIndex, mergeJoinIndex, renameRoute, rerootFluidOutput, rerootMerge, rerootTap, routeDangles, tapJoinIndex, tapTree } from "./layout"
+import { LayoutState, PortRef, Route, routesLand, mergeJoinIndex, renameRoute, rerootMerge, rerootTap, routeDangles, tapJoinIndex, tapTree } from "./layout"
 import { tkey } from "./grid"
 import * as LG from "./logical"
 
@@ -120,15 +120,13 @@ export function rerootInputs(layout: LayoutState, mid: string): { renamed: Recor
 
 /**
  * Everything module `mid` hands on before it goes: the belts and pipes into it that others tap (`rerootInputs`), then
- * those out of it that its replacement joins (`rerootOutputs`). B584: D103's check of a cutover handed over the outputs only,
- * while the cutover itself (`relocate`) does both, so a complex whose water or crude line another consumer taps was never
- * replaced, with its larger replacement already standing beside it. Both call this now.
+ * those out of it that a replacement joins (`rerootOutputs`).
  */
-export function handOver(layout: LayoutState, mid: string, heir?: string, tooSmall?: (this: void, joining: string[], ports: PortRef[]) => boolean): { renamed: Record<string, RouteId>; dangling: RouteId[] } {
+export function handOver(layout: LayoutState, mid: string, tooSmall?: (this: void, joining: string[], ports: PortRef[]) => boolean): { renamed: Record<string, RouteId>; dangling: RouteId[] } {
   const before: Record<string, boolean> = {}
   for (const id of layout.routeOrder) if (routeDangles(layout, id)) before[id] = true
   const { renamed } = rerootInputs(layout, mid)
-  const out = rerootOutputs(layout, mid, heir, tooSmall)
+  const out = rerootOutputs(layout, mid, tooSmall)
   // A line the first half renamed may be renamed again by the second: follow it to the name it has now.
   for (const [from, to] of pairs(renamed)) renamed[from as string] = out[to] ?? to
   for (const [from, to] of pairs(out)) renamed[from as string] = to
@@ -147,7 +145,7 @@ export function handOver(layout: LayoutState, mid: string, heir?: string, tooSma
  * belt is handed to nobody, and goes with the module.
  * Returns the re-rooted belts (old route → the merge now carrying it).
  */
-export function rerootOutputs(layout: LayoutState, mid: string, heir?: string, tooSmall?: (this: void, joining: string[], ports: PortRef[]) => boolean): Record<string, RouteId> {
+export function rerootOutputs(layout: LayoutState, mid: string, tooSmall?: (this: void, joining: string[], ports: PortRef[]) => boolean): Record<string, RouteId> {
   const renamed: Record<string, RouteId> = {}
   // Taps first (deepest first): a merge may join a tap that splits off before the trunk's own join, and ripping the
   // trunk rips its taps.
@@ -155,7 +153,7 @@ export function rerootOutputs(layout: LayoutState, mid: string, heir?: string, t
   const outs: RouteId[] = []
   for (const rid of layout.routeOrder) {
     const r = layout.routes[rid]
-    if (r === undefined || (r.fluid !== undefined && heir === undefined) || r.from?.module !== mid || r.to.module === mid) continue
+    if (r === undefined || r.fluid !== undefined || r.from?.module !== mid || r.to.module === mid) continue
     let d = 0
     for (let t = r.tapOf; t !== undefined && d < 16; t = layout.routes[t]?.tapOf) d++
     depth[rid] = d
@@ -166,7 +164,7 @@ export function rerootOutputs(layout: LayoutState, mid: string, heir?: string, t
   // Handed over first, the tap was gone when its trunk's turn came; the merge joining the trunk was named for that tap's
   // port, so nothing took the trunk, and a copper smelter's feed was removed (8 plans in a row found no way back in).
   const stays: Record<string, boolean> = {}
-  if (heir === undefined && tooSmall !== undefined) {
+  if (tooSmall !== undefined) {
     for (const rid of outs) {
       const r = layout.routes[rid]
       if (r.tapOf !== undefined && layout.routes[r.tapOf]?.from?.module === mid) continue
@@ -174,24 +172,19 @@ export function rerootOutputs(layout: LayoutState, mid: string, heir?: string, t
       if (net.joining.length > 0 && tooSmall(net.joining, net.ports)) for (const id of net.routes) stays[id] = true
     }
   }
-  if (heir === undefined) {
-    for (let i = outs.length - 1; i >= 0; i--) {
-      const t = layout.routes[outs[i]]
-      const trunk = t.tapOf !== undefined ? layout.routes[t.tapOf] : undefined
-      if (trunk === undefined || trunk.from?.module !== mid) continue
-      const join = stays[trunk.id] ? undefined : firstJoin(layout, mid, trunk, heir)
-      if (stays[trunk.id] || (join !== undefined && tapJoinIndex(trunk, t) >= join.at)) stays[t.id] = true
-    }
+  for (let i = outs.length - 1; i >= 0; i--) {
+    const t = layout.routes[outs[i]]
+    const trunk = t.tapOf !== undefined ? layout.routes[t.tapOf] : undefined
+    if (trunk === undefined || trunk.from?.module !== mid) continue
+    const join = stays[trunk.id] ? undefined : firstJoin(layout, mid, trunk)
+    if (stays[trunk.id] || (join !== undefined && tapJoinIndex(trunk, t) >= join.at)) stays[t.id] = true
   }
   for (const rid of outs) {
     const r = layout.routes[rid]
     if (r === undefined || stays[rid]) continue
-    const join = firstJoin(layout, mid, r, heir)
+    const join = firstJoin(layout, mid, r)
     if (join === undefined) continue
-    if (r.fluid !== undefined) {
-      rerootFluidOutput(layout, r, layout.routes[join.id])
-      renamed[rid] = join.id
-    } else if (join.tap !== undefined) swapNames(layout, r, layout.routes[join.id], layout.routes[join.tap], renamed)
+    if (join.tap !== undefined) swapNames(layout, r, layout.routes[join.id], layout.routes[join.tap], renamed)
     else if (rerootMerge(layout, rid, join.id) !== undefined) renamed[rid] = join.id
   }
   handOverTaps(layout, mid, renamed)
@@ -230,18 +223,16 @@ function beltNet(layout: LayoutState, mid: string, trunk: Route, outs: RouteId[]
  * The merge that joins `mid`'s belt or line `r` furthest upstream (`at`) and may take it over; `tap`: it is meant for the
  * port of this tap of `r`, so the two swap names (`swapNames`).
  */
-function firstJoin(layout: LayoutState, mid: string, r: Route, heir: string | undefined): { id: RouteId; at: number; tap?: RouteId } | undefined {
+function firstJoin(layout: LayoutState, mid: string, r: Route): { id: RouteId; at: number; tap?: RouteId } | undefined {
   let best: { id: RouteId; at: number; tap?: RouteId } | undefined
   for (const id of layout.routeOrder) {
     const m = layout.routes[id]
     if (m === undefined || id === r.id || m.from === undefined || m.from.module === mid) continue
-    if (heir !== undefined && m.from.module !== heir) continue
-    const at = r.fluid !== undefined ? fluidJoinIndex(r, m) : mergeJoinIndex(r, m)
+    const at = mergeJoinIndex(r, m)
     if (at < 0 || (best !== undefined && at >= best.at)) continue
     let tap: RouteId | undefined
-    if (r.fluid === undefined && (m.to.module !== r.to.module || m.to.port !== r.to.port)) {
-      // D103 checked its replacement against the old rule: its own feed for each port.
-      tap = heir === undefined ? tapPast(layout, mid, r, at, m) : undefined
+    if (m.to.module !== r.to.module || m.to.port !== r.to.port) {
+      tap = tapPast(layout, mid, r, at, m)
       if (tap === undefined) continue
     }
     best = { id, at, tap }

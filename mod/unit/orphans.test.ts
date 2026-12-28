@@ -384,11 +384,11 @@ test("B511: a belt whose joining mines are together too small passes to none of 
     asked.push(`${[...joining].sort().join(",")} for ${ports.map((p) => p.module).sort().join(",")}`)
     return true
   }
-  const refused = rerootOutputs(build(), "old", undefined, refuse)
+  const refused = rerootOutputs(build(), "old", refuse)
   eq(asked.join("; "), "a,b,d for c,e", "asked once, for the whole belt")
   eq(refused["route:old"] ?? "-", "-", "the trunk passes to nobody")
   eq(refused["route:t8"] ?? "-", "-", "nor does its tap")
-  eq(rerootOutputs(build(), "old", undefined, () => false)["route:old"] ?? "-", "route:a", "enough: the first to join")
+  eq(rerootOutputs(build(), "old", () => false)["route:old"] ?? "-", "route:a", "enough: the first to join")
   eq(rerootOutputs(build(), "old")["route:old"] ?? "-", "route:a", "no check: the same")
 })
 

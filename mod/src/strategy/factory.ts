@@ -291,7 +291,6 @@ export interface FactoryState extends LatePoleState {
   takeovers?: import("./retire").Takeover[]
   /** P94: the last readings of what holds science back (`strategy/bottleneck.ts`). */
   limits?: import("./bottleneck").LimitReading[]
-  rebuildFailedNeed?: Record<string, Record<string, number>>
   /**
    * B330 / D92: consumer ports (`role.port`) whose feeding provider was relocated or retired (`fuel.ts` `relocate`), with
    * the tick. A port with no feed counts as a lost supply only if it is here (`GH.restoringEdges`).
@@ -614,8 +613,6 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
   for (const [p] of string.gmatch(ctx.config.researchSciencePacks, "[^,%s]+")) packs.push(p)
   const e = ctx.entities
   const factory = getFactory(ctx.faction.name)
-  const oilLube: Record<string, boolean> = {}
-  const oilCaps: Record<string, Record<string, number>> = {}
   const depotDraw: Record<string, number> = {}
   if (factory !== undefined) {
     for (const id of factory.graph.nodeOrder) {
@@ -623,16 +620,6 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
       // B337: the crew's measured draw from a built module's depot.
       const draw = n.lifecycle === "built" ? n.measured?.depotDraw : undefined
       if (draw !== undefined && draw > 0) depotDraw[n.role] = draw
-      if (n.generator !== "oil-complex") continue
-      const m = LO.findModule(factory.layout, id)
-      // B336: only a built complex gets a burner (its power goal would otherwise need the complex's later goal).
-      if (n.lifecycle === "built") {
-        const caps: Record<string, number> = {}
-        for (const r of n.capacity.outputs) caps[r.item] = (caps[r.item] ?? 0) + r.perSecond
-        oilCaps[n.role] = caps
-      }
-      // Not laid out yet: unknown, so the design still sizes it for all it is asked.
-      if (m !== undefined) oilLube[n.role] = ((m.canonical.params?.lubePlants as number | undefined) ?? 0) > 0
     }
   }
   return {
@@ -668,8 +655,6 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     sharing: ST.sharing(ctx, getFactory(ctx.faction.name), stage, forceSharing),
     retiring: ST.retiringRoles(factory),
     runningOut: ST.runningOut(factory),
-    trackOilRebuilds: factory !== undefined,
-    rebuilds: FU.activeRebuilds(factory),
     providerShort: CS.flags(getFactory(ctx.faction.name)?.constraints, "providerShort"),
     untappable: CS.flags(getFactory(ctx.faction.name)?.constraints, "noTap"),
     noMerge: CS.flags(getFactory(ctx.faction.name)?.constraints, "noMerge"),
@@ -680,8 +665,7 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     labPacks: ST.builtLabPacks(factory),
     installedSteam: ST.installedSteam(factory, brain.catalog.fuel, ctx.force.recipes[e["electric-drill"] ?? "electric-mining-drill"]?.enabled === true),
     labCounts: ST.builtLabCounts(getFactory(ctx.faction.name), ctx.entities.lab ?? "lab"),
-    oilLube,
-    oilCaps,
+    oilGrows: ST.oilGrows(factory),
     oilBooked: ST.oilBooked(factory),
     depotDraw,
     builtGenerators: ST.builtGenerators(getFactory(ctx.faction.name)),
@@ -702,7 +686,7 @@ function policyFor(config: Config) {
 }
 
 /** The design of the current stage: the labs consume every pack of the stage target (times the design margin). */
-function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
+function designNow(ctx: Ctx): Design | undefined {
   const f = ctx.f
   const stages = ST.parseStages(ctx.config.factoryTargets)
   const stageIndex = math.min(f.stage, stages.length - 1)
@@ -799,25 +783,18 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   const canMake = canMakeEntity(ctx)
   const diff = DS.diffDesign(d, f.graph, (node) => { const m = LO.findModule(f.layout, node); return m !== undefined ? LO.growthDef(m) : undefined }, ctx.config.factoryUpgrades ? (node) => (CS.value(f.constraints, "noUpgrade", node) === undefined ? GROW.upgradeFor(f.layout, node, prototypeFacts, canMake) : undefined) : undefined)
   for (const e of DS.newDangling(ctx.faction.name, diff)) log(`[rival-engineers] faction ${ctx.faction.name}: DANGLING DESIGN EDGE (B422): ${e.role} (${e.from} -> ${e.to}): an end is neither built nor designed; left out`)
-  if (checkRebuilds && FU.rebuildOil(ctx, dctx, d.oilRebuilds)) return designNow(ctx, false)
-  let rebuilding = false
   // B60: remember built providers with no expansion unit. The next design keeps their capacity and plans the
   // residual as a parallel provider; it never relocates this one.
   for (const gr of diff.grow) {
     if (gr.node === undefined) continue
     const node = f.graph.nodes[gr.node]
     if (node === undefined || !FR.unexpandableProvider(node.kind, gr) || f.retiring?.[node.role] !== undefined) continue
-    if (checkRebuilds && node.item !== undefined && FU.rebuildLarger(ctx, node, dctx, node.item, gr.need, d.edges.filter((e) => e.from === node.role))) {
-      rebuilding = true
-      continue
-    }
     // B262 (Codex review): this rule wants it short too; the sealed-input cleanup must not unmark it.
     CS.remove((f.constraints ??= {}), "sealedShort", gr.role)
     if (CS.add((f.constraints ??= {}), "providerShort", gr.role)) {
       log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role} is an unexpandable provider (${string.format("%.3g", gr.have)}/${string.format("%.3g", gr.need)}); keeping it and planning a parallel provider`)
     }
   }
-  if (rebuilding) return designNow(ctx, false)
   f.design = {
     stage: f.stage,
     nodes: d.nodes.length,
@@ -1279,7 +1256,6 @@ function startGoal(ctx: Ctx, spec: GoalSpec, site?: FactoryGoal["site"], anchor?
   }
   f.goals.push(g)
   planGoal(ctx, g)
-  if (g.status === "failed") FU.failGoalRebuilds(ctx, g)
   return true
 }
 
@@ -2075,11 +2051,9 @@ function maxUndergroundNow(ctx: Ctx): number | undefined {
 function updateGoals(ctx: Ctx): void {
   const f = ctx.f
   for (const g of f.goals) {
-    const active = g.status === "planning" || g.status === "building"
     if (g.status === "planning") updatePlanning(ctx, g)
     else if (g.status === "building" && g.growBuild !== undefined) updateGrowing(ctx, g)
     else if (g.status === "building") updateBuilding(ctx, g)
-    if (active && g.status === "failed" && g.deferred !== true) FU.failGoalRebuilds(ctx, g)
   }
 }
 
@@ -2192,19 +2166,6 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
       }
       g.reason = `waits for a route another goal is still building: ${why.join("; ")}`
       log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} ${g.reason} (B316)`)
-      return
-    }
-    if (FU.rebuildsForGoal(f, g).length > 0) {
-      if (contest !== undefined) why.push(contest)
-      g.reason = why.join("; ")
-      RT.removePlan(entry.id)
-      g.plan = undefined
-      log(`[rival-engineers] faction ${ctx.faction.name}: D103 goal ${g.id} attempt ${g.attempts} failed: ${g.reason}`)
-      if (g.attempts >= MAX_PLAN_ATTEMPTS) transitionGoal(g, "failed")
-      else {
-        if (contest === undefined) g.radius = math.floor(g.radius * 1.5)
-        planGoal(ctx, g)
-      }
       return
     }
     const learned = FR.learnFromFailure(failureFacts)
@@ -3634,13 +3595,6 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
     const m = n !== undefined ? LO.findModule(f.layout, n.id) : undefined
     if (n === undefined || m === undefined || LO.growthDef(m).expand === undefined) {
       if (n !== undefined && f.retiring?.[n.role] !== undefined) return
-      if (n?.kind === "module" && n.item !== undefined && m !== undefined) {
-        const need = FU.outputDraw(f, n)
-        if (need > LG.rateIn(n.capacity.outputs, n.item) + 1e-6 && FU.rebuildLarger(ctx, n, designContext(ctx), n.item, need, [])) {
-          say("rebuilding larger (D103)")
-          return
-        }
-      }
       // B350: a flat-out module with no expansion is a fixed-capacity provider (B60): the design keeps it and plans a
       // parallel provider for the rest, as after failed growths.
       if (n !== undefined && m !== undefined && CS.add((f.constraints ??= {}), "providerShort", n.role)) say(`cannot grow: no expandable module; ${n.role} keeps its consumers and the rest go to a parallel provider`)
