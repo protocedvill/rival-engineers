@@ -664,7 +664,6 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     researchUnitTime: ST.labUnitTime(ctx.config, stage),
     tiers: RT.tiers(),
     policy: policyFor(ctx.config),
-    lines: ctx.config.beltPerLine && factory !== undefined ? LO.lineKinds(factory.layout) : undefined,
     curated: ST.curatedProducers(),
     sharing: ST.sharing(ctx, getFactory(ctx.faction.name), stage, forceSharing),
     retiring: ST.retiringRoles(factory),
@@ -739,7 +738,7 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   const flagKey = ["fallback", "noTap", "providerSplit", "providerNoTap", "noMerge", "noFeed", "ownSite", "inlandPower", "solarPower", "noUpgrade"].map((k) => CS.keys(c, k as CS.ConstraintKind).join(";")).join("|")
   const key = `${flagKey}|${blocked}|${short}|${retiring}|${ST.designSignals(f)}|${f.needUndergrounds ?? ""}|${f.needSplitters ?? ""}|${ctx.faction.brain!.milestones["automated-science"] !== undefined}|${f.stage}|${targetKey}|${researchedCount}|${LG.designGraphKey(f.graph)}|${f.goals.length}|${ctx.faction.brain!.patches.length}|${ctx.config.factoryUpgrades}|${ctx.config.moduleBufferSlots}`
   // m7-b222 (user, 2026-11-14): storage chests and the items the crew has no source for (plastic) are stocked too.
-  DS.noteUnsourced((f.unsourced ??= {}), ctx.faction.brain!.shortfalls, ctx.config.factoryMaterialRows ? ctx.faction.brain!.catalog.materialSmelts : undefined)
+  DS.noteUnsourced((f.unsourced ??= {}), ctx.faction.brain!.shortfalls, ctx.faction.brain!.catalog.materialSmelts)
   const madeBy = (item: string): boolean => ctx.force.recipes[prototypeFacts.recipeForItem(item) ?? item]?.enabled === true
   const stock = [...DS.robotStock((t) => ctx.force.technologies[t]?.researched === true, madeBy), ...DS.supplyStock(f.unsourced, madeBy)]
   // B326 (D91, b325 soaks: the mall 93% blocked on full chests while the crew hand-crafted chemical plants, medium poles

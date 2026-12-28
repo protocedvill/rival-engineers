@@ -23,7 +23,7 @@
 import type { RouteId } from "../shared/ids"
 import { releaseRouteTile } from "./claims"
 import { DX, DY, tkey } from "./grid"
-import { pairTier, bumpLayout, LayoutState, lineKey, Route, RouteStep, spanConflicts } from "./layout"
+import { bumpLayout, LayoutState, lineKey, Route, RouteStep, spanConflicts } from "./layout"
 
 /** Where a tunnel may go: the crossed route, the index of the freed step in it, and the run's direction. */
 export interface TunnelSite {
@@ -118,8 +118,7 @@ export function tunnelRoute(state: LayoutState, x: number, y: number, d: number,
   const { i, dir } = site
   const a = r.steps[i - 1]
   const b = r.steps[i + 1]
-  const tier = pairTier(r, a, b)
-  const steps: RouteStep[] = [...r.steps.slice(0, i - 1), { kind: "ug-in", x: a.x, y: a.y, dir, tier }, { kind: "ug-out", x: b.x, y: b.y, dir, tier }, ...r.steps.slice(i + 2)]
+  const steps: RouteStep[] = [...r.steps.slice(0, i - 1), { kind: "ug-in", x: a.x, y: a.y, dir }, { kind: "ug-out", x: b.x, y: b.y, dir }, ...r.steps.slice(i + 2)]
   const k = tkey(x, y)
   const line = lineKey(x, y, dir)
   const lo = dir % 2 === 1 ? x - 1 : y - 1

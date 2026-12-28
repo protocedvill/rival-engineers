@@ -201,8 +201,7 @@ export interface LayoutPolicy {
   /** D25: plan edges up to this fraction of nominal capacity. */
   utilization: number
   /** D24: remedies tried in order when an edge overflows; most parallel routes before a new cluster. */
-  /** `perLine` (P101): each belt line gets the tier its own load needs, not that of the fastest line it is joined to. */
-  overflow: { order: OverflowAction[]; maxParallel: number; perLine?: boolean }
+  overflow: { order: OverflowAction[]; maxParallel: number }
   /** D27: corridors and space sized for this multiple of the current target. */
   headroom: number
   router: RouterWeights

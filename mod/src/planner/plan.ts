@@ -14,7 +14,7 @@ import { mergeGoals } from "./merge"
 import * as TU from "./tunnel"
 import type { MergeGoal } from "./merge"
 import * as MV from "./move"
-import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, routesLand, RouteStep, tapTree, unmarkModule, raiseLine } from "./layout"
+import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, routesLand, RouteStep, tapTree, unmarkModule } from "./layout"
 import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch"
 import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
 import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicFront, organicPolicy } from "./policy"
@@ -1287,28 +1287,11 @@ function routeAvoidFor(job: PlanJob, conn: string, avoid: Record<number, boolean
   return out
 }
 
-/** P101: raises the installed line of `conn` alone to `tier`; what it joins keeps its own (`splitterName` joins the two). */
-function promoteLine(job: PlanJob, c: ConnectionRequest, conn: string, tier: BeltTier): BeltTier | PlanFailure {
-  const slow = (belt: string): boolean => (tierByBelt(job.tiers!, belt)?.laneCapacity ?? 0) < tier.laneCapacity
-  const busy = busyRoutes(job)
-  const lines: Route[] = []
-  for (const id of job.layout.routeOrder) {
-    const r = job.layout.routes[id]
-    if (r.conn !== conn || r.fluid !== undefined || !slow(r.belt)) continue
-    if (busy[id]) return planFailure("busy", `the belt line of ${c.id} is still building`)
-    lines.push(r)
-  }
-  for (const r of lines) raiseLine(r, tier, slow)
-  if (lines.length > 0) bumpLayout(job.layout)
-  return tier
-}
-
 /** Every belt connected by a tap or join must use the same tier where a splitter replaces a trunk tile. */
-function promoteConnectedBelts(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, carrier: string = c.id): BeltTier | PlanFailure {
+function promoteConnectedBelts(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy): BeltTier | PlanFailure {
   const tiers = job.tiers
   if (tiers === undefined) return job.tier
   let tier = tierByBelt(tiers, c.belt ?? job.tier.belt) ?? job.tier
-  if (policy.overflow.perLine === true) return promoteLine(job, c, carrier, tier)
   const outgoing: Record<string, Route[]> = {}
   const incoming: Record<string, Route[]> = {}
   const children: Record<string, Route[]> = {}
@@ -1354,8 +1337,11 @@ function promoteConnectedBelts(job: PlanJob, c: ConnectionRequest, policy: Layou
   const changes = routes.filter((r) => r.belt !== tier.belt)
   const busy = busyRoutes(job)
   if (changes.some((r) => busy[r.id])) return planFailure("busy", `the belt network for ${c.id} is still building`)
-  const slow = (belt: string): boolean => (tierByBelt(tiers, belt)?.laneCapacity ?? 0) < tier.laneCapacity
-  for (const r of changes) raiseLine(r, tier, slow)
+  for (const r of changes) {
+    r.belt = tier.belt
+    r.underground = tier.underground
+    r.splitter = tier.splitter
+  }
   if (changes.length > 0) bumpLayout(job.layout)
   return tier
 }
@@ -2011,7 +1997,7 @@ function startConnection(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, 
     const own = job.layout.routeOrder.some((rid) => job.layout.routes[rid].conn === c.id)
     const carrier = own ? c.id : coveredBy(job, c)
     if (carrier !== undefined) {
-      const promotion = promoteConnectedBelts(job, c, policy, carrier)
+      const promotion = promoteConnectedBelts(job, c, policy)
       if (isPlanFailure(promotion)) fail(job, id, promotion)
       else {
         // Pre-soak review (DeepSeek V4.1 Flash): an upgrade is done only when every installed route of the connection

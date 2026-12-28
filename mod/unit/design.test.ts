@@ -2428,15 +2428,13 @@ test("B228: a smelted item the crew has no source for is stocked from a furnace 
   ok(!row!.def.entities.some((e) => string.sub(e.name, 1, 18) === "assembling-machine"), "no assembling machine")
 })
 
-test("P76: with material rows on, a brick shortfall the crew handles still gets a furnace column with a buffer", () => {
+test("P76: a brick shortfall the crew handles still gets a furnace column with a buffer", () => {
   const short = { "stone-brick": { demand: 30, action: "smelt site for stone-brick on stone" }, "iron-plate": { demand: 50, action: "gather 50" } }
-  const off: Record<string, number> = {}
-  ok(!noteUnsourced(off, short), "off: only no-source shortfalls")
-  const on: Record<string, number> = {}
-  ok(noteUnsourced(on, short, { "stone-brick": "stone" }), "on: noted")
-  eq(on["iron-plate"], undefined, "only building materials")
+  const noted: Record<string, number> = {}
+  ok(noteUnsourced(noted, short, { "stone-brick": "stone" }), "noted")
+  eq(noted["iron-plate"], undefined, "only building materials")
   const c = ctx({ enabled: { ...ELECTRIC, "steel-plate": true, "stone-brick": true }, resources: ["iron-ore", "copper-ore", "coal", "stone"], assemblers: ["assembling-machine-1"] })
-  const d = design(c, { item: RED, perSecond: 1, stock: supplyStock(on, (r) => r === "stone-brick") })
+  const d = design(c, { item: RED, perSecond: 1, stock: supplyStock(noted, (r) => r === "stone-brick") })
   const row = d.nodes.find((n) => n.role === stockRole("stone-brick"))
   eq(d.errors.join("; "), "", "no design error")
   eq(row?.generator, "smelter-column", "a furnace column")
@@ -2751,23 +2749,6 @@ test("joined ore feeds promote both branches and their downstream belt", () => {
   eq(checkMergeLoads(c, group, {}, {}, {}), 1, "the fast tier fits")
   for (const e of group) eq(e.belt, "fast-transport-belt", e.role)
   ok(checkMergeLoads(ctx(), [edge("main", 14, false), edge("branch", 1, true)], {}, {}, {}) > 1, "split without a researched tier")
-})
-
-test("P101: a shared load raises the trunk alone; the branches keep the tier of their own load", () => {
-  const base = ctx({ researched: { "logistics-2": true } })
-  const at = (lines: DesignContext["lines"]): DesignContext => ({ ...base, lines, policy: { ...base.policy, overflow: { ...base.policy.overflow, perLine: true } } })
-  const edge = (from: string, rate: number, merge: boolean): DesignEdge => ({
-    role: from, from, fromPort: "out", to: "smelter", toPort: "in-ore", item: "iron-ore",
-    rate, headroomRate: rate, belt: "transport-belt", decision: { action: "none" }, merge,
-  })
-  const belts = (c: DesignContext, group: DesignEdge[]): string => {
-    checkMergeLoads(c, group, {}, {}, {})
-    return group.map((e) => e.belt === "fast-transport-belt" ? "fast" : "yellow").join(",")
-  }
-  eq(belts(at(undefined), [edge("main", 14, false), edge("branch", 1, true)]), "fast,yellow", "still to be laid: the join says which is the branch")
-  eq(belts(at({ main: "branch", branch: "trunk" }), [edge("main", 14, false), edge("branch", 1, true)]), "yellow,fast", "built: the line the others hang on")
-  eq(belts(at({ main: "trunk", branch: "branch" }), [edge("main", 14, false), edge("branch", 1, false)]), "fast,yellow", "built, whatever the request said")
-  eq(belts(base, [edge("main", 14, false), edge("branch", 1, true)]), "fast,fast", "setting off: all of them")
 })
 
 test("a larger outpost uses a researched collector tier for its shared output", () => {

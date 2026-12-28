@@ -233,8 +233,6 @@ export interface Config {
   rankByLimit: boolean
   /** P95: that rank also orders the crew's build jobs, and a build's rank the crafts and gathers for its parts. */
   partsFollowRank: boolean
-  /** P101: each belt line gets the tier its own load needs, not that of the fastest line it is joined to. */
-  beltPerLine: boolean
   /** P93: an in-place upgrade starts beside other builds while no more than this many goals run, itself included (0: it waits for all). */
   upgradeGoalsAtOnce: number
   /** P105: power builds go before all others only while at least this share of the built power is in use (0: always). */
@@ -259,8 +257,6 @@ export interface Config {
   factorySharedProviders: number
   /** M7 (C, proposed): items/s below which a top-up into a belt still feeding its consumer gets no provider (0 = always). */
   factoryMinTopUp: number
-  /** P76 (user, 2026-12-21: try both ways): a building material (stone-brick) the crew runs short of gets a stock row. */
-  factoryMaterialRows: boolean
   /** B19: research splitters before production when sharing providers saves at least this many modules (0 = never). */
   logisticsShareMinModules: number
   /** B20: leftover-ghost rounds (30 s apart) placing nothing before a build gives up its location (0 = never). */

@@ -180,8 +180,6 @@ export interface DesignContext {
   /** Seconds per research unit the lab count is sized for. */
   researchUnitTime: number
   tiers: BeltTier[]
-  /** P101: the built belt lines by connection: a branch hangs on another line and carries only its own load. */
-  lines?: Record<string, "trunk" | "branch">
   policy: LayoutPolicy
   /**
    * Curated modules by the item they make (M6: the green science line). Generators come first (D34); a curated module
@@ -2906,8 +2904,7 @@ export function checkEdges(ctx: DesignContext, w: Walk, overflow: Record<string,
   const outputsAsked: Record<string, number> = {}
   const faster: Record<string, boolean> = {}
   for (const n of w.nodes ?? []) if (typeof n.params.belt === "string" && n.params.belt !== ctx.tiers[0]?.belt) faster[n.role] = true
-  // P101: a line answers for its own load; a port's whole load raises its trunk (`checkSharedLoads`).
-  if (ctx.policy.overflow.perLine !== true) for (const e of w.edges) if (faster[e.from] === true && !isCrew(e)) {
+  for (const e of w.edges) if (faster[e.from] === true && !isCrew(e)) {
     const key = `${e.from}.${e.fromPort}`
     outputsAsked[key] = (outputsAsked[key] ?? 0) + askedRate(ctx, e, asked)
   }
@@ -2992,7 +2989,7 @@ export function checkMergeLoads(ctx: DesignContext, edges: DesignEdge[], overflo
     const demand = full * (group[0].rate > EPS ? askedRate(ctx, group[0], asked) / group[0].rate : 1)
     const d = beltDecision(ctx, tier, 1, demand, available)
     if (d.action === "upgrade-tier") {
-      for (const e of trunksOf(ctx, group, (x) => x.merge === true)) {
+      for (const e of group) {
         promoteEdge(ctx, e, d.belt)
         overflow[e.role] = `merged lane → ${e.belt}`
       }
@@ -3005,20 +3002,6 @@ export function checkMergeLoads(ctx: DesignContext, edges: DesignEdge[], overflo
     }
   }
   return split
-}
-
-/**
- * P101: the lines of `group` (one port's) that carry its shared load: all but the branches, whose belts carry only their own.
- * A built line is a branch when it hangs on another and nothing hangs on it (`ctx.lines`); one still to be laid when
- * `newBranch` says so. All of them when none is known to be the trunk, or with the setting off.
- */
-function trunksOf(ctx: DesignContext, group: DesignEdge[], newBranch: (this: void, e: DesignEdge) => boolean): DesignEdge[] {
-  if (ctx.policy.overflow.perLine !== true) return group
-  const out = group.filter((e) => {
-    const line = ctx.lines?.[e.role]
-    return line !== undefined ? line === "trunk" : !newBranch(e)
-  })
-  return out.length > 0 ? out : group
 }
 
 function promoteEdge(ctx: DesignContext, e: DesignEdge, belt: string): void {
@@ -3048,7 +3031,7 @@ function checkSharedLoads(ctx: DesignContext, edges: DesignEdge[], overflow: Rec
     const demand = group.reduce((sum, e) => sum + askedRate(ctx, e, asked), 0)
     const d = beltDecision(ctx, tier, 2, demand, available)
     if (d.action === "upgrade-tier") {
-      for (const e of trunksOf(ctx, group, (x) => ctx.lines?.[x.role] === undefined && group.some((y) => ctx.lines?.[y.role] !== undefined))) promoteEdge(ctx, e, d.belt)
+      for (const e of group) promoteEdge(ctx, e, d.belt)
     } else if (d.action !== "none") {
       const id = `tap:${key}`
       overflow[id] = `${d.action}: ${demand}/s on a common output`
@@ -3057,7 +3040,6 @@ function checkSharedLoads(ctx: DesignContext, edges: DesignEdge[], overflow: Rec
       split = math.max(split, math.ceil(demand / (tier.laneCapacity * 2 * ctx.policy.utilization) - EPS))
     }
   }
-  if (ctx.policy.overflow.perLine === true) return split
   const visited: Record<string, boolean> = {}
   for (const e of edges) {
     if (visited[e.role] || ctx.facts.isFluid?.(e.item) === true) continue

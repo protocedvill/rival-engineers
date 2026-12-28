@@ -155,7 +155,6 @@ export function getPlannerEntry(id: string): PlannerEntry | undefined {
 export function entryPolicy(entry: PlannerEntry): LayoutPolicy {
   const c = getConfig()
   const p = basePolicy(entry, c)
-  if (c.beltPerLine) p.overflow = { ...p.overflow, perLine: true }
   const k = entry.request.windowScale ?? 1
   if (k !== 1) p.router = { ...p.router, margin: math.floor(p.router.margin * k) }
   return p

@@ -29,7 +29,6 @@ debugInfiniteResearch = true
 researchSciencePacks = "automation-science-pack,logistic-science-pack,chemical-science-pack"
 researchExcludedTriggers = "uranium-ore"
 researchSkipCombat = true
-factoryMaterialRows = true
 rankByLimit = true
 partsFollowRank = true
 # P92: an old mine stays until its replacements can make what it still makes (B542); compare with -powershare.

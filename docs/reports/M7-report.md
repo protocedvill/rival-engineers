@@ -2584,7 +2584,7 @@ the power fix B532 (29dcc1d) is played beside it (`b532fix`, `b532rand`).
 
 **Still open for D75:** the random twenty, and two factions on one map (`tools/harness/m7-two-factions.toml`, new; no M7 run of it
 yet). **The sweeps are not the mod's defaults:** they set `factoryTargets` to the three-science list (default: red and green only),
-`factoryRowInputs` 4 (the default since 2026-12-27) and `factoryMaterialRows` on (default off), and the harness's `debugInfiniteResearch`. Whether
+`factoryRowInputs` 4 (the default since 2026-12-27) and `factoryMaterialRows` on (default off; always on since 2026-12-28), and the harness's `debugInfiniteResearch`. Whether
 the first three become defaults at the end of M7 is the user's decision.
 
 ### The exceptions audit and its first fixes (2026-12-27)
@@ -2627,7 +2627,7 @@ line (B590: coal in a circuit line, emptied 32 times, two advanced-circuit rows 
 No new number (B587 also waits the existing 10 s, `UNBOX_RETRY_TICKS`, once every piece had its turn).
 
 **Games of that night.** Fixed seeds on ed0331f (before B584-B590): one belt tier 10 of 10, 517-804 min; belt tier per line (P101) 8 of 10
-(3333 stopped by B585, 98765 missed at 24.5/min with 43 of 1,743 belt lines booked over their limit). P101 stays off. Random seeds on 1c6433c,
+(3333 stopped by B585, 98765 missed at 24.5/min with 43 of 1,743 belt lines booked over their limit). P101 stayed off and was deleted 2026-12-28. Random seeds on 1c6433c,
 one tier, first eight: 7 passed, 3891760 missed at 27.8/min. Trials on branches of their own, none merged and none approved: belts joined and
 tapped only where they have room (B586, `proto/trunk-room`), poles at 95 instead of 150 (D61), what a waiting goal waits for (B592, B593),
 robots-only priority, build order of crafts (P132). Results and what speaks against each: the night report of 2026-12-28 (`out/night/report.md`,
