@@ -2079,6 +2079,7 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 
 | Name | Where | Value | Why | Setting? |
 |---|---|---|---|---|
+| Joins tried per kept line before it is routed whole (P138) | `planner/keep-lines.ts` `JOIN_TRIES` | 8 | agent guess: each try is a short belt search, cheapest first; with it 1 of 90 moves planned again still went over the 400 cap | no |
 | How full a belt may be planned (D25, B559) | setting `rival-engineers-belt-utilization` | 1 (was 0.99) | 0.99 made every line at exactly 15/s fast: 66 of 5,497 lines in 52 saved designs. Rates already hold the 1.1 design margin. One limit for every item, and the number 1, confirmed by the user in-session 2026-12-27 | yes |
 | Minutes until a build nobody works on gets a turn (P131) | setting `rival-engineers-crew-neglected-build-minutes` | 30 | also how long the turn may go on making parts before it leaves with what there is. Most builds are up in 5-17 min (median by distance), so 30 min without one finished job is far outside the usual. Agent value, approved by the user in-session 2026-12-27 | yes |
 | Raw ore's worth of spare stock in a mall chest (P112) | `rival-engineers-mall-spare-ore` | 1000 (on for every mall chest since 2026-12-28) | the spare is at most as much again as the most ever needed at once; 1,000 ore cuts it to 37 assemblers or 36 drills, so each fills 2 stacks at the peaks seen (46 and 64) instead of 32. Agent guess; the rule (need and cost) is the user's, 2026-12-24 | yes |

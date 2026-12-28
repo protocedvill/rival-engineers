@@ -13,6 +13,7 @@ import { portOutsideTile } from "../modules/geometry"
 import { worldPos } from "../modules/stamp"
 import { EAST, ModuleDef, NORTH, SOUTH } from "../modules/types"
 import { beltTiers } from "../planner/capacity"
+import { entityDiff, partEntities } from "../planner/build-list"
 import { portSnapshot } from "../planner/conflicts"
 import { tkey, Vec } from "../planner/grid"
 import { commitModule, findModule, findPort, LayoutState, newLayout, PlacedModule, portTile } from "../planner/layout"
@@ -806,6 +807,66 @@ describe("M5b reconciler", () => {
     assert(findModule(f.layout, moduleId("mine"))!.origin.x !== placed.origin.x, "to another part of the patch")
     setConfigOverride("factoryGrowMaxPickup", undefined)
     setConfigOverride("mineMovesCapped", undefined)
+  })
+
+  test("P138: a worn-out mine moves and its ore lines stay but for the first stretch; the built belts join", () => {
+    const lab = createLab(48)
+    const { faction, f } = testFaction(lab, 30, 30)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const region = { x: ox - 48, y: oy - 48, w: 96, h: 96 }
+    for (let x = -38; x < 42; x++) for (let y = 22; y < 36; y++) s.create_entity({ name: "iron-ore", position: at(lab, x + 0.5, y + 0.5), amount: 1000 })
+    const policy = { ...selectPolicy("early-compact", {}), topology: "splitter-tap" as const }
+    const layout = newLayout()
+    const t = scan(lab, faction.force)
+    const view = terrainView(t)
+    ;(storage.terrains ??= {})[f.terrain] = t
+    const raw = miningOutpost(prototypeFacts, { resource: "iron-ore", rows: 2, sides: 1 })
+    const mine: PlacedModule = { id: moduleId("mine"), canonical: raw, def: raw, transform: { rot: 0, mirror: false }, origin: { x: ox - 36, y: oy + 23 }, rect: { x: ox - 36, y: oy + 23, w: raw.footprint.w, h: raw.footprint.h }, fixed: true }
+    prepareWholePatchPlacement(mine, view, prototypeFacts, region, policy, layout)
+    commitModule(layout, mine, prototypeFacts, 2)
+    assert(tryExpand(layout, view, prototypeFacts, policy, "mine", 1).ok, "the mine is complete")
+    placeDef(layout, "smelt", generatedModule("smelter-column", { recipe: "iron-plate", furnaces: 4 }), { x: ox - 5, y: oy - 20 })
+    placeDef(layout, "smelt2", generatedModule("smelter-column", { recipe: "iron-plate", furnaces: 4 }), { x: ox + 20, y: oy - 20 })
+    const conns = ["smelt", "smelt2"].map((to) => ({ id: connectionId(`ore-${to}`), from: { module: moduleId("mine"), port: "out" }, to: { module: moduleId(to), port: "in-ore" } }))
+    const job = runJob(newRoutingJob({ modules: [], connections: conns, center: { x: ox, y: oy }, region }, beltTiers(prototypeFacts)[0], layout), view, prototypeFacts, policy, 1e6)
+    assert(job.phase === "done", "routed")
+    const placed = findModule(job.layout, moduleId("mine"))!
+    const from = { ...placed.origin }
+    const r = stampParts(s, faction.force, job.layout, { modules: [moduleId("mine"), moduleId("smelt"), moduleId("smelt2")], routes: [...job.layout.routeOrder], poles: [] }, false)
+    assert(r.failed.length === 0, r.failed.join("; "))
+    for (const rid of job.layout.routeOrder) assert(followRoute(s, job.layout, job.layout.routes[rid]) === undefined, `${rid} connects before the move`)
+    f.layout = job.layout
+    const tick = game.tick
+    node(f.graph, placed, "outpost", "iron-ore", 1, tick)
+    for (const to of ["smelt", "smelt2"]) {
+      node(f.graph, findModule(job.layout, moduleId(to))!, "module", "iron-plate", 1, tick)
+      edge(f.graph, `ore-${to}`, moduleId("mine"), "out", moduleId(to), "in-ore", "iron-ore", 0.5)
+    }
+    for (const e of s.find_entities_filtered({ type: "resource", area: { left_top: { x: placed.rect.x - 2, y: placed.rect.y - 2 }, right_bottom: { x: placed.rect.x + placed.rect.w + 2, y: placed.rect.y + placed.rect.h + 2 } } })) e.destroy()
+    const before = partEntities(job.layout, { modules: [], routes: [...job.layout.routeOrder], poles: [] })
+    setConfigOverride("growthKeepsLines", true)
+    const said = remedyNow(faction, f, { key: "deplete:mine", kind: "deplete" as const, node: "mine", why: "P138 test" })
+    setConfigOverride("growthKeepsLines", undefined)
+    const now = findModule(f.layout, moduleId("mine"))!
+    assert(now.origin.x !== from.x || now.origin.y !== from.y, `it moves (${said.join("; ")})`)
+    // The world as the goal leaves it: the old mine and the lost stretch go, the new pieces come.
+    const lines = partEntities(f.layout, { modules: [], routes: [...f.layout.routeOrder], poles: [] })
+    const d = entityDiff([...before, ...partEntities({ ...job.layout, modules: [placed] }, { modules: [moduleId("mine")], routes: [], poles: [] })], [...lines, ...partEntities(f.layout, { modules: [moduleId("mine")], routes: [], poles: [] })])
+    const belts = d.remove.filter((e) => e.owner !== "mine").length
+    log(`[P138 finding] ${before.length} line pieces, ${belts} picked up`)
+    assert(belts * 4 < before.length, `most of the lines stay (${belts} of ${before.length} picked up)`)
+    for (const e of s.find_entities_filtered({ type: "entity-ghost", force: faction.force })) e.destroy()
+    for (const e of d.remove) s.find_entity(e.name, { x: e.x, y: e.y })?.destroy()
+    for (const e of d.add) {
+      const built = s.create_entity({ name: e.name, position: { x: e.x, y: e.y }, direction: e.dir, force: faction.force, type: e.ioType } as never)
+      assert(built !== undefined, `${e.name} at ${e.x},${e.y}`)
+    }
+    for (const rid of f.layout.routeOrder) {
+      const broken = followRoute(s, f.layout, f.layout.routes[rid])
+      assert(broken === undefined, `${rid} connects after the move: ${broken}`)
+    }
   })
 
   test("B443: a smelter that ran dry without a fuel belt is asked a new one of the design; a steam block is not", () => {

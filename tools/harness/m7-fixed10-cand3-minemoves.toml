@@ -1,0 +1,45 @@
+# P85 comparison (user, in-session 2026-12-28: "Try testing 400"): worn-out mine moves under the 400-piece cap.
+# Compare with an m7-fixed10-cand3-shared run of the same commit, seed by seed.
+# P94, P95 and P96 together (user, in-session 2026-12-23). Compare with a run of the same commit without them, seed by seed.
+# P76 comparison (user, in-session 2026-12-21: "Try both ways and see what's faster"): m7-fixed10 with the building
+# materials (stone bricks) made by a factory stock row. Compare with an m7-fixed10 run of the same commit, seed by seed:
+# first refinery built, blue automated, best 30-minute window.
+
+[run]
+name = "m7-fixed10-cand3-minemoves"
+seeds = [11, 222, 3333, 44444, 555555, 1212121, 8080808, 46464, 98765, 6666666]
+game_hours = 16.0
+stop_when_done = true
+
+[run.fail_fast]
+stalls = 2
+consecutive_plan_failures = 8
+ghost_rounds = 20
+exploring_minutes = 300
+
+[mapgen]
+enemy_bases = false
+
+[mod]
+mineMovesCapped = true
+factionCount = 1
+crewSize = 4
+telemetryIntervalTicks = 3600
+frameDumpIntervalTicks = 36000
+frameDumpRadius = 160
+soakDoneMilestone = "v1-done"
+debugInfiniteResearch = true
+researchSciencePacks = "automation-science-pack,logistic-science-pack,chemical-science-pack"
+researchExcludedTriggers = "uranium-ore"
+researchSkipCombat = true
+factoryMaterialRows = true
+rankByLimit = true
+partsFollowRank = true
+# P92: an old mine stays until its replacements can make what it still makes (B542); compare with -powershare.
+# P122 (user, in-session 2026-12-27): suppliers grow before new rows are connected to them; compare with -cand2.
+# D25 (user, in-session 2026-12-27): belts are planned full. The default; written out because a resumed save keeps its old 0.99.
+beltUtilization = 1.0
+# Twice the lead time of the search for new ore (120): c1ahead passed seed 7718665, which three versions missed.
+# P105 (user, in-session 2026-12-24): compare with the same commit without it.
+# P82 (user-approved 2026-12-22): the last stage is built for 33/min of each; the pass mark (D75) stays 30.
+factoryTargets = "automation-science-pack=10;automation-science-pack=30,logistic-science-pack=30;automation-science-pack=30,logistic-science-pack=30,chemical-science-pack=10;automation-science-pack=33,logistic-science-pack=33,chemical-science-pack=33"

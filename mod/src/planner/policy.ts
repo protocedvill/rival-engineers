@@ -205,6 +205,8 @@ export interface LayoutPolicy {
   /** D24: remedies tried in order when an edge overflows; most parallel routes before a new cluster. */
   /** `perLine` (P101): each belt line gets the tier its own load needs, not that of the fastest line it is joined to. */
   overflow: { order: OverflowAction[]; maxParallel: number; perLine?: boolean }
+  /** P138: a growth or a mine's move puts the lines it ripped back and lays only the stretch in the way or at a moved port again. */
+  keepLines?: boolean
   /** D27: corridors and space sized for this multiple of the current target. */
   headroom: number
   router: RouterWeights

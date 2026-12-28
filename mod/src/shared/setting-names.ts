@@ -108,6 +108,7 @@ export const Settings = {
   moduleBufferSlots: "rival-engineers-module-buffer-slots",
   moduleBufferMinutes: "rival-engineers-module-buffer-minutes",
   mineMovesCapped: "rival-engineers-mine-moves-capped",
+  growthKeepsLines: "rival-engineers-growth-keeps-lines",
   factoryBesideItems: "rival-engineers-factory-beside-items",
   newPiecesFirst: "rival-engineers-new-pieces-first",
   stockHandMadeBelts: "rival-engineers-stock-hand-made-belts",
