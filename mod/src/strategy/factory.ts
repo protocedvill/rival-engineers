@@ -172,8 +172,8 @@ export interface FactoryGoal {
   lastLeft?: number
   /** D62: a radar outpost goal: where its radar goes, on which arm, and the strip the crew explores to get there. */
   site?: { x: number; y: number; arm: number; step: number; strip: Rect; /** D89: a diagonal arm's squares (`strip` bounds them). */ strips?: Rect[] }
-  /** M7d.5: a roboport goal plans near this point, within `window` tiles of it. */
-  anchor?: { x: number; y: number; window: number }
+  /** M7d.5: a roboport goal plans within `window` tiles of this point, as near `aim` as it can (default: the point; P134). */
+  anchor?: { x: number; y: number; window: number; aim?: { x: number; y: number } }
 }
 
 export interface FactoryState extends LatePoleState {
@@ -521,11 +521,11 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
   EX.baseRadar(ctx, hooks)
   EX.robotsStep(ctx, {
     busy: hooks.busy,
-    start: (role, anchor, window, chests) => {
+    start: (role, anchor, window, chests, aim) => {
       const params = { roboport: ctx.entities.roboport ?? "roboport", chests, pole: ctx.entities["researched-pole"] }
       const def = makeModule("roboport", params)
       const node: DesignNode = { role, kind: "sink", generator: "roboport", params, def, item: params.roboport, need: 0, capacity: 0, inputs: [], powerW: LG.rateIn(def.rates.inputs, "electricity"), cluster: 1 }
-      return startGoal(ctx, { kind: "robots", nodes: [node], edges: [], techs: [] }, undefined, { x: anchor.x, y: anchor.y, window })
+      return startGoal(ctx, { kind: "robots", nodes: [node], edges: [], techs: [] }, undefined, { x: anchor.x, y: anchor.y, window, aim })
     },
     footprint: () => makeModule("roboport", { roboport: ctx.entities.roboport ?? "roboport", chests: 0 }).footprint,
   })
@@ -1994,7 +1994,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
   const offsets = [[0, 0], [24, 0], [0, 24], [-24, 0], [0, -24], [24, 24], [-24, -24], [24, -24], [-24, 24]]
   const off = offsets[tries % offsets.length]
   // D62: an outpost's radar goes at its arm target, a little off it on a retry (a cliff or water there).
-  const center = g.anchor !== undefined ? { x: math.floor(g.anchor.x), y: math.floor(g.anchor.y) } : g.site !== undefined ? { x: g.site.x + off[0] / 2, y: g.site.y + off[1] / 2 } : { x: f.center.x + off[0], y: f.center.y + off[1] }
+  const center = g.anchor !== undefined ? { x: math.floor((g.anchor.aim ?? g.anchor).x), y: math.floor((g.anchor.aim ?? g.anchor).y) } : g.site !== undefined ? { x: g.site.x + off[0] / 2, y: g.site.y + off[1] / 2 } : { x: f.center.x + off[0], y: f.center.y + off[1] }
   // M7c: a pumpjack field is generated from a real field and placed on it; with none known, the goal explores for one.
   // M7c.8: wells of the layout's fields (planned too) and of this goal's earlier fields are taken.
   const takenWells = OIL.moduleWells(f.layout.modules.map((x) => x.canonical))

@@ -63,6 +63,8 @@ export interface NextCellInput {
    * built roboport sits wherever its plan found room, so coverage and the next window follow the real positions.
    */
   pointOf?: (this: void, c: GridCell) => { x: number; y: number }
+  /** P134: the centre of a candidate's plan window, for the room check. Default: `pointOf`. */
+  windowOf?: (this: void, c: GridCell) => { x: number; y: number }
   /** m7-b219 seed 222: the supply points (passive provider chests) robots must reach, and a roboport's logistic half-width. */
   supplies?: { x: number; y: number }[]
   logisticRadius?: number
@@ -152,7 +154,7 @@ export function nextCell(p: NextCellInput): GridCell | undefined {
       let supplies = 0
       for (const sp of unsupplied) if (reaches(n, sp.x, sp.y)) supplies++
       if (value <= 0 && supplies <= 0) continue
-      if (p.room !== undefined && !cellHasRoom(at(n), p.room, p.modules)) continue
+      if (p.room !== undefined && !cellHasRoom(p.windowOf !== undefined ? p.windowOf(n) : at(n), p.room, p.modules)) continue
       const dist = math.abs(n.i) + math.abs(n.j)
       const better =
         best === undefined ||
@@ -206,7 +208,7 @@ function bridgeCell(
       const q = at(n)
       const g = gap(q)
       if (g >= from) continue
-      if (p.room !== undefined && !cellHasRoom(q, p.room, p.modules)) continue
+      if (p.room !== undefined && !cellHasRoom(p.windowOf !== undefined ? p.windowOf(n) : q, p.room, p.modules)) continue
       if (best === undefined || g < bestGap || (g === bestGap && (n.i < best.i || (n.i === best.i && n.j < best.j)))) {
         best = n
         bestGap = g
@@ -223,5 +225,16 @@ function bridgeCell(
  */
 export function stepAnchor(from: { x: number; y: number }, di: number, dj: number, logisticRadius: number, window: number, margin: number): { x: number; y: number } {
   const step = 2 * logisticRadius - margin - window
+  return { x: from.x + di * step, y: from.y + dj * step }
+}
+
+/**
+ * P134 (user, in-session 2026-12-28): where that plan aims inside its window: the farthest spot along the step that
+ * still links, half a footprint inside the window's far edge. Aimed at the window's middle, roboports stood 30 tiles
+ * apart although two link at 50 (`rand20` seed 3891760: 82 of 118 gave the same coverage). A plan takes the free spot
+ * nearest its aim, so blocked ground still gives a nearer one.
+ */
+export function farPoint(from: { x: number; y: number }, di: number, dj: number, logisticRadius: number, footprint: { w: number; h: number }, margin: number): { x: number; y: number } {
+  const step = 2 * logisticRadius - margin - math.max(footprint.w, footprint.h) / 2
   return { x: from.x + di * step, y: from.y + dj * step }
 }
