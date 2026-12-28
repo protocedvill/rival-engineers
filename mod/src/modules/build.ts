@@ -201,6 +201,7 @@ export function finalizeModule(draft: ModuleDraft, facts: ProtoFacts, checkBelts
     site: draft.site,
     anchor: draft.anchor,
     params: draft.params,
+    limits: draft.limits,
     notes: draft.notes,
   }
   const areas = miningAreas(draft.entities, facts)
@@ -260,6 +261,7 @@ export function expandHeadModule(def: ModuleDef, k: number, facts: ProtoFacts): 
       site: def.site,
       anchor: def.anchor,
       params,
+      limits: def.limits,
       notes: def.notes?.filter((n) => !n.startsWith("rates:")),
       expand: { unit: spec.unit, axis: spec.axis, insertAt: spec.insertAt + d, maxUnits: spec.maxUnits - k },
     },
@@ -270,12 +272,13 @@ export function expandHeadModule(def: ModuleDef, k: number, facts: ProtoFacts): 
 /**
  * The module grown by `k` units (0 ≤ k ≤ maxUnits), as a complete ModuleDef with recomputed rates. The result's
  * `expand` allows maxUnits − k more. Entities at or beyond `insertAt` (the "tail") move: when growing a module that
- * is already built, the planner removes and re-places exactly those (see `expandTail`).
+ * is already built, the planner removes and re-places exactly those (see `expandTail`). `standing`: the units are there
+ * already (an upgrade of a grown module), so its belts limit what it is rated for, not whether it may be that long.
  */
-export function expandModule(def: ModuleDef, k: number, facts: ProtoFacts): ModuleDef {
+export function expandModule(def: ModuleDef, k: number, facts: ProtoFacts, standing = false): ModuleDef {
   const spec = def.expand
   if (!spec) error(`module ${def.id} has no expand`)
-  if (k < 0 || k > spec.maxUnits) error(`module ${def.id}: can grow by 0..${spec.maxUnits} units, not ${k}`)
+  if (k < 0 || (k > spec.maxUnits && !standing)) error(`module ${def.id}: can grow by 0..${spec.maxUnits} units, not ${k}`)
   if (k === 0) return def
   const grown = expandLayout(def, spec, k)
   const size = spec.axis === "x" ? spec.unit.footprint.w : spec.unit.footprint.h
@@ -296,8 +299,9 @@ export function expandModule(def: ModuleDef, k: number, facts: ProtoFacts): Modu
       site: def.site,
       anchor: def.anchor,
       params,
+      limits: def.limits,
       notes: def.notes?.filter((n) => !n.startsWith("rates:")),
-      expand: { unit: spec.unit, axis: spec.axis, insertAt: spec.insertAt + k * size, maxUnits: spec.maxUnits - k },
+      expand: { unit: spec.unit, axis: spec.axis, insertAt: spec.insertAt + k * size, maxUnits: math.max(0, spec.maxUnits - k) },
     },
     facts,
     beltLeaks(def, facts).length === 0,

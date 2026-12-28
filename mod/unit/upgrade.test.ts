@@ -50,6 +50,20 @@ test("B589: a row is rated by what its own belts bring; faster belts go in with 
   eq(rate(red, "iron-plate") * (1 + red.expand!.maxUnits) <= 7.5 + 1e-6, true, `it grows by ${red.expand!.maxUnits} units at most`)
 })
 
+test("B589: a grown row upgrades like one built at its size, also past what its belts bring, and keeps to them when it grows", () => {
+  const rate = (d: { rates: { outputs: { item: string; perSecond: number }[] } }): number => d.rates.outputs.filter((r) => r.item === "iron-plate").reduce((a, r) => a + r.perSecond, 0)
+  const col = generate(F, "smelter-column", { recipe: "iron-plate", furnaces: 8 })
+  const grown = expandModule(col, 2, F)
+  const steel = upgradedDef(grown, F, (e) => e === "steel-furnace")
+  eq(steel !== undefined, true, "16 stone furnaces take steel ones, though a yellow lane feeds only 12")
+  eq(steel!.def.entities.filter((e) => e.name === "steel-furnace").length, 16, "all 16")
+  eq(math.abs(rate(steel!.def) - 7.5) < 0.01, true, `rated by the lane of ore: ${rate(steel!.def)}`)
+  eq(steel!.def.expand!.maxUnits, 0, "and not grown further")
+  // The limits go with the module: grown units are counted against them.
+  eq(expandModule(steel!.def, 1, F, true).rates.outputs[0].perSecond <= 7.5 + 1e-6, true, "a longer one makes no more")
+  eq(expandModule(col, 1, F).limits !== undefined, true)
+})
+
 test("D82 a: a smelter column takes steel furnaces; nothing the faction cannot make is used", () => {
   const col = generate(F, "smelter-column", { recipe: "iron-plate", furnaces: 8 })
   const up = upgradedDef(col, F, (e) => e === "steel-furnace")
