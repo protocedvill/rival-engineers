@@ -791,9 +791,11 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   for (const dn of d.nodes) {
     const gn = LG.nodeByRole(f.graph, dn.role)
     if (gn !== undefined && gn.family !== undefined && gn.serves !== dn.serves) gn.serves = dn.serves
-    // P136: and what it keeps for the crew.
-    if (gn !== undefined && gn.kind !== "sink") gn.crew = dn.crew
+    // P136: a stock row of an older save is an ordinary producer now.
+    if (gn !== undefined && gn.kind === "sink" && dn.crew !== undefined) gn.kind = dn.kind
   }
+  // P136: what each producer keeps for the crew; one the design no longer uses keeps nothing.
+  for (const gn of LG.nodesOf(f.graph)) gn.crew = d.nodes.find((dn) => dn.role === gn.role)?.crew
   const canMake = canMakeEntity(ctx)
   const diff = DS.diffDesign(d, f.graph, (node) => { const m = LO.findModule(f.layout, node); return m !== undefined ? LO.growthDef(m) : undefined }, ctx.config.factoryUpgrades ? (node) => (CS.value(f.constraints, "noUpgrade", node) === undefined ? GROW.upgradeFor(f.layout, node, prototypeFacts, canMake) : undefined) : undefined)
   for (const e of DS.newDangling(ctx.faction.name, diff)) log(`[rival-engineers] faction ${ctx.faction.name}: DANGLING DESIGN EDGE (B422): ${e.role} (${e.from} -> ${e.to}): an end is neither built nor designed; left out`)

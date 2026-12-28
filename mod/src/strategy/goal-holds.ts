@@ -530,9 +530,10 @@ function givesNow(f: FactoryState, n: LG.LogicalNode): number {
   return full * share
 }
 
-/** P122: what the belts out of node `id` are planned to carry of `item`. */
+/** P122: what the belts out of node `id` are planned to carry of `item`, and what the crew takes of it (P136). */
 function booked(f: FactoryState, id: string, item: string): number {
-  let sum = 0
+  const n = f.graph.nodes[id]
+  let sum = n !== undefined && n.item === item ? LG.crewTakes(n) : 0
   for (const eid of f.graph.edgeOrder) {
     const e = f.graph.edges[eid]
     if (e !== undefined && e.kind === "belt" && e.from === id && e.item === item) sum += e.plannedRate

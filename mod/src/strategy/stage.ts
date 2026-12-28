@@ -4,7 +4,7 @@ import { Config } from "../config"
 import { FactionState } from "../jobs/types"
 import { curatedIds, curatedModule } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
-import { edgeDraw, edgesFrom, edgesInto, elasticConsumer, inputCapacity, nodeByRole, rateIn } from "../planner/logical"
+import { crewTakes, edgeDraw, edgesFrom, edgesInto, elasticConsumer, inputCapacity, nodeByRole, rateIn } from "../planner/logical"
 import type { LogicalGraph, LogicalNode } from "../planner/logical"
 import { findModule, growthDef } from "../planner/layout"
 import { tiers } from "../planner/runtime"
@@ -356,9 +356,7 @@ function chainDraws(g: LogicalGraph): Record<string, number> {
   }
   // What the crew takes from a module's chests is one more consumer (review), as in the design (B337).
   for (const n of nodes) {
-    const node = nodeByRole(g, n.role)
-    // P136: what is planned for the crew's chest is booked, or what it takes when that is more.
-    const crew = math.max(node?.measured?.depotDraw ?? 0, node?.crew ?? 0)
+    const crew = crewTakes(nodeByRole(g, n.role))
     if (crew > 0) edges.push({ from: n.role, to: "<crew>", item: n.item, rate: crew })
   }
   return requiredRates(nodes, edges)
@@ -468,7 +466,7 @@ export function horizon(f: FactoryState, stage: number, key: string, isMaker: (t
   const have: Record<string, number> = {}
   for (const id of f.graph.nodeOrder) {
     const n = f.graph.nodes[id]
-    if (n.item === undefined || !isMaker(n.generator) || string.sub(n.role, 1, 6) === "stock:" || f.retiring?.[n.role] !== undefined) continue
+    if (n.item === undefined || !isMaker(n.generator) || n.kind === "sink" || f.retiring?.[n.role] !== undefined) continue
     const rate = rateIn(n.planned.outputs, n.item)
     need[n.role] = rate
     have[n.item] = (have[n.item] ?? 0) + rate

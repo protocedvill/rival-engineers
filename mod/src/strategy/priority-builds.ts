@@ -13,6 +13,8 @@ export interface PriorityRow {
   role: string
   /** A stock row for the buildings the crew keeps hand-crafting (B205). */
   generatedStock?: boolean
+  /** P136: what of its output is planned for the crew's chest. */
+  crew?: number
 }
 
 export interface PriorityTarget {
@@ -28,7 +30,7 @@ export const PRIORITY_TARGETS: PriorityTarget[] = [
   { name: "robots", row: (row) => ROBOT_ITEMS.some((item) => row.role === `stock:${item}`) },
   // D88 (user, 2026-12-01): every stock row serves construction (the crew's roboport waited 4 h for batteries, B298). The
   // rows for hand-crafted buildings do so once there are robots to use them (B326).
-  { name: "construction supplies", row: (row, robots) => string.sub(row.role, 1, 6) === "stock:" && (row.generatedStock !== true || robots) },
+  { name: "construction supplies", row: (row, robots) => (string.sub(row.role, 1, 6) === "stock:" || (row.crew ?? 0) > 0) && (row.generatedStock !== true || robots) },
 ]
 
 function robotsComing(g: LogicalGraph): boolean {
@@ -54,12 +56,13 @@ export function priorityRoles(g: LogicalGraph, specs: GoalSpec[]): Record<string
   const robots = robotsComing(g)
   const out: Record<string, boolean> = {}
   const built: Record<string, boolean> = {}
+  const targets: string[] = []
   for (const id of g.nodeOrder) {
     const n = g.nodes[id]
     if (n.lifecycle === "built") built[n.role] = true
-    if (isTarget(n, robots)) out[n.role] = true
+    if (isTarget(n, robots)) targets.push(n.role)
   }
-  for (const s of specs) for (const n of s.nodes) if (isTarget(n, robots)) out[n.role] = true
+  for (const s of specs) for (const n of s.nodes) if (isTarget(n, robots)) targets.push(n.role)
   const feeds: Record<string, string[]> = {}
   const suppliers: string[] = []
   const link = (from: string, to: string): void => {
@@ -80,6 +83,8 @@ export function priorityRoles(g: LogicalGraph, specs: GoalSpec[]): Record<string
   // B575: a mine built before its belt can be laid.
   for (const id of g.nodeOrder) for (const x of g.nodes[id].feedsNext ?? []) link(g.nodes[id].role, x.to)
   for (const s of specs) for (const n of s.nodes) for (const x of n.feedsNext ?? []) link(n.role, x.to)
+  // P136: a target that stands and has other consumers is a supplier like any other: decided below by what it feeds.
+  for (const role of targets) if (!built[role] || feeds[role] === undefined) out[role] = true
   for (let changed = true; changed; ) {
     changed = false
     for (const from of suppliers) {

@@ -505,3 +505,8 @@ export function markEdgesBuilt(g: LogicalGraph, routes: Record<string, boolean>,
     if (e.physical.some((rid) => routes[rid] === true)) e.builtTick = tick
   }
 }
+
+/** P136: what of a producer's output is the crew's (items/s): what the design plans for its chest, or what they take when that is more. */
+export function crewTakes(n: LogicalNode | undefined): number {
+  return math.max(n?.measured?.depotDraw ?? 0, n?.crew ?? 0)
+}

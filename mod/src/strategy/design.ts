@@ -948,11 +948,12 @@ export function finalTotals(ctx: DesignContext, target: DesignTarget, recipes: R
   const c: DesignContext = { ...ctx, enabled: recipes, sharing: ctx.sharing !== undefined ? { keep: {}, spare: {} } : undefined }
   for (const k of ["horizon", "providerShort", "untappable", "retiring", "runningOut", "rebuilds", "trackOilRebuilds", "providerCaps", "providerOverdraw", "labCounts", "labPacks", "installedSteam",
     "providerFeeds", "noMerge", "ownSite", "oilLube", "oilCaps", "oilBooked", "depotDraw", "builtGenerators", "taps", "cluster1Max", "inlandPower", "solarPower",
-    "coalDistance", "feedAsks", "noFeed"]) (c as unknown as Record<string, undefined>)[k] = undefined
+    "coalDistance", "feedAsks", "noFeed", "chests"]) (c as unknown as Record<string, undefined>)[k] = undefined
   const d = design(c, target)
   if (d.errors.length > 0) return undefined
   const rates: Record<string, number> = {}
   for (const e of d.edges) rates[e.item] = (rates[e.item] ?? 0) + e.rate
+  for (const n of d.nodes) if (n.crew !== undefined && n.item !== undefined) rates[n.item] = (rates[n.item] ?? 0) + n.crew
   return rates
 }
 
@@ -2428,6 +2429,8 @@ function designCluster(ctx: DesignContext, target: DesignTarget, order: string[]
   const speed = ctx.facts.entity(ctx.lab)?.researchSpeed ?? 1
   const neededPacks = items.map((t) => t.item)
   const packs = neededPacks.every((pack) => ctx.packs.indexOf(pack) >= 0) ? ctx.packs : neededPacks
+  // The rows go by the same list: a pack's row has no chest (`chestFor`).
+  if (packs !== ctx.packs) w.ctx = { ...ctx, packs }
   // B247 (bench7 seed 44444): a built lab array that cannot grow (its expansions failed: `providerShort`) capped research
   // at 6 of 18 labs, and every science line backed up behind it. Like a short provider (B60), it keeps its built labs
   // and a parallel lab array takes the rest of the packs: `labs/2`, then `labs/3` if that one is short too. Codex
@@ -2907,11 +2910,13 @@ export function checkEdges(ctx: DesignContext, w: Walk, overflow: Record<string,
   const faster: Record<string, boolean> = {}
   for (const n of w.nodes ?? []) if (typeof n.params.belt === "string" && n.params.belt !== ctx.tiers[0]?.belt) faster[n.role] = true
   // P101: a line answers for its own load; a port's whole load raises its trunk (`checkSharedLoads`).
-  if (ctx.policy.overflow.perLine !== true) for (const e of w.edges) if (faster[e.from] === true) {
+  if (ctx.policy.overflow.perLine !== true) for (const e of w.edges) if (faster[e.from] === true && !isCrew(e)) {
     const key = `${e.from}.${e.fromPort}`
     outputsAsked[key] = (outputsAsked[key] ?? 0) + askedRate(ctx, e, asked)
   }
   for (const e of w.edges) {
+    // P136: the crew's share leaves by the chest, before the port: no belt carries it.
+    if (isCrew(e)) continue
     const demand = outputsAsked[`${e.from}.${e.fromPort}`] ?? askedRate(ctx, e, asked)
     // M7c.9: a fluid edge is a pipe, not a belt (a pipe carries ~1000/s within the pipeline extent, M7b finding): belt
     // capacity never limits it. Seed 11 split a 54/s crude edge into ×4 clusters per attempt (2 → 1250 clusters).
@@ -2960,6 +2965,7 @@ export function checkEdges(ctx: DesignContext, w: Walk, overflow: Record<string,
 export function checkMergeLoads(ctx: DesignContext, edges: DesignEdge[], overflow: Record<string, string>, splitRates: Record<string, number>, prevRates: Record<string, number>, asked?: Record<string, number>): number {
   const tier = ctx.tiers[0]
   if (tier === undefined) return 1
+  edges = edges.filter((e) => !isCrew(e))
   const groups: Record<string, DesignEdge[]> = {}
   for (const e of edges) {
     if (ctx.facts.isFluid?.(e.item) === true) continue
@@ -3029,6 +3035,7 @@ function promoteEdge(ctx: DesignContext, e: DesignEdge, belt: string): void {
 function checkSharedLoads(ctx: DesignContext, edges: DesignEdge[], overflow: Record<string, string>, prevRates: Record<string, number>, splitRates: Record<string, number>, asked?: Record<string, number>): number {
   const tier = ctx.tiers[0]
   if (tier === undefined) return 1
+  edges = edges.filter((e) => !isCrew(e))
   const outputs: Record<string, DesignEdge[]> = {}
   const inputs: Record<string, DesignEdge[]> = {}
   for (const e of edges) {

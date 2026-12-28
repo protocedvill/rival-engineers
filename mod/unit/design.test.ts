@@ -101,9 +101,9 @@ test("10 red/min to labs: 4 labs, a red line, two smelters fed by ore and coal o
 
 test("P136: every assembler row carries a chest", () => {
   for (const item of ["iron-gear-wheel", "pipe"]) {
-    const d = design(ctx({ buffer: "iron-chest", enabled: { ...ELECTRIC, pipe: true } }), { item, perSecond: 1 })
+    const d = design(ctx({ buffer: "iron-chest", enabled: { ...ELECTRIC, pipe: true } }), { item: RED, perSecond: 1, stock: [{ item, perSecond: 0.1 }] })
     eq(d.errors.length, 0, d.errors.join("; "))
-    const row = byRole(d.nodes, `${item}>labs`)
+    const row = byRole(d.nodes, `stock:${item}`)
     ok(row !== undefined && row.generator === "assembler-row", `${item}: ${d.nodes.map((n) => `${n.role}:${n.generator}`).join(" | ")}`)
     eq(row!.params.buffer, "iron-chest", `${item} row buffer`)
   }
@@ -3041,7 +3041,7 @@ test("P110: the look ahead counts what the makers in the graph are planned for, 
   eq(runs, 0, "and nothing computed")
   const h = horizon(f, 1, "k", isMaker, totals)!
   eq(h.have["iron-plate"], 5, "the retiring smelter is left out")
-  eq(Object.keys(h.need).sort().join(","), "iron-plate>a,iron-plate>b", "makers only")
+  eq(Object.keys(h.need).sort().join(","), "iron-plate>a,iron-plate>b,stock:pipe", "makers only; a row built for the crew is one (P136)")
   horizon(f, 2, "k", isMaker, totals)
   eq(runs, 1, "kept while the key is the same")
   horizon(f, 2, "k2", isMaker, totals)
