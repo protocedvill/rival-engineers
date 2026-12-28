@@ -396,6 +396,13 @@ export function leavingPieces(faction: FactionState, surface: string, feeds?: Re
   return out
 }
 
+/** Whether the force can craft the slowest underground belt yet (`logistics`). */
+export function canTunnel(force: LuaForce): boolean {
+  const ug = tiers()[0]?.underground
+  const recipe = ug !== undefined ? (prototypeFacts.recipeForItem(ug) ?? ug) : undefined
+  return recipe !== undefined && force.recipes[recipe]?.enabled === true
+}
+
 /** `factionView` for faction `name` on `surface`; with `ownReserved` false, only other factions' claims. */
 export function claimView(name: string | undefined, surface: string, base: TerrainView, ownReserved = true, leavingClear = false, feeds?: Record<string, boolean>): TerrainView {
   const faction = name !== undefined ? storage.factions[name] : undefined
@@ -506,6 +513,7 @@ export function claimView(name: string | undefined, surface: string, base: Terra
         : undefined,
     stamp: base.stamp,
     dryChunk: base.dryChunk,
+    scanned: base.scanned,
     fillReach,
     // The terrain behind the view is the faction's own, whose memo also tells what the crew can fill.
     groundMemo: base.groundMemo !== undefined ? (crossing) => base.groundMemo!(crossing, fillReach) : undefined,

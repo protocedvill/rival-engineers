@@ -73,7 +73,7 @@ export interface SitePatch {
   /** Distance from the request centre to its nearest free ore tile, plus `newField` for a fresh field. */
   rank: number
   fresh: boolean
-  /** P142: its free ore tile nearest the request centre (absent in a search saved before it). */
+  /** P142: its free ore tile nearest the request centre (absent in a search saved before it: not checked). */
   at?: Vec
 }
 
@@ -464,10 +464,10 @@ function patchArea(p: SitePatch, margin: number): Rect {
 function patchJoined(s: PlacementSearch, terrain: TerrainView, p: SitePatch): { joined?: boolean; work: number } {
   const rules = s.req.ground
   const seen = (s.joined ??= {})
-  if (rules === undefined || seen[p.key] !== undefined) return { joined: seen[p.key] ?? true, work: 0 }
+  if (rules === undefined || p.at === undefined || seen[p.key] !== undefined) return { joined: seen[p.key] ?? true, work: 0 }
   let to: Vec | undefined
   for (const [, t] of pairs(s.req.targets)) if (to === undefined || tkey(math.floor((t as Vec).x), math.floor((t as Vec).y)) < tkey(math.floor(to.x), math.floor(to.y))) to = t as Vec
-  const at = p.at ?? { x: math.floor((p.x1 + p.x2) / 2), y: math.floor((p.y1 + p.y2) / 2) }
+  const at = p.at
   const r = GROUND.groundBetween(terrain, at, to ?? s.req.center, rules)
   if (r.status === "unknown") {
     s.wantGround = r.chunks

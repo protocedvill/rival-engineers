@@ -50,7 +50,9 @@ export interface TerrainView {
    * flood or a memo entry. Only a view whose water is exactly the terrain's may offer it (like `islandMemo`).
    */
   landChunk?(x: number, y: number): boolean
-  /** P142: whether the tile's chunk is scanned, holds no water and is no island: all of it is one piece of ground. */
+  /** P142: whether the tile's chunk was scanned (it may lie off the map all the same). */
+  scanned?(x: number, y: number): boolean
+  /** P142: whether the tile's chunk is scanned, holds no water, no tile off the map and no island: one piece of ground. */
   dryChunk?(x: number, y: number): boolean
   /** P142: how far out from land the crew can fill water (absent or 0: it cannot). */
   fillReach?: number

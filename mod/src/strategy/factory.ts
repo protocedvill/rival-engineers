@@ -2070,9 +2070,7 @@ function compareOptions(ctx: Ctx, g: FactoryGoal, maxUnderground: number | undef
 
 /** Undergrounds only once they can be crafted (`logistics`): 1 (none) before. */
 function maxUndergroundNow(ctx: Ctx): number | undefined {
-  const ug = RT.tiers()[0]?.underground
-  const ugRecipe = ug !== undefined ? (prototypeFacts.recipeForItem(ug) ?? ug) : undefined
-  return ugRecipe !== undefined && ctx.force.recipes[ugRecipe]?.enabled ? undefined : 1
+  return RT.canTunnel(ctx.force) ? undefined : 1
 }
 
 function updateGoals(ctx: Ctx): void {

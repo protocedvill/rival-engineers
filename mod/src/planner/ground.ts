@@ -51,7 +51,8 @@ function readChunk(terrain: TerrainView, cx: number, cy: number, crossing: numbe
   const y0 = cy * 32
   if (terrain.dryChunk?.(x0, y0) === true) return true
   const fill = terrain.fillReach ?? 0
-  const pad = math.max(crossing, fill)
+  // Both ends of an underground may stand on filled water.
+  const pad = crossing + fill
   const n = 32 + 2 * pad
   const kind: number[] = [] // 0 land, 1 water, 2 unknown or off the map
   let known = false
@@ -63,7 +64,8 @@ function readChunk(terrain: TerrainView, cx: number, cy: number, crossing: numbe
       if (k !== 2 && i >= pad && j >= pad && i < pad + 32 && j < pad + 32) known = true
     }
   }
-  if (!known) return undefined
+  // Off the map: as closed as water. Never scanned: unknown.
+  if (!known && terrain.scanned?.(x0, y0) !== true) return undefined
   const open: boolean[] = kind.map((k) => k === 0)
   if (fill > 0) {
     // Landfill reaches `fill` tiles out from any land (`claimView`): first the distance to land in each column.
@@ -78,8 +80,8 @@ function readChunk(terrain: TerrainView, cx: number, cy: number, crossing: numbe
         down[j * n + i] = math.min(down[j * n + i], d)
       }
     }
-    for (let j = pad; j < pad + 32; j++) {
-      for (let i = pad; i < pad + 32; i++) {
+    for (let j = fill; j < n - fill; j++) {
+      for (let i = fill; i < n - fill; i++) {
         if (kind[j * n + i] !== 1) continue
         for (let dx = -fill; dx <= fill; dx++) {
           const d = down[j * n + i + dx]
@@ -91,17 +93,19 @@ function readChunk(terrain: TerrainView, cx: number, cy: number, crossing: numbe
     }
   }
   if (crossing > 0) {
-    // An underground passes a straight run of water with ground at both ends.
+    // An underground passes a straight run of water with ground (or filled water) at both ends. Unknown ground at one end
+    // may be land: the way to it stays open, so that it is asked for.
+    const ends = [...open]
     for (const [step, next] of [[1, n], [n, 1]]) {
       for (let line = 0; line < n; line++) {
         let last = -1
         for (let i = 0; i < n; i++) {
           const at = line * next + i * step
-          if (kind[at] === 2) last = -1
-          else if (kind[at] === 0) {
-            if (last >= 0 && i - last - 1 <= crossing) for (let q = last + 1; q < i; q++) open[line * next + q * step] = true
-            last = i
+          if (!ends[at] && kind[at] !== 2) continue
+          if (last >= 0 && i - last - 1 <= crossing && (ends[at] || ends[line * next + last * step])) {
+            for (let q = last + 1; q < i; q++) open[line * next + q * step] = true
           }
+          last = i
         }
       }
     }

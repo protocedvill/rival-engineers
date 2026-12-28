@@ -1512,8 +1512,11 @@ function searchPlacement(job: PlanJob, s: PlacementSearch, terrain: TerrainView,
     s.req.region = { x: x1, y: y1, w: math.max(r.x + r.w, f.x + half) - x1, h: math.max(r.y + r.h, f.y + half) - y1 }
   }
   if (s.req.def.site === "resource-patch") {
+    // The undergrounds of the belt its own connection asks for (`promoteConnectedBelts`).
+    let under = job.tier.maxUnderground
+    for (const c of job.request.connections) if (c.from?.module === s.req.id && c.belt !== undefined && job.tiers !== undefined) under = math.max(under, tierByBelt(job.tiers, c.belt)?.maxUnderground ?? 0)
     // P142: as far round as the widest route search goes (`widenSearch`: nine margins, the plan's own scale included).
-    s.req.ground = { margin: (policy.router.margin * 9) / (job.request.windowScale ?? 1), crossing: math.max(0, job.tier.maxUnderground - 1), ask: job.scanGround === true }
+    s.req.ground = { margin: (policy.router.margin * 9) / (job.request.windowScale ?? 1), crossing: math.max(0, under - 1), ask: job.scanGround === true }
   }
   const used = stepPlacement(s, job.layout, terrain, p, budget)
   keepDeadPatches(job, s)

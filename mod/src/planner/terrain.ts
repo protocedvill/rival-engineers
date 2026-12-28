@@ -200,6 +200,14 @@ function landChunk(t: TerrainState, x: number, y: number): boolean {
   return !c.water
 }
 
+/** P142: like `landChunk`, and no tile of it lies off the map. */
+function allLand(t: TerrainState, x: number, y: number): boolean {
+  if (!landChunk(t, x, y)) return false
+  const { block } = t.chunks[tkey(math.floor(x / 32), math.floor(y / 32))]!
+  for (let j = 0; j < 1024; j++) if (block[j] === UNKNOWN) return false
+  return true
+}
+
 /** Water, unscanned or land: all the island check reads of a tile. */
 function landClass(b: number | undefined): number {
   return b === WATER ? 1 : b === UNKNOWN ? 2 : 0
@@ -230,15 +238,16 @@ function islandMemo(t: TerrainState): Record<number, boolean> {
 
 /**
  * P142: the ground of each terrain's chunks (`ground.ts`), by what may be crossed. A chunk's answer depends on the water
- * in it and in the chunks around it, so a scan that changes water forgets those nine; a new island forgets all. Never
- * saved, like the island memo.
+ * near it, and on whether land there is a small island (`runtime.ts` `islands`: up to 256 tiles, so 8 chunks long): a scan
+ * that changes water forgets that far around; a new large island forgets all. Never saved, like the island memo.
  */
+const FORGET_CHUNKS = 9
 const groundMemos: Record<string, { t: TerrainState; by: Record<string, Record<number, true | number[]>> }> = registerCache("terrain.groundMemos", {})
 
 function forgetGround(t: TerrainState, cx: number, cy: number): void {
   const m = groundMemos[t.id]
   if (m === undefined) return
-  for (const [, chunks] of pairs(m.by)) for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) delete chunks[tkey(x, y)]
+  for (const [, chunks] of pairs(m.by)) for (let y = cy - FORGET_CHUNKS; y <= cy + FORGET_CHUNKS; y++) for (let x = cx - FORGET_CHUNKS; x <= cx + FORGET_CHUNKS; x++) delete chunks[tkey(x, y)]
 }
 
 /** The ground memo for undergrounds that cross `crossing` tiles and landfill that reaches `fill` tiles out. */
@@ -508,7 +517,8 @@ export function terrainView(t: TerrainState): TerrainView {
     },
     islandMemo: () => islandMemo(t),
     landChunk: (x, y) => landChunk(t, x, y),
-    dryChunk: (x, y) => landChunk(t, x, y) && !onIsle(t, x, y),
+    scanned: (x, y) => t.chunks[tkey(math.floor(x / 32), math.floor(y / 32))] !== undefined,
+    dryChunk: (x, y) => allLand(t, x, y) && !onIsle(t, x, y),
     groundMemo: (crossing, fill) => groundMemo(t, crossing, fill ?? 0),
     isle: t.isle !== undefined ? (x, y) => onIsle(t, x, y) : undefined,
     noShore: t.noShore !== undefined ? (x, y) => (t.noShore![tkey(x, y)] ?? 0) > game.tick : undefined,

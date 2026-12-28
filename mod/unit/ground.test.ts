@@ -50,6 +50,26 @@ test("P142: landfill crosses what the crew reaches from both shores", () => {
   }
 })
 
+test("P142: an underground may start and end on filled water", () => {
+  for (const at of [100, 90]) {
+    eq(status({ ...asciiTerrain(river(18, at)), fillReach: 7 }, { crossing: 4 }), "connected", `18 tiles at ${at}`)
+    eq(status({ ...asciiTerrain(river(19, at)), fillReach: 7 }, { crossing: 4 }), "cut", `19 tiles at ${at}`)
+  }
+})
+
+test("P142: ground off the map that was looked at is closed, and never asked for again", () => {
+  const t: TerrainView = { ...asciiTerrain(river(32, 96).map((r) => string.gsub(r, "~", "?")[0])), scanned: () => true }
+  eq(groundBetween(t, A, B, RULES).status, "cut")
+})
+
+test("P142: unknown ground just past narrow water at a chunk's edge is asked for", () => {
+  // Water at x 92-95, unknown from 96 on: an underground of 4 could come out at 96.
+  const rows = river(4, 92).map((r) => r.substring(0, 96) + string.rep("?", 32) + r.substring(128))
+  const r = groundBetween(asciiTerrain(rows), A, B, { ...RULES, margin: 0, crossing: 4 })
+  eq(r.status, "unknown")
+  eq(groundBetween(asciiTerrain(rows), A, B, { ...RULES, margin: 0 }).status, "cut", "no undergrounds: the water closes it")
+})
+
 test("P142: buildings, trees and cliffs are the router's to deal with", () => {
   for (const c of ["#", "T", "R", "C"]) eq(status(asciiTerrain(river(0).map((r) => r.substring(0, 100) + string.rep(c, 3) + r.substring(103)))), "connected", c)
 })

@@ -586,7 +586,7 @@ function freeKnownOre(ctx: ExploreCtx, ore: string, mine: MineRef, draw: number)
     // Review: the known part of a patch must hold the smallest mine too.
     if (keys.length < need) continue
     // P142: nor does ore count that no belt can bring home; unknown ground on its way is looked at first.
-    const g = groundHome(ctx, nearestTile(keys, f.center), RT.tiers()[0].maxUnderground - 1)
+    const g = groundHome(ctx, nearestTile(keys, f.center), RT.canTunnel(ctx.force) ? RT.tiers()[0].maxUnderground - 1 : 0)
     if (g.status === "unknown") {
       for (const c of g.chunks!) requestArea(t, { x: c.x * 32, y: c.y * 32, w: 32, h: 32 })
       return undefined
