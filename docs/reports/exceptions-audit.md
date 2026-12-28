@@ -18,6 +18,9 @@ were good to go or not, in little batches." Nothing below is built before the us
 | 6 | fixed as B567 with the review's additions (a car left parked is scanned again; the oil field's box check); user, in-session 2026-12-27: yes |
 | 16 | fixed as B568, with the review's addition (claimed items); user, in-session 2026-12-27: yes |
 | 17 | fixed as B569; user, in-session 2026-12-27: yes |
+| 8 | fixed as B572 (user, in-session 2026-12-27): "8 is good, and in fact other things in the future may also be priority, so make it flexible. But yes, priority build counts everything up the chain." |
+| 9 | fixed as B573 (user, in-session 2026-12-27): "9 yes handle those" |
+| 12 | fixed as B574; one gap left, see the row (user, in-session 2026-12-27): "12 go ahead" |
 | the rest | not started |
 
 **Entry 3, measured** (`out/checks/spare/`; 1,081 hourly graphs of 141 `c*` games, from 4 h). Correction to the audit: P96's approved text says the

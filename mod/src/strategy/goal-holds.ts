@@ -1,6 +1,7 @@
 // M7c: when a goal holds up others (goal ordering, B52/B98 growth waits) and when it no longer may. Pure: plain factory
 // state only (split out of `factory.ts`, whose compiled chunk sits at the Lua locals limit).
 
+import { isLine } from "../world/line-pieces"
 import type { BuildParts } from "../planner/build-list"
 import { rectContains, tkey } from "../planner/grid"
 import { tapTree } from "../planner/layout"
@@ -10,9 +11,11 @@ import { limitPriority } from "./bottleneck"
 import type { GoalSpec } from "./design"
 import type { FactoryGoal, FactoryState } from "./factory"
 import { servesPower } from "./node-facts"
+import { PRIORITY_MAX_FAILS, priorityRoles } from "./priority-builds"
 import { flatOut, MIN_ACTIVE } from "./reconcile"
 
 export { tapSplitters, uses } from "./stock-yield"
+export { priorityGoals } from "./priority-builds"
 export { byLimit, limitOf, limitPriority, limitScores, trackLimits } from "./bottleneck"
 
 /**
@@ -222,7 +225,7 @@ export function restoresSupplyAll(f: FactoryState, specs: GoalSpec[]): boolean[]
     let fails = 0
     // P80: a goal that waited for another goal's route (B316) did not fail.
     for (const g of f.goals) if ((g.status === "failed" || g.deferred === true) && g.busyWait !== true && g.nodes.some((n) => specs[i].nodes.some((m) => m.role === n.role))) fails++
-    if (fails >= ROBOT_FIRST_MAX_FAILS) continue
+    if (fails >= PRIORITY_MAX_FAILS) continue
     out[i] = true
     for (const e of r) needed[e.from] = true
   }
@@ -257,7 +260,7 @@ export function restoresSupplyAll(f: FactoryState, specs: GoalSpec[]): boolean[]
  */
 export function keepsOldLine(g: Pick<FactoryGoal, "kind" | "growth" | "growBuild">): boolean {
   if (g.kind !== "repair" || g.growth !== undefined || g.growBuild?.phase !== "poles") return false
-  return (g.growBuild.breakAfter ?? []).some((e) => e.valid && isBelt(e.type))
+  return (g.growBuild.breakAfter ?? []).some((e) => e.valid && isLine(e.type))
 }
 
 /**
@@ -389,87 +392,6 @@ export function rerouteWaiting(f: FactoryState, tick: number, stallTicks: number
 }
 
 /**
- * B271 (agent, proposed): failed or deferred goals over a spec's nodes after which it is no longer moved to the front
- * (a robot row that cannot be placed must not hold every other production goal back).
- */
-export const ROBOT_FIRST_MAX_FAILS = 2
-
-/**
- * B271 (`acc2`, both seeds): the goals that build the construction-robot stock row (the robot network's hub) and its
- * own feeders (roles ending in `robotRole`), when every other input they take is already built. The design orders them
- * by dependency layer behind the science chain's goals, and relocations, replacements and parallel providers refilled
- * those layers all game: in 16 game-hours neither seed started the row, so no roboport was built and every build went at
- * crew speed. Such goals go first (`selectGoals`).
- */
-export function buildsRobotsAll(f: FactoryState, specs: GoalSpec[], robotRole: string): boolean[] {
-  const suffix = `>${robotRole}`
-  // B298 (`acc11` seed 3333, 9.7 h; D88, user-approved 2026-12-01): every stock row, not just the robots'. The crew's personal
-  // roboport waited 4+ game-hours for batteries (a no-source stock row, `stock:battery`) queued behind 14 production
-  // goals, and the crew spent 3% of its time placing. Stock rows (robots, roboports, storage chests, the crew's
-  // no-source items) all serve construction.
-  const forRobots = (role: string): boolean =>
-    role === robotRole || (role.length > suffix.length && string.sub(role, -suffix.length) === suffix) || string.sub(role, 1, 6) === "stock:" || string.find(role, ">stock:", 1, true)[0] !== undefined
-  // B298: and every unbuilt node those rows need, through any depth (the battery row took acid from an unbuilt sulfur
-  // row and water from an unbuilt pump: neither was a stock role, so nothing in its chain went first).
-  // B326 (Codex review): a generated stock row opened before robots are coming (the buildings the crew keeps
-  // hand-crafting) is a mall row, not construction supply: it keeps its place after the production layers.
-  let robotsComing = false
-  for (const id of f.graph.nodeOrder) {
-    const g = f.graph.nodes[id].generator
-    if (g === "robot-cell" || g === "roboport") robotsComing = true
-  }
-  // Its feeders too (Codex follow-up: a feeder-only goal under a built generated row still matched `>stock:`).
-  const mallRows: string[] = []
-  if (!robotsComing) {
-    for (const id of f.graph.nodeOrder) if (f.graph.nodes[id].generatedStock === true) mallRows.push(f.graph.nodes[id].role)
-    for (const spec of specs) for (const n of spec.nodes) if (n.generatedStock === true) mallRows.push(n.role)
-  }
-  const mallRow = (role: string): boolean => {
-    for (const r of mallRows) if (role === r || (role.length > r.length + 1 && string.sub(role, -(r.length + 1)) === `>${r}`)) return true
-    return false
-  }
-  const wanted: Record<string, boolean> = {}
-  for (const spec of specs) for (const n of spec.nodes) if (forRobots(n.role) && !mallRow(n.role)) wanted[n.role] = true
-  for (let changed = true; changed; ) {
-    changed = false
-    for (const spec of specs) {
-      for (const e of spec.edges) {
-        if (!wanted[e.to] || wanted[e.from] || LG.nodeByRole(f.graph, e.from)?.lifecycle === "built") continue
-        wanted[e.from] = true
-        changed = true
-      }
-    }
-  }
-  const out: boolean[] = []
-  const ready: Record<string, boolean> = {}
-  for (let i = 0; i < specs.length; i++) {
-    const spec = specs[i]
-    let ok = spec.kind === "production" && (spec.nodes.length > 0 || spec.edges.length > 0)
-    const own: Record<string, boolean> = {}
-    for (const n of spec.nodes) {
-      own[n.role] = true
-      if (!wanted[n.role]) ok = false
-    }
-    for (const e of spec.edges) {
-      if (!ok) break
-      // A spec with nodes may also feed other consumers (a sulfur row feeds acid and science); one with routes only
-      // must serve the wanted rows.
-      if (spec.nodes.length === 0 && !wanted[e.to]) ok = false
-      else if (own[e.from] !== true && ready[e.from] !== true && LG.nodeByRole(f.graph, e.from)?.lifecycle !== "built") ok = false
-    }
-    if (ok) {
-      let fails = 0
-      for (const g of f.goals) if ((g.status === "failed" || g.deferred === true) && g.nodes.some((n) => own[n.role] === true)) fails++
-      if (fails >= ROBOT_FIRST_MAX_FAILS) ok = false
-    }
-    out.push(ok)
-    if (ok) for (const n of spec.nodes) ready[n.role] = true
-  }
-  return out
-}
-
-
-/**
  * B558 (`c10fix` seed 222, 7.8-10.3 h): the goals still planning or building what `g` takes its inputs from, through any
  * depth, that do not go ahead of other builds yet. The oil complex of the robots' lubricant was urgent, the far oil field
  * that feeds it was not: its last seven trees waited 77 min and its pipes 66 more behind nearer jobs of equal priority,
@@ -496,7 +418,7 @@ export function feederGoals(f: Pick<FactoryState, "goals" | "graph">, g: Factory
         if (seen[o.id] || (o.status !== "planning" && o.status !== "building") || (grows(o) !== from && !o.nodes.some((n) => n.role === from))) continue
         seen[o.id] = true
         todo.push(o)
-        if (o.kind !== "power" && o.restores !== true && o.robots !== true && o.hurried !== true) out.push(o)
+        if (o.kind !== "power" && o.restores !== true && o.priority !== true && o.hurried !== true) out.push(o)
       }
     }
   }
@@ -606,28 +528,23 @@ function booked(f: FactoryState, id: string, item: string): number {
   return sum
 }
 
-/** A row of the robot network itself (robots, roboports) or one that only feeds it (B553). */
-function robotRow(role: string): boolean {
-  for (const r of ["stock:construction-robot", "stock:roboport"]) if (role === r || string.sub(role, -(r.length + 1)) === `>${r}`) return true
-  return false
-}
-
 /**
  * P122 (user, in-session 2026-12-27: "can't we just make it so the growth is required to happen first before assigning to
  * the plan"): a production or mall goal whose supplier cannot carry it yet waits until the supplier has grown. `c3fix`
  * seed 46464 connected two circuit rows (7.2/s) to a 5/s copper smelter at 7.5 h while its growth stood last in the queue;
  * it never grew. `why`: what each spec waits for. `limits`: the goals waited for (growths, new mines) take their waiting goals' rank (P94).
- * `robots`: the goals that build the robot network; what they wait for takes their place in the queue too (user, in-session
- * 2026-12-27: "robots should still keep priority"; `c6first` seed 3891760 left four robot rows behind a steel growth last in line).
+ * `priority`: the priority builds that can start (`priorityGoals`). What any goal with a priority build in it waits for takes
+ * its place in the queue too (user, in-session 2026-12-27: "robots should still keep priority"; `c6first` seed 3891760 left
+ * four robot rows behind a steel growth last in line).
  * Only while something that adds supply is pending or building: a growth of the supplier or of a module feeding it, or
  * another goal's belt into either. A growth that keeps failing (`maxFails`) is not waited for; the next design gives the
  * row another supplier (B227). Two goals never wait for each other.
  */
-export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: void, role: string) => number, maxFails: number, limits?: number[], robots?: boolean[], restoring?: boolean[]): { why: (string | undefined)[]; limits?: number[]; robots: boolean[]; restoring: boolean[] } {
+export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: void, role: string) => number, maxFails: number, limits?: number[], priority?: boolean[], restoring?: boolean[]): { why: (string | undefined)[]; limits?: number[]; priority: boolean[]; restoring: boolean[] } {
   const growing: Record<string, boolean> = {}
   for (const g of f.goals) if (g.growth !== undefined && (g.status === "planning" || g.status === "building")) growing[g.growth.node] = true
   const why: (string | undefined)[] = []
-  const robotic = specs.map((s, i) => robots?.[i] === true || s.nodes.some((n) => robotRow(n.role)))
+  const roles = priorityRoles(f.graph, specs)
   const after: number[][] = []
   for (let i = 0; i < specs.length; i++) {
     const spec = specs[i]
@@ -684,7 +601,7 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: v
   for (const i of free) why[i] = undefined
   const rank = limits === undefined ? undefined : [...limits]
   // Down the chain: a row may wait for a mine whose goal waits for a growth of its own.
-  const first = [...robotic]
+  const first = specs.map((s, i) => priority?.[i] === true || (why[i] !== undefined && s.nodes.some((n) => roles[n.role] === true)))
   const urgent = specs.map((_s, i) => restoring?.[i] === true)
   let raised = true
   while (raised) {
@@ -704,7 +621,7 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: v
       }
     }
   }
-  return { why, limits: rank, robots: first, restoring: urgent }
+  return { why, limits: rank, priority: first, restoring: urgent }
 }
 
 /** B442: a goal not started yet leaves the connections from held providers out, where it can go on without them. */
@@ -780,14 +697,14 @@ export function trimUnsourced(f: Pick<FactoryState, "graph" | "explore">, specs:
 
 /**
  * B300 (acc11 seed 3333): the battery rows feeding the robot row were planned at 11 h but built at 15 h, their place
- * jobs queued behind ~1,900 others of the same priority. A goal that brings construction robots gets this much more
+ * jobs queued behind ~1,900 others of the same priority. A priority build (`priority-builds.ts`) gets this much more
  * (below power's). D88 (user-approved 2026-12-01); the value is an agent guess in the M7 report's magic numbers.
  */
-export const ROBOT_JOB_BONUS = 5
+export const PRIORITY_JOB_BONUS = 5
 
 /** P78: a growth's relief is "small" up to this many pieces, picked up and built (agent value; report's magic numbers). */
 export const RELIEF_MAX_PIECES = 80
-/** P78: how far above other builds a relieving growth's jobs go (agent value, as `ROBOT_JOB_BONUS`; below power's). */
+/** P78: how far above other builds a relieving growth's jobs go (agent value, as `PRIORITY_JOB_BONUS`; below power's). */
 export const RELIEF_JOB_BONUS = 5
 
 /**
@@ -831,9 +748,9 @@ export function withoutBusyEdges(g: { nodes: { role: string }[]; edges: FactoryG
  * relieves the measured bottleneck (D92/D94), and one such a goal waits for (`hurried`), goes ahead of other builds,
  * below power. Before, an urgent goal only started first: its pieces then waited their turn (B418).
  */
-export function goalPriority(g: Pick<FactoryGoal, "restores" | "hurried" | "robots" | "limits">, build: number, power: number): number {
-  if (g.restores !== true && g.hurried !== true) return g.robots === true ? build + ROBOT_JOB_BONUS : limitPriority(build, g.limits ?? 0)
-  return math.min(build + math.max(RELIEF_JOB_BONUS, g.robots === true ? ROBOT_JOB_BONUS : 0), power - 1)
+export function goalPriority(g: Pick<FactoryGoal, "restores" | "hurried" | "priority" | "limits">, build: number, power: number): number {
+  if (g.restores !== true && g.hurried !== true) return g.priority === true ? build + PRIORITY_JOB_BONUS : limitPriority(build, g.limits ?? 0)
+  return math.min(build + math.max(RELIEF_JOB_BONUS, g.priority === true ? PRIORITY_JOB_BONUS : 0), power - 1)
 }
 
 /**
@@ -891,7 +808,7 @@ export function hurryGoal(jobs: Record<number, { status: string; priority: numbe
  */
 export function hurryFeeders(f: Pick<FactoryState, "goals" | "graph">, jobs: Record<number, { status: string; priority: number } | undefined>, build: number, power: number, buildOf: (this: void, plan: NonNullable<FactoryGoal["plan"]>) => HurriedBuild | undefined, say: (this: void, text: string) => void): void {
   for (const first of f.goals) {
-    if ((first.status !== "planning" && first.status !== "building") || (first.restores !== true && first.robots !== true)) continue
+    if ((first.status !== "planning" && first.status !== "building") || (first.restores !== true && first.priority !== true)) continue
     for (const by of feederGoals(f, first)) {
       const n = hurryGoal(jobs, by, goalPriority({ restores: true }, build, power), by.plan !== undefined ? buildOf(by.plan) : undefined, by.growBuild)
       say(`goal ${by.id} goes ahead of other builds: goal ${first.id} takes its output (B558, ${n} jobs raised)`)
@@ -908,11 +825,6 @@ export function foundSource(f: Pick<FactoryState, "graph" | "explore">, spec: Pi
   const ex = f.explore
   if (ex === undefined || ex.ahead === true || ex.phase !== "retry" || ex.outposts < 1 || ex.foundTried === ex.outposts || spec.kind !== ex.kind) return false
   return spec.nodes.some((n) => n.item === ex.resource && (n.generator === "mining-outpost" || n.generator === "pumpjack-field") && LG.nodeByRole(f.graph, n.role) === undefined)
-}
-
-/** P102: whether an entity type is a piece of a belt line. */
-export function isBelt(type: string): boolean {
-  return type === "transport-belt" || type === "underground-belt" || type === "splitter"
 }
 
 /** What a build counts its jobs by: those `hurryGoal` raises, what its poles wait for, and the swaps under its taps. */

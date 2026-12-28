@@ -1,3 +1,4 @@
+import { LINE_PIECES } from "../world/line-pieces"
 import { BoundingBoxArray, LuaEntity, LuaInventory, LuaSurface, MapPosition } from "factorio:runtime"
 import { cancel, cancelAll, enqueue, getAction, postpone } from "../character/controller"
 import { spotInPocket } from "../character/pathing"
@@ -513,7 +514,7 @@ const UNBOX_TREES_PER_ESCAPE = 16
 // Bench12 seed 3333: 16 of 45 escapes picked up a pole (second in this order), and each cut power to the modules behind
 // it until the ghost was rebuilt (25 "lacks power" repairs in 2.4 game-hours). A pole goes last of the small types: a
 // belt, chest or pipe taken up for 30 s stops one line, a pole a whole branch.
-const UNBOX_TYPES = ["inserter", "container", "logistic-container", "transport-belt", "underground-belt", "splitter", "pipe", "pipe-to-ground", "electric-pole"]
+const UNBOX_TYPES = ["inserter", "container", "logistic-container", ...LINE_PIECES, "electric-pole"]
 /** B22: own structures big enough to trap a member (walls, machines); picked up like the small ones, last. */
 // M7c.8: a steam engine's type is "generator" ("steam-engine" is its name); an offshore pump last (it feeds every boiler).
 const UNBOX_BIG_TYPES = ["wall", "furnace", "lab", "mining-drill", "burner-generator", "generator", "assembling-machine", "storage-tank", "radar", "boiler", "offshore-pump"]

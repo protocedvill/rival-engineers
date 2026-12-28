@@ -1,3 +1,4 @@
+import { BELT_PIECES, PIPE_PIECES } from "../world/line-pieces"
 import { LuaEntity, LuaForce, LuaSurface } from "factorio:runtime"
 import { takenFrom } from "../modules/buffers"
 import { prototypeFacts } from "../modules/prototype-facts"
@@ -148,7 +149,6 @@ export function newMeter(): MeterState {
 const DEPOT_DRAW_TICKS = 10 * 3600
 
 const MACHINE_TYPES = ["assembling-machine", "furnace", "mining-drill", "lab", "boiler", "generator"]
-const BELT_TYPES = ["transport-belt", "underground-belt", "splitter"]
 /** Items per belt tile on both lanes when full (4 per lane). */
 const TILE_ITEMS = 8
 /** A port tile holding at least this many items counts as full (one gap allowed). */
@@ -157,7 +157,7 @@ const FULL_TILE_ITEMS = 7
 const LANE_ITEMS = 4
 /** Probe samples are this fraction of the time an item takes to cross the tile apart, so none is missed. */
 const PROBE_SAMPLE_FRACTION = 0.75
-const FLUID_TYPES = ["pipe", "pipe-to-ground", "pump", "storage-tank", "offshore-pump"]
+const FLUID_TYPES = [...PIPE_PIECES, "storage-tank", "offshore-pump"]
 /** M7c.8: a pipe at least this full counts as full in a fluid probe. */
 const PIPE_FULL_SHARE = 0.9
 /** M7c.8: fluid probe sample spacing (ticks): fill changes slowly, nothing has to be seen crossing. */
@@ -595,7 +595,7 @@ function isFluidItem(this: void, item: string): boolean {
 // Edges
 
 function beltAt(surface: LuaSurface, x: number, y: number): LuaEntity | undefined {
-  return findEntities(surface, { position: { x: x + 0.5, y: y + 0.5 }, type: BELT_TYPES, limit: 1 })[0]
+  return findEntities(surface, { position: { x: x + 0.5, y: y + 0.5 }, type: BELT_PIECES, limit: 1 })[0]
 }
 
 function portBelt(surface: LuaSurface, layout: LayoutState, module: string | undefined, port: string | undefined): LuaEntity | undefined {
@@ -855,7 +855,7 @@ export function overextendedPipe(surface: LuaSurface, force: string | LuaForce, 
     if (r?.fluid === undefined) continue
     for (const st of r.steps) {
       if (st.kind === "pump") continue
-      for (const e of findEntities(surface, { position: { x: st.x + 0.5, y: st.y + 0.5 }, type: ["pipe", "pipe-to-ground"], force })) {
+      for (const e of findEntities(surface, { position: { x: st.x + 0.5, y: st.y + 0.5 }, type: PIPE_PIECES, force })) {
         if (e.status === defines.entity_status.pipeline_overextended) return `${e.name} at ${st.x},${st.y}`
       }
     }

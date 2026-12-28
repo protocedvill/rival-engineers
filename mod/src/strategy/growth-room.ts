@@ -21,7 +21,8 @@ export interface GrowRoom {
 
 /**
  * Checks every provider not looked at yet, and one of the others in turn (the ground and the ore change as the game goes
- * on): its tiles each time, the grown module itself only where the module or the answer of the tiles is a new one.
+ * on): its tiles each time, the grown module itself where it was found to have room (what stops it need not stand on those
+ * tiles, review) or where the module or the answer of the tiles is a new one.
  */
 export function updateGrowRoom(f: FactoryState, surface: string, policy: LayoutPolicy): void {
   const t = storage.terrains?.[f.terrain]
@@ -34,7 +35,7 @@ export function updateGrowRoom(f: FactoryState, surface: string, policy: LayoutP
     const view = claimView(f.faction, surface, terrainView(t), false)
     const ground = groundUnits(f.layout, view, prototypeFacts, policy, m)
     const on = `${m.canonical.id}:${ground.head}:${ground.tail}`
-    return old[id]?.on === on ? old[id] : { units: confirmUnits(f.layout, view, prototypeFacts, policy, m, ground), on }
+    return old[id]?.on === on && old[id].units === 0 ? old[id] : { units: confirmUnits(f.layout, view, prototypeFacts, policy, m, ground), on }
   }
   for (const id of f.graph.nodeOrder) {
     const n = f.graph.nodes[id]

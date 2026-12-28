@@ -96,7 +96,7 @@ test("P94: goals go by score; urgent, robot, power and labs goals keep their pla
     { kind: "production", techs: [], limits: 0.02 },
     { kind: "labs", techs: [], cluster: 1 },
     { kind: "production", techs: [], limits: 0 },
-    { kind: "production", techs: [], limits: 0, buildsRobots: true },
+    { kind: "production", techs: [], limits: 0, priority: true },
     grow("engines", 0.31),
     grow("plates", 0.32),
     grow("plates~2", 0.6),
@@ -113,7 +113,7 @@ test("P95: a build's jobs and its parts rise with its score, never to urgent, ro
   eq(limitPriority(90, 0.32), 91)
   eq(limitPriority(90, 1), 94)
   eq(goalPriority({ limits: 1 }, 90, 100), 94)
-  eq(goalPriority({ limits: 1, robots: true }, 90, 100), 95, "robots keep theirs")
+  eq(goalPriority({ limits: 1, priority: true }, 90, 100), 95, "robots keep theirs")
   eq(goalPriority({ limits: 0.1, restores: true }, 90, 100), 95)
   eq(partBonus(undefined, 90), 0)
   eq(partBonus(55, 90), 0)

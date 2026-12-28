@@ -1,7 +1,8 @@
 import { LuaEntity, LuaSurface } from "factorio:runtime"
 import { FactionState } from "../jobs/types"
 import { SupplyKind, reserveKind, reservedAt, takeable } from "../jobs/supply"
-import { BELT_TYPE_LIST, beltCount, isBelt } from "../character/belt-items"
+import { beltCount } from "../character/belt-items"
+import { BELT_PIECES, isBelt } from "../world/line-pieces"
 import { findModule } from "../planner/layout"
 import * as LG from "../planner/logical"
 import { findEntities } from "../work"
@@ -25,7 +26,7 @@ import type { FactoryState } from "./factory"
 export function reservePoints(factionName: string, fuel: string): { entity: LuaEntity; kind: SupplyKind; item: string }[] {
   const out: { entity: LuaEntity; kind: SupplyKind; item: string }[] = []
   const f = storage.factories?.[factionName]
-  for (const e of f?.fuelReserve ?? []) if (e.valid) out.push({ entity: e, kind: isBelt(e) ? "reserve-belt" : "reserve-chest", item: fuel })
+  for (const e of f?.fuelReserve ?? []) if (e.valid) out.push({ entity: e, kind: isBelt(e.type) ? "reserve-belt" : "reserve-chest", item: fuel })
   return out
 }
 
@@ -35,7 +36,7 @@ function areaOf(x1: number, y1: number, x2: number, y2: number) {
 
 /** Fuel `e` holds (belt lines or chest inventory). */
 function holds(e: LuaEntity, fuel: string): number {
-  if (isBelt(e)) return beltCount(e, fuel)
+  if (isBelt(e.type)) return beltCount(e, fuel)
   return e.get_inventory(defines.inventory.chest)?.get_item_count(fuel) ?? 0
 }
 
@@ -86,7 +87,7 @@ export function updateFuelReserve(faction: FactionState, f: FactoryState, surfac
       }
     }
     if (x1 > x2) continue
-    for (const e of findEntities(surface, { type: BELT_TYPE_LIST, force: faction.force, area: areaOf(x1, y1, x2, y2) })) {
+    for (const e of findEntities(surface, { type: BELT_PIECES, force: faction.force, area: areaOf(x1, y1, x2, y2) })) {
       if (tiles[`${math.floor(e.position.x)},${math.floor(e.position.y)}`]) keep(e)
     }
   }
@@ -100,7 +101,7 @@ export function updateFuelReserve(faction: FactionState, f: FactoryState, surfac
     const m = findModule(f.layout, id)
     if (m === undefined) continue
     const area = areaOf(m.rect.x, m.rect.y, m.rect.x + m.rect.w, m.rect.y + m.rect.h)
-    for (const e of findEntities(surface, { type: [...BELT_TYPE_LIST, "container", "logistic-container"], force: faction.force, area })) keep(e)
+    for (const e of findEntities(surface, { type: [...BELT_PIECES, "container", "logistic-container"], force: faction.force, area })) keep(e)
   }
   // Chests already registered (the depot, buffers, chest-outs) are counted in `normal`.
   const registered: Record<number, boolean> = {}

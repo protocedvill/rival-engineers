@@ -112,8 +112,8 @@ export interface GoalNode {
 export interface FactoryGoal {
   /** B249: times this goal's finished plan was discarded because the layout changed while it planned. */
   staleDiscards?: number
-  /** B300: the goal builds the robot network's hub row or its feeders (`buildsRobots`): its jobs go first. */
-  robots?: boolean
+  /** B300: a priority build (`priority-builds.ts`): its jobs go first. */
+  priority?: boolean
   id: IDS.GoalId
   kind: GoalKind
   status: GoalStatus
@@ -282,8 +282,8 @@ export interface FactoryState extends LatePoleState {
    * provider keeps producing until that replacement is built or its drills run dry.
    */
   retiring?: Record<string, RetireRecord>
-  /** P92: items/s each mine took over from the retired mines it replaced. */
-  takenOver?: Record<string, number>
+  /** B574: what mines took over from the retired mines they replaced. */
+  takeovers?: import("./retire").Takeover[]
   /** P97: tap splitters have been given priorities (to undo when the setting goes off). */
   tapPriorities?: boolean
   /** P94: the last readings of what holds science back (`strategy/bottleneck.ts`). */
@@ -943,7 +943,7 @@ export interface FactoryGoalSelectionSnapshot {
  * Plain-data input to the goal scheduler. Capture this through the remote interface when a live game chooses the
  * wrong next goal, then paste it into a T1 fixture: replay does not need the save or any Factorio object.
  */
-function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], researched: Record<string, boolean>, robotRole = "stock:construction-robot"): FactoryGoalSelectionSnapshot {
+function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], researched: Record<string, boolean>): FactoryGoalSelectionSnapshot {
   const active: Partial<Record<GoalKind, boolean>> = {}
   const stalled: Partial<Record<GoalKind, boolean>> = {}
   const completed: Partial<Record<GoalKind, boolean>> = {}
@@ -959,13 +959,15 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
   // B321: any stalled goal (labs, radar: their pole crafts waited for steel), not only production.
   const feeds = GH.feedsBuildingAll(f, specs, f.goals.some((g) => GH.goalStalled(game.tick, getConfig().stallTicks, g)))
   const forPower = GH.feedsStalledPower(f, specs, game.tick, getConfig().stallTicks, (e) => prototypeFacts.itemToPlace(e) ?? e)
-  const robots = GH.buildsRobotsAll(f, specs, robotRole)
+  const priority = GH.priorityGoals(f.graph, f.goals, specs)
   const restoring = GH.restoresSupplyAll(f, specs)
   const limits = getConfig().rankByLimit || getConfig().partsFollowRank ? GH.limitScores(f, specs) : undefined
   const sealHeld = GH.sealHeld(f, game.tick, getConfig().stallTicks)
   // P122, no exceptions (user, in-session 2026-12-27: robot builds and supply repairs wait too; "Their upstream requirements
   // are built first, they also have the priority of the robots").
-  const first = GH.growthFirst(f, specs, (r) => CS.value(f.constraints, "growFails", r) ?? 0, ST.GROW_MAX_FAILS, limits, robots, specs.map((_s, i) => restoring[i] || feeds[i] || forPower[i]))
+  // Nor for the growth of a module whose own build is stalled: that may wait for this very goal (B571 review).
+  const growFails = (r: string): number => (GH.nodeGoalStalled(f, game.tick, getConfig().stallTicks, LG.nodeByRole(f.graph, r)?.id ?? "") ? ST.GROW_MAX_FAILS : CS.value(f.constraints, "growFails", r) ?? 0)
+  const first = GH.growthFirst(f, specs, growFails, ST.GROW_MAX_FAILS, limits, priority, specs.map((_s, i) => restoring[i] || feeds[i] || forPower[i]))
   return {
     version: 1,
     faction,
@@ -978,7 +980,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       feedsBuilding: spec.kind === "production" ? feeds[i] || forPower[i] : undefined,
       // A growth such a goal waits for takes its turn; the goal itself keeps its own mark.
       restoresSupply: restoring[i] || (spec.kind === "grow" && first.restoring[i]) ? true : undefined,
-      buildsRobots: first.robots[i] ? true : undefined,
+      priority: first.priority[i] ? true : undefined,
       limits: first.limits?.[i],
       foundSource: getConfig().foundSourceNext && GH.foundSource(f, spec) ? true : undefined,
       heldBy: GH.heldBy(spec, sealHeld) ?? first.why[i],
@@ -1164,7 +1166,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   } else if (f.explore !== undefined) f.explore.unsourced = undefined
   const specs = GH.trimHeld(sourced.specs, GH.sealHeld(f, ctx.tick, ctx.config.stallTicks))
   if (d.errors.length > 0) ctx.waiting.push(`design: ${d.errors.join("; ")}`)
-  const snapshot = selectionSnapshot(ctx.faction.name, f, specs, researchedTechs(ctx.force), `stock:${ctx.entities["construction-robot"] ?? "construction-robot"}`)
+  const snapshot = selectionSnapshot(ctx.faction.name, f, specs, researchedTechs(ctx.force))
   const selection = selectGoals(snapshot.specs, snapshot.state)
   for (const reason of selection.waiting) ctx.waiting.push(reason)
   f.growWaitSince = GH.nextGrowWait(f.growWaitSince, selection.growPending === true, ctx.tick, ctx.config.stallTicks)
@@ -1224,11 +1226,11 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
         // B571: a growth that a robot build or a supply repair waits for has their priority, its jobs too.
         const g = f.goals[f.goals.length - 1]
         const as = snapshot.specs[decision.index]
-        if (as.buildsRobots === true) g.robots = true
+        if (as.priority === true) g.priority = true
         if (as.restoresSupply === true) g.restores = true
-        if (g.robots === true || g.restores === true) {
+        if (g.priority === true || g.restores === true) {
           const n = GH.raiseBuild(ctx.faction.board.jobs, GH.goalPriority(g, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY), g.growBuild)
-          log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} has the priority of the ${g.restores === true ? "supply repair" : "robot build"} waiting for it (B571, ${n} jobs raised)`)
+          log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} has the priority of the ${g.restores === true ? "supply repair" : "priority build"} waiting for it (B571, ${n} jobs raised)`)
         }
         return
       }
@@ -1239,8 +1241,8 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
         f.explore.foundTried = f.explore.outposts
         log(`[rival-engineers] faction ${ctx.faction.name}: goal ${f.goals[f.goals.length - 1].id} is planned next: the search found ${f.explore.resource} for it (P107)`)
       }
-      // B300: remember a goal that brings construction robots (its build jobs go first).
-      if (snapshot.specs[decision.index].buildsRobots === true) f.goals[f.goals.length - 1].robots = true
+      // B300: remember a priority build (its jobs go first).
+      if (snapshot.specs[decision.index].priority === true) f.goals[f.goals.length - 1].priority = true
       if (ctx.config.partsFollowRank) f.goals[f.goals.length - 1].limits = snapshot.specs[decision.index].limits
       // D92/D94 (Codex review): an urgent goal upstream of a restoration holds the one-at-a-time urgent turn too.
       if (snapshot.specs[decision.index].restoresSupply === true) f.goals[f.goals.length - 1].restores = true
@@ -1681,7 +1683,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   const pickUp = (e: LuaEntity): void => {
     const id = JF.addClearJob(ctx.faction, e, priority)
     clearJobs.push(id)
-    if (GH.isBelt(e.type)) cutJobs.push(id)
+    if (RT.isLine(e.type)) cutJobs.push(id)
   }
   if (!replacesRoutes) for (const e of old) if (breakAfter.indexOf(e) < 0) pickUp(e)
   const reserved = ctx.faction.brain!.reserved
@@ -1693,7 +1695,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   const buildOpts = { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority }
   const poleWait: RT.PoleWait = { specs: [], blockers: [] }
   const poleJobs = breakAfter.length === 0 ? [] : replacesRoutes
-    ? RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add.filter((e) => e.owner !== gr.node || prototypes.entity[e.name]?.type === "electric-pole"), clearJobs, old, RT.BEFORE_BREAK_TYPES, buildOpts, poleWait)
+    ? RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add.filter((e) => e.owner !== gr.node || prototypes.entity[e.name]?.type === "electric-pole"), clearJobs, old, RT.beforeBreak, buildOpts, poleWait)
     : RT.placeReplacementPoles(ctx.surface, ctx.faction, plan.add, clearJobs, buildOpts, poleWait)
   const staged = poleJobs.length > 0 || poleWait.specs.length > 0
   if (!staged) for (const e of breakAfter) pickUp(e)
@@ -1741,7 +1743,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
       if (!e.valid) continue
       const id = JF.claimClearJob(ctx.faction, e, b.priority ?? ctx.config.factoryBuildPriority)
       b.clearJobs.push(id)
-      if (b.cutJobs !== undefined && GH.isBelt(e.type)) b.cutJobs.push(id)
+      if (b.cutJobs !== undefined && RT.isLine(e.type)) b.cutJobs.push(id)
     }
     b.breakAfter = undefined
     b.poleWait = undefined
@@ -2738,7 +2740,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
       const w = p !== undefined ? (side ? p.tile_height : p.tile_width) : 1
       const h = p !== undefined ? (side ? p.tile_width : p.tile_height) : 1
       const r = { x: math.floor(s.x - w / 2 + 0.01), y: math.floor(s.y - h / 2 + 0.01), w, h }
-      for (const e of WK.findEntities(ctx.surface, { type: ["electric-pole", "transport-belt", "underground-belt"], force: ctx.faction.force, area: { left_top: { x: r.x + 0.05, y: r.y + 0.05 }, right_bottom: { x: r.x + r.w - 0.05, y: r.y + r.h - 0.05 } } })) {
+      for (const e of WK.findEntities(ctx.surface, { type: ["electric-pole", ...RT.LINE_PIECES], force: ctx.faction.force, area: { left_top: { x: r.x + 0.05, y: r.y + 0.05 }, right_bottom: { x: r.x + r.w - 0.05, y: r.y + r.h - 0.05 } } })) {
         // B37: an evicted pole is already queued.
         if (e.unit_number !== undefined && queued[e.unit_number]) continue
         if (e.unit_number !== undefined) queued[e.unit_number] = true
@@ -2812,7 +2814,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     for (const id of b.clearJobs) {
       const p = getJob(ctx.faction.board, id)?.payload
       const e = p?.kind === "clear" ? p.target : undefined
-      if (e === undefined || !e.valid || (e.type !== "transport-belt" && e.type !== "underground-belt" && e.type !== "splitter")) continue
+      if (e === undefined || !e.valid || !RT.isLine(e.type)) continue
       if (reworkTile[`${math.floor(e.position.x)},${math.floor(e.position.y)}`] && removed.indexOf(e) < 0) removed.push(e)
     }
     RT.deferUntilSwapped(ctx.faction, b, removed, ctx.tick, layout)
@@ -3879,7 +3881,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       for (const sp of plan.add) under[tkey(math.floor(sp.x), math.floor(sp.y))] = true
       for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${tree[0]} (B296)`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, priority))
       const poleWait: RT.PoleWait = { specs: [], blockers: [] }
-      const early = RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add, clearJobs, old, RT.BEFORE_BREAK_TYPES, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority }, poleWait)
+      const early = RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add, clearJobs, old, RT.beforeBreak, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority }, poleWait)
       const staged = early.length > 0 || poleWait.specs.length > 0
       if (!staged) for (const e of old) clearJobs.push(JF.addClearJob(ctx.faction, e, priority))
       const g: FactoryGoal = {
@@ -4068,7 +4070,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
     } else if (e.kind === "belt") {
       // B201 (`m7-b199` seed 3333, min 104-194): the belts inside the edge's two modules carry its items too. An abandoned
       // growth (B20/B138) had already picked up the mall smelter's tail; the route stood whole to the moved port, the
-      // reconciler found "nothing missing" for 90 game-min and research stopped. Missing belt pieces of either module are
+      // reconciler found "nothing missing" for 90 game-min and research stopped. Missing belt and pipe pieces of either module are
       // re-placed like route pieces; never its machines (D49).
       const ends: BuildParts = { modules: [], routes: [], poles: [] }
       const inLayout = (id: string): boolean => LO.findModule(f.layout, id) !== undefined
@@ -4076,11 +4078,8 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         const id = LG.connectModule(f.graph, node, inLayout) ?? node
         if (inLayout(id) && f.graph.nodes[id]?.lifecycle === "built" && ends.modules.indexOf(id) < 0) ends.modules.push(id)
       }
-      const belts = checkBuild(ctx.surface, ctx.faction.force, f.layout, ends, (sp) => {
-        const t = prototypes.entity[sp.name]?.type
-        return t === "transport-belt" || t === "underground-belt" || t === "splitter"
-      }, ctx.faction)
-      for (const sp of belts.missing) check.missing.push(sp)
+      const lines = checkBuild(ctx.surface, ctx.faction.force, f.layout, ends, (sp) => RT.isLine(prototypes.entity[sp.name]?.type), ctx.faction)
+      for (const sp of lines.missing) check.missing.push(sp)
     }
     if (check.missing.length === 0 && check.misdirected.length === 0 && check.stale.length === 0 && check.intruders.length === 0) {
       // B83: every entity stands, but the edge's routes do not bring items to the consumer's port in the layout (a

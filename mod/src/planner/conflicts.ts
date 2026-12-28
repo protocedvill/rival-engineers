@@ -4,6 +4,7 @@
 // (strategy/factory.ts) then reroutes conflicting routes (reroute.ts) or gives up a conflicting module's location
 // (`abandonParts`), and the crew picks up what became useless, like a player deconstructing.
 
+import { BELT_PIECES, isBelt, isDirected, isLine, isPipe, LINE_PIECES, PIPE_PIECES } from "../world/line-pieces"
 import { isPassing } from "../world/passing"
 import { LuaEntity, LuaSurface } from "factorio:runtime"
 import { addClearJob, addPlaceJob, addUpgradeJob, claimClearJob, clearJobFor } from "../jobs/faction"
@@ -65,18 +66,27 @@ function ghostHasJob(faction: FactionState, ghost: LuaEntity): boolean {
   return j !== undefined && j.status !== "failed" && j.status !== "done"
 }
 
-const BELT_TYPES = ["transport-belt", "underground-belt", "splitter"]
 /**
- * M7c.8: route pieces that block a planned piece on their tile like a stale belt does: pipes too (seed 11, minute 780:
- * an older copy of a water route left a pipe-to-ground facing west where the new route's exit goes; the new entrance
- * connected to nothing and the sulfur plant had no water for an hour, "nothing missing").
+ * B573: the pipes beside planned pipe `e` that wait for pick-up. A pipe joins whatever pipe stands beside it, so one laid
+ * now would join the ends of an old line. Every stamp waits until they are gone: plans, growths and repairs.
  */
-const ROUTE_TYPES = [...BELT_TYPES, "pipe", "pipe-to-ground", "pump"]
+export function leavingPipesBeside(surface: LuaSurface, faction: FactionState, e: EntitySpec): LuaEntity[] {
+  if (!isPipe(prototypes.entity[e.name]?.type)) return []
+  const out: LuaEntity[] = []
+  for (const k of specTiles(e)) for (let d = 0; d < 4; d++) {
+    const x = keyX(k) + DX[d] + 0.5
+    const y = keyY(k) + DY[d] + 0.5
+    for (const p of findEntities(surface, { position: { x, y }, type: PIPE_PIECES, force: faction.force })) if (clearJobFor(faction, p) !== undefined) out.push(p)
+  }
+  return out
+}
 
 /**
  * B56: the faction's own belts, undergrounds and splitters on `e`'s tiles that are not `e` itself (seed 3333: a reroute
  * planned an underground exit where the old copy's belt still stood, so its ghost was never created and the coal never
  * arrived; repairs failed on the same ghost forever).
+ * M7c.8: pipes too (seed 11, minute 780: an older copy of a water route left a pipe-to-ground facing west where the new
+ * route's exit goes; the new entrance connected to nothing and the sulfur plant had no water for an hour, "nothing missing").
  */
 export function staleBeltsUnder(surface: LuaSurface, force: string, e: EntitySpec): LuaEntity[] {
   const out: LuaEntity[] = []
@@ -85,7 +95,7 @@ export function staleBeltsUnder(surface: LuaSurface, force: string, e: EntitySpe
   for (const k of specTiles(e)) {
     const x = keyX(k)
     const y = keyY(k)
-    for (const b of findEntities(surface, { area: { left_top: { x: x + 0.05, y: y + 0.05 }, right_bottom: { x: x + 0.95, y: y + 0.95 } }, type: ROUTE_TYPES, force })) {
+    for (const b of findEntities(surface, { area: { left_top: { x: x + 0.05, y: y + 0.05 }, right_bottom: { x: x + 0.95, y: y + 0.95 } }, type: LINE_PIECES, force })) {
       if (b.unit_number === undefined || seen[b.unit_number]) continue
       seen[b.unit_number] = true
       // The planned piece itself (B52's misdirected check handles a wrong direction of the same name).
@@ -143,12 +153,12 @@ function swappingInto(swaps: Record<number, string>, b: LuaEntity, e: EntitySpec
  * Entity types whose direction carries the plan (a belt's flow, an inserter's pickup side; M7c.8: the side a
  * pipe-to-ground goes underground, a pump's flow).
  */
-const DIRECTED: Record<string, boolean> = { "transport-belt": true, "underground-belt": true, splitter: true, inserter: true, loader: true, "loader-1x1": true, "pipe-to-ground": true, pump: true }
+const directed = (type: string): boolean => type === "inserter" || isDirected(type)
 
 /** B52: an own entity of `e`'s name at its position that faces another way (or is the other underground end). */
 function ownMisdirected(surface: LuaSurface, force: string, e: EntitySpec): LuaEntity | undefined {
   const found = findEntities(surface, { name: e.name, position: { x: e.x, y: e.y }, force, limit: 1 })[0]
-  if (found === undefined || !DIRECTED[found.type]) return undefined
+  if (found === undefined || !directed(found.type)) return undefined
   if (found.direction !== e.dir) return found
   if (e.ioType !== undefined && found.type === "underground-belt" && found.belt_to_ground_type !== e.ioType) return found
   return undefined
@@ -202,10 +212,10 @@ function ownBuilt(surface: LuaSurface, force: string, e: EntitySpec): LuaEntity 
   }
   // B381: a piece an open swap is turning into this one is it, on its way (neither missing nor stale). Only belt pieces
   // are swapped by tier reworks (review: skip the extra lookup for everything else).
-  if (BELT_TYPES.indexOf(prototypes.entity[e.name]?.type ?? "") < 0) return undefined
+  if (!isBelt(prototypes.entity[e.name]?.type)) return undefined
   const swaps = pendingSwaps(force)
   if (next(swaps)[0] === undefined) return undefined
-  for (const b of findEntities(surface, { position: { x: e.x, y: e.y }, type: ROUTE_TYPES, force })) if (swappingInto(swaps, b, e)) return b
+  for (const b of findEntities(surface, { position: { x: e.x, y: e.y }, type: LINE_PIECES, force })) if (swappingInto(swaps, b, e)) return b
   return undefined
 }
 
@@ -435,12 +445,12 @@ export function ghostBlockerKind(surface: LuaSurface, faction: FactionState, lay
       const key = `${b.name}@${bx},${by}@${keyDir(b.name, b.direction)}@${b.type === "underground-belt" ? b.belt_to_ground_type : ""}`
       if (planned()[key] === true) {
         // B410: only an older plan's layout copy still lists it (the B382 case for every route piece).
-        if (ROUTE_TYPES.indexOf(b.type) >= 0 && replacedInLayout(faction, e, b, key)) return { kind: "stale", at: { x, y }, blocker: b.name }
+        if (isLine(b.type) && replacedInLayout(faction, e, b, key)) return { kind: "stale", at: { x, y }, blocker: b.name }
         continue
       }
       // B345: a retired bootstrap site's machine is being picked up (its retire job, or the build's own clear job via
       // `evictSites`): retryable like a stale belt, not a reason to reject the build.
-      return { kind: ROUTE_TYPES.indexOf(b.type) >= 0 || retiredSitePart(faction, b) ? "stale" : "structure", at: { x, y }, blocker: b.name }
+      return { kind: isLine(b.type) || retiredSitePart(faction, b) ? "stale" : "structure", at: { x, y }, blocker: b.name }
     }
   }
   return { kind: "none", at: { x: math.floor(e.x), y: math.floor(e.y) } }
@@ -708,7 +718,7 @@ export function portSnapshot(surface: LuaSurface, force: string, layout: LayoutS
     // Any force: a vehicle or another force's entity on the tile counts (an inserter takes from a parked car's trunk).
     const es = findEntities(surface, { position: { x: t.x + 0.5, y: t.y + 0.5 } }).filter((e) => e.type !== "resource")
     if (es.length === 0) parts.push(`${label} ${t.x},${t.y}: empty`)
-    for (const e of es) parts.push(`${label} ${t.x},${t.y}: ${e.name} dir ${e.direction}${BELT_TYPES.indexOf(e.type) >= 0 ? ` ${lanes(e)}` : ""}`)
+    for (const e of es) parts.push(`${label} ${t.x},${t.y}: ${e.name} dir ${e.direction}${isBelt(e.type) ? ` ${lanes(e)}` : ""}`)
   }
   const near = findEntities(surface, { area: [[inner.x - 3, inner.y - 3], [inner.x + 4, inner.y + 4]], type: ["inserter", "assembling-machine", "furnace", "lab"], force })
   for (const e of near) {
@@ -762,14 +772,14 @@ export function cloggedBelts(surface: LuaSurface, force: string, layout: LayoutS
     for (const k of layout.routes[rid]?.tiles ?? []) routeTiles[k] = true
   }
   for (const spec of routeEntities(layout)) {
-    if (BELT_TYPES.indexOf(prototypes.entity[spec.name]?.type ?? "") < 0) continue
+    if (!isBelt(prototypes.entity[spec.name]?.type)) continue
     // B126 (m7c-cont12 seed 11, minute 780): a branch's merge splitter stands on the trunk's tile but belongs to the
     // branch route. Coal stranded in it could only leave by its branch-side output (B125 filters the trunk item to the
     // trunk side), which has no belt: it held the trunk's ore lane for good. Pieces on the edge's tiles count too.
     if (!routeSet[spec.owner] && !specTiles(spec).some((k) => routeTiles[k] === true)) continue
     const item = spec.carries
     if (item === undefined) continue
-    for (const e of findEntities(surface, { position: { x: spec.x, y: spec.y }, type: BELT_TYPES, force, limit: 1 })) {
+    for (const e of findEntities(surface, { position: { x: spec.x, y: spec.y }, type: BELT_PIECES, force, limit: 1 })) {
       if (e.unit_number === undefined || seen[e.unit_number]) continue
       if (foreignOn(e, (name) => name === item)) {
         seen[e.unit_number] = true
@@ -797,7 +807,7 @@ export function cloggedBelts(surface: LuaSurface, force: string, layout: LayoutS
   for (const e of partEntities(layout, { modules: [m.id], routes: [], poles: [] })) specs[string.format("%s@%g,%g", e.name, e.x, e.y)] = e
   const inside = (e: LuaEntity): boolean => e.position.x > m.rect.x && e.position.x < m.rect.x + m.rect.w && e.position.y > m.rect.y && e.position.y < m.rect.y + m.rect.h
   const t = portTile(m, p)
-  let todo = findEntities(surface, { position: { x: t.x + 0.5, y: t.y + 0.5 }, type: BELT_TYPES, force, limit: 1 })
+  let todo = findEntities(surface, { position: { x: t.x + 0.5, y: t.y + 0.5 }, type: BELT_PIECES, force, limit: 1 })
   while (todo.length > 0) {
     const e = todo.pop()!
     if (!e.valid || e.unit_number === undefined || seen[e.unit_number] || !inside(e)) continue
@@ -895,6 +905,16 @@ export function applyDiff(surface: LuaSurface, faction: FactionState, remove: En
   const pre = layout !== undefined ? preflightSpecs(surface, faction, layout, add, "an add list's tiles", planned) : undefined
   for (const e of add) {
     if (ownBuilt(surface, force, e) !== undefined) continue
+    const beside = leavingPipesBeside(surface, faction, e)
+    if (beside.length > 0) {
+      for (const p of beside) {
+        const id = clearJobFor(faction, p) as JobId
+        if (clearJobs.indexOf(id) < 0) clearJobs.push(id)
+      }
+      failed.push(`${e.owner}: ${e.name}@${e.x},${e.y} (beside a pipe that waits for pick-up)`)
+      failedSpecs.push(e)
+      continue
+    }
     const key = specKey(e)
     if (pre !== undefined && pre.blocked[key] !== undefined) {
       failed.push(`${e.owner}: ${e.name}@${e.x},${e.y}`)
@@ -1081,7 +1101,7 @@ export function mergeBranchOutlet(ms: { dir: number; x2: number; y2: number }): 
 }
 
 function beltOn(surface: LuaSurface, force: string, x: number, y: number): boolean {
-  return findEntities(surface, { position: { x: x + 0.5, y: y + 0.5 }, type: BELT_TYPES, force, limit: 1 }).length > 0
+  return findEntities(surface, { position: { x: x + 0.5, y: y + 0.5 }, type: BELT_PIECES, force, limit: 1 }).length > 0
 }
 
 /**

@@ -1,0 +1,67 @@
+import { addEdge, addNode, LogicalGraph, newGraph } from "../src/planner/logical"
+import type { GoalSpec } from "../src/strategy/design"
+import { PRIORITY_TARGETS, priorityNodes, priorityRoles } from "../src/strategy/priority-builds"
+import { eq, run, test } from "./harness"
+
+function node(g: LogicalGraph, role: string, lifecycle = "built", more: object = {}): void {
+  addNode(g, { id: role, role, kind: "module", lifecycle, ...more } as never)
+}
+const edge = (g: LogicalGraph, from: string, to: string): void => {
+  addEdge(g, { id: `${from}-${to}`, role: `${from}=>${to}`, kind: "belt", item: "x", from, to, toPort: "in" } as never)
+}
+const goal = (roles: string[], edges: [string, string][]): GoalSpec =>
+  ({ kind: "production", nodes: roles.map((role) => ({ role })), edges: edges.map(([from, to]) => ({ from, to })), techs: [] }) as unknown as GoalSpec
+const names = (r: Record<string, boolean>): string => {
+  const out: string[] = []
+  for (const [k] of pairs(r)) out.push(k as string)
+  return out.sort().join(" ")
+}
+
+test("B572: what a priority row still needs counts, through every unbuilt step", () => {
+  const g = newGraph()
+  node(g, "iron")
+  const specs = [
+    goal(["stock:roboport"], [["battery", "stock:roboport"], ["iron", "stock:roboport"]]),
+    goal(["battery"], [["acid", "battery"], ["iron", "battery"]]),
+    goal(["acid"], [["sulfur", "acid"]]),
+    // It feeds science as well: unbuilt, so the robots wait for it all the same.
+    goal(["sulfur"], [["iron", "sulfur"], ["sulfur", "science"]]),
+    goal(["science"], [["iron", "science"]]),
+  ]
+  eq(names(priorityRoles(g, specs)), "acid battery stock:roboport sulfur")
+})
+
+test("B572: a standing supplier others share is no priority build, one that only serves priority rows is", () => {
+  const g = newGraph()
+  for (const r of ["iron", "gears", "labs"]) node(g, r)
+  node(g, "stock:construction-robot", "built", { generator: "robot-cell" })
+  edge(g, "iron", "gears")
+  edge(g, "iron", "labs")
+  edge(g, "gears", "stock:construction-robot")
+  // B271: were the shared iron counted, every new mine would rank with the robots.
+  const mine = goal(["ore~7"], [["ore~7", "iron"]])
+  const parallel = goal(["gears~2"], [["iron", "gears~2"], ["gears~2", "stock:construction-robot"]])
+  const both = goal(["gears~3"], [["gears~3", "stock:construction-robot"], ["gears~3", "labs"]])
+  eq(names(priorityRoles(g, [mine, parallel, both])), "gears gears~2 stock:construction-robot")
+})
+
+test("B572: a new kind of priority build is one more target, and its whole chain follows", () => {
+  const g = newGraph()
+  node(g, "iron")
+  const specs = [goal(["walls"], [["bricks", "walls"]]), goal(["bricks"], [["iron", "bricks"]])]
+  eq(names(priorityRoles(g, specs)), "")
+  PRIORITY_TARGETS.push({ name: "test", row: (row) => row.role === "walls" })
+  eq(names(priorityRoles(g, specs)), "bricks iron walls", "the iron serves nothing else")
+  PRIORITY_TARGETS.pop()
+})
+
+test("B572: rows for hand-crafted buildings count once robots are coming (B326)", () => {
+  const g = newGraph()
+  node(g, "stock:stone-furnace", "built", { generatedStock: true })
+  node(g, "stock:battery")
+  eq(priorityNodes(g).join(" "), "stock:battery")
+  node(g, "stock:roboport", "planned", { generator: "roboport" })
+  eq(priorityNodes(g).join(" "), "stock:stone-furnace stock:battery stock:roboport")
+})
+
+run("priority-builds")

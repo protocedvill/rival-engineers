@@ -1,4 +1,4 @@
-import { goalJobs, feederGoals, hurryFeeders, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, plainEdges, foundSource, finishCut, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, buildsRobotsAll, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { goalJobs, feederGoals, hurryFeeders, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, plainEdges, foundSource, finishCut, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, priorityGoals, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { tkey } from "../src/planner/grid"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
@@ -15,11 +15,11 @@ test("B558: an urgent goal's unbuilt feeders go with it, through any depth", () 
   const oil = goal("building", { id: "g1" as FactoryGoal["id"], nodes: node("crude"), edges: edge("pump", "crude") })
   const pump = goal("planning", { id: "g2" as FactoryGoal["id"], nodes: node("pump"), edges: edge("crude", "pump") })
   const other = goal("building", { id: "g3" as FactoryGoal["id"], nodes: node("iron") })
-  const complex = goal("planning", { id: "g4" as FactoryGoal["id"], nodes: node("complex"), edges: edge("crude", "complex"), robots: true })
+  const complex = goal("planning", { id: "g4" as FactoryGoal["id"], nodes: node("complex"), edges: edge("crude", "complex"), priority: true })
   const ids = (l: FactoryGoal[]): string => l.map((g) => g.id as string).join(",")
   const within = (goals: FactoryGoal[]): Pick<FactoryState, "goals" | "graph"> => ({ goals, graph: { nodes: {}, nodeOrder: [], edges: {}, edgeOrder: [] } as unknown as FactoryState["graph"] })
   eq(ids(feederGoals(within([oil, pump, other, complex]), complex)), "g1,g2", "the oil field and its pump, once each; not the iron mine")
-  eq(ids(feederGoals(within([{ ...oil, robots: true }, pump, complex]), complex)), "g2", "one already ahead is left as it is, its own feeder is not")
+  eq(ids(feederGoals(within([{ ...oil, priority: true }, pump, complex]), complex)), "g2", "one already ahead is left as it is, its own feeder is not")
   eq(ids(feederGoals(within([{ ...oil, status: "done" }, { ...pump, kind: "power" }, complex]), complex)), "", "a built one needs nothing, power is above them")
 })
 
@@ -29,7 +29,7 @@ test("B570: the growth of a module an urgent goal takes from goes with it, and w
     edges: { e1: { id: "e1", kind: "belt", from: "n2", to: "n1", item: "iron-ore" } }, edgeOrder: ["e1"],
   } as unknown as FactoryState["graph"]
   const grow = (id: string, node: string): FactoryGoal => goal("building", { id: id as FactoryGoal["id"], kind: "grow", nodes: [], edges: [], growth: { node, units: 1 }, growBuild: { phase: "clear", clearJobs: [Number(id.slice(1)) as never], add: [], ghosts: [], placeJobs: [], priority: 85 } })
-  const urgent = goal("planning", { id: "g9" as FactoryGoal["id"], nodes: [], edges: [{ role: "smelter=>robots", from: "smelter", to: "robots" }] as unknown as FactoryGoal["edges"], robots: true })
+  const urgent = goal("planning", { id: "g9" as FactoryGoal["id"], nodes: [], edges: [{ role: "smelter=>robots", from: "smelter", to: "robots" }] as unknown as FactoryGoal["edges"], priority: true })
   const f = { goals: [grow("g1", "n1"), grow("g2", "n2"), grow("g3", "n3"), urgent], graph }
   eq(feederGoals(f, urgent).map((g) => g.id as string).join(","), "g1,g2", "the smelter's growth and its mine's; not the wall row's")
   const jobs: Record<number, { status: string; priority: number }> = { 1: { status: "open", priority: 85 }, 2: { status: "open", priority: 85 }, 3: { status: "open", priority: 85 } }
@@ -272,7 +272,7 @@ test("P80: urgent goals' jobs, and those of a goal one waits for, go ahead of ot
   eq(goalPriority({ restores: true }, 90, 100), 95, "an urgent one")
   eq(goalPriority({ hurried: true }, 90, 100), 95, "one it waits for")
   eq(goalPriority({ restores: true }, 98, 100), 99, "never at power's")
-  eq(goalPriority({ restores: true, robots: true }, 98, 100), 99, "nor with the robot bonus")
+  eq(goalPriority({ restores: true, priority: true }, 98, 100), 99, "nor with the robot bonus")
   const jobs: Record<number, { status: string; priority: number }> = { 1: { status: "open", priority: 90 }, 2: { status: "done", priority: 90 }, 3: { status: "claimed", priority: 90 }, 4: { status: "open", priority: 100 } }
   const goal: { hurried?: boolean } = {}
   const build = { priority: 90, clearJobs: [1, 2], placeJobs: [3, 4, 5] }
@@ -319,6 +319,7 @@ test("D94 (user, 2026-12-05, P69): a new provider for a science-chain consumer w
   eq(restoresSupplyAll(failing, [parallel, plastic]).join(","), "false,false", "failed twice (Codex review): it keeps its place in the queue")
 })
 
+const PG = (f: FactoryState, specs: GoalSpec[]): boolean[] => priorityGoals(f.graph, f.goals, specs)
 test("B271 (acc2): the goals building the robot hub row and its own feeders, once their other inputs are built", () => {
   const g = newGraph()
   addNode(g, { id: "n1", role: "electronic-circuit*>stock:construction-robot", kind: "module", lifecycle: "built" } as never)
@@ -331,9 +332,9 @@ test("B271 (acc2): the goals building the robot hub row and its own feeders, onc
     sp(["stock:construction-robot"], [["steel-plate>stock:construction-robot", "stock:construction-robot"], ["electronic-circuit*>stock:construction-robot", "stock:construction-robot"]]),
     sp(["battery>stock:construction-robot"], [["sulfuric-acid>battery>stock:construction-robot", "battery>stock:construction-robot"]]),
   ]
-  eq(buildsRobotsAll(f, specs, "stock:construction-robot").join(","), "false,true,true,false", "the science goal no; the steel feeder and the row yes; the battery row waits for its unbuilt acid")
+  eq(PG(f, specs).join(","), "false,true,true,false", "the science goal no; the steel feeder and the row yes; the battery row waits for its unbuilt acid")
   const failed = { ...f, goals: [{ status: "failed", nodes: [{ role: "stock:construction-robot" }] }, { status: "done", deferred: true, nodes: [{ role: "stock:construction-robot" }] }] } as unknown as FactoryState
-  eq(buildsRobotsAll(failed, specs, "stock:construction-robot")[2], false, "a row that failed twice keeps its place in the order")
+  eq(PG(failed, specs)[2], false, "a row that failed twice keeps its place in the order")
 })
 
 test("B298 (acc11 seed 3333): every stock row and its own feeders go first, not just the robots'", () => {
@@ -347,7 +348,7 @@ test("B298 (acc11 seed 3333): every stock row and its own feeders go first, not 
     sp(["stock:battery"], [["iron-plate*>stock:battery", "stock:battery"], ["copper-plate*>stock:battery", "stock:battery"]]),
     sp(["stock:storage-chest"], [["steel-plate>labs", "stock:storage-chest"]]),
   ]
-  eq(buildsRobotsAll(f, specs, "stock:construction-robot").join(","), "false,true,false", "the science row no; the battery stock row yes; a stock row fed by an unbuilt science node waits")
+  eq(PG(f, specs).join(","), "false,true,false", "the science row no; the battery stock row yes; a stock row fed by an unbuilt science node waits")
   // The chain under a stock row goes first too, from its first buildable layer: the battery row's acid comes from an
   // unbuilt sulfur row, whose water comes from a built pump.
   addNode(g, { id: "n3", role: "water>sulfur>chemical-science-pack*>labs", kind: "module", lifecycle: "built" } as never)
@@ -355,8 +356,9 @@ test("B298 (acc11 seed 3333): every stock row and its own feeders go first, not 
     sp(["advanced-circuit>chemical-science-pack*>labs"], [["copper-plate>labs", "advanced-circuit>chemical-science-pack*>labs"]]),
     sp(["battery>stock:construction-robot"], [["sulfur>chemical-science-pack*>labs", "battery>stock:construction-robot"], ["iron-plate*>stock:battery", "battery>stock:construction-robot"]]),
     sp(["sulfur>chemical-science-pack*>labs"], [["water>sulfur>chemical-science-pack*>labs", "sulfur>chemical-science-pack*>labs"], ["sulfur>chemical-science-pack*>labs", "chemical-science-pack*>labs"]]),
+    sp(["stock:construction-robot"], [["battery>stock:construction-robot", "stock:construction-robot"]]),
   ]
-  eq(buildsRobotsAll(f, chain, "stock:construction-robot").join(","), "false,false,true", "the unbuilt sulfur row under the battery row goes first (it may feed science too); the battery row waits for it")
+  eq(PG(f, chain).join(","), "false,false,true,false", "the unbuilt sulfur row under the battery row goes first (it may feed science too); the battery row waits for it")
 })
 
 test("B326 (Codex review): a generated stock row opened before robots keeps its place; once robots come it goes first", () => {
@@ -367,12 +369,12 @@ test("B326 (Codex review): a generated stock row opened before robots keeps its 
     { kind: "production", nodes: [{ role: "stock:stone-furnace", generatedStock: true }], edges: [{ from: "iron-plate*>mall", to: "stock:stone-furnace" }], techs: [] },
     { kind: "production", nodes: [{ role: "stock:battery" }], edges: [{ from: "iron-plate*>mall", to: "stock:battery" }], techs: [] },
   ] as unknown as GoalSpec[]
-  eq(buildsRobotsAll(f, specs, "stock:construction-robot").join(","), "false,true", "no robots yet: the furnace mall row waits its turn; a supply stock row still goes first (B298)")
+  eq(PG(f, specs).join(","), "false,true", "no robots yet: the furnace mall row waits its turn; a supply stock row still goes first (B298)")
   const feeder = [{ kind: "production", nodes: [{ role: "stone-brick>stock:stone-furnace" }], edges: [{ from: "stone-brick>stock:stone-furnace", to: "stock:stone-furnace" }], techs: [] }] as unknown as GoalSpec[]
   addNode(g, { id: "n3", role: "stock:stone-furnace", kind: "sink", generatedStock: true, lifecycle: "built" } as never)
-  eq(buildsRobotsAll(f, feeder, "stock:construction-robot").join(","), "false", "nor does a feeder of a built generated row")
+  eq(PG(f, feeder).join(","), "false", "nor does a feeder of a built generated row")
   addNode(g, { id: "n2", role: "stock:construction-robot", kind: "sink", generator: "robot-cell", lifecycle: "planned" } as never)
-  eq(buildsRobotsAll(f, specs, "stock:construction-robot").join(","), "true,true", "robots coming: generated rows serve construction (B205, D88)")
+  eq(PG(f, specs).join(","), "true,true", "robots coming: generated rows serve construction (B205, D88)")
 })
 
 test("B285: an upgrade with open swap jobs and no progress for stallTicks is stuck", () => {
@@ -477,12 +479,12 @@ test("P122: a row waits until its supplier, and what feeds that, can carry it", 
   const chain = growthFirst(f, [row("b", 2.6), row("smelt", 9, "mine"), grow("mine", "n1")], () => 0, 3, [0.7, 0.2, 0])
   eq(chain.limits!.join(","), "0.7,0.7,0.7", "the rank passes down the chain")
   const net = growthFirst(f, [row("b", 2.6), row("smelt", 9, "mine"), grow("mine", "n1"), grow("other", "n3")], () => 0, 3, undefined, [true, false, false, false])
-  eq(net.robots.join(","), "true,true,true,false", "what a robot row waits for takes the robots' place, down the chain, ranked or not")
+  eq(net.priority.join(","), "true,true,true,false", "what a robot row waits for takes the robots' place, down the chain, ranked or not")
   eq(net.why[0] ?? "-", "smelt grows first (P122)", "B571: and it waits itself")
-  const port = growthFirst(f, [row("copper-cable>stock:roboport", 2.6), grow("smelt", "n2")], () => 0, 3)
-  eq(`${port.why[0] ?? "-"} ${port.robots.join(",")}`, "smelt grows first (P122) true,true", "so does a row that only feeds the roboports, whatever else it lacks (B553)")
+  const port = growthFirst(f, [row("cable", 2.6), grow("smelt", "n2"), row("stock:roboport", 1, "cable")], () => 0, 3)
+  eq(`${port.why[0] ?? "-"} ${port.priority.join(",")}`, "smelt grows first (P122) true,true,false", "so does a row that only feeds the roboports, whatever else it lacks (B553)")
   eq(why([row("b>stock:pipe", 2.6), grow("smelt", "n2")])[0] ?? "-", "smelt grows first (P122)", "other stock rows wait")
-  eq(growthFirst(f, specs, () => 0, 3, undefined, [true, false, false]).robots.join(","), "true,false,false", "a robot row that does not wait passes nothing on")
+  eq(growthFirst(f, specs, () => 0, 3, undefined, [true, false, false]).priority.join(","), "true,false,false", "a robot row that does not wait passes nothing on")
   // Two goals that feed each other's supplier: neither waits.
   const loop = [row("mine", 9), row("smelt", 9, "mine")]
   eq(why(loop)[0] ?? "-", "-", "no deadlock")

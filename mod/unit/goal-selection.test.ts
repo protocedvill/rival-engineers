@@ -45,13 +45,13 @@ test("M7c: a production goal feeding a building goal's unfed input starts while 
 })
 
 test("B271: the robot hub's goals go before the other production goals, and may start while one builds", () => {
-  const specs = [spec("production"), spec("production"), spec("production", { buildsRobots: true })]
+  const specs = [spec("production"), spec("production"), spec("production", { priority: true })]
   const idle = selectGoals(specs, state())
   eq(idle.decisions[0].index, 2, "the robot row's goal is decided first")
   eq(idle.decisions[0].action, "start")
   const busy = selectGoals(specs, state({ active: { production: true } }))
   eq(busy.decisions.filter((d) => d.action === "start").map((d) => d.index).join(","), "2", "only the robot row's goal starts beside the active one")
-  const research = selectGoals([spec("production", { buildsRobots: true, techs: ["robotics"] })], state())
+  const research = selectGoals([spec("production", { priority: true, techs: ["robotics"] })], state())
   eq(research.decisions[0].waiting, "production waits for research: robotics", "it still waits for its research")
 })
 
@@ -227,7 +227,7 @@ test("P93 (rr68 seed 4819313): an upgrade starts beside other builds, up to the 
 })
 
 test("P107: the goal whose ore or oil the search found goes after urgent and robot goals, before the rest", () => {
-  const specs = [spec("production", { limits: 0.9 }), spec("power"), spec("production", { limits: 0.1, foundSource: true }), spec("production", { buildsRobots: true }), spec("production", { restoresSupply: true })]
+  const specs = [spec("production", { limits: 0.9 }), spec("power"), spec("production", { limits: 0.1, foundSource: true }), spec("production", { priority: true }), spec("production", { restoresSupply: true })]
   const order = (rankByLimit: boolean): string => selectGoals(specs, state({ rankByLimit })).decisions.map((d) => d.index).join(",")
   eq(order(true), "4,3,2,0,1", "whatever holds science back most")
   eq(order(false), "4,3,2,0,1", "in the design's order too")

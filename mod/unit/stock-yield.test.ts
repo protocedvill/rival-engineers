@@ -3,8 +3,8 @@ import type { LayoutState } from "../src/planner/layout"
 import { tapSplitters, Use, uses } from "../src/strategy/stock-yield"
 import { eq, run, test } from "./harness"
 
-function node(g: LogicalGraph, id: string, role: string, kind = "module"): void {
-  addNode(g, { id, role, kind, lifecycle: "built", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] } } as never)
+function node(g: LogicalGraph, id: string, role: string, kind = "module", generatedStock?: boolean): void {
+  addNode(g, { id, role, kind, generatedStock, lifecycle: "built", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] } } as never)
 }
 function edge(g: LogicalGraph, from: string, to: string, kind = "belt"): void {
   addEdge(g, { id: `${from}-${to}`, role: `${from}=>${to}`, kind, item: "steel-plate", from, to, toPort: "in" } as never)
@@ -17,9 +17,9 @@ function graph(): LogicalGraph {
   node(g, "blue", "chemical-science-pack")
   node(g, "labs", "labs", "labs")
   node(g, "power", "power", "power")
-  node(g, "chests", "steel-chest>stock:storage-chest")
-  node(g, "storage", "stock:storage-chest")
-  node(g, "pump", "stock:pump")
+  node(g, "chests", "steel-chest>stock:radar")
+  node(g, "storage", "stock:radar", "sink", true)
+  node(g, "pump", "stock:pump", "sink", true)
   node(g, "port", "stock:roboport")
   for (const to of ["eng", "chests", "pump", "port"]) edge(g, "steel", to)
   edge(g, "eng", "blue")
@@ -44,7 +44,7 @@ test("P97: a row serves science or power when anything it makes gets there; a po
   eq(u.eng, Use.Science)
   eq(u.chests, Use.Stock)
   eq(u.pump, Use.Stock)
-  eq(u.port, Use.Robots)
+  eq(u.port, Use.Priority)
 })
 
 test("P97 (ll73 seed 4361783): each split puts the science side first when the other side is stock only", () => {

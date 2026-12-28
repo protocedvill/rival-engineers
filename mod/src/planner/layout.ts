@@ -2,6 +2,7 @@
 // overlay on the terrain model (grid.ts): the router and placement read both. Plain tables, so it lives in `storage`.
 // Pure: no Factorio globals.
 
+import { isBelt } from "../world/line-pieces"
 import { ProtoFacts } from "../modules/facts"
 import { portOutsideTile, Transform, transformRect } from "../modules/geometry"
 import { rateOf, rotateVec } from "../modules/rates"
@@ -304,10 +305,6 @@ export function portApproach(m: PlacedModule, p: Port): Vec {
   const o = portOutside(m, p)
   const t = portTile(m, p)
   return { x: 2 * o.x - t.x, y: 2 * o.y - t.y }
-}
-
-function isBelt(type: string | undefined): boolean {
-  return type === "transport-belt" || type === "underground-belt" || type === "splitter"
 }
 
 /**

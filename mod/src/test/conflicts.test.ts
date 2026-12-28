@@ -1009,6 +1009,23 @@ describe("faction conflicts", () => {
     })
   })
 
+  test("B573: a growth or repair lays no pipe beside an old one that waits for pick-up", () => {
+    const lab = createLab(24)
+    const a = faction(lab, "pipe-beside", 30, 0)
+    const s = lab.surface
+    const x = math.floor(lab.origin.x) + 0.5
+    const y = math.floor(lab.origin.y) + 0.5
+    const old = s.create_entity({ name: "pipe", position: { x, y }, force: a.force })!
+    const job = addClearJob(a, old)
+    const add = [{ name: "pipe", x: x + 1, y, dir: 0, owner: "route:x" }] as never
+    const first = applyDiff(s, a, [], add, {})
+    assert(first.failed.length === 1 && first.ghosts.length === 0, `it waits (${first.failed.join("; ")})`)
+    assert(first.clearJobs.length === 1 && first.clearJobs[0] === job, "for that pick-up")
+    old.destroy()
+    const then = applyDiff(s, a, [], add, {})
+    assert(then.failed.length === 0 && then.ghosts.length === 1, `then it is laid (${then.failed.join("; ")})`)
+  })
+
   test("P97: a tap splitter serves the side that goes first, and the other side takes what backs up", () => {
     const lab = createLab(24)
     const a = faction(lab, "tap-first", 30, 0)

@@ -123,12 +123,7 @@ function roomLeft(f: FactoryState, id: string, booked: Record<string, number>): 
   if (p === undefined || p.item === undefined || !tappable(f, p.role)) return 0
   const used = booked[id] ?? 0
   const m = findModule(f.layout, (p.alias ?? p.id) as never)
-  let potential: number | undefined
-  if (p.generator === "pumpjack-field") {
-    const faction = getFaction(f.faction)
-    if (faction !== undefined && m !== undefined) potential = OIL.fieldPotential(factionSurface(faction), faction.force, m, p.item)
-  }
-  const room = spareForNode(p, used, potential)
+  const room = spareForNode(p, used, wellsGive(f, p))
   if (room < -1e-6) return 0
   // B265 (Codex review): a short provider is offered only while idle (no belt edge out: the Layers14 case), with no
   // sealed input of its own. A short mark can also mean a full belt (`reconcile.ts`), whose route a tap would join
@@ -144,6 +139,42 @@ function roomLeft(f: FactoryState, id: string, booked: Record<string, number>): 
 /** `roomLeft` of one producer. */
 export function roomOf(f: FactoryState, id: string): number {
   return roomLeft(f, id, bookings(f))
+}
+
+/** What the wells of pumpjack field `p` give now; undefined for anything else. */
+function wellsGive(f: FactoryState, p: LogicalNode): number | undefined {
+  if (p.generator !== "pumpjack-field" || p.item === undefined) return undefined
+  const m = findModule(f.layout, (p.alias ?? p.id) as never)
+  const faction = getFaction(f.faction)
+  return faction !== undefined && m !== undefined ? OIL.fieldPotential(factionSurface(faction), faction.force, m, p.item) : undefined
+}
+
+/**
+ * B574: what each standing producer of `item` can make beyond what is booked of it, by role; its belts into `ports` do not
+ * count as booked (a retiring mine's consumers: what is planned there is what it would take over), unless it had them
+ * before (`had`, as in `RetireRecord`): those carry what it gave already. `growth`: what it is
+ * proven able to add by growing. None from one that is retiring, or that takes no new consumer unless it feeds one of
+ * `ports` already.
+ */
+export function freeOutput(f: FactoryState, item: string, ports: Record<string, boolean>, had: string[]): { free: Record<string, number>; growth: Record<string, number> } {
+  const booked = bookings(f)
+  const there: Record<string, number> = {}
+  for (const id of f.graph.edgeOrder) {
+    const e = f.graph.edges[id]
+    if (e.kind === "belt" && e.from !== undefined && e.toPort !== undefined && ports[`${e.to}.${e.toPort}`] === true && had.indexOf(`${f.graph.nodes[e.from]?.role}@${e.to}.${e.toPort}`) < 0) there[e.from] = (there[e.from] ?? 0) + edgeDraw(e, f.graph)
+  }
+  const free: Record<string, number> = {}
+  const growth: Record<string, number> = {}
+  for (const id of f.graph.nodeOrder) {
+    const p = f.graph.nodes[id]
+    if (p.item !== item || p.lifecycle !== "built" || f.retiring?.[p.role] !== undefined) continue
+    const open = tappable(f, p.role)
+    if (there[id] === undefined && !open) continue
+    const room = spareForNode(p, math.max(0, (booked[id] ?? 0) - (there[id] ?? 0)), wellsGive(f, p))
+    free[p.role] = math.max(0, room)
+    if (open && room > -1e-6 && !CS.has(f.constraints, "providerShort", p.role)) growth[p.role] = growableInPlace(f, id, item)
+  }
+  return { free, growth }
 }
 
 /**
@@ -269,6 +300,11 @@ function chainDraws(g: LogicalGraph): Record<string, number> {
       if (total > 0) rate = math.max(rate, ((inputCapacity(c, e.item) ?? 0) * e.plannedRate) / total)
     }
     edges.push({ from: g.nodes[e.from].role, to: c.role, item: e.item, rate })
+  }
+  // What the crew takes from a module's chests is one more consumer (review), as in the design (B337).
+  for (const n of nodes) {
+    const crew = nodeByRole(g, n.role)?.measured?.depotDraw
+    if (crew !== undefined && crew > 0) edges.push({ from: n.role, to: "<crew>", item: n.item, rate: crew })
   }
   return requiredRates(nodes, edges)
 }

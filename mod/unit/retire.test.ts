@@ -1,5 +1,5 @@
-import { eq, ok, run, test } from "./harness"
-import { hasOpenPort, beginRetire, mineDrainRate, mineShortIn, pruneRetiring, replacement, RetireFeed, RetireRecord, shouldRebuild, shouldRetire, smallHeirs, stillMakes, takeOver } from "../src/strategy/retire"
+import { eq, run, test } from "./harness"
+import { beginRetire, mineDrainRate, mineShortIn, pruneRetiring, replacement, RetireFeed, RetireRecord, shouldRebuild, shouldRetire, smallHeirs, stillMakes, takenByOther, Takeover, takeOver } from "../src/strategy/retire"
 
 // T1: D76 retirement (replaces goalpost 1's verified handover). A retiring provider keeps producing until its drills run
 // dry or every consumer port it feeds is also fed by a built provider that did not feed that port when it began.
@@ -127,25 +127,32 @@ test("retire: a mine falls short when its first drills run dry, not when its las
   eq(mineShortIn([], 5, 0, 0.1), math.huge, "no drills")
 })
 
-test("P92: connected replacements take over only what they can make together, less what they took over before", () => {
+const shares = (t: Takeover[] | undefined): string => (t === undefined ? "stays" : t.map((x) => `${x.role}@${x.port}:${string.format("%g", x.share)}`).join(" "))
+
+test("B574 (P92, B484): connected mines must be able to make what the old one still makes, less what they took over before", () => {
   const records: Record<string, RetireRecord> = {}
   const feeds = [feed("ore~6", "a.in"), feed("ore~6", "b.in"), feed("old", "b.in")]
   beginRetire(records, "ore~6", "n147", 100, "falls short", feeds)
   const r = records["ore~6"]
   const now = [...feeds, feed("ore/3~2", "a.in"), feed("ore/3~2", "b.in")]
   eq(replacement(r, now), "ore/3~2", "connected to every port")
-  eq(takeOver(r, now, 8, { "ore/3~2": 4, old: 20 }, {}), undefined, "4/s cannot replace 8/s, and the port's old feed does not count")
-  eq(takeOver(r, now, 2, { "ore/3~2": 4 }, {})?.["ore/3~2"], 2)
-  eq(takeOver(r, now, 3, { "ore/3~2": 4 }, { "ore/3~2": 2 }), undefined, "2 of its 4 are taken")
-  const two = takeOver(r, [...now, feed("ore~11", "b.in")], 8, { "ore/3~2": 4, "ore~11": 10 }, {})
-  eq(two?.["ore/3~2"], 4)
-  eq(two?.["ore~11"], 4, "two replacements together")
-  eq(takeOver(r, [...now, feed("ore~11", "b.in", false)], 8, { "ore/3~2": 4, "ore~11": 10 }, {}), undefined, "one still being built does not count")
-  ok(takeOver(r, now, 0, {}, {}) !== undefined, "a mine that makes nothing goes")
-  // B543 (c1keptfix seed 98765, 3.92 h): the 1/s mine ran flat out for others and counted as 1/s free.
-  eq(takeOver(r, now, 1, { "ore/3~2": 1 }, {}, { "ore/3~2": 1 }), undefined, "what it makes for others is not free")
-  eq(takeOver(r, now, 1, { "ore/3~2": 4 }, {}, { "ore/3~2": 3 })?.["ore/3~2"], 1, "the rest is")
-  eq(takeOver(r, now, 1, { "ore/3~2": 4 }, { "ore/3~2": 2 }, { "ore/3~2": 3 })?.["ore/3~2"], 1, "what it took over is in what it makes: not counted twice")
+  eq(shares(takeOver(r, now, 8, { free: { "ore/3~2": 4, old: 20 }, growth: {} }, [])), "stays", "4/s cannot replace 8/s, and the port's old feed does not count")
+  eq(shares(takeOver(r, now, 2, { free: { "ore/3~2": 4 }, growth: {} }, [])), "ore/3~2@a.in:1 ore/3~2@b.in:1")
+  eq(shares(takeOver(r, now, 3, { free: { "ore/3~2": 4 }, growth: {} }, [{ role: "ore/3~2", port: "b.in", share: 2 }])), "stays", "2 of its 4 are taken on a shared port")
+  eq(shares(takeOver(r, [...now, feed("ore/3~2", "c.in")], 3, { free: { "ore/3~2": 4 }, growth: {} }, [{ role: "ore/3~2", port: "c.in", share: 2 }])), "ore/3~2@a.in:1.5 ore/3~2@b.in:1.5", "a belt elsewhere is in its bookings already: not counted twice")
+  eq(shares(takeOver(r, now, 3, { free: { "ore/3~2": 4 }, growth: {} }, [{ role: "ore/3~2", port: "c.in", share: 2 }])), "stays", "promised to a port whose belt is not planned yet")
+  eq(shares(takeOver(r, [...now, { ...feed("ore/3~2", "c.in"), rate: 0.5 }], 3, { free: { "ore/3~2": 4 }, growth: {} }, [{ role: "ore/3~2", port: "c.in", share: 2 }])), "stays", "its belt there carries 0.5 of the 2/s promised")
+  eq(shares(takeOver(r, [...now, feed("ore~11", "b.in")], 8, { free: { "ore/3~2": 4, "ore~11": 10 }, growth: {} }, [])), "ore/3~2@a.in:4 ore~11@b.in:4", "two replacements together")
+  eq(shares(takeOver(r, [...now, feed("ore~11", "b.in", false)], 8, { free: { "ore/3~2": 4, "ore~11": 10 }, growth: {} }, [])), "stays", "one still being built does not count")
+  eq(shares(takeOver(r, now, 0, { free: {}, growth: {} }, [])), "", "a mine that makes nothing goes")
+})
+
+test("B574 (review): a promise ends when another mine feeds the port", () => {
+  const t = { role: "ore~9", port: "a.in", share: 2 }
+  eq(takenByOther(t, [], {}), false, "nobody feeds it yet")
+  eq(takenByOther(t, [feed("ore", "a.in")], { ore: true }), false, "only the retiring mine")
+  eq(takenByOther(t, [feed("ore~3", "a.in")], {}), true, "another mine")
+  eq(takenByOther(t, [feed("ore~3", "a.in"), feed("ore~9", "a.in")], {}), false, "both")
 })
 
 test("B543: a retiring mine is judged by its best reading, less its dry drills", () => {
@@ -154,18 +161,25 @@ test("B543: a retiring mine is judged by its best reading, less its dry drills",
   eq(stillMakes(0, 5, 0), 0, "it never made anything")
 })
 
-test("B489 (pp76rand seed 6752307): a mine freed for its sealed ports first needs its open ports' new feeds to match it", () => {
+test("B574 (B259, B486, B489): a port that takes one feed only is covered by any mine with free capacity, or the old mine stays", () => {
   const records: Record<string, RetireRecord> = {}
-  const feeds = [feed("ore", "a.in"), feed("ore", "b.in"), feed("ore", "c.in")]
+  const rated = (role: string, port: string, rate: number): RetireFeed => ({ ...feed(role, port), rate })
+  const feeds = [rated("ore", "a.in", 1), rated("ore", "b.in", 3), rated("ore", "c.in", 1)]
   beginRetire(records, "ore", "n17", 0, "falls short", feeds, true)
   const r = records.ore
   const sealed = { "b.in": true, "c.in": true }
   const now = [...feeds, feed("ore~3", "a.in")]
-  eq(replacement(r, now, sealed), "", "B486: free to go")
-  ok(hasOpenPort(r, now, sealed))
-  eq(takeOver(r, now, 6.5, { "ore~3": 2 }, {}), undefined, "6.5/s against 2/s: it stays")
-  eq(takeOver(r, now, 1.5, { "ore~3": 2 }, {})?.["ore~3"], 1.5, "nearly dry: it goes")
-  ok(!hasOpenPort(r, feeds, { "a.in": true, ...sealed }), "only sealed ports: B259 decides")
+  eq(replacement(r, now, sealed), "", "nothing left to connect while it stands")
+  eq(shares(takeOver(r, now, 6.5, { free: { "ore~3": 2 }, growth: {} }, [], sealed)), "stays", "B489: 6.5/s against 2/s")
+  eq(shares(takeOver(r, now, 1.5, { free: { "ore~3": 2 }, growth: {} }, [], sealed)), "ore~3@a.in:0.3 ore~3@b.in:0.9 ore~3@c.in:0.3", "nearly dry: it goes")
+  eq(shares(takeOver(r, now, 5, { free: { "ore~3": 1, "ore~9": 4 }, growth: {} }, [], sealed)), "ore~3@a.in:1 ore~9@b.in:3 ore~9@c.in:1", "an unconnected mine covers the sealed ports")
+  eq(shares(takeOver(r, now, 5, { free: { "ore~3": 0.5, "ore~9": 9 }, growth: {} }, [], sealed)), "stays", "but not the open one: its consumer would be left with 0.5/s")
+  const all = { "a.in": true, ...sealed }
+  eq(shares(takeOver(r, feeds, 7.5, { free: { "ore~9": 3 }, growth: {} }, [], all)), "stays", "every port sealed: it went at once before, making 7.5/s")
+  const room = { free: { "ore~9": 3 }, growth: { "ore~9": 5 } }
+  eq(shares(takeOver(r, feeds, 7.5, room, [], all)), "ore~9@a.in:1.5 ore~9@b.in:1.5 ore~9@b.in:3 ore~9@c.in:1.5", "proven growth counts, as nothing would start it while the old mine stands")
+  eq(shares(takeOver(r, now, 6.5, { free: { "ore~3": 0.5 }, growth: { "ore~3": 9 } }, [], sealed)), "stays", "not for an open port: its new mine is connected and grows by itself")
+  eq(shares(takeOver(r, feeds, 0.5, { free: { "ore~9": 3 }, growth: {} }, [], all)), "ore~9@a.in:0.1 ore~9@b.in:0.3 ore~9@c.in:0.1", "B259: one on its last ore does not hold them")
 })
 
 test("B511: mines that together spare less than half of what the one-feed ports need are too small (ch10fix seed 98765)", () => {

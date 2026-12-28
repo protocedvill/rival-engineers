@@ -287,7 +287,7 @@ function read.goals(_, name)
   if snap == nil then return { none = true } end
   local specs = {}
   for i, sp in ipairs(snap.specs) do
-    specs[i] = { kind = sp.kind, role = sp.growth and sp.growth.role or sp.roles and sp.roles[1], held = sp.heldBy, robots = sp.buildsRobots, restores = sp.restoresSupply, limits = sp.limits, waits = sp.waitsFor }
+    specs[i] = { kind = sp.kind, role = sp.growth and sp.growth.role or sp.roles and sp.roles[1], held = sp.heldBy, robots = sp.priority, restores = sp.restoresSupply, limits = sp.limits, waits = sp.waitsFor }
   end
   return { stage = snap.stage, active = snap.state.active, stalled = snap.state.stalled, planning = snap.state.planning, growsStarved = snap.state.growsStarved, specs = specs }
 end

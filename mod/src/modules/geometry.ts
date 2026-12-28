@@ -1,6 +1,7 @@
 // Module geometry: entity footprints, tile occupancy and the placement transforms (rotation, mirroring).
 // Pure: no Factorio globals.
 
+import { isBelt } from "../world/line-pieces"
 import { ProtoFacts } from "./facts"
 import { Dir, EAST, ModuleDef, ModuleEntity, Port, Rect, Vec, WEST } from "./types"
 
@@ -68,7 +69,7 @@ export function beltLeaks(def: { footprint: { w: number; h: number }; entities: 
   }
   for (const e of def.entities) {
     const type = facts.entity(e.name)?.type
-    if (type !== "transport-belt" && type !== "underground-belt" && type !== "splitter") continue
+    if (!isBelt(type)) continue
     if (type === "underground-belt" && e.ioType === "input") continue
     const dir = e.dir ?? 0
     const v = dirVec(dir)

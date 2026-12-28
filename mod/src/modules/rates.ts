@@ -18,6 +18,7 @@
 // 5. Steam power: min(boilers, engines, pumps) in watts → output "electricity". Electric demand of the module's
 //    consumers (max, without drain) → input "electricity".
 
+import { isBelt } from "../world/line-pieces"
 import { EntityFacts, ProtoFacts } from "./facts"
 import { entityRect, tileKey } from "./geometry"
 import { Dir, MachineCount, ModuleEntity, ModuleRates, Port, Rate } from "./types"
@@ -55,7 +56,6 @@ export function rotateVec(v: { x: number; y: number }, dir: Dir | undefined): { 
   return { x: v.x, y: v.y }
 }
 
-const BELT_TYPES: Record<string, boolean> = { "transport-belt": true, "underground-belt": true, splitter: true }
 const CRAFTER_TYPES: Record<string, boolean> = { "assembling-machine": true, furnace: true }
 
 type NodeKind = "crafter" | "drill" | "lab"
@@ -270,7 +270,7 @@ function linkInserters(ctx: RateCtx, hand: number): void {
     const to = at({ x: e.x + dv.x, y: e.y + dv.y })
     const fromName = from !== undefined ? entities[from].name : undefined
     const fromFacts = fromName !== undefined ? facts.entity(fromName) : undefined
-    const fromBelt = fromFacts !== undefined && BELT_TYPES[fromFacts.type] === true
+    const fromBelt = isBelt(fromFacts?.type)
     const cap = inserterCapacity(f, hand, fromBelt)
     const target = to !== undefined ? facts.entity(entities[to].name) : undefined
     // A burner inserter refuels from the fuel it carries: self-sufficient when it feeds a burner from a fuel belt.

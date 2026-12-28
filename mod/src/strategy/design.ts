@@ -31,6 +31,7 @@ import { solveNow, SolveResult } from "./solver"
 import type { Rebuild, RebuildDemand } from "./retire"
 import { addEntities, buildSeconds, BuildEstimate } from "./power-choice"
 import { stockChestSlots } from "./mall-stock"
+import { ROBOT_ITEMS } from "./priority-builds"
 
 /** A module kind: a generator, or "curated" (params.id names the curated module). */
 export type ModuleKind = GeneratorName | "curated"
@@ -316,9 +317,8 @@ export const STORAGE_STOCK = 10
 export function robotStock(researched: (this: void, tech: string) => boolean, enabled: (this: void, recipe: string) => boolean): { item: string; perSecond: number }[] {
   if (!researched("construction-robotics")) return []
   const out: { item: string; perSecond: number }[] = []
-  if (enabled("construction-robot")) out.push({ item: "construction-robot", perSecond: ROBOT_STOCK / STOCK_FILL_SECONDS })
-  if (enabled("roboport")) out.push({ item: "roboport", perSecond: ROBOPORT_STOCK / STOCK_FILL_SECONDS })
-  if (enabled("storage-chest")) out.push({ item: "storage-chest", perSecond: STORAGE_STOCK / STOCK_FILL_SECONDS })
+  const count: Record<string, number> = { "construction-robot": ROBOT_STOCK, roboport: ROBOPORT_STOCK, "storage-chest": STORAGE_STOCK }
+  for (const item of ROBOT_ITEMS) if (enabled(item)) out.push({ item, perSecond: count[item] / STOCK_FILL_SECONDS })
   return out
 }
 

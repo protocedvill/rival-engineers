@@ -4,11 +4,14 @@
 // ghost is selected), then ghosts on the faction's force with place (and fuel) jobs, so the crew build it physically.
 // The Factory Graph of a plan is exported to JSON for tools/render (D29).
 
+import * as LP from "../world/line-pieces"
+/** Re-exported for factory.ts, whose main chunk is at the local limit. */
+export { isLine, LINE_PIECES } from "../world/line-pieces"
 import { isPassing } from "../world/passing"
 import * as PF from "../profiling"
 import { evictableTiles } from "../strategy/evict"
 import type { JobId, RouteId } from "../shared/ids"
-import { hardGhostFailure, obstaclesFor, preflightSpecs, specTiles, staleUnderRoutes, staleUnderSpecs, tuneMergeSplitters, tuneTapSplitters } from "./conflicts"
+import { hardGhostFailure, leavingPipesBeside, obstaclesFor, preflightSpecs, specTiles, staleUnderRoutes, staleUnderSpecs, tuneMergeSplitters, tuneTapSplitters } from "./conflicts"
 
 export { tuneMergeSplitters, tuneTapSplitters }
 export { requestCorridor } from "./terrain"
@@ -338,12 +341,9 @@ export function growthClaimView(name: string, surface: LuaSurface, base: Terrain
   return view
 }
 
-/** Own pieces whose pickup a plan may route over (fx1 seed 11 g85): belts, undergrounds and splitters. */
-const LEAVING_TYPES = ["transport-belt", "underground-belt", "splitter"]
-
 /**
- * fx1 seed 11 (g85): the faction's belt pieces queued for pickup (an open or claimed clear job) on `surface`, by every
- * tile they cover (a splitter covers two). Pre-soak review: clear jobs only (cached by kind), not the whole board.
+ * fx1 seed 11 (g85): the faction's belt and pipe pieces (B573) queued for pickup (an open or claimed clear job) on `surface`,
+ * by every tile they cover (a splitter covers two): a plan may route over them. Pre-soak review: clear jobs only (cached by kind), not the whole board.
  * B519: and the splitters a kept line's belt is being swapped in over.
  */
 export function leavingPieces(faction: FactionState, surface: string): Record<number, LuaEntity> {
@@ -357,7 +357,7 @@ export function leavingPieces(faction: FactionState, surface: string): Record<nu
     const job = faction.board.jobs[id]
     if ((job.payload.kind !== "clear" && job.payload.kind !== "upgrade") || job.status === "done" || job.status === "failed") continue
     const t = job.payload.target
-    if (!t.valid || LEAVING_TYPES.indexOf(t.type) < 0 || t.surface.name !== surface) continue
+    if (!t.valid || !LP.isLine(t.type) || t.surface.name !== surface) continue
     const box = t.bounding_box
     for (let x = math.floor(box.left_top.x); x < math.ceil(box.right_bottom.x); x++) {
       for (let y = math.floor(box.left_top.y); y < math.ceil(box.right_bottom.y); y++) out[tkey(x, y)] = t
@@ -1190,17 +1190,17 @@ export function startBuild(entry: PlannerEntry, opts: { fuel?: { item: string; c
  * first are left out; `wait` collects those whose tiles a job is clearing (B483), for `stagedPolesPending`.
  */
 export function placeReplacementPoles(surface: LuaSurface, faction: FactionState, specs: EntitySpec[], clearJobs: JobId[], opts: { fuel?: { item: string; count: number }; priority?: number }, wait?: PoleWait): JobId[] {
-  return placeBeforeBreak(surface, faction, specs, clearJobs, [], POLE_ONLY, opts, wait)
+  return placeBeforeBreak(surface, faction, specs, clearJobs, [], (type) => type === "electric-pole", opts, wait)
 }
-
-const POLE_ONLY: Record<string, boolean> = { "electric-pole": true }
 
 /**
  * B360: a reroute's new pieces that can stand beside the old line without touching it: plain belts, pipes and poles.
  * Undergrounds pair with the nearest matching end (a new entrance could take an old exit and cut the live line);
  * splitters and pumps join lines; inserters move items.
  */
-export const BEFORE_BREAK_TYPES: Record<string, boolean> = { "electric-pole": true, "transport-belt": true, pipe: true }
+export function beforeBreak(type: string): boolean {
+  return type === "electric-pole" || LP.isPlain(type)
+}
 
 /** Unit offsets of the four directions (2.0 `defines.direction`: north 0, east 4, south 8, west 12). */
 const DIR_STEP: Record<number, [number, number]> = { 0: [0, -1], 4: [1, 0], 8: [0, 1], 12: [-1, 0] }
@@ -1222,11 +1222,11 @@ function touchesLiveLine(surface: LuaSurface, faction: FactionState, spec: Entit
   if (type === "transport-belt") {
     const out = DIR_STEP[spec.dir] ?? DIR_STEP[0]
     for (const e of findEntities(surface, { position: { x: spec.x + out[0], y: spec.y + out[1] }, force: faction.force, limit: 4 })) {
-      if (e.valid && BELTISH[e.type] === true) return true
+      if (e.valid && LP.isBelt(e.type)) return true
     }
     for (const [, d] of pairs(DIR_STEP)) {
       for (const e of findEntities(surface, { position: { x: spec.x + d[0], y: spec.y + d[1] }, force: faction.force, limit: 4 })) {
-        if (!e.valid || BELTISH[e.type] !== true) continue
+        if (!e.valid || !LP.isBelt(e.type)) continue
         const f = DIR_STEP[e.direction as number]
         if (f !== undefined && e.position.x + f[0] === spec.x && e.position.y + f[1] === spec.y) return true
       }
@@ -1235,13 +1235,11 @@ function touchesLiveLine(surface: LuaSurface, faction: FactionState, spec: Entit
   return false
 }
 
-const BELTISH: Record<string, boolean> = { "transport-belt": true, "underground-belt": true, splitter: true, loader: true }
-
 /**
- * D71 (b) / B360 make before break: places the specs whose prototype type is in `types` and whose box is clear of
+ * D71 (b) / B360 make before break: places the specs whose prototype type `types` accepts and whose box is clear of
  * `clearJobs`' targets and of `old` (pieces still to be picked up), as ghosts with place jobs. Returns the jobs.
  */
-export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, specs: EntitySpec[], clearJobs: JobId[], old: LuaEntity[], types: Record<string, boolean>, opts: { fuel?: { item: string; count: number }; priority?: number }, wait?: PoleWait): JobId[] {
+export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, specs: EntitySpec[], clearJobs: JobId[], old: LuaEntity[], types: (this: void, type: string) => boolean, opts: { fuel?: { item: string; count: number }; priority?: number }, wait?: PoleWait): JobId[] {
   const blocked: { x1: number; y1: number; x2: number; y2: number; job?: JobId }[] = []
   for (const e of old) {
     if (!e.valid) continue
@@ -1267,14 +1265,14 @@ export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, spe
   for (const id of activeOfKind(faction.board, "clear")) {
     const j = faction.board.jobs[id]
     const t = j.payload.kind === "clear" && j.status !== "done" && j.status !== "failed" ? j.payload.target : undefined
-    if (t === undefined || !t.valid || LEAVING_TYPES.indexOf(t.type) < 0) continue
+    if (t === undefined || !t.valid || !LP.isLine(t.type)) continue
     const b = t.bounding_box
     blocked.push({ x1: b.left_top.x, y1: b.left_top.y, x2: b.right_bottom.x, y2: b.right_bottom.y, job: id as JobId })
   }
   const out: JobId[] = []
   for (const spec of specs) {
     const proto = prototypes.entity[spec.name]
-    if (proto === undefined || types[proto.type] !== true) continue
+    if (proto === undefined || !types(proto.type)) continue
     const hw = (proto?.tile_width ?? 1) / 2
     const hh = (proto?.tile_height ?? 1) / 2
     const over = blocked.filter((b) => spec.x + hw > b.x1 && spec.x - hw < b.x2 && spec.y + hh > b.y1 && spec.y - hh < b.y2)
@@ -1383,8 +1381,6 @@ export function deferUntilSwapped(faction: FactionState, b: BuildState, pieces: 
   }
 }
 
-const LINE_TYPES: Record<string, boolean> = { "transport-belt": true, "underground-belt": true, splitter: true, pipe: true, "pipe-to-ground": true }
-
 /**
  * B499 (`xx95p93` seed 1212121 g103, from 5.5 h): with a pick-up deferred, the whole build waits for its swaps. A belt of
  * a line it does not rework (the first power plant's coal, where a second feed joins) was still picked up at once: the
@@ -1396,7 +1392,7 @@ export function deferLines(faction: FactionState, b: BuildState, tick: number, l
   const lines: LuaEntity[] = []
   for (const id of b.clearJobs) {
     const p = getJob(faction.board, id)?.payload
-    if (p?.kind === "clear" && p.target.valid && LINE_TYPES[p.target.type] === true) lines.push(p.target)
+    if (p?.kind === "clear" && p.target.valid && LP.isLine(p.target.type)) lines.push(p.target)
   }
   deferUntilSwapped(faction, b, lines, tick, layout)
 }
@@ -1499,9 +1495,10 @@ export function stepBuild(entry: PlannerEntry): void {
     // a module ghost over it is refused). Its clear job is this build's: the stamp waits until it is gone.
     const goingAt = leavingPieces(faction, surface.name)
     for (const e of own) {
-      for (const k of specTiles(e)) {
-        const going = goingAt[k]
-        const open = going !== undefined && going.valid ? (clearJobFor(faction, going) as JobId | undefined) : undefined
+      const going = leavingPipesBeside(surface, faction, e)
+      for (const k of specTiles(e)) if (goingAt[k]?.valid) going.push(goingAt[k])
+      for (const p of going) {
+        const open = clearJobFor(faction, p) as JobId | undefined
         if (open === undefined) continue
         if (b.clearJobs.indexOf(open) < 0) b.clearJobs.push(open)
         staleQueued = true
@@ -1515,7 +1512,7 @@ export function stepBuild(entry: PlannerEntry): void {
       staleQueued = true
     }
     if (staleQueued) {
-      log(`[rival-engineers] plan ${entry.id}: picking up its own stale belt pieces before stamping`)
+      log(`[rival-engineers] plan ${entry.id}: picking up its own stale belt and pipe pieces before stamping`)
       return
     }
     const skip: SwapSkip | undefined = swapTiles !== undefined ? { tiles: swapTiles, skipped: [], seen: {} } : undefined

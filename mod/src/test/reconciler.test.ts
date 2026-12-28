@@ -20,7 +20,7 @@ import { newRoutingJob, runJob } from "../planner/plan"
 import { tryExpand } from "../planner/placement"
 import { prepareWholePatchPlacement } from "../planner/whole-patch"
 import { selectPolicy } from "../planner/policy"
-import { BEFORE_BREAK_TYPES, placeBeforeBreak, stampParts } from "../planner/runtime"
+import { beforeBreak, placeBeforeBreak, stampParts } from "../planner/runtime"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { startBootstrap } from "../strategy/bootstrap"
 import { unbuiltPoles } from "../strategy/built-poles"
@@ -482,7 +482,7 @@ describe("M5b reconciler", () => {
       { name: "underground-belt", x: ox + 0.5, y: oy - 1.5, dir: NORTH, ioType: "input", owner: "route:x" },
       { name: "small-electric-pole", x: ox + 2.5, y: oy - 0.5, dir: NORTH, owner: "poles" },
     ] as unknown as Parameters<typeof placeBeforeBreak>[2]
-    const jobs = placeBeforeBreak(s, faction, specs, [], [old], BEFORE_BREAK_TYPES, { priority: 50 })
+    const jobs = placeBeforeBreak(s, faction, specs, [], [old], beforeBreak, { priority: 50 })
     const ghostAt = (x: number, y: number): boolean => s.find_entities_filtered({ name: "entity-ghost", area: [[x + 0.1, y + 0.1], [x + 0.9, y + 0.9]] }).length > 0
     assert(jobs.length === 2, `2 pieces go first (${jobs.length})`)
     assert(ghostAt(ox, oy - 1), "the free belt is ghosted")

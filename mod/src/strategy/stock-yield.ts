@@ -2,23 +2,21 @@
 // evenly whatever the plan, and a stock row takes all it gets until its chests are full: in `ll73` seed 4361783 nine
 // stock rows left the engine row 1-4 of the 27 steel/min it needed for over two hours. Each tap splitter gives output
 // priority to the side that leads to science or power when the other side leads to stock rows only; the stock rows take
-// what backs up. Rows that serve the robots (user: "keep the robot priority") count as neither, and keep an even share.
+// what backs up. Priority builds (`priority-builds.ts`; user: "keep the robot priority") count as neither, and keep an even share.
 
 import type { LogicalGraph } from "../planner/logical"
 import type { LayoutState, Route } from "../planner/layout"
 import type { RouteId } from "../shared/ids"
+import { priorityNodes } from "./priority-builds"
 
 /** What a node's supply is for. */
 export enum Use {
   Stock = 0,
-  Robots = 1,
+  Priority = 1,
   Science = 2,
 }
 
-/** Items whose stock rows build the robot network. */
-const ROBOT_ROWS = ["stock:construction-robot", "stock:roboport"]
-
-/** The use of each node: science or power when anything it makes gets there, else robots, else stock. */
+/** The use of each node: science or power when anything it makes gets there, else a priority build, else stock. */
 export function uses(g: LogicalGraph): Record<string, Use> {
   const out: Record<string, Use> = {}
   const into: Record<string, string[]> = {}
@@ -35,15 +33,13 @@ export function uses(g: LogicalGraph): Record<string, Use> {
     }
   }
   const science: string[] = []
-  const robots: string[] = []
   for (const id of g.nodeOrder) {
     const n = g.nodes[id]
     out[id] = Use.Stock
     if (n.kind === "labs" || n.kind === "power") science.push(id)
-    else if (ROBOT_ROWS.indexOf(n.role) >= 0) robots.push(id)
   }
   spread(science, Use.Science)
-  spread(robots, Use.Robots)
+  spread(priorityNodes(g), Use.Priority)
   return out
 }
 

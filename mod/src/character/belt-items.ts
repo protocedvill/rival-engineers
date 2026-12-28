@@ -8,23 +8,6 @@ import { LuaEntity } from "factorio:runtime"
 // `LuaTransportLine.get_item_count` / `remove_item` count and take the items on that one tile (neighbouring tiles keep
 // theirs).
 
-/** Entity types that carry items on transport lines. */
-const BELT_TYPES: Record<string, boolean> = {
-  "transport-belt": true,
-  "underground-belt": true,
-  splitter: true,
-  loader: true,
-  "loader-1x1": true,
-  "linked-belt": true,
-  "lane-splitter": true,
-}
-
-export const BELT_TYPE_LIST: string[] = ["transport-belt", "underground-belt", "splitter"]
-
-export function isBelt(entity: LuaEntity): boolean {
-  return BELT_TYPES[entity.type] === true
-}
-
 /** Items of `item` on the belt tile's transport lines. */
 export function beltCount(entity: LuaEntity, item: string): number {
   let n = 0

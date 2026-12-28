@@ -2097,13 +2097,13 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 | Last stage's build target (P82) | `tools/harness/m7*.toml` `factoryTargets` | 33/min of each science (pass mark 30) | rows that add up to exactly 30 pass only with no interruption at all. The 10% margin is an agent guess; user-approved 2026-12-22 | yes (`factoryTargets`) |
 | Spare boilers before hand-feeding stops (B440) | `strategy/reserve-pick.ts` `boilersCover` | 1 | the fuelled boilers must carry the network's load with one of them to spare, so a block at its limit is still fed. Rule user-approved 2026-12-22, the spare is not | no (agent guess) |
 | `RELIEF_MAX_PIECES` (P78) | `strategy/goal-holds.ts` | 80 pieces picked up and built | a growth up to this size of a flat-out producer goes ahead of other builds; 361 past growths of this size took a median 3 min, so letting one through costs the large build little. Mechanism user-approved 2026-12-21, value not | no (agent guess) |
-| `RELIEF_JOB_BONUS` (P78) | `strategy/goal-holds.ts` | 5 (added to `factory-build-priority` 90) | above other builds, below power (100); same as `ROBOT_JOB_BONUS`. P80 reuses it for urgent supply goals and the goals they wait for (2026-12-22) | no (agent guess) |
+| `RELIEF_JOB_BONUS` (P78) | `strategy/goal-holds.ts` | 5 (added to `factory-build-priority` 90) | above other builds, below power (100); same as `PRIORITY_JOB_BONUS`. P80 reuses it for urgent supply goals and the goals they wait for (2026-12-22) | no (agent guess) |
 | Mine output slack (P68 b) | `strategy/fuel.ts` `checkMineOre` (`MIN_ACTIVE`) | 0.1 | a mine counts as falling short once its output is 10% under what its consumers need; the same share D94 calls "still lacks that item" | no (agent choice, reused) |
 | Youngest mine replaced early (P68 b) | `strategy/fuel.ts` `checkMineOre` | the lead itself (30 min; 10 for steam fuel) | a new mine on uneven ore would otherwise be replaced at once, again and again | no (reuses `factory-mine-lead-minutes`) |
 | `MAX_EXTRA_STEAM` (B286) | `strategy/design.ts` | 8 | new steam blocks one design may add for per-cluster blocks that cannot grow; bounds the loop, enough for ~15 MW of one-boiler blocks | no (agent guess) |
 | Sealed-provider hold cap (B291) | `strategy/goal-holds.ts` `sealHeld` | 2 × `stall-ticks` | production fed by a provider whose sealed output moves only after a building goal waits at most this long, then plans again (a goal stuck building must not hold its consumers forever); the same span as B288's growth turn | no (agent guess; derived from the stall-ticks setting) |
 | Starved-research switch (B292) | `strategy/lab-feed.ts` `switchStarved` | `stall-ticks` (54000) without research progress | research nothing waits on gives way to one the labs can do when it made no progress this long and a pack is missing from every lab; reuses the stall span so a short gap in deliveries never switches | no (agent guess; derived from the stall-ticks setting) |
-| `ROBOT_JOB_BONUS` (B300) | `strategy/goal-holds.ts` | 5 (added to `factory-build-priority` 90) | jobs of a goal that brings construction robots go before the backlog but stay below power (100); mechanism user-approved (D88), value not yet decided | no (agent guess) |
+| `PRIORITY_JOB_BONUS` (B300) | `strategy/goal-holds.ts` | 5 (added to `factory-build-priority` 90) | jobs of a goal that brings construction robots go before the backlog but stay below power (100); mechanism user-approved (D88), value not yet decided | no (agent guess) |
 | `crew-background-crafts` default (B304) | `settings.ts` | 8 (was 1, M5) | build arena: crafts bundled into one haul; at 1/4/8, sparse/craft 9.9/8.7/7.1 game-min, long/craft 6.3/4.1/4.2 (12.4 and 8.9 before B304); no other arena mode changed | yes (existing setting; new default is an agent value) |
 | `reconcile-forget-ticks` (B312) | `settings.ts` | 216000 (1 game-hour) | a spent remedy history (3 tries) comes back this long after its last try while its node is still broken; long against the 5-min cooldown so a hopeless fault costs at most 3 tries an hour, short against a 16 h run | yes (new setting; agent value) |
 | `planner-placement-crowding` (D90/P67 step 1) | `settings.ts`, `policy.ts` | 60 | cost of a fully crowded ring around a candidate, against the centre pull (1/tile) and port distance (1.5/tile): an interior gap must save ~40 port tiles to beat open ground at the edge | yes (new setting; agent value) |
@@ -2116,7 +2116,7 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 | Steel before medium poles | `strategy/late-pole.ts` `LATE_POLE_START_POLES` | 10 poles' worth (20 steel) | Agent guess (B275, proposed): enough for a short pole line before builds switch to medium poles; a stock row holding a few plates starved every pole job. Checked every 600 ticks (not a tuning number worth a setting). | no |
 | Stage time limit once its packs are automated | `settings.ts` `factory-stage-max-minutes` | 120 game-min | Agent value (B272, proposed): long enough for the stage's chains to be built and measured, short enough that stage 4 (30 blue) is planned hours before the 16 h deadline; upkeep goals never all finish on a large base. 0 = the old "everything built" rule only. | yes |
 | Work cap for one plan | `settings.ts` `planner-max-plan-work` | 50,000,000 units | Agent value (B279, proposed): ~35 game-min of planning at the default 400 units/tick; ordinary plans use under 18M, 2 of 7966 soak plans succeeded above it (88M, 100M), each after over an hour. 0 = no cap. | yes |
-| Robot-first failures | `strategy/goal-holds.ts` `ROBOT_FIRST_MAX_FAILS` | 2 | Agent guess (B271, proposed): a robot hub row that failed or was deferred twice keeps its place in the order, so it cannot hold every other production goal back. | no |
+| Priority-build failures | `strategy/priority-builds.ts` `PRIORITY_MAX_FAILS` | 2 | Agent guess (B271, proposed): a robot hub row that failed or was deferred twice keeps its place in the order, so it cannot hold every other production goal back. | no |
 | Open neighbours of a good stand-in spot | `character/walk.ts` `STAND_OPEN_MIN` | 5 of 8 | Agent guess (B268, proposed): a spot with at least 5 standable neighbours is open ground the pathfinder can end on; fewer (a shore or a gap between machines) goes after every open spot. | no |
 | Buffer depot minutes | `settings.ts` `module-buffer-minutes` | 5 game-min | Agent value (D87): the user asked for smaller buffers on very slow products; 5 min of output in whole stacks gives slow products one slot and leaves fast ones at `module-buffer-slots`. | yes |
 | Sealed-port moves per role | `strategy/fuel.ts` `NOFEED_MAX_MOVES` | 2 | Agent guess (B256): one move usually lands the module where its input can be fed; a second covers a replacement that the next plan walled in again. More would keep demolishing a module (a lab array) whose place the design keeps choosing. | no |
@@ -2601,8 +2601,20 @@ when that answer changes gives the same units for all 34 modules, 16 ms at worst
 inputs and exploring 240 min ahead are the defaults, without off values. The user asked for fewer trials left off: each ends as the default or is
 deleted.
 
+**Third round (user, in-session 2026-12-27, each pair approved):** B572 (entry 8, one table of priority builds), B573 (entry 9, one list of belt
+and pipe pieces) and B574 (entry 12, one rule for handing over a mine). No new number.
+
+**P101 and P130, first comparison** (6b38be1; five game-hours from one save each, minutes 420-721; `out/checks/p101/compare.py`). Blue packs used:
+
+| Seed | One tier for a shared belt | P101 (tier per line) | P101 and P130 |
+|---|---|---|---|
+| 222 | 3,245 | 3,535 | 3,215 |
+| 3891760 | 3,721 | 5,182 | 2,336 |
+
+One game each, and a small change can send a game another way, so neither is decided by this.
+
 **Reviewed (DeepSeek V4.1 Flash; Codex is out of quota):** the P101/B558-B560 diff; B561, P130 and B562; then B563-B566, before their
-commit. Acted on: the build's name limit, B564, P130's preemption filter (own priority on both sides), coal as an ingredient (B563), ports of
+commit; B567-B570; B571. Acted on: the build's name limit, B564, P130's preemption filter (own priority on both sides), coal as an ingredient (B563), ports of
 suppliers never finished (B565), shared belts and reroutes (B566). Not acted on: P130 counts a job's age from its creation, not from its
 last release (failed jobs back off by themselves); P101's design sizes by trunk and branch, not by each tap's load; a module with one of
 two like ports unfed (0 of 250 such modules in recorded games).

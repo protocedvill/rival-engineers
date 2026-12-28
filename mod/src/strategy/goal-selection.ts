@@ -30,10 +30,10 @@ export interface GoalSelectionSpec {
   /** B185: stock rows (roles) that must be built before this goal starts (a solar field's machine-made buildings). */
   waitsFor?: string[]
   /**
-   * B271: the goal builds the robot network's hub row or its own feeders, every other input built (`buildsRobotsAll`).
-   * It goes before the other production goals and, like `feedsBuilding`, may start while one builds.
+   * B271: a priority build that can start (`priorityGoals`), or what one waits for. It goes before the other production
+   * goals and, like `feedsBuilding`, may start while one builds.
    */
-  buildsRobots?: boolean
+  priority?: boolean
   /** P94: how far it holds science back, 0-1 (`limitScores`). */
   limits?: number
   /** P107: it holds the new source the search (D62) has just found ground for (`foundSource`): after urgent and robot goals, before the rest. */
@@ -122,7 +122,7 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
   // B330 / D92: a goal restoring supply is urgent while no other restoring goal is active (one at a time, so a failing
   // one cannot fill the queue with concurrent builds). Urgent goals go first, then (B271) the robot hub's; stable.
   const urgent = (sp: GoalSelectionSpec): boolean => sp.restoresSupply === true && state.restoring !== true
-  const rank = (sp: GoalSelectionSpec): number => (urgent(sp) ? 0 : sp.buildsRobots === true ? 1 : sp.foundSource === true ? 2 : 3)
+  const rank = (sp: GoalSelectionSpec): number => (urgent(sp) ? 0 : sp.priority === true ? 1 : sp.foundSource === true ? 2 : 3)
   const rest = pending.filter((p) => rank(p.spec) === 3)
   const ranked = state.rankByLimit !== true ? rest : byLimit(rest, (p) => (p.spec.kind === "production" || p.spec.kind === "mall" || p.spec.kind === "grow") && p.spec.growth?.power !== true, (p) => p.spec.limits ?? 0)
   const ordered = [...pending.filter((p) => rank(p.spec) === 0), ...pending.filter((p) => rank(p.spec) === 1), ...pending.filter((p) => rank(p.spec) === 2), ...ranked]
@@ -145,7 +145,7 @@ export function selectGoals(specs: GoalSelectionSpec[], state: GoalSelectionStat
   const growing = state.active.grow === true && !(state.growMovesNothing === true && room)
   const decisions: GoalDecision[] = []
   for (const { spec, index } of pending) {
-    if (state.active[spec.kind] && !urgent(spec) && !(spec.kind === "production" && (spec.feedsBuilding === true || spec.buildsRobots === true))) {
+    if (state.active[spec.kind] && !urgent(spec) && !(spec.kind === "production" && (spec.feedsBuilding === true || spec.priority === true))) {
       decisions.push({ index, action: "skip" })
       continue
     }

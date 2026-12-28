@@ -1,3 +1,4 @@
+import { isBelt } from "../world/line-pieces"
 import { onHandCrafted } from "./triggers"
 import { LuaEntity, LuaForce, LuaProfiler, MapPosition, Product } from "factorio:runtime"
 import { Config, getConfig } from "../config"
@@ -825,7 +826,7 @@ function stepTransfer(
     return inserted < spec.count ? fail("target-full", `inserted ${inserted} of ${spec.count}`) : "done"
   }
   // P74 (c): a belt tile (the steam fuel reserve): pick the items off its lines, like a player.
-  const belt = BI.isBelt(entity)
+  const belt = isBelt(entity.type)
   const available = belt ? BI.beltCount(entity, item) : entity.get_item_count(item)
   let want = spec.count
   if (spec.allowPartial) {

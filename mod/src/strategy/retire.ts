@@ -56,7 +56,7 @@ export interface RetireRecord {
   depleting?: boolean
   /** P68 (b): it retired because its output was about to fall short, with ore still left (see `mineShortIn`). */
   early?: boolean
-  /** P92: it was logged that its replacements cannot make what it makes. */
+  /** B574: it was logged that nothing covers what it still makes. */
   kept?: boolean
   /** B543: the most it was measured making since it began retiring (items/s). */
   peak?: number
@@ -71,6 +71,8 @@ export interface RetireFeed {
   port: string
   /** The provider is built (not still being constructed). */
   built: boolean
+  /** What the belt is planned to carry (items/s). */
+  rate?: number
 }
 
 function portsOf(feeds: RetireFeed[], role: string): string[] {
@@ -97,8 +99,8 @@ export function beginRetire(records: Record<string, RetireRecord>, role: string,
 export function replacement(r: RetireRecord, feeds: RetireFeed[], noMerge?: Record<string, boolean>): string | undefined {
   // B259 (proposed, bench19b seed 44444): a port that takes no merge (B71) cannot get a replacement feed while this
   // provider's belt still holds it: the design plans that feed only once the provider is gone. Waiting for it kept a
-  // dying mine as the port's only supply until its drills ran dry (a copper smelter starved for over an hour). A
-  // depleting provider whose every port takes no merge goes now, and its consumers are fed again like any other.
+  // dying mine as the port's only supply until its drills ran dry (a copper smelter starved for over an hour). Such a port
+  // of a depleting provider holds it no longer; `takeOver` keeps it until other mines can make what it still makes.
   // A provider retired for a better one (D54) still has ore and keeps producing.
   // B486 (ll73 seed 6752307): an open port holds it only until that port has its new feed. That feed may merge into this
   // provider's belt, but the relocation hands the belt over to it (B289). One open port, fed again since 6.2 h, held a
@@ -120,34 +122,65 @@ export function replacement(r: RetireRecord, feeds: RetireFeed[], noMerge?: Reco
   return sealed ? "" : first
 }
 
-/**
- * B489: whether a port `r` feeds could get its new feed beside it (it takes merges). `replacement` lets such a mine go
- * for its sealed ports' sake (B486); what the open ports' new feeds can make is then all its consumers have left.
- */
-export function hasOpenPort(r: RetireRecord, feeds: RetireFeed[], noMerge?: Record<string, boolean>): boolean {
-  for (const port of portsOf(feeds, r.role)) if (noMerge?.[port] !== true) return true
-  return false
+/** What a replacement took over of a retired mine's output at one consumer port. */
+export interface Takeover {
+  /** The mine that took it over. */
+  role: string
+  port: string
+  /** Items/s. */
+  share: number
 }
 
 /**
- * P92 (B484; user, in-session 2026-12-23): what the new providers on `r`'s ports take over of the `made` items/s it still
- * makes: a share per role, or undefined while they cannot make that much together. `capacity` is what each role can make,
- * `booked` what it already took over from other retired providers. Three mines making 12 ore/s went for one that could
- * make 4. B543: `busy` is what each role already makes; only the rest is free. (`c1keptfix` seed 98765: a 5/s coal mine of
- * the steam block went for a 1/s mine that ran flat out for eight other consumers.)
+ * B574 (user, in-session 2026-12-27: "12 go ahead"): the one rule for a mine that is being replaced. It stays until free
+ * capacity elsewhere covers what it still makes (`made`, items/s), port by port. Before there were three: P92 for ports with a
+ * new feed (three mines making 12 ore/s had gone for one that could make 4, B484), B489 for a mine with some ports that take
+ * one feed only, and none where all its ports do (B259: one went making 7.5/s).
+ * A port gets its share from the built mines newly connected to it. One in `noMerge` can be connected only once this mine is
+ * gone: for it, any mine in `spare.free` counts, and its proven growth (`spare.growth`), which nothing would start before.
+ * `spare.free` is what each mine can make less what is booked of it, this mine's own ports not counted; `taken` what was taken
+ * over before, which counts until the new belt is in the bookings. Undefined while it is not covered.
  */
-export function takeOver(r: RetireRecord, feeds: RetireFeed[], made: number, capacity: Record<string, number>, booked: Record<string, number>, busy?: Record<string, number>): Record<string, number> | undefined {
+export function takeOver(r: RetireRecord, feeds: RetireFeed[], made: number, spare: { free: Record<string, number>; growth: Record<string, number> }, taken: Takeover[], noMerge?: Record<string, boolean>): Takeover[] | undefined {
   const ports = portsOf(feeds, r.role)
-  const out: Record<string, number> = {}
-  let left = made
-  for (const f of feeds) {
-    if (!f.built || f.role === r.role || out[f.role] !== undefined || ports.indexOf(f.port) < 0 || r.had.indexOf(`${f.role}@${f.port}`) >= 0) continue
-    // What it took over before is part of what it makes by now: the larger counts, not both.
-    const share = math.min(left, math.max(0, (capacity[f.role] ?? 0) - math.max(booked[f.role] ?? 0, busy?.[f.role] ?? 0)))
-    out[f.role] = share
-    left -= share
+  const left: Record<string, number> = {}
+  const roles: string[] = []
+  for (const [role] of pairs(spare.free)) roles.push(role as string)
+  roles.sort()
+  for (const role of roles) left[role] = spare.free[role]
+  for (const t of taken) {
+    // What its belt there is planned to carry is in the bookings, unless that port is one of this mine's.
+    let booked = 0
+    if (ports.indexOf(t.port) < 0) for (const f of feeds) if (f.role === t.role && f.port === t.port) booked += f.rate ?? t.share
+    if (left[t.role] !== undefined) left[t.role] -= math.max(0, t.share - booked)
   }
-  return left > 1e-6 ? undefined : out
+  let planned = 0
+  for (const f of feeds) if (f.role === r.role) planned += f.rate ?? 0
+  const out: Takeover[] = []
+  for (const port of ports) {
+    let rate = 0
+    for (const f of feeds) if (f.role === r.role && f.port === port) rate += f.rate ?? 0
+    let need = made * (planned > 0 ? rate / planned : 1 / ports.length)
+    const from: string[] = []
+    for (const f of feeds) if (f.built && f.role !== r.role && f.port === port && r.had.indexOf(`${f.role}@${port}`) < 0 && from.indexOf(f.role) < 0) from.push(f.role)
+    if (noMerge?.[port] === true) for (const role of roles) if (role !== r.role && from.indexOf(role) < 0) from.push(role)
+    // What stands first, then what can be added.
+    for (const grown of noMerge?.[port] === true ? [false, true] : [false]) for (const role of from) {
+      const share = math.min(need, math.max(0, (left[role] ?? 0) + (grown ? spare.growth[role] ?? 0 : 0)))
+      if (share <= 0) continue
+      out.push({ role, port, share })
+      left[role] -= share
+      need -= share
+    }
+    if (need > 1e-6) return undefined
+  }
+  return out
+}
+
+/** Whether the port of `t` got its belt from other mines that stay: the one that was to take it over no longer owes it. */
+export function takenByOther(t: Takeover, feeds: RetireFeed[], retiring: Record<string, unknown>): boolean {
+  const stay = feeds.filter((f) => f.port === t.port && retiring[f.role] === undefined)
+  return stay.length > 0 && !stay.some((f) => f.role === t.role)
 }
 
 /**

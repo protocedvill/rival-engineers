@@ -21,6 +21,7 @@ import { findEntities } from "../work"
 import { resyncReserved } from "./evict"
 import type { FactoryState } from "./factory"
 import * as RE from "./retire"
+import * as ST from "./stage"
 import * as CS from "./constraints"
 import * as GH from "./goal-holds"
 import { BAD_SHARE, MIN_ACTIVE } from "./reconcile"
@@ -373,7 +374,7 @@ function retireFeeds(g: LogicalGraph): RE.RetireFeed[] {
     const e = g.edges[id]
     if (e === undefined || e.kind !== "belt" || e.from === undefined || e.toPort === undefined) continue
     const p = g.nodes[e.from]
-    if (p !== undefined) out.push({ role: p.role, port: `${e.to}.${e.toPort}`, built: p.lifecycle === "built" })
+    if (p !== undefined) out.push({ role: p.role, port: `${e.to}.${e.toPort}`, built: p.lifecycle === "built", rate: e.plannedRate })
   }
   return out
 }
@@ -570,7 +571,8 @@ export function serviceRetiring(ctx: FuelCtx): void {
   const pending = pendingPorts(f)
   const roleOf: Record<string, boolean> = {}
   for (const r of roles) roleOf[r] = true
-  for (const [r] of pairs(f.takenOver ?? {})) if (roleOf[r as string] !== true) delete f.takenOver![r as string]
+  // What was taken over lasts as long as the mine that took it and the port it goes to.
+  if (f.takeovers !== undefined) f.takeovers = f.takeovers.filter((t) => roleOf[t.role] === true && !RE.takenByOther(t, feeds, f.retiring!) && f.graph.nodeOrder.some((id) => string.sub(t.port, 1, id.length + 1) === `${id}.`))
   const repairing = f.goals.some((g) => g.kind === "repair" && (g.status === "planning" || g.status === "building"))
   for (const [role] of pairs(f.retiring)) {
     const rec = f.retiring[role as string]
@@ -594,34 +596,21 @@ export function serviceRetiring(ctx: FuelCtx): void {
         continue
       }
     } else if (heir === undefined && !mineDry(ctx, n)) continue
-    // P92: connected is not enough: together they must be able to make what the old mine still makes.
-    // Only a mine that runs out (review): one retired for a better kind (D54) would otherwise stay for good.
+    // B574: connected is not enough: what it still makes must be covered (`RE.takeOver`).
     const resource = findModule(f.layout, n.id)?.def.anchor?.resource
-    // B489 (`pp76rand` seed 6752307): a mine making 6.5 ore/s went for one making 2, as B486 lets it go for its sealed
-    // ports' sake. That case needs the same check; one with only sealed ports goes at once (B259).
-    const forSealed = heir === "" && RE.hasOpenPort(rec, feeds, noMerge)
-    if ((heir !== "" || forSealed) && (rec.early === true || rec.depleting === true) && heir !== undefined && resource !== undefined && !fluidResource(resource) && !mineDry(ctx, n)) {
+    if (heir !== undefined && resource !== undefined && !mineDry(ctx, n)) {
       const item = n.item ?? resource
-      const capacity: Record<string, number> = {}
-      // B543: what a replacement already makes for others is not free. Not in B489's case: its old mine is mostly dry and
-      // its sealed ports have no other supply until it goes.
-      const busy: Record<string, number> = {}
-      // A replacement that is being replaced itself takes nothing over (review).
-      for (const id of f.graph.nodeOrder) {
-        const p = f.graph.nodes[id]
-        if (f.retiring[p.role] !== undefined) continue
-        capacity[p.role] = LG.rateIn(p.capacity.outputs, item)
-        if (!forSealed) busy[p.role] = LG.rateIn(p.measured?.outputs ?? [], item)
-      }
       const size = LG.rateIn(n.capacity.outputs, item)
-      const made = forSealed ? LG.rateIn(n.measured?.outputs ?? n.capacity.outputs, item) : RE.stillMakes(rec.peak ?? size, size, n.measured?.states?.starved ?? 0)
-      const shares = RE.takeOver(rec, feeds, made, capacity, (f.takenOver ??= {}), busy)
-      if (shares === undefined) {
-        if (rec.kept !== true) log(string.format("[rival-engineers] faction %s: %s (%s) stays: it makes %.1f/s, more than %s can take over (%s)", ctx.faction.name, n.role, n.id, made, forSealed ? "its open ports' new feeds" : heir, forSealed ? "B489" : "P92"))
+      const made = RE.stillMakes(rec.peak ?? size, size, n.measured?.states?.starved ?? 0)
+      const ports: Record<string, boolean> = {}
+      for (const x of feeds) if (x.role === rec.role) ports[x.port] = true
+      const cover = RE.takeOver(rec, feeds, made, ST.freeOutput(f, item, ports, rec.had), (f.takeovers ??= []), noMerge)
+      if (cover === undefined) {
+        if (rec.kept !== true) log(string.format("[rival-engineers] faction %s: %s (%s) stays: it still makes %.1f/s, more than is free elsewhere (B574%s)", ctx.faction.name, n.role, n.id, made, heir !== "" ? `; connected: ${heir}` : ""))
         rec.kept = true
         continue
       }
-      for (const [r, share] of pairs(shares)) f.takenOver![r as string] = (f.takenOver![r as string] ?? 0) + share
+      for (const t of cover) f.takeovers.push(t)
     }
     delete f.retiring[role as string]
     const sealed = heir === "" && RE.replacement(rec, feeds) !== "" ? ": the ports it feeds take no merge, so their new feed waits for it to go (B259)" : ""

@@ -2070,7 +2070,8 @@ export function confirmUnits(state: LayoutState, terrain: TerrainView, facts: Pr
     let no = ground[end] + 1
     let k = ground[end]
     let yes = 0
-    while (k > math.max(yes, best)) {
+    // Until this end cannot beat the other one.
+    while (k > yes && no - 1 > best) {
       if (fits(k)) yes = k
       else no = k
       k = math.floor((yes + no) / 2)
