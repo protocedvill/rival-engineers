@@ -4,6 +4,7 @@
 // ghost is selected), then ghosts on the faction's force with place (and fuel) jobs, so the crew build it physically.
 // The Factory Graph of a plan is exported to JSON for tools/render (D29).
 
+import * as HELD from "../jobs/held"
 import * as LP from "../world/line-pieces"
 /** Re-exported for factory.ts, whose main chunk is at the local limit. */
 export { isLine, LINE_PIECES } from "../world/line-pieces"
@@ -77,6 +78,8 @@ export interface BuildState {
   breakAfter?: LuaEntity[]
   /** B483: replacement poles whose ground is still being cleared; the evicted poles stay up for them too. */
   poleWait?: PoleWait
+  /** B591: it feeds a port an old mine still feeds: what touches nothing standing is laid first (`laidAhead`; its jobs are in `poleJobs`). */
+  ahead?: "lay" | "wait"
   /**
    * eff6 seed 3333 (g94, 9.2 h): a tier rework's in-place swaps (upgrade jobs). The pieces the rework removes are picked up
    * only after every swap is done (`clearAfterUpgrade`): picked up at once, the tap's trunk tile stayed empty for the
@@ -249,7 +252,14 @@ export function removePlan(id: string): void {
  * Tiles another faction on the surface claimed (world/claims.ts) count as foreign structures.
  */
 export function factionView(entry: PlannerEntry, base: TerrainView): TerrainView {
-  return claimView(entry.baseFaction, entry.surface, base, true, true)
+  return claimView(entry.baseFaction, entry.surface, base, true, true, portsFed(entry))
+}
+
+/** The consumer ports (`module.port`) a plan's belts and pipes go to. */
+function portsFed(entry: PlannerEntry): Record<string, boolean> {
+  const out: Record<string, boolean> = {}
+  for (const c of entry.request.connections) out[`${c.to.module}.${c.to.port}`] = true
+  return out
 }
 
 /** M7d (D83): whether `faction`'s plans may take cliff tiles (it can make cliff explosives; the cost setting allows it). */
@@ -358,9 +368,13 @@ export function growthClaimView(name: string, surface: LuaSurface, base: Terrain
  * fx1 seed 11 (g85): the faction's belt and pipe pieces (B573) queued for pickup (an open or claimed clear job) on `surface`,
  * by every tile they cover (a splitter covers two): a plan may route over them. Pre-soak review: clear jobs only (cached by kind), not the whole board.
  * B519: and the splitters a kept line's belt is being swapped in over.
+ * B591: of an old mine that still feeds someone (`held.ts`) every piece, but only for a plan that feeds one of its ports
+ * (`feeds`): for any other plan it stands.
  */
-export function leavingPieces(faction: FactionState, surface: string): Record<number, LuaEntity> {
+export function leavingPieces(faction: FactionState, surface: string, feeds?: Record<string, boolean>): Record<number, LuaEntity> {
   const out: Record<number, LuaEntity> = {}
+  const mine: Record<number, boolean> = {}
+  if (feeds !== undefined) for (const h of HELD.feeding(faction, feeds)) for (const id of h.jobs) mine[id] = true
   const ids = [...activeOfKind(faction.board, "clear")]
   for (const id of activeOfKind(faction.board, "upgrade")) {
     const p = faction.board.jobs[id].payload
@@ -370,7 +384,8 @@ export function leavingPieces(faction: FactionState, surface: string): Record<nu
     const job = faction.board.jobs[id]
     if ((job.payload.kind !== "clear" && job.payload.kind !== "upgrade") || job.status === "done" || job.status === "failed") continue
     const t = job.payload.target
-    if (!t.valid || !LP.isLine(t.type) || t.surface.name !== surface) continue
+    if (!t.valid || t.surface.name !== surface) continue
+    if (job.held === true ? mine[id] !== true : !LP.isLine(t.type)) continue
     const box = t.bounding_box
     for (let x = math.floor(box.left_top.x); x < math.ceil(box.right_bottom.x); x++) {
       for (let y = math.floor(box.left_top.y); y < math.ceil(box.right_bottom.y); y++) out[tkey(x, y)] = t
@@ -380,7 +395,7 @@ export function leavingPieces(faction: FactionState, surface: string): Record<nu
 }
 
 /** `factionView` for faction `name` on `surface`; with `ownReserved` false, only other factions' claims. */
-export function claimView(name: string | undefined, surface: string, base: TerrainView, ownReserved = true, leavingClear = false): TerrainView {
+export function claimView(name: string | undefined, surface: string, base: TerrainView, ownReserved = true, leavingClear = false, feeds?: Record<string, boolean>): TerrainView {
   const faction = name !== undefined ? storage.factions[name] : undefined
   const reserved = ownReserved ? faction?.brain?.reserved : undefined
   const others = name !== undefined ? otherClaims(name, surface) : []
@@ -432,7 +447,7 @@ export function claimView(name: string | undefined, surface: string, base: Terra
   // walled off. In a plan's view (`leavingClear`), own belt pieces queued for pickup on tiles the layout no longer claims
   // are clearable ground: `stepBuild` adopts their clear jobs and stamps only after they are gone (`adoptLeaving`).
   let leavingTiles: Record<number, LuaEntity> | undefined
-  const leaving = (): Record<number, LuaEntity> => (leavingTiles ??= leavingPieces(faction!, surface))
+  const leaving = (): Record<number, LuaEntity> => (leavingTiles ??= leavingPieces(faction!, surface, feeds))
   // (No faction: `canBlast` is false.)
   if (name === undefined && reserved === undefined && others.length === 0 && evictable === undefined && !poles && !fill) return base
   const raw = (x: number, y: number): number => {
@@ -1144,6 +1159,8 @@ export function startBuild(entry: PlannerEntry, opts: { fuel?: { item: string; c
   const queueClear = (e: LuaEntity): void => {
     const open = e.valid ? (clearJobFor(faction, e) as JobId | undefined) : undefined
     if (open !== undefined) {
+      // B591: what still feeds its consumer goes last (`laidAhead`).
+      if (getJob(faction.board, open)?.held === true) return
       if (clearJobs.indexOf(open) < 0) clearJobs.push(open)
       return
     }
@@ -1168,6 +1185,7 @@ export function startBuild(entry: PlannerEntry, opts: { fuel?: { item: string; c
     }
   }
   entry.build = { phase: "clear", faction: faction.name, clearJobs, placeJobs: [], fuel: opts.fuel, priority: opts.priority, failed: [], parts: opts.parts, wetLeft: fillState.wetLeft }
+  if (HELD.feeding(faction, portsFed(entry)).length > 0) entry.build.ahead = "lay"
   // D71 (b) (user decision in-session 2026-10-30): make before break. Evicted pole lines (`breakAfter`) are picked up
   // only after the plan's new poles stand; until then they keep the modules they served powered (two-faction seed 222:
   // a goal that evicted 22 poles left most of the factory dark for ~30 game-min while its 153-entity build went up).
@@ -1208,24 +1226,25 @@ const DIR_STEP: Record<number, [number, number]> = { 0: [0, -1], 4: [1, 0], 8: [
  * Codex review (B360): whether an early piece would connect to a live entity the moment it is built, changing the working
  * line before the rest of the reroute exists. A pipe joins every fluid box beside it (two live segments joined can pass
  * the pipeline extent, or a new branch drains the old one); a belt side-loads the live belt it faces, and a live belt
- * facing its tile feeds it. Such pieces wait for the break like the rest.
+ * facing its tile feeds it. Such pieces wait for the break like the rest. `source` (B591): tiles of the module the new line
+ * starts at: its belt may feed the new one, which then fills up while the old line still works.
  */
-function touchesLiveLine(surface: LuaSurface, faction: FactionState, spec: EntitySpec, type: string): boolean {
-  if (type === "pipe") {
+function touchesLiveLine(surface: LuaSurface, faction: FactionState, spec: EntitySpec, type: string, source?: (this: void, x: number, y: number) => boolean): boolean {
+  if (type === "pipe" || type === "pipe-to-ground") {
     for (const [, d] of pairs(DIR_STEP)) {
       const near = findEntities(surface, { position: { x: spec.x + d[0], y: spec.y + d[1] }, force: faction.force, limit: 4 })
       for (const e of near) if (e.valid && e.fluidbox !== undefined && e.fluidbox.length > 0 && e.type !== "entity-ghost") return true
     }
     return false
   }
-  if (type === "transport-belt") {
+  if (type === "transport-belt" || type === "underground-belt") {
     const out = DIR_STEP[spec.dir] ?? DIR_STEP[0]
     for (const e of findEntities(surface, { position: { x: spec.x + out[0], y: spec.y + out[1] }, force: faction.force, limit: 4 })) {
       if (e.valid && LP.isBelt(e.type)) return true
     }
     for (const [, d] of pairs(DIR_STEP)) {
       for (const e of findEntities(surface, { position: { x: spec.x + d[0], y: spec.y + d[1] }, force: faction.force, limit: 4 })) {
-        if (!e.valid || !LP.isBelt(e.type)) continue
+        if (!e.valid || !LP.isBelt(e.type) || source?.(math.floor(e.position.x), math.floor(e.position.y)) === true) continue
         const f = DIR_STEP[e.direction as number]
         if (f !== undefined && e.position.x + f[0] === spec.x && e.position.y + f[1] === spec.y) return true
       }
@@ -1238,7 +1257,7 @@ function touchesLiveLine(surface: LuaSurface, faction: FactionState, spec: Entit
  * D71 (b) / B360 make before break: places the specs whose prototype type `types` accepts and whose box is clear of
  * `clearJobs`' targets and of `old` (pieces still to be picked up), as ghosts with place jobs. Returns the jobs.
  */
-export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, specs: EntitySpec[], clearJobs: JobId[], old: LuaEntity[], types: (this: void, type: string) => boolean, opts: { fuel?: { item: string; count: number }; priority?: number }, wait?: PoleWait): JobId[] {
+export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, specs: EntitySpec[], clearJobs: JobId[], old: LuaEntity[], types: (this: void, type: string, spec: EntitySpec) => boolean, opts: { fuel?: { item: string; count: number }; priority?: number }, wait?: PoleWait, source?: (this: void, x: number, y: number) => boolean): JobId[] {
   const blocked: { x1: number; y1: number; x2: number; y2: number; job?: JobId }[] = []
   for (const e of old) {
     if (!e.valid) continue
@@ -1264,14 +1283,14 @@ export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, spe
   for (const id of activeOfKind(faction.board, "clear")) {
     const j = faction.board.jobs[id]
     const t = j.payload.kind === "clear" && j.status !== "done" && j.status !== "failed" ? j.payload.target : undefined
-    if (t === undefined || !t.valid || !LP.isLine(t.type)) continue
+    if (t === undefined || !t.valid || (!LP.isLine(t.type) && j.held !== true)) continue
     const b = t.bounding_box
     blocked.push({ x1: b.left_top.x, y1: b.left_top.y, x2: b.right_bottom.x, y2: b.right_bottom.y, job: id as JobId })
   }
   const out: JobId[] = []
   for (const spec of specs) {
     const proto = prototypes.entity[spec.name]
-    if (proto === undefined || !types(proto.type)) continue
+    if (proto === undefined || !types(proto.type, spec)) continue
     const hw = (proto?.tile_width ?? 1) / 2
     const hh = (proto?.tile_height ?? 1) / 2
     const over = blocked.filter((b) => spec.x + hw > b.x1 && spec.x - hw < b.x2 && spec.y + hh > b.y1 && spec.y - hh < b.y2)
@@ -1289,7 +1308,7 @@ export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, spe
       continue
     }
     if (findEntities(surface, { name: spec.name, position: { x: spec.x, y: spec.y }, force: faction.force, limit: 1 }).length > 0) continue
-    if (touchesLiveLine(surface, faction, spec, proto.type)) continue
+    if (touchesLiveLine(surface, faction, spec, proto.type, source)) continue
     const g = createSpec(surface, faction.force, spec, true)
     if (g === undefined) continue
     markDirty(surface.name, g.bounding_box.left_top, g.bounding_box.right_bottom)
@@ -1297,6 +1316,52 @@ export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, spe
     if (id !== undefined) out.push(id)
   }
   return out
+}
+
+/** B591: whether no standing underground of the same kind lies in line with `spec`, near enough to pair with it. */
+function aloneInLine(surface: LuaSurface, faction: FactionState, spec: EntitySpec): boolean {
+  const reach = (spec.name === "pipe-to-ground" || prototypes.entity[spec.name]?.type === "pipe-to-ground" ? prototypeFacts.entity(spec.name)?.maxPipeUnderground : prototypeFacts.entity(spec.name)?.maxUnderground) ?? 10
+  const upright = spec.dir === 0 || spec.dir === 8
+  const dx = upright ? 0.1 : reach
+  const dy = upright ? reach : 0.1
+  return findEntities(surface, { name: spec.name, force: faction.force, area: { left_top: { x: spec.x - dx, y: spec.y - dy }, right_bottom: { x: spec.x + dx, y: spec.y + dy } }, limit: 1 }).length === 0
+}
+
+/**
+ * B591: first everything of the build that does not touch what stands, then the old mine is let go. Its splitters, pumps and
+ * inserters wait: they join lines or move items. True once that is done and the rest can be stamped.
+ */
+function laidAhead(entry: PlannerEntry, faction: FactionState, b: BuildState): boolean {
+  const surface = game.surfaces[entry.surface]
+  const layout = entry.job!.layout
+  const olds = HELD.feeding(faction, portsFed(entry))
+  const opts = { fuel: b.fuel, priority: b.priority }
+  if (b.ahead === "lay" && olds.length > 0) {
+    b.ahead = "wait"
+    const from: Record<string, boolean> = {}
+    for (const c of entry.request.connections) if (c.from !== undefined) from[`m:${c.from.module}`] = true
+    const free = (e: EntitySpec): boolean => {
+      const proto = prototypes.entity[e.name]
+      const hw = (proto?.tile_width ?? 1) / 2 - 0.1
+      const hh = (proto?.tile_height ?? 1) / 2 - 0.1
+      for (const o of findEntities(surface, { force: faction.force, area: { left_top: { x: e.x - hw, y: e.y - hh }, right_bottom: { x: e.x + hw, y: e.y + hh } } })) if (o.valid && o.type !== "character" && o.type !== "car") return false
+      return true
+    }
+    const specs = partEntities(layout, b.parts ?? allParts(layout))
+    const jobs = placeBeforeBreak(surface, faction, specs, b.clearJobs, [], (type, spec) => {
+      if (type === "splitter" || type === "pump" || type === "inserter") return false
+      if (type === "underground-belt" || type === "pipe-to-ground") {
+        if (!aloneInLine(surface, faction, spec)) return false
+      }
+      return free(spec)
+    }, opts, undefined, (x, y) => from[layout.occ[tkey(x, y)] ?? ""] === true)
+    for (const id of jobs) (b.poleJobs ??= []).push(id)
+    log(`[rival-engineers] plan ${entry.id}: lays ${jobs.length} of ${specs.length} pieces while ${olds.map((h) => h.role).join(", ")} still produces (B591)`)
+  }
+  if (olds.length > 0 && polesPending(faction, b.poleJobs ?? [], opts)) return false
+  for (const h of olds) HELD.release(faction, h, `the line that takes over stands but for what is in its way`)
+  b.ahead = undefined
+  return true
 }
 
 /** Ticks before a replacement pole whose job failed for want of the item gets a new place job. */
@@ -1448,6 +1513,7 @@ export function stepBuild(entry: PlannerEntry): void {
       for (const id of more) b.clearJobs.push(id)
       return
     }
+    if (b.ahead !== undefined && !laidAhead(entry, faction, b)) return
     // B138: a failed ghost must not let the plan advance to "place" and finish with a hole. Retry on the factory's build
     // round cadence (1800 ticks); the factory goal counts the rounds and relocates after `build-stuck-rounds`.
     if (b.retryAt !== undefined && game.tick < b.retryAt) return
@@ -1492,7 +1558,7 @@ export function stepBuild(entry: PlannerEntry): void {
     // Pre-soak review D1/D1b (fx1 seed 11 g85): a piece queued for pickup under one of the plan's specs is not the plan's
     // piece, even with the same name and facing (the live-twin reuse would adopt it, then its pickup would leave a hole;
     // a module ghost over it is refused). Its clear job is this build's: the stamp waits until it is gone.
-    const goingAt = leavingPieces(faction, surface.name)
+    const goingAt = leavingPieces(faction, surface.name, portsFed(entry))
     for (const e of own) {
       const going = leavingPipesBeside(surface, faction, e)
       for (const k of specTiles(e)) if (goingAt[k]?.valid) going.push(goingAt[k])
