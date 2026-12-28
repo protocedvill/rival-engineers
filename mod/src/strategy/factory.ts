@@ -770,10 +770,13 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   for (const [r, v] of pairs(handMade)) handKeys.push(`${r}=${string.format("%.3g", v)}`)
   handKeys.sort()
   const stockKey = `${stock.map((st) => `${st.item}=${string.format("%.6g", st.perSecond)}`).join(",")}|${handKeys.join(",")}`
+  // A mall that stands stays (a save from before another became the default): what it makes counts, not what the setting's would.
+  const stands = LG.nodeByRole(f.graph, "mall")
+  const mallId = (stands !== undefined ? LO.findModule(f.layout, stands.id)?.canonical.id : undefined) ?? ctx.config.factoryMall
+  const fullKey = `${key}|${stockKey}|${mallId}=${ctx.config.factoryMallUtilization}`
   const cached = designCache[ctx.faction.name]
-  if (cached !== undefined && cached.key === `${key}|${stockKey}`) return cached.design
+  if (cached !== undefined && cached.key === fullKey) return cached.design
   // The mall joins the design once science is automated (the crew hand-craft buildings until then).
-  const mallId = ctx.config.factoryMall
   const mall = mallId !== "" && ctx.faction.brain!.milestones["automated-science"] !== undefined ? { id: mallId, utilization: ctx.config.factoryMallUtilization } : undefined
   const dctx = designContext(ctx, stageIndex)
   dctx.handMade = handMade
@@ -891,7 +894,7 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
     f.design.techs = d.techs
   }
   ;(d as Design & { goals?: GoalSpec[] }).goals = goals
-  designCache[ctx.faction.name] = { key: `${key}|${stockKey}`, design: d, dctx, target: { item: items[0].item, perSecond: items[0].perSecond, also: items.slice(1), mall, stock } }
+  designCache[ctx.faction.name] = { key: fullKey, design: d, dctx, target: { item: items[0].item, perSecond: items[0].perSecond, also: items.slice(1), mall, stock } }
   return d
 }
 

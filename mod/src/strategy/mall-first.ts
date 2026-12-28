@@ -4,9 +4,11 @@
 // everything up their supply chain included. Against power or the robots' own rows ("robots keep priority", the same day)
 // the split stays even. Pure: no Factorio globals (T1: mall-first.test.ts).
 
+import { tkey } from "../planner/grid"
 import type { LayoutState, Route } from "../planner/layout"
 import type { LogicalGraph } from "../planner/logical"
 import type { RouteId } from "../shared/ids"
+import { ROBOT_ITEMS } from "./priority-builds"
 
 /** What a node's supply is for; where it is for several, the highest. */
 export enum Use {
@@ -16,8 +18,8 @@ export enum Use {
   Mall = 2,
 }
 
-/** Items whose stock rows build the robot network. */
-const ROBOT_ROWS = ["stock:construction-robot", "stock:roboport"]
+/** Stock rows that build the robot network. */
+const ROBOT_ROWS = ROBOT_ITEMS.map((item) => `stock:${item}`)
 
 /** The use of each node, `beltRows` being the roles of the stock rows that make belts, undergrounds and splitters. */
 export function uses(g: LogicalGraph, beltRows: string[]): Record<string, Use> {
@@ -58,6 +60,8 @@ export interface TapSplitter {
   y2: number
   /** The side that goes first; undefined: an even split. */
   first?: "trunk" | "tap"
+  /** Another line merges in on this very splitter: its filter and priority are the merge's (B125). */
+  merge?: boolean
 }
 
 /** Every tap splitter of the layout with the side that goes first. */
@@ -68,25 +72,36 @@ export function tapSplitters(layout: LayoutState, use: Record<string, Use>): Tap
     if (r === undefined || r.fluid !== undefined || r.tapOf === undefined || r.steps[0]?.kind !== "splitter") continue
     ;(taps[r.tapOf] ??= []).push(r)
   }
-  // Where on its trunk a tap leaves; undefined when its splitter does not stand on one of the trunk's own tiles.
-  const at = (trunk: Route, tap: Route): number | undefined => {
-    const s = tap.steps[0]
-    for (let i = 0; i < trunk.steps.length; i++) if (trunk.steps[i].x === s.x && trunk.steps[i].y === s.y) return i
-    return undefined
+  // Where on its trunk each tap leaves; undefined when its splitter does not stand on one of the trunk's own tiles.
+  const at: Record<string, number | undefined> = {}
+  const merges: Record<number, boolean> = {}
+  for (const id of layout.routeOrder) {
+    const r = layout.routes[id]
+    if (r?.mergeSplitter !== undefined) for (const s of [r.mergeSplitter]) merges[tkey(s.x, s.y)] = merges[tkey(s.x2, s.y2)] = true
+    if (r === undefined || taps[id] === undefined) continue
+    const step: Record<number, number> = {}
+    for (let i = r.steps.length - 1; i >= 0; i--) step[tkey(r.steps[i].x, r.steps[i].y)] = i
+    for (const t of taps[id]) at[t.id] = step[tkey(t.steps[0].x, t.steps[0].y)]
   }
+  const whole: Record<string, Use | false> = {}
   // The highest use a route serves past step `from`; undefined when it reaches a module the graph doesn't know.
   const span = (id: RouteId, from: number, depth: number): Use | undefined => {
     const r = layout.routes[id]
     let most = r === undefined || depth > 16 ? undefined : use[r.to.module]
     if (r === undefined || most === undefined) return undefined
     for (const t of taps[id] ?? []) {
-      const i = at(r, t)
+      const i = at[t.id]
       if (i !== undefined && i <= from) continue
-      const q = span(t.id, -1, depth + 1)
+      const q = all(t.id, depth + 1)
       if (q === undefined) return undefined
       most = math.max(most, q)
     }
     return most
+  }
+  /** A whole route's use, worked out once. */
+  const all = (id: RouteId, depth: number): Use | undefined => {
+    const known = (whole[id] ??= span(id, -1, depth) ?? false)
+    return known === false ? undefined : known
   }
   const out: TapSplitter[] = []
   for (const id of layout.routeOrder) {
@@ -94,12 +109,12 @@ export function tapSplitters(layout: LayoutState, use: Record<string, Use>): Tap
     if (trunk === undefined) continue
     for (const t of taps[id] ?? []) {
       const s = t.steps[0]
-      const i = at(trunk, t)
+      const i = at[t.id]
       if (i === undefined || s.x2 === undefined || s.y2 === undefined) continue
       const on = span(trunk.id, i, 0)
-      const off = span(t.id, -1, 0)
+      const off = all(t.id, 0)
       const first = on === Use.Mall && off === Use.Other ? "trunk" : off === Use.Mall && on === Use.Other ? "tap" : undefined
-      out.push({ x: s.x, y: s.y, dir: s.dir, x2: s.x2, y2: s.y2, first })
+      out.push({ x: s.x, y: s.y, dir: s.dir, x2: s.x2, y2: s.y2, first, merge: merges[tkey(s.x, s.y)] || merges[tkey(s.x2, s.y2)] || undefined })
     }
   }
   return out

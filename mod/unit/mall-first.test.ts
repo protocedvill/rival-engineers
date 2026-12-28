@@ -25,7 +25,8 @@ function graph(): LogicalGraph {
   node(g, "mall", "mall", "sink")
   node(g, "pump", "stock:pump")
   node(g, "port", "stock:roboport")
-  for (const to of ["mall", "gears", "pump", "port", "red"]) edge(g, "iron", to)
+  node(g, "chest", "stock:storage-chest")
+  for (const to of ["mall", "gears", "pump", "port", "chest", "red"]) edge(g, "iron", to)
   for (const to of ["iron", "other", "power"]) edge(g, "coal", to)
   edge(g, "other", "red")
   edge(g, "gears", "fast")
@@ -46,7 +47,7 @@ const firsts = (l: LayoutState, g = graph()): string => tapSplitters(l, uses(g, 
 test("P135: everything up the mall's and the belt rows' supply chain serves them; power and robot rows are kept", () => {
   const u = uses(graph(), ROWS)
   for (const id of ["mall", "fast", "gears", "iron", "coal"]) eq(u[id], Use.Mall, id)
-  for (const id of ["power", "port"]) eq(u[id], Use.Kept, id)
+  for (const id of ["power", "port", "chest"]) eq(u[id], Use.Kept, id)
   for (const id of ["red", "labs", "pump", "other"]) eq(u[id], Use.Other, id)
   eq(uses(graph(), []).gears, Use.Other, "a row that makes no belts")
 })
@@ -82,6 +83,15 @@ test("P135: against power, the robots' rows or a module the graph does not know 
   route(l, "d", "red", "trunk", [4, 0])
   eq(firsts(l), "1,0:even 2,0:even 3,0:even 4,0:trunk")
   eq(tapSplitters(l, {}).filter((t) => t.first !== undefined).length, 0, "no uses given: all even")
+})
+
+test("P135: a splitter another line merges on is the merge's", () => {
+  const l = layout()
+  route(l, "trunk", "red")
+  route(l, "a", "mall", "trunk", [1, 0])
+  route(l, "b", "mall", "trunk", [3, 0])
+  l.routes["b" as never] = { ...(l.routes["b" as never] as object), mergeSplitter: { x: 3, y: 0, dir: 1, x2: 3, y2: 1 } } as never
+  eq(tapSplitters(l, uses(graph(), ROWS)).map((t) => `${t.x}:${t.merge === true}`).join(" "), "1:false 3:true")
 })
 
 run("mall-first")
