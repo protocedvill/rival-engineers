@@ -17,8 +17,14 @@ test("P112: the dearer the item the smaller the spare", () => {
   eq(mallSlots("assembling-machine-1", 300, 1000, 50, F), 7, "300 + 37 at 26.5 ore")
 })
 
-test("P112: what the base uses by the hundred keeps the whole chest", () => {
-  for (const item of ["transport-belt", "underground-belt", "pipe", "pipe-to-ground", "inserter", "iron-gear-wheel"]) eq(mallSlots(item, 10, 1000, 100, F), undefined, item)
+test("P135: every mall chest is limited, belts included, and two chests of one item share the limit", () => {
+  // The most waiting at once in 13 games was 1,326 to 3,935 belts.
+  eq(mallSlots("transport-belt", 1326, 1000, 100, F), 27, "belts keep as many again, whatever they cost")
+  eq(mallSlots("transport-belt", 1326, 1000, 100, F, 2), 14, "half in each of two chests")
+  eq(mallSlots("inserter", 181, 1000, 50, F) <= 8, true, "181 inserters and at most as many again")
+  eq(mallSlots("iron-gear-wheel", 0, 1000, 100, F, 1), 1, "never placed: one stack")
+  eq(mallSlots("transport-belt", 0, 1000, 100, F, 2), 1, "at least a stack in each")
+  eq(mallSlots("splitter", 60, 0, 50, F), 2, "no spare ore: the need alone")
 })
 
 test("P112: a peak only rises", () => {

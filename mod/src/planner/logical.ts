@@ -120,6 +120,8 @@ export interface LogicalNode {
   serves?: "power" | "mall"
   /** M7d.6: a generated-mall stock row; absent on older saves and every other node. */
   generatedStock?: boolean
+  /** P136: what of its output the design plans for the crew's chest (items/s). */
+  crew?: number
   feedsNext?: FeedNext[]
 }
 
@@ -502,4 +504,9 @@ export function markEdgesBuilt(g: LogicalGraph, routes: Record<string, boolean>,
     if (e === undefined) continue
     if (e.physical.some((rid) => routes[rid] === true)) e.builtTick = tick
   }
+}
+
+/** P136: what of a producer's output is the crew's (items/s): what the design plans for its chest, or what they take when that is more. */
+export function crewTakes(n: LogicalNode | undefined): number {
+  return math.max(n?.measured?.depotDraw ?? 0, n?.crew ?? 0)
 }

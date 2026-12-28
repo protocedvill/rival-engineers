@@ -1,9 +1,10 @@
+import { CREW, CREW_PORT } from "./crew-stock"
 import { LuaForce, LuaSurface, MapPosition } from "factorio:runtime"
 import { Config } from "../config"
 import { FactionState } from "../jobs/types"
 import { curatedIds, curatedModule } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
-import { edgeDraw, edgesFrom, edgesInto, elasticConsumer, inputCapacity, nodeByRole, rateIn } from "../planner/logical"
+import { crewTakes, edgeDraw, edgesFrom, edgesInto, elasticConsumer, inputCapacity, nodeByRole, rateIn } from "../planner/logical"
 import type { LogicalGraph, LogicalNode } from "../planner/logical"
 import { findModule, growthDef } from "../planner/layout"
 import { tiers } from "../planner/runtime"
@@ -288,6 +289,11 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
       totalDraw[key] = (totalDraw[key] ?? 0) + used
       if (used > e.plannedRate) draw[key] = used
     }
+    // P136: the crew's stock stays with the producer that has it.
+    for (const id of f.graph.nodeOrder) {
+      const n = f.graph.nodes[id]
+      if (n.item !== undefined && (n.crew ?? 0) > 0) keep[`${n.item}@${CREW}@${CREW_PORT}`] = n.role
+    }
     for (const [key] of pairs(draw)) draw[key] = totalDraw[key]
     const booked = bookings(f)
     for (const id of f.graph.nodeOrder) {
@@ -350,10 +356,21 @@ function chainDraws(g: LogicalGraph): Record<string, number> {
   }
   // What the crew takes from a module's chests is one more consumer (review), as in the design (B337).
   for (const n of nodes) {
-    const crew = nodeByRole(g, n.role)?.measured?.depotDraw
-    if (crew !== undefined && crew > 0) edges.push({ from: n.role, to: "<crew>", item: n.item, rate: crew })
+    const crew = crewTakes(nodeByRole(g, n.role))
+    if (crew > 0) edges.push({ from: n.role, to: "<crew>", item: n.item, rate: crew })
   }
   return requiredRates(nodes, edges)
+}
+
+/** P136: the producers placed with a chest the crew takes from, by role. */
+export function chestRoles(f: FactoryState | undefined): Record<string, boolean> {
+  const out: Record<string, boolean> = {}
+  if (f === undefined) return out
+  for (const id of f.graph.nodeOrder) {
+    const n = f.graph.nodes[id]
+    if (n.kind === "module" && findModule(f.layout, id)?.def.entities.some((e) => e.buffer === true) === true) out[n.role] = true
+  }
+  return out
 }
 
 /** B552: the middle of every placed module, by role. */
@@ -449,7 +466,7 @@ export function horizon(f: FactoryState, stage: number, key: string, isMaker: (t
   const have: Record<string, number> = {}
   for (const id of f.graph.nodeOrder) {
     const n = f.graph.nodes[id]
-    if (n.item === undefined || !isMaker(n.generator) || string.sub(n.role, 1, 6) === "stock:" || f.retiring?.[n.role] !== undefined) continue
+    if (n.item === undefined || !isMaker(n.generator) || n.kind === "sink" || f.retiring?.[n.role] !== undefined) continue
     const rate = rateIn(n.planned.outputs, n.item)
     need[n.role] = rate
     have[n.item] = (have[n.item] ?? 0) + rate
@@ -745,6 +762,11 @@ export function providerFeeds(f: FactoryState | undefined): Record<string, Recor
     const to = f.graph.nodes[e.to]
     if (from === undefined || to === undefined || from.lifecycle !== "built") continue
     ;(out[from.role] ??= {})[`${to.role}.${e.toPort}`] = true
+  }
+  // P136: the crew, from its chest.
+  for (const id of f.graph.nodeOrder) {
+    const n = f.graph.nodes[id]
+    if (n.lifecycle === "built" && (n.crew ?? 0) > 0) (out[n.role] ??= {})[`${CREW}.${CREW_PORT}`] = true
   }
   return out
 }

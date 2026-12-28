@@ -471,6 +471,10 @@ test("P122: a row waits until its supplier, and what feeds that, can carry it", 
   eq(why([row("b", 2.6), row("smelt", 5, "mine~2")])[0] ?? "-", "smelt grows first (P122)", "so is a new mine's belt into the smelter")
   eq(why([row("b", 2.6)])[0] ?? "-", "-", "nothing pending would help: it does not wait")
   eq(why(specs, 3)[1] ?? "-", "-", "a growth that keeps failing is not waited for")
+  // P136: what the crew takes is booked like a belt.
+  g.nodes["n2"].crew = 0.3
+  eq(why(specs)[0] ?? "-", "smelt grows first (P122)", "3.15/s with the crew's 0.3")
+  g.nodes["n2"].crew = undefined
   const repair = growthFirst(f, specs, () => 0, 3, undefined, undefined, [false, true, false])
   eq(`${repair.why[1]} ${repair.restoring.join(",")}`, "smelt grows first (P122) false,true,true", "B571: a supply repair waits too, and the growth has its turn")
   const ranked = growthFirst(f, specs, () => 0, 3, [0.1, 0.8, 0]).limits!

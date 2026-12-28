@@ -45,6 +45,21 @@ test("B572: a standing supplier others share is no priority build, one that only
   eq(names(priorityRoles(g, [mine, parallel, both])), "gears gears~2 stock:construction-robot")
 })
 
+test("P136: a row built for the crew counts, by any name; once it stands and feeds others it is a supplier like any other", () => {
+  const g = newGraph()
+  for (const r of ["iron", "labs"]) node(g, r)
+  edge(g, "iron", "labs")
+  eq(names(priorityRoles(g, [goal(["stock:steel"], [["iron", "stock:steel"]])])), "stock:steel", "to be built")
+  const shared = { ...goal(["steel*>mall"], [["iron", "steel*>mall"], ["steel*>mall", "labs"]]), nodes: [{ role: "steel*>mall", crew: 0.1 }] } as unknown as GoalSpec
+  eq(names(priorityRoles(g, [shared])), "steel*>mall", "the crew's share makes it one, whatever its name")
+  node(g, "stock:steel", "built", { crew: 0.1 })
+  edge(g, "iron", "stock:steel")
+  const grow = goal(["stock:steel"], [])
+  eq(names(priorityRoles(g, [grow])), "stock:steel", "it serves the crew alone")
+  edge(g, "stock:steel", "labs")
+  eq(names(priorityRoles(g, [grow])), "", "science takes from it too: its growth is no priority build")
+})
+
 test("B575: a mine built for a priority row before its belt can be laid is a priority build", () => {
   const g = newGraph()
   node(g, "gears")

@@ -107,6 +107,7 @@ export interface GoalNode {
   serves?: NF.Serves
   /** M7d.6: a generated-mall stock row (`design.ts` `buildStock`). */
   generatedStock?: boolean
+  crew?: number
 }
 
 export interface FactoryGoal {
@@ -607,10 +608,6 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
   resources.sort()
   const packs: string[] = []
   for (const [p] of string.gmatch(ctx.config.researchSciencePacks, "[^,%s]+")) packs.push(p)
-  const bufferRows: string[] = []
-  for (const [p] of string.gmatch(ctx.config.moduleBufferRows, "[^,%s]+")) bufferRows.push(p)
-  const sharedStock: string[] = []
-  for (const [p] of string.gmatch(ctx.config.sharedStockItems, "[^,%s]+")) sharedStock.push(p)
   const e = ctx.entities
   const factory = getFactory(ctx.faction.name)
   const oilLube: Record<string, boolean> = {}
@@ -644,8 +641,7 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     // M7d.5: passive providers once researched (robots build from them).
     buffer: EX.bufferChest(ctx),
     robotHub: EX.robotHub(ctx, getFactory(ctx.faction.name)?.graph),
-    bufferRows,
-    sharedStock,
+    chests: ST.chestRoles(factory),
     // B396: a stock row is sized to fill its buffer chests (D87: they keep these slots).
     stockSlots: ctx.config.moduleBufferSlots,
     fuel: brain.catalog.fuel,
@@ -795,7 +791,11 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   for (const dn of d.nodes) {
     const gn = LG.nodeByRole(f.graph, dn.role)
     if (gn !== undefined && gn.family !== undefined && gn.serves !== dn.serves) gn.serves = dn.serves
+    // P136: a stock row of an older save is an ordinary producer now.
+    if (gn !== undefined && gn.kind === "sink" && dn.crew !== undefined) gn.kind = dn.kind
   }
+  // P136: what each producer keeps for the crew; one the design no longer uses keeps nothing.
+  for (const gn of LG.nodesOf(f.graph)) gn.crew = d.nodes.find((dn) => dn.role === gn.role)?.crew
   const canMake = canMakeEntity(ctx)
   const diff = DS.diffDesign(d, f.graph, (node) => { const m = LO.findModule(f.layout, node); return m !== undefined ? LO.growthDef(m) : undefined }, ctx.config.factoryUpgrades ? (node) => (CS.value(f.constraints, "noUpgrade", node) === undefined ? GROW.upgradeFor(f.layout, node, prototypeFacts, canMake) : undefined) : undefined)
   for (const e of DS.newDangling(ctx.faction.name, diff)) log(`[rival-engineers] faction ${ctx.faction.name}: DANGLING DESIGN EDGE (B422): ${e.role} (${e.from} -> ${e.to}): an end is neither built nor designed; left out`)
@@ -913,7 +913,7 @@ function lastOf(f: FactoryState, kind: GoalKind): FactoryGoal | undefined {
 function goalNodes(g: GoalSpec, f: FactoryState): GoalNode[] {
   const out: GoalNode[] = []
   for (const n of g.nodes) {
-    out.push({ role: n.role, id: IDS.moduleId(`n${f.graph.nextId++}`), kind: n.kind, generator: n.generator, params: n.params, item: n.item, need: n.need, capacity: n.capacity, inputs: n.inputs, powerW: n.powerW, newSite: n.newSite, feedsNext: n.feedsNext, homeCluster: n.homeCluster, family: n.family, serves: n.serves, generatedStock: n.generatedStock })
+    out.push({ role: n.role, id: IDS.moduleId(`n${f.graph.nextId++}`), kind: n.kind, generator: n.generator, params: n.params, item: n.item, need: n.need, capacity: n.capacity, inputs: n.inputs, powerW: n.powerW, newSite: n.newSite, feedsNext: n.feedsNext, homeCluster: n.homeCluster, family: n.family, serves: n.serves, generatedStock: n.generatedStock, crew: n.crew })
   }
   return out
 }
@@ -2657,6 +2657,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
       family: n.family,
       serves: n.serves,
       generatedStock: n.generatedStock,
+      crew: n.crew,
       feedsNext: n.feedsNext,
     }
     LG.addNode(f.graph, node)

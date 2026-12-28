@@ -196,7 +196,6 @@ export interface Config {
   plannerPlacementNewField: number
   /** P100: hours the ore under a new mine must last at its full rate, where such ground is in reach (0: off). */
   mineMinHours: number
-  sharedStockItems: string
   planForFinal: boolean
   mallSpareOre: number
   /** D90 / P67: organic growth (crowding weight, organic threshold, spacing step and cap). */
@@ -228,8 +227,6 @@ export interface Config {
   moduleBufferSlots: number
   /** D51 (user, 2026-11-26): a buffer chest holds at most this many minutes of its module's planned output (whole stacks, at least one). */
   moduleBufferMinutes: number
-  /** D51 / M7c.8: the products whose assembler rows get a buffer depot (comma-separated items). */
-  moduleBufferRows: string
   /** P85: a worn-out mine's move to the next part of its patch obeys `factoryGrowMaxPickup`; over it, a new mine replaces it. */
   mineMovesCapped: boolean
   /** P83: items whose maker is placed right beside the row it feeds, so the belt between them stays short (comma-separated; empty = none). */

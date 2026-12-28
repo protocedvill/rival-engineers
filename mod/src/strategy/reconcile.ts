@@ -13,7 +13,7 @@
 // - a remedy acts on a root cause at most `maxRemedies` times, `cooldownTicks` apart; only confirmed statuses lead to
 //   remedies; edges are judged from a fresh flow probe (older than `probeMaxAge`: measure first, act later).
 
-import { edgesFrom, edgesInto, elasticFed, inputCapacity, LogicalEdge, LogicalGraph, LogicalNode, NodeStatus, rateIn, RootCause, StateShares } from "../planner/logical"
+import { crewTakes, edgesFrom, edgesInto, elasticFed, inputCapacity, LogicalEdge, LogicalGraph, LogicalNode, NodeStatus, rateIn, RootCause, StateShares } from "../planner/logical"
 
 export interface ReconcileParams {
   /** Ticks after a node (and its direct feeders) was built before it is classified. */
@@ -221,11 +221,13 @@ export function classify(n: LogicalNode, p: ReconcileParams, beltPlan = 0): { st
   // B329 (D91; b326 seed 44444: the mall starved 55-66% of the time while its one iron smelter ran flat out at 1.4/s,
   // and the crew hand-crafted 26k belts). A machine whose output is full reads as blocked before any missing ingredient,
   // so a starved sink machine has room for more and lacks an input: that is demand. Trace it like any starved node.
-  if (n.kind === "sink" && s.starved >= p.badShare) return { status: "starved", why: `sink starved ${pct(s.starved)}` }
-  if (n.kind === "sink" || n.item === undefined) return { status: "ok", why: "sink" }
+  // P136: so does a row that fills the crew's chest and feeds nobody yet.
+  const sink = n.kind === "sink" || ((n.crew ?? 0) > 0 && beltPlan <= 0)
+  if (sink && s.starved >= p.badShare) return { status: "starved", why: `sink starved ${pct(s.starved)}` }
+  if (sink || n.item === undefined) return { status: "ok", why: "sink" }
   // B103 (1264816): a built node keeps the plan it was built with; the belts later planned from it say what it must make
   // now (a shared smelter planned at 0.37/s fed belts planned for 3.4/s, and at 0.63/s it looked fine).
-  const planned = math.max(rateIn(n.planned.outputs, n.item), beltPlan)
+  const planned = math.max(rateIn(n.planned.outputs, n.item), beltPlan + (n.crew ?? 0))
   const out = rateIn(m.outputs, n.item)
   const rate = `${string.format("%.3g", out)}/${string.format("%.3g", planned)}/s`
   if (planned <= 0 || out >= planned * (1 - p.shortfall)) return { status: "ok", why: rate }
@@ -544,7 +546,7 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       // its other consumers took it all, the engine row at the end of the line got 0-0.2/s, and the trace called that a
       // broken belt ("nothing missing") or a filling one, so it never grew. A flat-out producer whose belts are planned
       // for more than it can make is undersized whatever one belt brings.
-      let booked = 0
+      let booked = prod.item === item ? crewTakes(prod) : 0
       for (const o of beltsFrom(t.g, prod)) if (o.item === item) booked += o.plannedRate
       // B470 (`bf42` seed 3333, 6-16 h): so is one the current design wants more of. The blue rows made 0.07-0.17/s flat out
       // for belts planned in the stage before (0.18/s in all, 0.5 wanted); a 10 s probe of such a belt often sees no pack,
