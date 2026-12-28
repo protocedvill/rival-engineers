@@ -17,7 +17,7 @@ import { foreignEntitiesOn } from "../world/claims"
 import { allParts, BuildParts, entityDiff, EntitySpec, partEntities, partTiles, routeEntities } from "./build-list"
 import type { JobId, RouteId } from "../shared/ids"
 import { ccw, DX, DY, keyX, keyY, tkey, Vec } from "./grid"
-import { dependentRoutes, findModule, findPort, LayoutState, portOutside, portTile, pumpPoleLine, removeModule, ripRoute } from "./layout"
+import { dependentRoutes, findModule, findPort, innerFork, LayoutState, portOutside, portTile, pumpPoleLine, removeModule, ripRoute, Route } from "./layout"
 import { keepBridges, rehomeKeptPoles, removePoleLines, removePoles } from "./power"
 import { destroyEntity, markDirty } from "./terrain"
 import { findEntities } from "../work"
@@ -1108,6 +1108,11 @@ function beltOn(surface: LuaSurface, force: string, x: number, y: number): boole
  * Sets every built merge splitter's filter (its route's item) and output priority (the trunk side). Returns how many it
  * changed.
  *
+ * B590 (`rpoles95` seed 2229258, min 260 to the end): so does a splitter inside a line whose unused output faces a line of
+ * another item. A new coal line had joined the old one, the old one was retired and its successor kept the splitter; the
+ * circuit line was laid past its open output later and filled with coal, 32 times emptied. A line of the same item there
+ * is fed through it (a branch that stayed), so that output stays open.
+ *
  * B129 (m7c-cont12 seed 11): a merge splitter whose branch-side outlet has no belt is *meant* to have that outlet back
  * up, so the splitter sends everything down the trunk. B125's filter breaks that: with a filter, everything that is not
  * the route's item goes to the *other* (branch-side) output, where it sticks for good (B126 found and emptied it). Only
@@ -1117,30 +1122,41 @@ export function tuneMergeSplitters(surface: LuaSurface, force: string, layout: L
   let changed = 0
   for (const id of layout.routeOrder) {
     const r = layout.routes[id]
-    const ms = r?.mergeSplitter
-    if (r === undefined || ms === undefined || r.fluid !== undefined) continue
-    const x = (ms.x + ms.x2) / 2 + 0.5
-    const y = (ms.y + ms.y2) / 2 + 0.5
-    const side = mergeTrunkSide(ms)
-    const out = mergeBranchOutlet(ms)
-    const live = beltOn(surface, force, out.x, out.y)
-    for (const e of findEntities(surface, { position: { x, y }, type: "splitter", force, limit: 1 }) as LuaEntity[]) {
-      if (!live) {
-        if (e.splitter_filter === undefined && e.splitter_output_priority === "none") continue
-        e.splitter_filter = undefined as never
-        e.splitter_output_priority = "none"
-        changed++
-        continue
-      }
-      const fl = e.splitter_filter
-      // Read back, the filter's name is a prototype in the typings but a plain string in 2.0.77: accept both.
-      const n = fl === undefined || typeof fl === "string" ? fl : (fl.name as unknown as string | { name: string } | undefined)
-      const have = n === undefined || typeof n === "string" ? n : n.name
-      if (have === r.item && e.splitter_output_priority === side) continue
-      e.splitter_filter = { name: r.item } as never
-      e.splitter_output_priority = side
-      changed++
+    if (r === undefined || r.fluid !== undefined) continue
+    const forks: { ms: { x: number; y: number; dir: number; x2: number; y2: number }; inner: boolean }[] = []
+    if (r.mergeSplitter !== undefined) forks.push({ ms: r.mergeSplitter, inner: false })
+    for (let i = 0; i < r.steps.length; i++) {
+      const ms = r.steps[i].kind === "splitter" ? innerFork(layout, r, i) : undefined
+      if (ms !== undefined) forks.push({ ms, inner: true })
     }
+    for (const f of forks) if (tuneFork(surface, force, layout, r, f.ms, f.inner)) changed++
+  }
+  return changed
+}
+
+/** Sets or clears one fork's filter and output priority. True when it changed. */
+function tuneFork(surface: LuaSurface, force: string, layout: LayoutState, r: Route, ms: { x: number; y: number; dir: number; x2: number; y2: number }, inner: boolean): boolean {
+  const out = mergeBranchOutlet(ms)
+  const facing = inner ? layout.routes[layout.routeOcc[tkey(out.x, out.y)] ?? ""] : undefined
+  const live = (!inner || (facing !== undefined && facing.item !== r.item)) && beltOn(surface, force, out.x, out.y)
+  const side = mergeTrunkSide(ms)
+  let changed = false
+  for (const e of findEntities(surface, { position: { x: (ms.x + ms.x2) / 2 + 0.5, y: (ms.y + ms.y2) / 2 + 0.5 }, type: "splitter", force, limit: 1 }) as LuaEntity[]) {
+    if (!live) {
+      if (e.splitter_filter === undefined && e.splitter_output_priority === "none") continue
+      e.splitter_filter = undefined as never
+      e.splitter_output_priority = "none"
+      changed = true
+      continue
+    }
+    const fl = e.splitter_filter
+    // Read back, the filter's name is a prototype in the typings but a plain string in 2.0.77: accept both.
+    const n = fl === undefined || typeof fl === "string" ? fl : (fl.name as unknown as string | { name: string } | undefined)
+    const have = n === undefined || typeof n === "string" ? n : n.name
+    if (have === r.item && e.splitter_output_priority === side) continue
+    e.splitter_filter = { name: r.item } as never
+    e.splitter_output_priority = side
+    changed = true
   }
   return changed
 }

@@ -1,4 +1,4 @@
-import { LayoutState, checkLayout, checkLayoutIndexes, commitRoute, lineKey, newLayout, PortRef, renameRoute, Route, RouteStep } from "../src/planner/layout"
+import { LayoutState, checkLayout, checkLayoutIndexes, commitRoute, innerFork, lineKey, newLayout, PortRef, renameRoute, rerootTap, Route, RouteStep } from "../src/planner/layout"
 import { routeEntities } from "../src/planner/build-list"
 import { tkey } from "../src/planner/grid"
 import { cloneLayout } from "../src/planner/plan"
@@ -71,6 +71,7 @@ test("B289: a replacement merging into a relocated mine's belt keeps the belt's 
   const r = layout.routes["route:new" as RouteId]
   eq(r.to.module, "c", "it ends at the old consumer port")
   eq(r.mergeSplitter === undefined, true, "it joins nothing any more")
+  eq(layout.routeOcc[tkey(ms.x2 + 1, ms.y2)] ?? "-", "route:new", "B590: no other line is laid at the splitter's open output")
   eq(r.steps.length, 6 + 4, "its own steps, then the trunk's tail past the splitter")
   eq(layout.routeOcc[tkey(5, 0)] ?? "-", "route:new", "the splitter's trunk tile is its own now")
   eq(layout.routeOcc[tkey(9, 0)] ?? "-", "route:new", "so is the tail")
@@ -83,6 +84,42 @@ test("B289: a replacement merging into a relocated mine's belt keeps the belt's 
   // Pieces lost: trunk belts 0, 1, 3 and 4 and the t2 tap (splitter + belt); belts 2 and 5 stood under splitters.
   eq(before - routeEntities(layout).length, 4 + 2, "only the first part's pieces leave the world")
   eq(checkLayoutIndexes(layout).problems.join("; "), "", "the layout's indexes agree")
+})
+
+test("B590: the tile at a leftover fork's open output is held as long as the fork stands", () => {
+  // The old mine's belt (y = 0) was joined at x = 5 from y = 1, so the fork's open output is (6, 1).
+  const start = (): LayoutState => {
+    const layout = newLayout()
+    const trunk: RouteStep[] = []
+    for (let x = 0; x < 12; x++) trunk.push({ kind: "belt", x, y: 0, dir: 1 })
+    commitRoute(layout, laid("route:old", "old", "c", trunk))
+    commitRoute(layout, laid("route:tap", "old", "e", [{ kind: "splitter", x: 9, y: 0, x2: 9, y2: -1, dir: 1 }, { kind: "belt", x: 10, y: -1, dir: 1 }], { tapOf: "route:old" as RouteId }))
+    const ms = { x: 5, y: 0, dir: 1, x2: 5, y2: 1 }
+    const steps: RouteStep[] = []
+    for (let x = 0; x < 5; x++) steps.push({ kind: "belt", x, y: 1, dir: 1 })
+    commitRoute(layout, laid("route:new", "new", "c", [...steps, { kind: "splitter", ...ms }], { mergeSplitter: ms }))
+    rerootOutputs(layout, "old")
+    return layout
+  }
+  const open = tkey(6, 1)
+  const one = start()
+  eq(one.routeOcc[open] ?? "-", "route:new", "held")
+  // A third mine joins past the fork and takes over: the fork goes, and its tile is free again.
+  const ms = { x: 7, y: 0, dir: 1, x2: 7, y2: 1 }
+  commitRoute(one, laid("route:third", "third", "c", [{ kind: "belt", x: 7, y: 2, dir: 0 }, { kind: "splitter", ...ms }], { mergeSplitter: ms }))
+  rerootOutputs(one, "new")
+  eq(one.routeOcc[open] ?? "-", "-", "free once the fork is gone")
+  eq(one.routeOcc[tkey(8, 1)] ?? "-", "route:third", "the new fork's open output is held")
+  eq(checkLayoutIndexes(one).problems.join("; "), "", "indexes agree")
+  // The tap takes the line over: the fork stays inside it, with both its tiles and the open one.
+  const two = start()
+  const tap = two.routeOrder.find((id) => two.routes[id].tapOf === "route:new")!
+  eq(rerootTap(two, "route:new" as RouteId, tap, true) !== undefined, true, "re-rooted")
+  eq(`${two.routeOcc[tkey(5, 1)]} ${two.routeOcc[open]} ${two.routeOcc[tkey(10, 0)]}`, `${tap} ${tap} ${tap}`, "the fork's second tile, its open output and the tap's own open output")
+  eq(checkLayoutIndexes(two).problems.join("; "), "", "indexes agree")
+  // Two splitters in a row, one tile apart: the second takes the first one's output on its second tile.
+  const r = { steps: [{ kind: "splitter", x: 1, y: 0, x2: 1, y2: 1, dir: 1 }, { kind: "splitter", x: 2, y: 2, x2: 2, y2: 1, dir: 1 }] } as unknown as Route
+  eq(`${innerFork(one, r, 0)?.x2},${innerFork(one, r, 0)?.y2}`, "1,0", "the first splitter's other output is open")
 })
 
 // B584 review: a belt that joined the part of the old belt that goes brings nothing any more, and the caller must hear of it.
@@ -120,6 +157,7 @@ function handedOver(at: number): string {
   merge.push({ kind: "splitter", ...ms })
   commitRoute(layout, laid("route:new", "new", "c", merge, { mergeSplitter: ms }))
   eq(rerootOutputs(layout, "old")["route:old"] ?? "-", "route:new", "the merge takes over the belt")
+  eq(layout.routeOcc[tkey(at + 1, 1)] ?? "-", "route:new", "B590: the splitter's open output is held, also when it is the line's last piece")
   const problems = (): string => checkLayout(layout, { block: () => 0 } as never, () => 5).problems.join("; ")
   const sound = problems()
   // Control: with a belt of the kept part a tile off, the check still says so.

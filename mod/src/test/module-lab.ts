@@ -4,6 +4,10 @@ import { rateOf } from "../modules/rates"
 import { stampModule, worldPos } from "../modules/stamp"
 import { ModuleDef, Port } from "../modules/types"
 import { createLab, Lab } from "./lab"
+import { prototypeFacts } from "../modules/prototype-facts"
+import { cloggedBelts } from "../planner/conflicts"
+import { commitModule, newLayout } from "../planner/layout"
+import { moduleId } from "../shared/ids"
 
 // Validation lab (SPEC §5.4 step 4, T2): stamps a module into a cleared lab, feeds every input port at exactly its
 // declared rate (D33) by inserting items at the back of a feeder belt, collects every output (sink belts are
@@ -422,6 +426,16 @@ export function runModuleLab(def: ModuleDef, opts: LabOptions, onDone: (this: vo
     for (const [item, n] of pairs(end)) measured[item] = (n - (measureStart[item] ?? 0)) / seconds
     const ratio: Record<string, number> = {}
     for (const [item, d] of pairs(declared)) ratio[item] = (measured[item] ?? 0) / d
+    // B588: a module that ran as declared is not "clogged" from any of its belt inputs, whatever its own belts carry (the
+    // mall's gears and circuits): the repair would empty healthy belts again and again.
+    const layout = newLayout()
+    commitModule(layout, { id: moduleId("lab"), canonical: def, def, transform: { rot: 0, mirror: false }, origin,
+      rect: { ...origin, ...def.footprint }, fixed: true }, prototypeFacts, 2)
+    for (const port of def.ports) {
+      if (port.kind !== "belt-in") continue
+      const held = cloggedBelts(surface, force.name, layout, "lab", port.id)
+      if (held.length > 0) problems.push(`${held.length} healthy belt(s) read as clogged from ${port.id} (first at ${held[0].spec.x - origin.x},${held[0].spec.y - origin.y})`)
+    }
     const machines: string[] = []
     const statusNames: Record<number, string> = {}
     for (const [k, v] of pairs(defines.entity_status)) statusNames[v as unknown as number] = k as string

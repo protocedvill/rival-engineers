@@ -166,6 +166,9 @@ export interface LogicalEdge {
    * was full: items piling up there.
    */
   measuredFull?: { from: number; to: number }
+  /** B588: whether another input or a foreign item held its belts or the consumer's, looked at for the reading of `heldTick`. */
+  held?: boolean
+  heldTick?: number
   /** M5b: the usable capacity (items/s) of the edge's belt, for comparing the measured rate. */
   capacityRate?: number
   /** Physical layer: route ids (belt edges) or pole line ids (power edges). */

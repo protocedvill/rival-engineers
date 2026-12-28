@@ -98,6 +98,8 @@ export interface ReconcileInput {
   isFuel: (this: void, item: string) => boolean
   /** B349: items that are fluids (their edges are pipes: they carry at once and never "fill"). Absent: none. */
   isFluid?: (this: void, item: string) => boolean
+  /** B588: whether another input or a foreign item holds the consumer's own belts behind the port of belt edge `e`. */
+  clogged?: (this: void, e: LogicalEdge) => boolean
   /**
    * D49: whether the crew supplies `item` to node `n` by design (hand-fed labs before the pack is automated). A node
    * short only of such items is "expected": not reported as a problem and never remedied.
@@ -493,7 +495,9 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
         // B128 (same run): a trickle is not a stop. The blue line's lab port was full while 0.1/s went in (the labs used
         // packs faster than the provider made them); `LOST_MIN_ITEMS` over a probe called that "stopped" and spent an
         // unclog repair that found nothing, again and again. Only zero arrivals means the lane is held.
-        if ((e.measuredRate ?? 0) <= 0) {
+        // B588 (`rand20` seed 2229258, min 440-808): or the belts show it. Coal held both lanes of eight belts of a copper
+        // smelter; the furnaces before them still took 1.85/s, a trickle, and the other two thirds starved for six hours.
+        if ((e.measuredRate ?? 0) <= 0 || t.input.clogged?.(e) === true) {
           // Its own key: a different fault from a missing piece, so earlier "nothing missing" repairs of the edge (which
           // used up its budget in the seed 11 save) do not stop it.
           remedy(t, { key: `unclog:${e.id}`, kind: "repair", edge: e.id, why: `${item} waits at ${label(n)}'s port but ${fmt(e.measuredRate)}/s go in while it starves: a lane held by a foreign item?` })

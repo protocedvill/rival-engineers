@@ -67,10 +67,10 @@ function belt(g: LogicalGraph, id: string, from: string | undefined, to: string,
 const isFuel = (item: string): boolean => item === "coal"
 
 /** Runs evaluations until statuses settle (unknown → first status at once). */
-function settle(g: LogicalGraph, n = 1) {
+function settle(g: LogicalGraph, n = 1, clogged?: (this: void, e: LogicalEdge) => boolean) {
   const s = newReconcileState()
-  let r = reconcile(g, s, { tick: TICK, params: P, isFuel })
-  for (let i = 1; i < n; i++) r = reconcile(g, s, { tick: TICK, params: P, isFuel })
+  let r = reconcile(g, s, { tick: TICK, params: P, isFuel, clogged })
+  for (let i = 1; i < n; i++) r = reconcile(g, s, { tick: TICK, params: P, isFuel, clogged })
   return { s, r }
 }
 
@@ -181,6 +181,20 @@ test("B128: a trickle into a full port is a slow consumer, not a stopped lane", 
   eq(g.nodes.smelt.cause!.what, "intake-limited", g.nodes.smelt.cause!.why)
   eq(r.remedies.filter((x) => x.edge === "ore").length, 0, "no unclog repair for a trickle")
   eq(r.remedies.filter((x) => x.key.indexOf("unclog:") === 0).length, 0, "no unclog remedy at all")
+})
+
+test("B588: a trickle into a full port is a stopped lane when the belts behind it are held", () => {
+  const g = chain(st({ working: 0.1, blocked: 0.9 }), 0.1, st({ working: 0.3, starved: 0.7 }), 0.5, st({ working: 0.1, starved: 0.9 }), 0.1)
+  belt(g, "ore", "mine", "smelt", "iron-ore", 5, { rate: 1.85, from: 1, to: 1 })
+  belt(g, "plates", "smelt", "gears", "iron-plate", 2, { rate: 0.1, from: 0, to: 0 })
+  const asked: string[] = []
+  const { r } = settle(g, 1, (e) => {
+    asked.push(e.id)
+    return e.id === "ore"
+  })
+  eq(g.nodes.smelt.cause!.what, "stopped", g.nodes.smelt.cause!.why)
+  eq(r.remedies.filter((x) => x.kind === "repair" && x.edge === "ore").length, 1, "its belts are emptied")
+  eq(asked.every((id) => id === "ore"), true, "only the full port's belts are looked at")
 })
 
 test("B127: a producer blocked inside itself while it starves for an input: trace the input, don't repair its belt out", () => {

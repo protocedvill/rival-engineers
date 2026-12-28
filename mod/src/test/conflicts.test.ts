@@ -1026,6 +1026,32 @@ describe("faction conflicts", () => {
     assert(then.failed.length === 0 && then.ghosts.length === 1, `then it is laid (${then.failed.join("; ")})`)
   })
 
+  test("B590: a splitter left inside a line is filtered when its open output faces another item's line, not a line it feeds", () => {
+    // rpoles95 seed 2229258: a retired line's successor kept the join's splitter; coal ran into the circuit line past it.
+    const lab = createLab(24)
+    const a = faction(lab, "inner-fork", 30, 0)
+    const s = lab.surface
+    const x0 = math.floor(lab.origin.x)
+    const y0 = math.floor(lab.origin.y)
+    const layout = newLayout()
+    const steps = [{ kind: "belt", x: x0 + 1, y: y0 + 1, dir: 0 }, { kind: "splitter", x: x0, y: y0, dir: 0, x2: x0 + 1, y2: y0 }, { kind: "belt", x: x0, y: y0 - 1, dir: 0 }]
+    layout.routes["route:coal"] = { id: routeId("route:coal"), item: "coal", steps, tiles: [] } as never
+    layout.routes["route:other"] = { id: routeId("route:other"), item: "electronic-circuit", steps: [], tiles: [] } as never
+    layout.routeOrder.push(routeId("route:coal"), routeId("route:other"))
+    layout.routeOcc[tkey(x0 + 1, y0 - 1)] = routeId("route:other")
+    const sp = s.create_entity({ name: "splitter", position: { x: x0 + 1, y: y0 + 0.5 }, direction: 0 as never, force: a.force })!
+    s.create_entity({ name: "transport-belt", position: { x: x0 + 1.5, y: y0 - 0.5 }, direction: 4 as never, force: a.force })
+    assert(tuneMergeSplitters(s, a.force, layout) === 1, "the circuit line is kept free of coal")
+    assert((sp.splitter_output_priority as string) === "left", `priority ${sp.splitter_output_priority}`)
+    layout.routes["route:other"].item = "coal"
+    assert(tuneMergeSplitters(s, a.force, layout) === 1, "a coal line there is fed through the fork")
+    assert(sp.splitter_filter === undefined && (sp.splitter_output_priority as string) === "none", "open again")
+    layout.routes["route:other"].item = "electronic-circuit"
+    layout.routes["route:coal"].steps = steps.slice(1) as never
+    layout.routes["route:coal"].tapOf = routeId("route:other")
+    assert(tuneMergeSplitters(s, a.force, layout) === 0, "a tap's own splitter stays open on both sides")
+  })
+
   test("B129: a merge splitter whose branch-side outlet is dead gets no filter", () => {
     // Seed 11 (m7c-cont12): the branch-side outlet had no belt. B125's filter sent every non-route item to that dead
     // side, where coal stuck for good. A dead outlet must back up instead, so the splitter sends everything down the

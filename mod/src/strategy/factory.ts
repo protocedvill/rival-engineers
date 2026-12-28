@@ -45,7 +45,7 @@ import * as Arms from "./arms"
 import type { PlanFailure } from "../shared/plan-failure"
 import * as OR from "../planner/orphans"
 import * as LG from "../planner/logical"
-import type { LogicalGraph, LogicalNode } from "../planner/logical"
+import type { LogicalGraph, LogicalEdge, LogicalNode } from "../planner/logical"
 import * as RT from "../planner/runtime"
 import * as ST from "./stage"
 import * as MS from "./measure"
@@ -3535,11 +3535,21 @@ function measureAndReconcile(ctx: Ctx): void {
       return true
     }
     const retiring = (n: LogicalNode): boolean => f.retiring?.[n.role]?.node === n.id
+    // B588: looked at once per reading of the edge, along its routes and the consumer's own belts as the repair does.
+    const clogged = (e: LogicalEdge): boolean => {
+      if (e.kind !== "belt" || e.toPort === undefined) return false
+      if (e.heldTick !== e.measuredTick) {
+        const to = LG.connectModule(f.graph, e.to, (id) => LO.findModule(f.layout, id) !== undefined) ?? e.to
+        e.heldTick = e.measuredTick
+        e.held = cloggedBelts(ctx.surface, ctx.faction.force, f.layout, to, e.toPort, e.physical.map((rid) => IDS.routeId(rid))).length > 0
+      }
+      return e.held === true
+    }
     const params = reconcileParams(ctx.config)
     params.probeMaxAge = MS.probeMaxAgeFor(params.probeMaxAge, ctx.config.measureProbeTicks, ctx.config.brainIntervalTicks, MS.probeableCount(f.graph), ctx.config.measureProbeSlots)
     // B351: a reading older than that is dropped, for the reconciler and the design alike (it read 7 h old draws).
     MS.expireReadings(f.graph, ctx.tick, params.probeMaxAge)
-    const r = reconcile(f.graph, f.reconciler, { tick: ctx.tick, params, isFuel, isFluid: (item) => prototypes.fluid[item] !== undefined, crewSupplied, retiring, designShort: (n) => f.design?.short?.[n.role] === true })
+    const r = reconcile(f.graph, f.reconciler, { tick: ctx.tick, params, isFuel, isFluid: (item) => prototypes.fluid[item] !== undefined, crewSupplied, retiring, clogged, designShort: (n) => f.design?.short?.[n.role] === true })
     WK.countWork("reconcilerEvaluations", f.graph.nodeOrder.length)
     MS.requestProbes(meter, r.probe)
     if (ctx.config.reconcileRemedies) for (const rem of r.remedies) applyRemedy(ctx, rem)
@@ -4183,6 +4193,8 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       if (e.kind === "belt" && check.conflicts.length === 0 && e.toPort !== undefined) {
         const inLayout = (id: string): boolean => LO.findModule(f.layout, id) !== undefined
         clogged = cloggedBelts(ctx.surface, ctx.faction.force, f.layout, LG.connectModule(f.graph, e.to, inLayout) ?? e.to, e.toPort, e.physical.map((rid) => IDS.routeId(rid)))
+        // B588: what the repair sees now stands until the next reading.
+        e.held = clogged.length > 0
       }
       // B210: an island the game left unwired gets a plan of its own: no module, no connection, only the pole step, which
       // sees the built poles' networks and joins it through poles with a free wire. One such plan per stall window: a

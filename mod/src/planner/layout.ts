@@ -776,14 +776,14 @@ export function rerootTap(state: LayoutState, id: RouteId, tapId: RouteId, built
   tap.tapOf = trunk.tapOf
   const removed = ripRoute(state, id)
   const head = tkey(sp.x, sp.y)
-  const dead = tkey(sp.x + DX[sp.dir], sp.y + DY[sp.dir])
   const tiles: number[] = []
   for (const st of prefix) {
     const k = tkey(st.x, st.y)
     if (owned[k] === true) tiles.push(k)
+    // B590: a splitter inside the line holds its second tile too.
+    if (st.kind === "splitter" && owned[tkey(st.x2!, st.y2!)] === true) tiles.push(tkey(st.x2!, st.y2!))
   }
   tiles.push(head)
-  if (state.routeOcc[dead] === undefined && state.occ[dead] === undefined && state.reserved[dead] === undefined) tiles.push(dead)
   const spans: Route["spans"] = []
   let ugs = 0
   for (let i = 0; i < prefix.length; i++) {
@@ -812,6 +812,7 @@ export function rerootTap(state: LayoutState, id: RouteId, tapId: RouteId, built
   for (const k of tiles) own[k] = true
   const tunnels = (trunk.tunnels ?? []).filter((t) => (own[tkey(t.x - 1, t.y)] && own[tkey(t.x + 1, t.y)]) || (own[tkey(t.x, t.y - 1)] && own[tkey(t.x, t.y + 1)]))
   if (tunnels.length > 0) tap.tunnels = [...tunnels, ...(tap.tunnels ?? [])]
+  claimOpenOutputs(state, tap)
   bumpLayout(state)
   return removed
 }
@@ -893,6 +894,51 @@ function joinTiers(r: Route, own: RouteStep[], from: Route, taken: RouteStep[]):
   return out
 }
 
+/**
+ * B590: the splitter step `i` of `r` when it stands inside the line (left from a join or a tap whose other line went):
+ * `x`,`y` is the tile the line goes on from, `x2`,`y2` the one whose output it does not use. As the line's last piece it
+ * goes on into the consumer's port.
+ */
+export function innerFork(state: LayoutState, r: Route, i: number): { x: number; y: number; dir: number; x2: number; y2: number } | undefined {
+  const s = r.steps[i]
+  const next = r.steps[i + 1]
+  if (s === undefined || s.kind !== "splitter" || s.x2 === undefined || s.y2 === undefined) return undefined
+  // A tap's first step stands on the line it taps: both outputs go on.
+  if (i === 0 && r.tapOf !== undefined) return undefined
+  // The line's own join at its end: the other line goes on, not this one.
+  if (next === undefined && (r.merge ?? r.mergeSplitter) !== undefined) return undefined
+  const m = next === undefined ? findModule(state, r.to.module) : undefined
+  const p = m !== undefined ? findPort(m, r.to.port) : undefined
+  const port = m !== undefined && p !== undefined ? portOutside(m, p) : undefined
+  // The next piece may be a splitter itself and take this output on either of its tiles.
+  const ahead = (x: number, y: number): boolean => {
+    if (next === undefined) return port !== undefined && port.x === x && port.y === y
+    const ax = x + DX[s.dir]
+    const ay = y + DY[s.dir]
+    return (next.x === ax && next.y === ay) || (next.x2 === ax && next.y2 === ay)
+  }
+  const first = ahead(s.x, s.y)
+  if (first === ahead(s.x2, s.y2)) return undefined
+  return first ? { x: s.x, y: s.y, dir: s.dir, x2: s.x2, y2: s.y2 } : { x: s.x2, y: s.y2, dir: s.dir, x2: s.x, y2: s.y }
+}
+
+/** B590: the tile the unused output of an inner fork faces. */
+function openOutput(f: { dir: number; x2: number; y2: number }): number {
+  return tkey(f.x2 + DX[f.dir], f.y2 + DY[f.dir])
+}
+
+/** B590: `r` takes the free tiles in front of its inner forks' open outputs, so no other line is laid there and fed by them. */
+function claimOpenOutputs(state: LayoutState, r: Route): void {
+  for (let i = 0; i < r.steps.length; i++) {
+    const f = r.steps[i].kind === "splitter" ? innerFork(state, r, i) : undefined
+    if (f === undefined) continue
+    const k = openOutput(f)
+    if (state.routeOcc[k] !== undefined || state.occ[k] !== undefined || state.reserved[k] !== undefined || state.mine?.[k] !== undefined) continue
+    claimRouteTile(state, k, r.id)
+    r.tiles.push(k)
+  }
+}
+
 /** B289: the step of belt `trunk` that the provider-group join of `r` (side-load or merge splitter) lands on, or -1. */
 export function mergeJoinIndex(trunk: Route, r: Route): number {
   const j = r.mergeSplitter ?? r.merge
@@ -925,6 +971,8 @@ export function rerootMerge(state: LayoutState, trunkId: RouteId, mergeId: Route
     head[tkey(st.x, st.y)] = true
     // A tap's own splitter (its first step) holds its second tile too.
     if (st.kind === "splitter") head[tkey(st.x2!, st.y2!)] = true
+    const f = innerFork(state, trunk, i)
+    if (f !== undefined) head[openOutput(f)] = true
   }
   const tiles = trunk.tiles.filter((k) => head[k] !== true)
   const kept: Record<number, boolean> = {}
@@ -963,6 +1011,7 @@ export function rerootMerge(state: LayoutState, trunkId: RouteId, mergeId: Route
   m.length += tail.length
   m.undergrounds += ugs
   m.cost += trunk.cost * (tail.length / math.max(1, trunk.length))
+  claimOpenOutputs(state, m)
   bumpLayout(state)
   return removed
 }
