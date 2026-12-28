@@ -231,8 +231,8 @@ export function stepAnchor(from: { x: number; y: number }, di: number, dj: numbe
 /**
  * P134 (user, in-session 2026-12-28): where that plan aims inside its window: the farthest spot along the step that
  * still links, half a footprint inside the window's far edge. Aimed at the window's middle, roboports stood 30 tiles
- * apart although two link at 50 (`rand20` seed 3891760: 82 of 118 gave the same coverage). A plan takes the free spot
- * nearest its aim, so blocked ground still gives a nearer one.
+ * apart although two link at 50 (`rand20` seed 3891760: 82 of 118 gave the same coverage). A plan weighs the
+ * distance to its aim against the ground (growth areas, clearing), so blocked ground still gives a nearer one.
  */
 export function farPoint(from: { x: number; y: number }, di: number, dj: number, logisticRadius: number, footprint: { w: number; h: number }, margin: number): { x: number; y: number } {
   const step = 2 * logisticRadius - margin - math.max(footprint.w, footprint.h) / 2
