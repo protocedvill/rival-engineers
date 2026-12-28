@@ -12,7 +12,7 @@ were good to go or not, in little batches." Nothing below is built before the us
 | 1 | fixed as B563 |
 | 2 | fixed as B566 |
 | 11 | fixed as B565 |
-| 4 | approved; after entry 3, whose calculation it will use |
+| 4 | fixed as B576 (user, in-session 2026-12-27): "4: Yes"; the larger rebuild (D103) stays |
 | new | fixed as B570: growths that feed an urgent goal are hurried too (user, in-session 2026-12-27: "Yes") |
 | 3 | fixed as B571 (decisions below) |
 | 6 | fixed as B567 with the review's additions (a car left parked is scanned again; the oil field's box check); user, in-session 2026-12-27: yes |

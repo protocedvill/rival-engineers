@@ -467,6 +467,7 @@ export function rebuildLarger(ctx: FuelCtx, n: LogicalNode, dctx: DS.DesignConte
 /** Oil planning retains existing feeds without emitting a design node for the complex. */
 export function rebuildOil(ctx: FuelCtx, dctx: DS.DesignContext, candidates?: Record<string, RE.RebuildDemand[]>): boolean {
   let started = false
+  const booked = dctx.oilBooked
   for (const role of Object.keys(candidates ?? {}).sort()) {
     const n = LG.nodeByRole(ctx.f.graph, role)
     if (n === undefined) continue
@@ -476,6 +477,15 @@ export function rebuildOil(ctx: FuelCtx, dctx: DS.DesignContext, candidates?: Re
     for (const d of demands) {
       totals[d.item] = (totals[d.item] ?? 0) + d.rate
       if (d.merge === true) kept[d.item] = (kept[d.item] ?? 0) + d.rate
+    }
+    // B576: consumers outside this design count as well, each port once.
+    for (const [item, ports] of pairs(booked?.[role] ?? {})) {
+      totals[item as string] ??= 0
+      for (const [port, rate] of pairs(ports)) {
+        let planned = 0
+        for (const d of demands) if (d.item === item && `${d.to}.${d.toPort}` === port) planned += d.rate
+        totals[item as string] += math.max(0, rate - planned)
+      }
     }
     for (const item of Object.keys(totals).sort()) {
       if (rebuildLarger(ctx, n, dctx, item, totals[item], demands)) {

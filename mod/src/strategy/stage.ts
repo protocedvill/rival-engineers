@@ -112,6 +112,22 @@ function bookings(f: FactoryState): Record<string, number> {
   return out
 }
 
+/** B576: what the belts and pipes out of each oil complex are booked for, by role, fluid and consumer port; not its surplus burner (B336), which takes what is left. */
+export function oilBooked(f: FactoryState | undefined): Record<string, Record<string, Record<string, number>>> {
+  const out: Record<string, Record<string, Record<string, number>>> = {}
+  if (f === undefined) return out
+  for (const id of f.graph.edgeOrder) {
+    const e = f.graph.edges[id]
+    const from = e.from !== undefined ? f.graph.nodes[e.from] : undefined
+    const to = f.graph.nodes[e.to]
+    if (from?.generator !== "oil-complex" || to === undefined || e.kind !== "belt" || string.sub(to.role, -7) === ">burner") continue
+    const m = ((out[from.role] ??= {})[e.item] ??= {})
+    const port = `${to.role}.${e.toPort ?? ""}`
+    m[port] = (m[port] ?? 0) + edgeDraw(e, f.graph)
+  }
+  return out
+}
+
 /**
  * B575: the ports mines were built for that they are not connected to yet: those nobody but a retiring mine feeds. One that
  * got its belt from another mine, or whose feed from this one has no path, is no longer meant for it. `port`: by node id.

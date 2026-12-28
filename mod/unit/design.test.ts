@@ -1851,6 +1851,77 @@ test("M7d.5: an oil family reuses its built complex instead of forking per desig
   eq(complexes[0].capacity, 10, "the built capacity is kept")
 })
 
+test("B576: each oil consumer takes what a built complex has free; only what fits nowhere gets a new one", () => {
+  const base = {
+    enabled: { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true, "advanced-oil-processing": true, lubricant: true, "electric-engine-unit": true },
+    resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"], assemblers: ["assembling-machine-1", "assembling-machine-2"], rowInputs: 4, packs: [RED, "logistic-science-pack", "chemical-science-pack"],
+  }
+  const target = { item: "chemical-science-pack", perSecond: 10 / 60, stock: [{ item: "electric-engine-unit", perSecond: 0.1 }] }
+  const GAS = "petroleum-gas"
+  const rates = design(ctx(base), target).edges.filter((e) => e.item === GAS).map((e) => e.rate).sort((a, b) => a - b)
+  ok(rates.length >= 2, "two consumers of petroleum")
+  const all = rates.reduce((a, b) => a + b, 0)
+  const from = (caps: Record<string, { gas: number; lube?: number; booked?: number }>, short: Record<string, boolean> = {}): string => {
+    const providerCaps: Record<string, number> = {}
+    const oilCaps: Record<string, Record<string, number>> = {}
+    const oilBooked: Record<string, Record<string, Record<string, number>>> = {}
+    for (const [r, c] of pairs(caps)) {
+      providerCaps[r] = c.gas
+      oilCaps[r] = { [GAS]: c.gas, lubricant: c.lube ?? 0 }
+      oilBooked[r] = { [GAS]: { "elsewhere.in": c.booked ?? 0 } }
+    }
+    const d = design(ctx({ ...base, providerCaps, oilCaps, oilBooked, providerShort: short }), target)
+    eq(d.errors.length, 0, d.errors.join("; "))
+    const given: Record<string, number> = {}
+    for (const e of d.edges) if (e.item === GAS) given[e.from] = (given[e.from] ?? 0) + e.rate
+    for (const [r, c] of pairs(caps)) ok((given[r] ?? 0) <= c.gas - (c.booked ?? 0) + 1e-6, `${r} is not booked past what it makes`)
+    const of = (item: string): string => [...new Set(d.edges.filter((e) => e.item === item && string.find(e.from, "oil-complex", 1, true)[0] !== undefined).map((e) => e.from))].sort().join(",")
+    return `gas ${of(GAS)}; lubricant ${of("lubricant")}`
+  }
+  eq(from({ "oil-complex": { gas: all, lube: 100 } }), "gas oil-complex; lubricant oil-complex", "all fits")
+  eq(from({ "oil-complex": { gas: all * 0.9, lube: 100 } }), "gas oil-complex,oil-complex~2; lubricant oil-complex", "nine tenths free: what fits stays, the rest gets the new one")
+  eq(from({ "oil-complex": { gas: all } }), "gas oil-complex; lubricant oil-complex~2", "no lubricant plant: its petroleum is used all the same")
+  eq(from({ "oil-complex": { gas: 2 * all, lube: 100, booked: 2 * all } }), "gas oil-complex~2; lubricant oil-complex", "booked in full by what is not in this design")
+  eq(from({ "oil-complex": { gas: all - rates[0] }, "oil-complex~2": { gas: rates[0], lube: 100 } }), "gas oil-complex,oil-complex~2; lubricant oil-complex~2", "two together")
+  eq(from({ "oil-complex": { gas: all, lube: 100 } }, { "oil-complex": true }), "gas oil-complex~2; lubricant oil-complex~2", "one marked short takes nobody new")
+})
+
+test("B576 review: a port's booking counts once, a raised one on top of the others', and the nearest complex is the one rebuilt", () => {
+  const base = {
+    enabled: { ...ELECTRIC, "steel-plate": true, "engine-unit": true, "advanced-circuit": true, "plastic-bar": true, sulfur: true, "chemical-science-pack": true, "basic-oil-processing": true, "advanced-oil-processing": true },
+    resources: ["iron-ore", "copper-ore", "coal", "stone", "crude-oil"], assemblers: ["assembling-machine-1", "assembling-machine-2"], rowInputs: 4, packs: [RED, "logistic-science-pack", "chemical-science-pack"],
+  }
+  const target = { item: "chemical-science-pack", perSecond: 10 / 60 }
+  const GAS = "petroleum-gas"
+  const gas = design(ctx(base), target).edges.filter((e) => e.item === GAS).sort((a, b) => b.rate - a.rate)
+  ok(gas.length >= 2, "two consumers of petroleum")
+  const all = gas.reduce((sum, e) => sum + e.rate, 0)
+  const run = (caps: Record<string, number>, booked: Record<string, Record<string, number>>, more: Partial<DesignContext> = {}): ReturnType<typeof design> => {
+    const oilCaps: Record<string, Record<string, number>> = {}
+    const oilBooked: Record<string, Record<string, Record<string, number>>> = {}
+    for (const [r, c] of pairs(caps)) oilCaps[r] = { [GAS]: c }
+    for (const [r, ports] of pairs(booked)) oilBooked[r] = { [GAS]: ports }
+    const d = design(ctx({ ...base, providerCaps: caps, oilCaps, oilBooked, ...more }), target)
+    eq(d.errors.length, 0, d.errors.join("; "))
+    return d
+  }
+  const from = (d: ReturnType<typeof design>): string => [...new Set(d.edges.filter((e) => e.item === GAS).map((e) => e.from))].sort().join(",")
+  const big = `${gas[0].to}.${gas[0].toPort}`
+  eq(from(run({ "oil-complex": all }, { "oil-complex": { [big]: gas[0].rate } })), "oil-complex", "sharing off: the feed it has is not counted twice")
+  // The kept consumer was booked at a tenth of what it needs now; one outside the design takes the rest of the complex.
+  const keep = { [`${GAS}@${gas[0].to}@${gas[0].toPort}`]: "oil-complex" }
+  const raised = run({ "oil-complex": all }, { "oil-complex": { [big]: gas[0].rate / 10, "elsewhere.in": all - gas[0].rate } }, { sharing: { keep, spare: {} } })
+  eq(from(raised), "oil-complex~2", "the raised consumer and the one outside fill it: no room for another")
+  const grown = run({ "oil-complex": all / 2 }, { "oil-complex": Object.fromEntries(gas.map((e) => [`${e.to}.${e.toPort}`, e.rate / 2])) as Record<string, number> })
+  ok(from(grown) !== "oil-complex", "ports it feeds may not ask for more than it makes")
+  const short = run({ "oil-complex": all }, { "oil-complex": { [big]: gas[0].rate, "elsewhere.in": all - gas[0].rate / 2 } }, { trackOilRebuilds: true, providerShort: { "oil-complex": true }, sharing: { keep, spare: {} } })
+  const moved = short.edges.filter((e) => e.item === GAS && `${e.to}.${e.toPort}` === big).reduce((sum, e) => sum + e.rate, 0)
+  near(moved, gas[0].rate / 2, 1e-6, "a short complex keeps its consumer only for what those outside the design leave")
+  const at = { "oil-complex": { x: 900, y: 0 }, "oil-complex#2": { x: 10, y: 0 } }
+  const far = run({ "oil-complex": 0.01, "oil-complex#2": 0.01 }, {}, { trackOilRebuilds: true, sharing: { keep: {}, spare: {}, at, center: { x: 0, y: 0 } } })
+  eq(Object.keys(far.oilRebuilds ?? {}).join(","), "oil-complex#2", "the nearest complex is asked to be rebuilt larger")
+})
+
 test("B193: lubricant with a built complex that has no lubricant plant goes to a parallel complex, not the built role", () => {
   // `m7-b186` seed 11, min 269: the new complex was named `oil-complex` (the walk had no node of that role yet), so the
   // diff bound it to the built 1/0 complex and its lubricant edge asked a port that complex does not have (12 plans).

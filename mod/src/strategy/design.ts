@@ -161,6 +161,8 @@ export interface DesignContext {
   oilLube?: Record<string, boolean>
   /** B336: each built oil-complex role's output capacity per fluid: only a built complex gets a surplus burner. */
   oilCaps?: Record<string, Record<string, number>>
+  /** B576: what is booked of each oil complex, by fluid and consumer port (its surplus burner aside: it takes what is left). */
+  oilBooked?: Record<string, Record<string, Record<string, number>>>
   /**
    * B337 (user, in-session 2026-12-06: "more production", "size for crew draws"): per built module role, the items a
    * second the crew takes from its buffer chests (measured `depotDraw`), counted as one more consumer of its product.
@@ -946,7 +948,7 @@ export function finalTotals(ctx: DesignContext, target: DesignTarget, recipes: R
   // Tables spread in Lua keep a key set to undefined: copy, then clear what the map and the built factory add.
   const c: DesignContext = { ...ctx, enabled: recipes, sharing: ctx.sharing !== undefined ? { keep: {}, spare: {} } : undefined }
   for (const k of ["horizon", "providerShort", "untappable", "retiring", "runningOut", "rebuilds", "trackOilRebuilds", "providerCaps", "providerOverdraw", "labCounts", "labPacks", "installedSteam",
-    "providerFeeds", "noMerge", "ownSite", "oilLube", "oilCaps", "depotDraw", "builtGenerators", "taps", "powerCaps", "cluster1Max", "inlandPower", "solarPower", "steamCaps", "blockedSteam",
+    "providerFeeds", "noMerge", "ownSite", "oilLube", "oilCaps", "oilBooked", "depotDraw", "builtGenerators", "taps", "powerCaps", "cluster1Max", "inlandPower", "solarPower", "steamCaps", "blockedSteam",
     "coalDistance", "feedAsks", "noFeed"]) (c as unknown as Record<string, undefined>)[k] = undefined
   const d = design(c, target)
   if (d.errors.length > 0) return undefined
@@ -1934,63 +1936,109 @@ function expandOilComplex(w: Walk): void {
       if (ctx.trackOilRebuilds === true && ctx.providerShort?.[kept] === true) {
         const key = `oil-short:${kept}:${d.item}`
         const used = w.bookedRates[key] ?? 0
-        const room = math.max(0, (ctx.oilCaps?.[kept]?.[d.item] ?? 0) - used)
+        const room = math.max(0, (ctx.oilCaps?.[kept]?.[d.item] ?? 0) - oilOutside(w, kept, d.item, mine) - used)
         keptRate = math.min(d.rate, room)
         w.bookedRates[key] = used + keptRate
         if (d.rate > keptRate + EPS && ctx.noMerge?.[`${d.to}.${d.toPort}`] !== true) fresh.push({ ...d, rate: d.rate - keptRate, merge: true })
       }
       k[d.item] = (k[d.item] ?? 0) + keptRate
+      takeOil(w, kept, d, keptRate)
       continue
     }
     fresh.push(d)
   }
   if (fresh.length === 0) return
-  let needPet = 0
-  let needLube = 0
-  for (const d of fresh) {
-    if (d.item === outs[0]) needPet += d.rate
-    if (d.item === outs[1]) needLube += d.rate
-  }
-  // The oil family (base and ~N) is one provider group. Reuse a built role with a lubricant plant when lubricant is
-  // needed, otherwise any family role with enough capacity. This is the B19 sharing path the old early return skipped.
+  // B576: each consumer on its own goes to the nearest complex with room for it, as every other shared supply does; only
+  // what fits none is planned for. The largest first: a small one finds room where a large one no longer does.
   const family: string[] = []
   for (const [r] of pairs(ctx.providerCaps ?? {})) {
     const name = r as string
-    if (string.sub(name, 1, role.length) !== role) continue
-    const tail = string.sub(name, role.length + 1, role.length + 1)
     // B359 (b355r seed 3333, 20 h): only complexes. `oil-complex~3>burner` (a steam block, 3.6 MW read as petroleum
-    // capacity) passed the `~` test, was picked as the complex and given a crude input it does not have.
-    if ((name === role || tail === "~") && isOilComplexRole(name)) family.push(name)
+    // capacity) was picked as the complex and given a crude input it does not have.
+    if (isOilComplexRole(name)) family.push(name)
   }
   family.sort()
-  for (const r of family) {
-    if (ctx.trackOilRebuilds === true && (ctx.retiring?.[r] === true || ctx.providerShort?.[r] === true)) continue
-    const cap = ctx.providerCaps?.[r] ?? 0
-    if (ctx.trackOilRebuilds === true && ((w.oilKept?.[r]?.[outs[0]] ?? 0) + needPet > cap + EPS ||
-      (w.oilKept?.[r]?.[outs[1]] ?? 0) + needLube > (ctx.oilCaps?.[r]?.[outs[1]] ?? 0) + EPS)) continue
-    if (cap + EPS < needPet) continue
-    if (needLube > EPS && ctx.oilLube?.[r] !== true) continue
-    addOilComplex(w, r, fresh, cap)
-    return
+  const taken: Record<string, Demand[]> = {}
+  const left: Demand[] = []
+  const port = (d: Demand): string => `${d.to}.${d.toPort}`
+  for (const d of [...fresh].sort((a, b) => (a.rate !== b.rate ? b.rate - a.rate : port(a) < port(b) ? -1 : port(a) > port(b) ? 1 : 0))) {
+    // One that feeds this port already comes first: its booking is there.
+    const near = nearestFirst(w, d, family)
+    const order = [...near.filter((p) => oilAsked(w, p, d) > EPS), ...near.filter((p) => oilAsked(w, p, d) <= EPS)]
+    const r = order.find((p) => oilFits(w, p, d) && ctx.sharing?.blocked?.[`${p}=>${port(d)}`] !== true)
+    if (r === undefined) {
+      left.push(d)
+      continue
+    }
+    ;(taken[r] ??= []).push(d)
+    takeOil(w, r, d, d.rate)
+    // D103 sizes a larger one for these too.
+    if (ctx.trackOilRebuilds === true) noteOilRebuild(w, r, d)
   }
-  // No single built role covers it: one new complex for the whole residual. B193: a built complex holds the base role
-  // even when this walk has not emitted it (it lacked a lubricant plant): reusing the role bound the new complex to it.
-  const taken = w.nodes.some((n) => n.role === role) || ctx.providerCaps?.[role] !== undefined
+  for (const r of family) if (taken[r] !== undefined) addOilComplex(w, r, taken[r], ctx.providerCaps![r])
+  if (left.length === 0) return
   if (ctx.trackOilRebuilds === true) {
-    const candidate = family.find((r) => ctx.retiring?.[r] !== true)
-    if (candidate !== undefined) for (const d of fresh) if (d.merge !== true) noteOilRebuild(w, candidate, d)
+    // The nearest one to the largest of them: the first by name could be another cluster's (review).
+    const candidate = nearestFirst(w, left[0], family).find((r) => ctx.retiring?.[r] !== true && ctx.untappable?.[r] !== true)
+    if (candidate !== undefined) for (const d of left) if (d.merge !== true) noteOilRebuild(w, candidate, d)
   }
-  const target = taken ? parallelRole(w, role, true) : role
+  // One new complex for the rest. B193: a built complex holds the base role even when this walk has not emitted it (it
+  // lacked a lubricant plant): reusing the role bound the new complex to it.
+  const target = w.nodes.some((n) => n.role === role) || ctx.providerCaps?.[role] !== undefined ? parallelRole(w, role, true) : role
   // B557 (c10randb seed 1264816, 6.3 h): a complex placed for petroleum only and not built yet has no capacity to name it:
   // its role was planned again with a lubricant plant, and the pipe asked of the placed one failed every plan. It keeps
   // its petroleum; the lubricant gets a complex of its own.
-  if (needLube > EPS && ctx.oilLube?.[target] === false) {
-    const gas = fresh.filter((d) => d.item !== outs[1])
+  if (left.some((d) => d.item === outs[1]) && ctx.oilLube?.[target] === false) {
+    const gas = left.filter((d) => d.item !== outs[1])
     if (gas.length > 0) addOilComplex(w, target, gas)
-    addOilComplex(w, parallelRole(w, role, true, false, true), fresh.filter((d) => d.item === outs[1]))
+    addOilComplex(w, parallelRole(w, role, true, false, true), left.filter((d) => d.item === outs[1]))
     return
   }
-  addOilComplex(w, target, fresh)
+  addOilComplex(w, target, left)
+}
+
+/** B576: what is asked of oil complex `role` for `d`'s port: its booking, or what this design asks for it if that is more. */
+function oilAsked(w: Walk, role: string, d: Demand): number {
+  return math.max(w.ctx.oilBooked?.[role]?.[d.item]?.[`${d.to}.${d.toPort}`] ?? 0, w.bookedRates[`oil-port:${role}:${d.item}:${d.to}.${d.toPort}`] ?? 0)
+}
+
+/** B576: count `rate` more for `d`'s port on complex `role`; only what exceeds the port's booking is new to the complex. */
+function takeOil(w: Walk, role: string, d: Demand, rate: number): void {
+  const before = oilAsked(w, role, d)
+  const key = `oil-port:${role}:${d.item}:${d.to}.${d.toPort}`
+  w.bookedRates[key] = (w.bookedRates[key] ?? 0) + rate
+  const total = `oil:${role}:${d.item}`
+  w.bookedRates[total] = (w.bookedRates[total] ?? 0) + oilAsked(w, role, d) - before
+}
+
+/** B576: all that is asked of complex `role` for `item`: consumers in this design and outside it, each port once. */
+function oilUsed(ctx: DesignContext, bookedRates: Record<string, number>, role: string, item: string): number {
+  let used = bookedRates[`oil:${role}:${item}`] ?? 0
+  for (const [, rate] of pairs(ctx.oilBooked?.[role]?.[item] ?? {})) used += rate
+  return used
+}
+
+/** B576: what complex `role` is booked for by ports this design has not asked anything for (`mine`: this walk's demands). */
+function oilOutside(w: Walk, role: string, item: string, mine: Demand[]): number {
+  let sum = 0
+  for (const [port, rate] of pairs(w.ctx.oilBooked?.[role]?.[item] ?? {})) {
+    if (w.bookedRates[`oil-port:${role}:${item}:${port}`] === undefined && !mine.some((d) => d.item === item && `${d.to}.${d.toPort}` === port)) sum += rate
+  }
+  return sum
+}
+
+/**
+ * B576: whether built complex `role` can take `d`: what it makes of the fluid less all that is asked of it. Never one that is
+ * making way or cannot take more (`providerShort`, `noTap`). A complex cannot grow: more than this is a rebuild (D103).
+ */
+function oilFits(w: Walk, role: string, d: Demand): boolean {
+  const ctx = w.ctx
+  if (ctx.retiring?.[role] === true || ctx.providerShort?.[role] === true || ctx.untappable?.[role] === true) return false
+  const main = (ctx.oilComplexOutputs ?? OIL_COMPLEX_OUTPUTS)[0]
+  const makes = ctx.oilCaps?.[role]?.[d.item] ?? (d.item === main ? ctx.providerCaps?.[role] ?? 0 : ctx.oilLube?.[role] === true ? math.huge : 0)
+  const asked = w.bookedRates[`oil-port:${role}:${d.item}:${d.to}.${d.toPort}`] ?? 0
+  const more = math.max(0, asked + d.rate - oilAsked(w, role, d))
+  return makes - oilUsed(ctx, w.bookedRates, role, d.item) >= more - EPS
 }
 
 /** Whether `role` is a member of an oil family: the base complex or a cluster/parallel one (`#2`, `~2`). */
@@ -2105,6 +2153,8 @@ function oilBurners(ctx: DesignContext, walks: Walk[]): void {
       for (const [item, rate] of pairs(items)) m[item as string] = (m[item as string] ?? 0) + rate
     }
   }
+  // B576 review: one that only feeds consumers outside this design keeps its burner too.
+  for (const [role] of pairs(ctx.oilBooked ?? {})) if (walks.length > 0) note(walks[0], role as string)
   roles.sort()
   for (const role of roles) {
     // Second review: only a built complex (its capacity in `oilCaps`). A burner plans in the power goal, which goes
@@ -2112,6 +2162,8 @@ function oilBurners(ctx: DesignContext, walks: Walk[]): void {
     const c = ctx.oilCaps?.[role]
     if (c === undefined) continue
     const m = need[role]
+    // B576: consumers outside this design take their share too.
+    for (const o of outs) m[o] = math.max(m[o] ?? 0, oilUsed(ctx, home[role].bookedRates, role, o))
     let util = 0
     for (const o of outs) if ((c[o] ?? 0) > EPS) util = math.max(util, (m[o] ?? 0) / c[o])
     const surplus = math.min(1, util) * (c[pet] ?? 0) - (m[pet] ?? 0)
