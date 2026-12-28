@@ -26,6 +26,7 @@ import { CandidateFeatures, LayoutPolicy, packingScorer, placementTerms } from "
 import { CandidateTrace, describeTile, newPlacementAcc, noteFeasible, noteReject, PlacementAcc, planTrace, RejectTrace, traceEvent } from "./trace"
 import { moduleTunnelEnds, routeTunnelMaps, TunnelEnd, tunnelCut, tunnelCuts, TunnelMaps } from "./tunnel-cuts"
 import { claimPart, connectedPatch, materializeMinePlan, openOutputTiles, patchDrillCount, patchOfKeys, planWholePatch } from "./mine-plan"
+import { present } from "../shared/present"
 
 export interface PlacementRequest {
   /** Instance id. */
@@ -1039,7 +1040,7 @@ function ownLanesOut(s: PlacementSearch, state: LayoutState, policy: LayoutPolic
     }
     const free = (x: number, y: number): boolean =>
       !rectContains(ring, x, y) && !margins[tkey(x, y)] && (sum(s, "hard", { x, y, w: 1, h: 1 }) ?? 0) === 0 && (conflicts === undefined || conflicts[tkey(x, y)] !== true)
-    const hop: LaneHop = { under: (x, y) => !rectContains(rect, x, y) && (sum(s, "mods", { x, y, w: 1, h: 1 }) ?? 0) === 0, max: pipe ? PIPE_LANE_HOP : LANE_HOP, state }
+    const hop = laneHop(s, state, rect, pipe)
     // Reaching the port's connection (its target) is enough: the partner may share the pocket.
     if (!laneLeadsOut({ x: ox + p.ox + p.nx, y: oy + p.oy + p.ny, out: stepDir(p.nx, p.ny) }, free, need, hop, s.req.targets[p.id])) return false
   }
@@ -1427,7 +1428,7 @@ function evaluate(s: PlacementSearch, policy: LayoutPolicy, td: TDef, ox: number
     // ore. `def` is the transformed def (expand dropped); the expand spec lives on the canonical request def.
     const tailCov = firstGrowthCoverage(s, td, ox, oy, "tail")
     const headCov = firstGrowthCoverage(s, td, ox, oy, "head")
-    const cands = [tailCov, headCov].filter((c): c is number => c !== undefined)
+    const cands = present(tailCov, headCov)
     if (cands.length > 0) {
       growthCoverage = Math.max(...cands)
       if ((s.req.def.expand?.maxUnits ?? 0) > 0 && growthCoverage === 0) {

@@ -9,6 +9,7 @@ import { CrewMember, FactionState, JobPayload } from "./types"
 import { findEntities } from "../work"
 import { hasNetwork, orderRemoval } from "./robot-orders"
 import { blastItemFor } from "../character/cliffs"
+import { present } from "../shared/present"
 
 // Factions (SPEC §2 D4, §5.7): each AI faction is its own LuaForce with its own crew, stockpiles and Job
 // Board. Nothing here is shared between factions, so they cannot take each other's jobs or materials.
@@ -314,8 +315,8 @@ export function addBackgroundSwaps(faction: FactionState, surface: LuaSurface, s
   const at: Record<string, LuaEntity> = {}
   const waiting: Record<number, JobId> = {}
   for (const w of openBackground(faction)) {
-    for (const e of [w.p.target, w.p.pair]) {
-      if (e === undefined || !e.valid || e.unit_number === undefined) continue
+    for (const e of present(w.p.target, w.p.pair)) {
+      if (!e.valid || e.unit_number === undefined) continue
       waiting[e.unit_number] = w.id
       at[`${w.p.name}@${positionKey(e.position.x, e.position.y)}`] = e
     }

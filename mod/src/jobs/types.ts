@@ -125,6 +125,8 @@ export interface CrewStats {
   craftsCarried?: number
   /** D38: craft jobs queued in the background of another batch. */
   backgroundCrafts?: number
+  /** P130: jobs picked only because they had waited long enough to rise in priority, by kind. */
+  risenPicks?: Record<string, number>
   /** M6: times the member cleared a way out of an enclosure (picked an entity up — re-placed from a ghost — or mined a tree/rock). */
   unboxed?: number
   /** Mining trips of more than one job (B3). */

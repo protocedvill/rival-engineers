@@ -680,7 +680,7 @@ describe("M5b reconciler", () => {
     const x = math.floor(lab.origin.x) + 0.5
     const y = math.floor(lab.origin.y) + 0.5
     // Obstacles first: script-creating an entity on a ghost removes the ghost.
-    const rocks = [s.create_entity({ name: "huge-rock", position: { x: x - 1, y: y - 1 } }), s.create_entity({ name: "huge-rock", position: { x: x + 1, y: y + 1 } })]
+    const rocks = [s.create_entity({ name: "huge-rock", position: { x: x - 1, y: y - 1 } })!, s.create_entity({ name: "huge-rock", position: { x: x + 1, y: y + 1 } })!]
     assert(rocks.every((r) => r !== undefined), "two rocks under the ghost")
     const ghost = s.create_entity({ name: "entity-ghost", inner_name: "assembling-machine-1", position: { x, y }, force: faction.force })!
     assert(ghost.valid, "the ghost stands over the rocks")

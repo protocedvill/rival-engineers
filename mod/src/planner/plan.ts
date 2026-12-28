@@ -14,7 +14,7 @@ import { mergeGoals } from "./merge"
 import { tunnelRoute, tunnelSite } from "./tunnel"
 import type { MergeGoal } from "./merge"
 import * as MV from "./move"
-import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, routesLand, RouteStep, tapTree, unmarkModule } from "./layout"
+import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, routesLand, RouteStep, tapTree, unmarkModule, withTier } from "./layout"
 import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch"
 import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
 import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicFront, organicPolicy } from "./policy"
@@ -29,6 +29,7 @@ import * as FL from "./fluids"
 import type { FluidBounds, FluidSegmentRim } from "./fluids"
 import { moduleId, poleId, routeId } from "../shared/ids"
 import type { ConnectionId, PoleId, RouteId } from "../shared/ids"
+import { present } from "../shared/present"
 
 export interface ModuleRequest {
   id: string
@@ -660,8 +661,7 @@ function pipeCallbacks(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, po
   const avoided = routeAvoidFor(job, pj.conn, {})
   // B325 (Codex review): never a pipe's own port tiles (both ends, the port and its outside tile).
   const pc = connection(job, pj.conn)
-  for (const ref of [pc.from, pc.to]) {
-    if (ref === undefined) continue
+  for (const ref of present(pc.from, pc.to)) {
     const r = resolve(job, ref)
     const m = findModule(job.layout, r.module)
     const p = m !== undefined ? findPort(m, r.port) : undefined
@@ -1286,11 +1286,34 @@ function routeAvoidFor(job: PlanJob, conn: string, avoid: Record<number, boolean
   return out
 }
 
+/** P101: raises the installed line of `conn` alone to `tier`; what it joins keeps its own (`splitterName` joins the two). */
+function promoteLine(job: PlanJob, c: ConnectionRequest, conn: string, tier: BeltTier): BeltTier | PlanFailure {
+  const slow = (belt: string): boolean => (tierByBelt(job.tiers!, belt)?.laneCapacity ?? 0) < tier.laneCapacity
+  const busy = busyRoutes(job)
+  const lines: Route[] = []
+  for (const id of job.layout.routeOrder) {
+    const r = job.layout.routes[id]
+    if (r.conn !== conn || r.fluid !== undefined || !slow(r.belt)) continue
+    if (busy[id]) return planFailure("busy", `the belt line of ${c.id} is still building`)
+    lines.push(r)
+  }
+  for (const r of lines) {
+    r.belt = tier.belt
+    r.underground = tier.underground
+    r.splitter = tier.splitter
+    // Pieces already as fast or faster stay as they are built.
+    r.steps = r.steps.map((s) => withTier(s, s.tier !== undefined && !slow(s.tier) ? s.tier : tier.belt, tier.belt))
+  }
+  if (lines.length > 0) bumpLayout(job.layout)
+  return tier
+}
+
 /** Every belt connected by a tap or join must use the same tier where a splitter replaces a trunk tile. */
-function promoteConnectedBelts(job: PlanJob, c: ConnectionRequest): BeltTier | PlanFailure {
+function promoteConnectedBelts(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, carrier: string = c.id): BeltTier | PlanFailure {
   const tiers = job.tiers
   if (tiers === undefined) return job.tier
   let tier = tierByBelt(tiers, c.belt ?? job.tier.belt) ?? job.tier
+  if (policy.overflow.perLine === true) return promoteLine(job, c, carrier, tier)
   const outgoing: Record<string, Route[]> = {}
   const incoming: Record<string, Route[]> = {}
   const children: Record<string, Route[]> = {}
@@ -1300,7 +1323,7 @@ function promoteConnectedBelts(job: PlanJob, c: ConnectionRequest): BeltTier | P
     if (r.fluid !== undefined) continue
     if (r.from !== undefined) (outgoing[key(r.from)] ??= []).push(r)
     ;(incoming[key(r.to)] ??= []).push(r)
-    for (const parent of [r.tapOf, r.joins]) if (parent !== undefined) (children[parent] ??= []).push(r)
+    for (const parent of present(r.tapOf, r.joins)) (children[parent] ??= []).push(r)
   }
   const component = [...(incoming[key(resolve(job, c.to))] ?? [])]
   if (c.from !== undefined) component.push(...(outgoing[key(resolve(job, c.from))] ?? []))
@@ -1327,8 +1350,8 @@ function promoteConnectedBelts(job: PlanJob, c: ConnectionRequest): BeltTier | P
         component.push(...outgoing[from])
       }
     }
-    for (const parent of [r.tapOf, r.joins]) {
-      const route = parent !== undefined ? job.layout.routes[parent] : undefined
+    for (const parent of present(r.tapOf, r.joins)) {
+      const route = job.layout.routes[parent]
       if (route !== undefined && route.fluid === undefined) component.push(route)
     }
     component.push(...(children[r.id] ?? []))
@@ -1352,7 +1375,7 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
   if (!tm || !tp || tp.kind !== "belt-in") return planFailure("other", `no belt-in port ${to.module}.${to.port}`)
   const goalTile = portTile(tm, tp)
   const own: Record<string, boolean> = { [portTag(tm.id, tp.id)]: true, [laneTag(portTag(tm.id, tp.id))]: true }
-  const tier = promoteConnectedBelts(job, c)
+  const tier = promoteConnectedBelts(job, c, policy)
   if (isPlanFailure(tier)) return tier
   const req: RouteRequest = {
     id: `route:${c.id}`,
@@ -1991,7 +2014,7 @@ function startConnection(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, 
     const own = job.layout.routeOrder.some((rid) => job.layout.routes[rid].conn === c.id)
     const carrier = own ? c.id : coveredBy(job, c)
     if (carrier !== undefined) {
-      const promotion = promoteConnectedBelts(job, c)
+      const promotion = promoteConnectedBelts(job, c, policy, carrier)
       if (isPlanFailure(promotion)) fail(job, id, promotion)
       else {
         // Pre-soak review (DeepSeek V4.1 Flash): an upgrade is done only when every installed route of the connection

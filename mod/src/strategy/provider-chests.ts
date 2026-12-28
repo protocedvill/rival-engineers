@@ -22,6 +22,7 @@ import type { ExploreCtx } from "./explore"
 import { addKeyed } from "./lab-feed"
 import { hubRoboport } from "./robots"
 import { isTempRole } from "./stage"
+import { present } from "../shared/present"
 
 /** Chest entity types a module output chest can be. */
 export const CHEST_TYPES = ["container", "logistic-container"]
@@ -62,7 +63,7 @@ function renameChest(m: PlacedModule, x: number, y: number, from: string, to: st
     if (math.abs(q.x - x) < 0.01 && math.abs(q.y - y) < 0.01) e.name = to
   }
   // Growth regenerates the module from its params: new buffer heads are providers too.
-  for (const params of [m.def.params, m.canonical.params]) if (params !== undefined && params.buffer === from) params.buffer = to
+  for (const params of present(m.def.params, m.canonical.params)) if (params.buffer === from) params.buffer = to
 }
 
 /**

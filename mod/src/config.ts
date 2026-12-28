@@ -254,6 +254,8 @@ export interface Config {
   partsFollowRank: boolean
   /** P96: a module whose consumers are already planned to take more than it can make gets no new ones until it has grown. */
   noOverbooking: boolean
+  /** P101: each belt line gets the tier its own load needs, not that of the fastest line it is joined to. */
+  beltPerLine: boolean
   /** P122: a new row waits until the supplier it is assigned to has grown enough to feed it. */
   growthBeforeRows: boolean
   /** P93: an in-place upgrade starts beside other builds while no more than this many goals run, itself included (0: it waits for all). */
@@ -324,6 +326,8 @@ export interface Config {
   preemptFuelSeconds: number
   /** B374: a waiting job counts as this many tiles nearer per game-minute it has waited, so far jobs are not starved (0 = nearest only; proposed). */
   crewJobAgingTilesPerMinute: number
+  /** P130: a waiting job goes up one priority step (5) for each this many game-minutes it has waited (0 = never). */
+  crewJobRiseMinutes: number
   /** B32: supply points (furnace outputs, chests, buffers, the mall) farther than this from the hub are not taken from (0 = any distance). */
   supplyRadius: number
   /** B32: a supply point holding fewer of an item than this is not worth the walk (stockpiles always count). */

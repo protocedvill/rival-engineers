@@ -407,7 +407,7 @@ data.extend([
     type: "double-setting",
     name: Settings.beltUtilization,
     setting_type: "runtime-global",
-    default_value: 0.99,
+    default_value: 1,
     minimum_value: 0.1,
     maximum_value: 1,
     order: "i-e",
@@ -1003,6 +1003,14 @@ data.extend([
     order: "l-kh",
   },
   {
+    // P101 (user, 2026-12-27): off while it is compared with the present behaviour.
+    type: "bool-setting",
+    name: Settings.beltPerLine,
+    setting_type: "runtime-global",
+    default_value: false,
+    order: "l-kza",
+  },
+  {
     // P122 (user, 2026-12-27): off while it is compared with the present behaviour.
     type: "bool-setting",
     name: Settings.growthBeforeRows,
@@ -1363,6 +1371,16 @@ data.extend([
     minimum_value: 0,
     maximum_value: 1000,
     order: "m-ga",
+  },
+  {
+    // P130 (user, 2026-12-27): off while it is compared with the present behaviour.
+    type: "double-setting",
+    name: Settings.crewJobRiseMinutes,
+    setting_type: "runtime-global",
+    default_value: 0,
+    minimum_value: 0,
+    maximum_value: 1000,
+    order: "m-gb",
   },
   // B32: where the crew takes a job's materials from besides the depot.
   {

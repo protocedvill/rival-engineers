@@ -1585,17 +1585,20 @@ test("M7c.9: an edge more clusters do not shrink stops the split", () => {
   ok(checkEdges(c, w, {}, false, {}, rates) > 1, "a rate that did shrink may split again")
 })
 
-test("B555: a mine's whole rate may fill a belt; a made item keeps its margin", () => {
-  // c9rand seed 3891760: a 15/s iron mine on a yellow belt (15/s) was over the 0.99 cap, and 2600 belts went fast.
+test("B559: any belt may be filled to its capacity, whatever it carries", () => {
+  // c9rand seed 3891760: a 15/s iron mine on a yellow belt (15/s) was over a 0.99 cap, and 2600 belts went fast (B555). The
+  // same cap took plate lines to fast belt for a smelter's full 15/s (c10rand 3891760).
   const c = ctx()
   const belt = (item: string, rate: number, share = 1): string => {
     const edge = { role: `${item}>x`, item, from: "a", fromPort: "out", to: "x", toPort: "in", rate, headroomRate: rate, belt: "transport-belt", decision: { action: "none" } } as unknown as DesignEdge
-    checkEdges({ ...c, policy: { ...c.policy, utilization: 0.99 }, researched: { "logistics-2": true } }, { ctx: c, cluster: 1, suffix: "", nodes: [], edges: [edge], demands: [], errors: [], short: false } as unknown as Parameters<typeof checkEdges>[1], {}, false, {}, {}, { x: share })
+    checkEdges({ ...c, researched: { "logistics-2": true } }, { ctx: c, cluster: 1, suffix: "", nodes: [], edges: [edge], demands: [], errors: [], short: false } as unknown as Parameters<typeof checkEdges>[1], {}, false, {}, {}, { x: share })
     return edge.belt
   }
-  eq(belt("iron-ore", 15), "transport-belt", "ore at the belt's own limit")
-  eq(belt("iron-ore", 15.2), "fast-transport-belt", "ore past it")
-  eq(belt("iron-plate", 15), "fast-transport-belt", "plates keep the margin")
+  for (const item of ["iron-ore", "iron-plate", "electronic-circuit", "coal"]) {
+    eq(belt(item, 15), "transport-belt", `${item} at the belt's own limit`)
+    eq(belt(item, 15.2), "fast-transport-belt", `${item} past it`)
+  }
+  // B552 plans ore at its smelter's full size; a made item's rate is already what is needed.
   eq(belt("iron-ore", 24, 0.5), "transport-belt", "a full-size mine whose smelter is half asked for")
   eq(belt("iron-ore", 24, 0.7), "fast-transport-belt", "and once more is asked for")
 })
@@ -2617,6 +2620,23 @@ test("joined ore feeds promote both branches and their downstream belt", () => {
   eq(checkMergeLoads(c, group, {}, {}, {}), 1, "the fast tier fits")
   for (const e of group) eq(e.belt, "fast-transport-belt", e.role)
   ok(checkMergeLoads(ctx(), [edge("main", 14, false), edge("branch", 1, true)], {}, {}, {}) > 1, "split without a researched tier")
+})
+
+test("P101: a shared load raises the trunk alone; the branches keep the tier of their own load", () => {
+  const base = ctx({ researched: { "logistics-2": true } })
+  const at = (lines: DesignContext["lines"]): DesignContext => ({ ...base, lines, policy: { ...base.policy, overflow: { ...base.policy.overflow, perLine: true } } })
+  const edge = (from: string, rate: number, merge: boolean): DesignEdge => ({
+    role: from, from, fromPort: "out", to: "smelter", toPort: "in-ore", item: "iron-ore",
+    rate, headroomRate: rate, belt: "transport-belt", decision: { action: "none" }, merge,
+  })
+  const belts = (c: DesignContext, group: DesignEdge[]): string => {
+    checkMergeLoads(c, group, {}, {}, {})
+    return group.map((e) => e.belt === "fast-transport-belt" ? "fast" : "yellow").join(",")
+  }
+  eq(belts(at(undefined), [edge("main", 14, false), edge("branch", 1, true)]), "fast,yellow", "still to be laid: the join says which is the branch")
+  eq(belts(at({ main: "branch", branch: "trunk" }), [edge("main", 14, false), edge("branch", 1, true)]), "yellow,fast", "built: the line the others hang on")
+  eq(belts(at({ main: "trunk", branch: "branch" }), [edge("main", 14, false), edge("branch", 1, false)]), "fast,yellow", "built, whatever the request said")
+  eq(belts(base, [edge("main", 14, false), edge("branch", 1, true)]), "fast,fast", "setting off: all of them")
 })
 
 test("a larger outpost uses a researched collector tier for its shared output", () => {

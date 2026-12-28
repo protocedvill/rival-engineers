@@ -171,13 +171,28 @@ export function distance(a: Pos, b: Pos): number {
   return Math.sqrt(dx * dx + dy * dy)
 }
 
+/** P130: one step of priority, the smallest difference between kinds of build work (90 a plain build, 95 what holds science back). */
+export const PRIORITY_STEP = 5
+
 /**
- * True if `a` should be picked before `b` by a crew member at `from`: priority, then distance, then id. B374: with
+ * P130 (user, in-session 2026-12-27): the priority of a job nobody has taken yet. With `riseTicks` (see `crew-job-rise-minutes`) it
+ * goes up one step for each `riseTicks` it has waited, whatever the job is, so work cannot wait forever behind newer work of a
+ * higher priority. A claimed job no longer waits: it counts with its own `priority`.
+ */
+export function waitingPriority(job: Job<unknown>, tick: number, riseTicks: number): number {
+  if (riseTicks <= 0) return job.priority
+  return job.priority + PRIORITY_STEP * math.floor(math.max(0, tick - job.createdTick) / riseTicks)
+}
+
+/**
+ * True if `a` should be picked before `b` by a crew member at `from`: priority (`waitingPriority`), then distance, then id. B374: with
  * `aging` (tiles per tick waited, see `crew-job-aging-tiles-per-minute`), a job counts that much nearer for each tick
  * since it was made, so a far job is not starved by a stream of nearer ones of the same priority.
  */
-export function better(a: Job<unknown>, b: Job<unknown>, from: Pos, tick = 0, aging = 0): boolean {
-  if (a.priority !== b.priority) return a.priority > b.priority
+export function better(a: Job<unknown>, b: Job<unknown>, from: Pos, tick = 0, aging = 0, riseTicks = 0): boolean {
+  const pa = waitingPriority(a, tick, riseTicks)
+  const pb = waitingPriority(b, tick, riseTicks)
+  if (pa !== pb) return pa > pb
   const da = distance(from, a.pos) - aging * math.max(0, tick - a.createdTick)
   const db = distance(from, b.pos) - aging * math.max(0, tick - b.createdTick)
   if (Math.abs(da - db) > 1e-9) return da < db
@@ -186,14 +201,14 @@ export function better(a: Job<unknown>, b: Job<unknown>, from: Pos, tick = 0, ag
 
 export type JobFilter<P> = (this: void, job: Job<P>) => boolean
 
-/** The highest-priority ready job, nearest first (ties by id; B374: `aging` as in `better`). `accept` can veto candidates. */
-export function selectJob<P>(board: Board<P>, from: Pos, tick: number, accept?: JobFilter<P>, aging = 0): Job<P> | undefined {
+/** The highest-priority ready job, nearest first (ties by id; B374, P130: `aging` and `riseTicks` as in `better`). `accept` can veto candidates. */
+export function selectJob<P>(board: Board<P>, from: Pos, tick: number, accept?: JobFilter<P>, aging = 0, riseTicks = 0): Job<P> | undefined {
   let best: Job<P> | undefined
   for (const id of board.active) {
     const job = board.jobs[id]
     if (!isReady(board, job, tick)) continue
     if (accept && !accept(job)) continue
-    if (best === undefined || better(job, best, from, tick, aging)) best = job
+    if (best === undefined || better(job, best, from, tick, aging, riseTicks)) best = job
   }
   return best
 }

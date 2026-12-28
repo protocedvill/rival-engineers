@@ -535,12 +535,12 @@ export function exposeTap(state: LayoutState, terrain: TerrainView, policy: Layo
         const canTap = !joined[prevTile] && req.noSplit?.[prevTile] !== true &&
           [cw(dir), ccw(dir)].some((side) => tileCost(state, terrain, policy, req, false, prev.x + DX[side], prev.y + DY[side]) >= 0)
         if (!canTap) {
-          exposed.push({ kind: "belt", x, y, dir })
+          exposed.push({ kind: "belt", x, y, dir, tier: input.tier })
           continue
         }
         const moved = { a: math.min(along(x, y), finish), b: math.max(along(x, y), finish), route: r.id }
         state.routes[id] = {
-          ...r, steps: [...r.steps.slice(0, i), ...exposed, { kind: "ug-in", x, y, dir }, ...r.steps.slice(i + 1)],
+          ...r, steps: [...r.steps.slice(0, i), ...exposed, { kind: "ug-in", x, y, dir, tier: input.tier }, ...r.steps.slice(i + 1)],
           tiles: [...r.tiles, ...added], length: r.length + added.length,
           spans: r.spans.map((s) => s === span ? { line, span: moved } : s),
         }

@@ -22,6 +22,7 @@ import { LayoutPolicy } from "./policy"
 import { polesNow, unpoweredModules } from "./power"
 import { pumpPoles, rerouteConnection } from "./reroute"
 import type { Rider } from "./riders"
+import { present } from "../shared/present"
 
 /** Cap a growth tier's underground reach before `logistics` (1 = no undergrounds). */
 export function limitUnderground(tier: BeltTier, max: number | undefined): BeltTier {
@@ -284,8 +285,8 @@ function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts,
   let rw = rect.w
   let rh = rect.h
   for (const c of conns) {
-    for (const p of [c.from, c.to]) {
-      const mm = p !== undefined ? findModule(layout, p.module) : undefined
+    for (const p of present(c.from, c.to)) {
+      const mm = findModule(layout, p.module)
       if (mm === undefined) continue
       const x1 = math.min(rx, mm.rect.x)
       const y1 = math.min(ry, mm.rect.y)

@@ -203,7 +203,8 @@ export interface LayoutPolicy {
   /** D25: plan edges up to this fraction of nominal capacity. */
   utilization: number
   /** D24: remedies tried in order when an edge overflows; most parallel routes before a new cluster. */
-  overflow: { order: OverflowAction[]; maxParallel: number }
+  /** `perLine` (P101): each belt line gets the tier its own load needs, not that of the fastest line it is joined to. */
+  overflow: { order: OverflowAction[]; maxParallel: number; perLine?: boolean }
   /** D27: corridors and space sized for this multiple of the current target. */
   headroom: number
   router: RouterWeights
@@ -317,7 +318,7 @@ export const EARLY_COMPACT: LayoutPolicy = {
   protectOre: true,
   minOreCoverage: 0.6,
   searchRadii: [24, 48, 96],
-  utilization: 0.99,
+  utilization: 1,
   overflow: { order: ["upgrade-tier", "parallel-route", "new-producer-cluster"], maxParallel: 2 },
   headroom: 2,
   router: {

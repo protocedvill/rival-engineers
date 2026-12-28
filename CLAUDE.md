@@ -87,7 +87,8 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
   the game (soak `vps-b68` seed 3891760, `goal grew ${node?.role}` after the node was removed). Give it a `??` fallback.
 - **Arrays of optional values become sparse Lua tables.** TSTL's array helpers use Lua's length operator, which
   can stop before later fields. Encode optional fields before building a key array. Pinned by the D82 cache test in
-  `mod/unit/upgrade.test.ts`.
+  `mod/unit/upgrade.test.ts`. `for (const x of [a, b])` with an empty `a` never reaches `b` (B560, 13 places):
+  use `present(a, b)` from `shared/present.ts`; `npm run typecheck` rejects a list that may hold `undefined`.
 - T1 unit tests (`mod/unit`) can only import modules that touch no Factorio globals (`game`, `defines`,
   `settings`...). Keep pure logic in such modules (e.g. `character/steering.ts`). Avoid `Math.atan2`: it becomes
   `math.atan2`, which Lua 5.3+ lacks.

@@ -1237,6 +1237,32 @@ describe("job board", () => {
     })
   })
 
+  test("B561: work taken along with a craft goes by age too: a far job that waited comes before a near new one", () => {
+    // The craft is picked first (priority 100) and runs while the member works. Both pick-ups have priority 90; the far one is
+    // 10 game-min old, which counts as 200 tiles nearer (B374). Before, the pick beside a craft was the nearest job.
+    setConfigOverride("crewBackgroundCrafts", 1)
+    const lab = createLab(32)
+    const faction = createFaction(newFactionName("aged"), { position: at(lab, 0, 0), crew: 1 })
+    faction.depositBetweenJobs = true
+    const pile = lab.surface.create_entity({ name: "wooden-chest", position: at(lab, 0.5, 2.5), force: faction.force })!
+    pile.insert({ name: "iron-plate", count: 80 })
+    addStockpile(faction, pile)
+    const far = lab.surface.create_entity({ name: "transport-belt", position: at(lab, -26.5, 0.5), force: faction.force })!
+    const near = lab.surface.create_entity({ name: "transport-belt", position: at(lab, 14.5, 0.5), force: faction.force })!
+    addJob(faction.board, { kind: "craft", pos: pile.position, priority: 100, materials: [{ item: "iron-plate", count: 80 }], payload: { kind: "craft", recipe: "iron-gear-wheel", count: 40, item: "iron-gear-wheel", deliverTo: pile } }, game.tick)
+    addClearJob(faction, near, 90)
+    const old = addClearJob(faction, far, 90)
+    getJob(faction.board, old!)!.createdTick = game.tick - 36000
+    async(6000)
+    on_tick(() => {
+      if (far.valid && near.valid) return
+      assert(near.valid && !far.valid, "the job that waited is done first")
+      assert((storage.crew[faction.crew[0]].stats.backgroundCrafts ?? 0) >= 1, "beside the craft")
+      done()
+      return false
+    })
+  })
+
   test("B429: a member waiting for its hand-crafts does ready work above their priority, then collects and delivers them", () => {
     // Crew of 1, priority-50 craft of 80 gears (40 s) and nothing else. Once it waits: a pick-up at 90 and one at 40.
     const lab = createLab(32)

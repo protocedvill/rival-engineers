@@ -20,6 +20,7 @@ import {
   release,
   releaseAllOf,
   selectJob,
+  waitingPriority,
 } from "../src/jobs/board"
 import { eq, ok, run, test } from "./harness"
 
@@ -64,6 +65,27 @@ test("selectJob B374: a far job beats near ones of its priority made long enough
   eq(selectJob(c, { x: 0, y: 0 }, 50000, undefined, aging)!.id, far2, "made 11 min after it (222 tiles): the far job")
   const hi = addJob(c, { kind: "place", pos: { x: 300, y: 0 }, priority: 5, payload: undefined }, 50000).id
   eq(selectJob(c, { x: 0, y: 0 }, 50000, undefined, aging)!.id, hi, "priority still first")
+})
+
+test("P130: a job rises one priority step per 30 min it waits, whatever its kind, until it is taken", () => {
+  const min = 3600
+  const rise = 30 * min
+  const pick = (b: ReturnType<typeof newBoard>, tick: number, r = rise): number => selectJob(b, { x: 0, y: 0 }, tick, undefined, 0, r)!.id
+  for (const kind of ["place", "clear", "gather"] as const) {
+    const b = newBoard()
+    const old = addJob(b, { kind, pos: { x: 800, y: 0 }, priority: 90, payload: undefined }, 0).id
+    const fresh = addJob(b, { kind: "place", pos: { x: 5, y: 0 }, priority: 95, payload: undefined }, 25 * min).id
+    eq(pick(b, 29 * min), fresh, `${kind}: not yet`)
+    eq(pick(b, 30 * min), fresh, `${kind}: level with it, the nearer one`)
+    eq(pick(b, 61 * min), fresh, `${kind}: both have risen, level again`)
+    addJob(b, { kind: "place", pos: { x: 5, y: 0 }, priority: 95, payload: undefined }, 60 * min)
+    b.jobs[fresh].status = "claimed"
+    eq(pick(b, 61 * min), old, `${kind}: 100 now, above a new job of 95`)
+    eq(pick(b, 61 * min, 0) !== old, true, `${kind}: setting off, as before`)
+  }
+  const b = newBoard()
+  const job = addJob(b, { kind: "place", pos: { x: 0, y: 0 }, priority: 90, payload: undefined }, 100)
+  eq(waitingPriority(job, 50, rise), 90, "never below its own")
 })
 
 test("selectJob: accept filter vetoes candidates", () => {

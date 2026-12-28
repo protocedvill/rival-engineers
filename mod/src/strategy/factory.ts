@@ -62,6 +62,7 @@ import * as EX from "./explore"
 import * as GH from "./goal-holds"
 import type { LatePoleState } from "./late-pole"
 import { cache as registerCache } from "../cache-registry"
+import { present } from "../shared/present"
 export type { GoalStatus } from "./goal-lifecycle"
 
 // The M5 strategy layer (SPEC §5.5, §5.8): takes over from the burner bootstrap once the first-electricity materials
@@ -663,6 +664,7 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     researchUnitTime: ST.labUnitTime(ctx.config, stage),
     tiers: RT.tiers(),
     policy: policyFor(ctx.config),
+    lines: ctx.config.beltPerLine && factory !== undefined ? LO.lineKinds(factory.layout) : undefined,
     taps: getFactory(ctx.faction.name)?.taps,
     curated: ST.curatedProducers(),
     sharing: ST.sharing(ctx, getFactory(ctx.faction.name), stage, forceSharing),
@@ -884,8 +886,8 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
     for (const role in f.coPlan) if (built[role]) delete f.coPlan[role]
   }
   const goals = DS.goalsFrom(diff, researched, waitsOnTrigger, splitProduction, materials, f.coPlan ?? {})
-  for (const tech of [f.needUndergrounds, f.needSplitters]) {
-    if (tech === undefined || researched[tech]) continue
+  for (const tech of present(f.needUndergrounds, f.needSplitters)) {
+    if (researched[tech]) continue
     if (d.techs.indexOf(tech) < 0) d.techs = [...d.techs, tech]
     for (const spec of goals) if ((spec.kind === "production" || spec.kind === "mall") && spec.techs.indexOf(tech) < 0) spec.techs.push(tech)
     f.design.techs = d.techs
@@ -1566,8 +1568,8 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   for (const id of f.graph.edgeOrder) {
     const e = f.graph.edges[id]
     if (e.kind !== "belt" || plan.rerouted.indexOf(e.role) < 0) continue
-    for (const end of [e.from, e.to]) {
-      const other = end !== undefined && end !== gr.node ? f.graph.nodes[end] : undefined
+    for (const end of present(e.from, e.to)) {
+      const other = end !== gr.node ? f.graph.nodes[end] : undefined
       if (other === undefined || other.lifecycle !== "building") continue
       // M7c: a stalled goal places nothing, so the growth does not wait for it (it may be what the goal waits for).
       if (GH.nodeGoalStalled(f, ctx.tick, ctx.config.stallTicks, other.id)) continue
@@ -2547,7 +2549,7 @@ function deferForLogistics(ctx: Ctx, g: FactoryGoal, entry: NonNullable<ReturnTy
   RT.removePlan(entry.id)
   transitionGoal(g, "failed")
   g.deferred = true
-  g.reason = `research first: ${[ugTech, spTech].filter((t) => t !== undefined).join(", ")} (${d.why.join("; ")})`
+  g.reason = `research first: ${present(ugTech, spTech).join(", ")} (${d.why.join("; ")})`
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} deferred: ${g.reason}`)
   return true
 }
@@ -4064,9 +4066,9 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       // re-placed like route pieces; never its machines (D49).
       const ends: BuildParts = { modules: [], routes: [], poles: [] }
       const inLayout = (id: string): boolean => LO.findModule(f.layout, id) !== undefined
-      for (const node of [e.from, e.to]) {
-        const id = node === undefined ? undefined : (LG.connectModule(f.graph, node, inLayout) ?? node)
-        if (id !== undefined && inLayout(id) && f.graph.nodes[id]?.lifecycle === "built" && ends.modules.indexOf(id) < 0) ends.modules.push(id)
+      for (const node of present(e.from, e.to)) {
+        const id = LG.connectModule(f.graph, node, inLayout) ?? node
+        if (inLayout(id) && f.graph.nodes[id]?.lifecycle === "built" && ends.modules.indexOf(id) < 0) ends.modules.push(id)
       }
       const belts = checkBuild(ctx.surface, ctx.faction.force, f.layout, ends, (sp) => {
         const t = prototypes.entity[sp.name]?.type

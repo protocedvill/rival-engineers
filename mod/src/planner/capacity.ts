@@ -1,7 +1,7 @@
 // Edge capacity math and the D24 overflow decision (SPEC §5.8). Pure: no Factorio globals.
 //
 // A belt edge carries one item (D23) on up to two lanes: capacity = lanes × lane capacity of its tier (yellow 7.5/s per
-// lane, 15/s per belt; red 30; blue 45). It is planned up to `utilization` (D25, default 99%) of that. Its endpoints
+// lane, 15/s per belt; red 30; blue 45). It is planned up to `utilization` (D25) of that. Its endpoints
 // can be the binding limit instead: the producer's port rate (inserter-limited, from the module's rate engine) and
 // the consumer's intake.
 

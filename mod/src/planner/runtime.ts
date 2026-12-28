@@ -34,6 +34,7 @@ import { blastItemFor, canBlastFor, canFillFor, fillItemFor, fillReachTiles, obs
 import { takeable } from "../jobs/supply"
 import { expandRecipe, handRecipe } from "../strategy/catalog"
 import { cache as registerCache } from "../cache-registry"
+import { present } from "../shared/present"
 
 export interface BuildState {
   /**
@@ -144,6 +145,7 @@ export function getPlannerEntry(id: string): PlannerEntry | undefined {
 export function entryPolicy(entry: PlannerEntry): LayoutPolicy {
   const c = getConfig()
   const p = basePolicy(entry, c)
+  if (c.beltPerLine) p.overflow = { ...p.overflow, perLine: true }
   const k = entry.request.windowScale ?? 1
   if (k !== 1) p.router = { ...p.router, margin: math.floor(p.router.margin * k) }
   return p
@@ -1626,8 +1628,8 @@ export function exportPlanInput(entry: PlannerEntry, file: string, maxSide = 400
   const baseLayout = entry.baseFaction !== undefined ? storage.factories?.[entry.baseFaction]?.layout : undefined
   if (baseLayout !== undefined) {
     for (const c of entry.request.connections) {
-      for (const ref of [c.from, c.to]) {
-        const m = ref !== undefined ? findModule(baseLayout, ref.module) : undefined
+      for (const ref of present(c.from, c.to)) {
+        const m = findModule(baseLayout, ref.module)
         if (m === undefined) continue
         const pad = inflate(m.rect, EXPORT_SOURCE_MARGIN)
         const x1 = math.min(area.x, pad.x)

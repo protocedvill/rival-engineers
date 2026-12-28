@@ -8,7 +8,7 @@
     "diagnose": "node tools/diagnose.mjs",
     "check:architecture": "node tools/check-architecture.mjs",
     "build": "node tools/build-mod.mjs",
-    "typecheck": "node tools/check-architecture.mjs && tsc -p mod/tsconfig.json --noEmit && tsc -p mod/tsconfig.settings.json --noEmit && tsc -p mod/tsconfig.unit.json --noEmit",
+    "typecheck": "node tools/check-architecture.mjs && node tools/check-sparse-lists.mjs && tsc -p mod/tsconfig.json --noEmit && tsc -p mod/tsconfig.settings.json --noEmit && tsc -p mod/tsconfig.unit.json --noEmit",
     "test:unit": "node tools/run-unit-tests.mjs",
     "runs": "python3 tools/harness/viewer.py",
     "test:harness": "python3 tools/harness/test_harness.py",
