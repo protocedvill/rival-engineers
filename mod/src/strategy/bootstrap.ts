@@ -1194,8 +1194,6 @@ function scanJobs(ctx: Ctx): void {
     if (p.kind === "haul" || p.kind === "deposit" || p.kind === "transfer") continue
     // B38: a feed moves ore the depot already holds into a furnace; as demand it sent the crew hand-mining ore for it.
     if (isOreFeed(ctx, p)) continue
-    // P84: a background swap waits for spare belts; as demand it had the crew hand-craft thousands (B451).
-    if (p.kind === "upgrade" && p.background === true) continue
     // P90: the parts of new pieces are asked for, and so crafted, before those of late swaps.
     if (p.kind === "upgrade" && p.late === true) {
       late.push(job)
@@ -1218,7 +1216,6 @@ function rankItems(ctx: Ctx): void {
     const job = board.jobs[id]
     const k = job.payload.kind
     if (k !== "place" && k !== "upgrade" && k !== "fill") continue
-    if (job.payload.kind === "upgrade" && job.payload.background === true) continue
     for (const m of job.materials) raise(m.item, job.priority)
   }
   // A craft already on the board passes the rank of what it makes on to its materials, until none rises (review: a part's
