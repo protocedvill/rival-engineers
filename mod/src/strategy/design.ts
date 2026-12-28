@@ -1374,11 +1374,10 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   }
   // M7 (C, user request in-session 2026-11-03): a top-up into a belt that still feeds its consumer (a merge edge) below
   // `factory-min-top-up` items/s gets no provider: seed 11 g111 planned a coal mine and a 550-tile belt for 0.004/s.
-  // A lab feed is the stage target itself. A residual there must survive even when an existing belt carries most of it.
+  // Labs as well (audit 27; user, in-session 2026-12-28: "1, 2, are good").
   const minTopUp = ctx.minTopUp ?? 0
   if (fixedCapacity === undefined && !plannedParallel && minTopUp > 0 && mergePorts !== undefined) {
-    const kept = consumers.filter((c) => mergePorts![`${c.to}.${c.toPort}`] !== true || c.rate >= minTopUp - EPS ||
-      w.nodes.some((n) => n.role === c.to && n.kind === "labs"))
+    const kept = consumers.filter((c) => mergePorts![`${c.to}.${c.toPort}`] !== true || c.rate >= minTopUp - EPS)
     if (kept.length < consumers.length) {
       for (const c of consumers) if (kept.indexOf(c) < 0) rate -= c.rate
       consumers = kept

@@ -137,7 +137,9 @@ for (const name of SCENARIOS) {
       // Keep the failed score for diagnosis even if the correctness gate fails.
       for (const [item, want] of pairs(s.targetPerMin)) {
         const got = s.science[item as string] ?? 0
-        if (got + 1e-6 < (want as number) * 0.999) s.short.push(string.format("%s %.1f/%.1f", item as string, got, want as number))
+        // Audit 27 (user, 2026-12-28): labs follow the minimum top-up like any consumer.
+        const least = (want as number) * 0.999 - 60 * (loadCapture(name).ctx.minTopUp ?? 0)
+        if (got + 1e-6 < least) s.short.push(string.format("%s %.1f/%.1f", item as string, got, want as number))
       }
       ok(s.errors.length === 0 && s.short.length === 0, [...s.errors, ...s.short].join(", "))
     })
