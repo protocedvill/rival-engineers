@@ -11,13 +11,15 @@ function git(...args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim()
 }
 
-function bugRows() {
+function bugRows(...path) {
   const rows = []
-  for (const line of readFileSync(join(root, "docs", "BUGS.md"), "utf8").split("\n")) {
+  for (const line of readFileSync(join(root, "docs", ...path), "utf8").split("\n")) {
     if (!/^\| B\d+ /.test(line)) continue
     const cells = line.split("|").slice(1, -1).map((cell) => cell.trim())
     if (cells.length < 4) continue
-    const [id, reported, description, status] = cells
+    // Some rows hold more columns: the status is always the last.
+    const [id, reported, description] = cells
+    const status = cells.at(-1)
     rows.push({ id, reported, description, status })
   }
   return rows
@@ -34,8 +36,9 @@ function latestReport() {
   return { file: `docs/reports/${file}`, lastSection: headings.at(-1)?.slice(3) }
 }
 
-const bugs = bugRows()
-const open = bugs.filter((bug) => !/^fixed\b/i.test(bug.status))
+// docs/BUGS.md holds the open bugs, the archive the fixed and closed ones.
+const open = bugRows("BUGS.md")
+const settled = bugRows("archive", "BUGS-fixed.md")
 const dirtyLines = git("status", "--short").split("\n").filter(Boolean)
 const status = {
   branch: git("rev-parse", "--abbrev-ref", "HEAD"),
@@ -43,7 +46,7 @@ const status = {
   commitSubject: git("log", "-1", "--format=%s"),
   dirty: dirtyLines,
   latestReport: latestReport(),
-  bugs: { total: bugs.length, unresolved: open },
+  bugs: { total: open.length + settled.length, unresolved: open },
 }
 
 if (json) {
@@ -54,7 +57,7 @@ if (json) {
   console.log(`Tree:   ${status.dirty.length === 0 ? "clean" : `${status.dirty.length} changed path(s)`}`)
   if (status.dirty.length > 0) for (const line of status.dirty) console.log(`        ${line}`)
   if (status.latestReport) console.log(`Report: ${status.latestReport.file}${status.latestReport.lastSection ? ` — ${status.latestReport.lastSection}` : ""}`)
-  console.log(`Bugs:   ${open.length} unresolved / ${bugs.length} tracked`)
+  console.log(`Bugs:   ${open.length} unresolved / ${open.length + settled.length} tracked`)
   for (const bug of open) {
     const summary = bug.description.replace(/\*\*/g, "").replace(/`/g, "").slice(0, 110)
     console.log(`        ${bug.id} [${bug.status}] ${summary}${bug.description.length > 110 ? "…" : ""}`)

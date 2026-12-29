@@ -7,7 +7,8 @@ milestone passed.
 
 - `docs/SPEC.md` is the source of truth. §2 decisions are settled. §11 entries are proposals, not approvals.
 - Only the user can approve a proposal. An agent may recommend and record a proposal, explicitly marked proposed.
-- `docs/BUGS.md` is the review backlog and often contains a longer diagnosis than the issue title. Read the whole row.
+- `docs/BUGS.md` holds the open bugs and often a longer diagnosis than the title. Read the whole row. Fixed bugs are in
+  `docs/archive/BUGS-fixed.md`.
 - `npm run status` replaces the old hand-maintained `docs/HANDOFF.md`; Git and the ledgers are authoritative.
 
 ## Branches and experiments
