@@ -648,9 +648,12 @@ export function markEdgesBuilt(g: LogicalGraph, routes: Record<string, boolean>,
     if (e === undefined) continue
     const w = way?.(e.physical)
     // A piece inside the consumer: g90 of `switch614` seed 7718665 lifted one belt behind a smelter's port for half an hour.
-    if (routes[e.to] !== true && !(w?.routes ?? e.physical).some((rid) => routes[rid] === true)) continue
+    // One at the consumer has its items waiting right before it; one at the producer cut the whole way.
+    const inside = (node: string | undefined): boolean => node !== undefined && (routes[node] === true || routes[g.nodes[node]?.alias ?? ""] === true)
+    const along = (w?.routes ?? e.physical).some((rid) => routes[rid] === true) || inside(e.from)
+    if (!along && !inside(e.to)) continue
     e.builtTick = tick
-    e.arrivesTick = tick + (w?.ticks ?? 0)
+    if (along) e.arrivesTick = tick + (w?.ticks ?? 0)
   }
 }
 
