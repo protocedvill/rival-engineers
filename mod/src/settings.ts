@@ -668,15 +668,6 @@ data.extend([
     order: "k-f",
   },
   {
-    type: "double-setting",
-    name: Settings.reconcileShortfall,
-    setting_type: "runtime-global",
-    default_value: 0.25,
-    minimum_value: 0.01,
-    maximum_value: 0.99,
-    order: "k-g",
-  },
-  {
     type: "int-setting",
     name: Settings.reconcileCooldownTicks,
     setting_type: "runtime-global",

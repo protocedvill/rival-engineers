@@ -13,14 +13,17 @@
 // - a remedy acts on a root cause at most `maxRemedies` times, `cooldownTicks` apart; only confirmed statuses lead to
 //   remedies; edges are judged from a fresh flow probe (older than `probeMaxAge`: measure first, act later).
 
-import { crewTakes, edgesFrom, edgesInto, fedAsPlanned, inputCapacity, LogicalEdge, LogicalGraph, LogicalNode, NodeStatus, rateIn, RootCause, StateShares } from "../planner/logical"
+import { crewTakes, edgesFrom, edgesInto, fedAsPlanned, inputCapacity, LogicalEdge, madeEnough, LogicalGraph, LogicalNode, NodeStatus, rateIn, RootCause, StateShares } from "../planner/logical"
 
 export interface ReconcileParams {
   /** Ticks after a node (and its direct feeders) was built before it is classified. */
   warmupTicks: number
   /** Evaluations a new raw status must hold before the node's status changes. */
   confirm: number
-  /** Output below planned × (1 − shortfall) is a deficit. */
+  /**
+   * Output below planned × (1 − shortfall) is a deficit (B608: the plan's margin over the goal), in
+   * whole items of a reading's window (`madeEnough`).
+   */
   shortfall: number
   /** A bad state (no power, no fuel) with at least this share marks the node even without a deficit. */
   badShare: number
@@ -230,7 +233,7 @@ export function classify(n: LogicalNode, p: ReconcileParams, beltPlan = 0): { st
   const planned = math.max(rateIn(n.planned.outputs, n.item), beltPlan + (n.crew ?? 0))
   const out = rateIn(m.outputs, n.item)
   const rate = `${string.format("%.3g", out)}/${string.format("%.3g", planned)}/s`
-  if (planned <= 0 || out >= planned * (1 - p.shortfall)) return { status: "ok", why: rate }
+  if (planned <= 0 || madeEnough(out, planned, 1 - p.shortfall, m.window)) return { status: "ok", why: rate }
   // Below plan: the state that took the most machine time decides.
   let best: NodeStatus = "ok"
   let bestShare = 0
@@ -400,7 +403,7 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
     // P144: the same for every consumer, now that a belt's plan is the current one. Only the node the trace starts from: a
     // supplier reached from a consumer that really is short is searched whatever its own feeds were planned for. Not for
     // fuel a machine ran out of: its small rate says nothing about where on the belt the coal ends up.
-    if (!outgrown && t.origin === n.id && n.status !== "unfuelled" && fedAsPlanned(t.g, n, item, (e) => edgeVerdict(e, t.input.tick, p) !== "stale", 1 - p.shortfall)) {
+    if (!outgrown && t.origin === n.id && n.status !== "unfuelled" && fedAsPlanned(t.g, n, item, (e) => edgeVerdict(e, t.input.tick, p) !== "stale", 1 - p.shortfall, p.probeTicks)) {
       passive ??= { kind: "node", id: n.id, what: "fed", why: `${label(n)} gets the ${item} its feeds were planned for (it could use more)` }
       continue
     }

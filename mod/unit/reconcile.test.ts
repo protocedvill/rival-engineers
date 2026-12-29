@@ -1,4 +1,4 @@
-import { addEdge, addNode, LogicalEdge, LogicalGraph, LogicalNode, markEdgesBuilt, newGraph, StateShares } from "../src/planner/logical"
+import { addEdge, addNode, fedAsPlanned, LogicalEdge, LogicalGraph, LogicalNode, markEdgesBuilt, newGraph, StateShares } from "../src/planner/logical"
 import { classify, edgeVerdict, newReconcileState, reconcile, ReconcileParams, recordRemedy } from "../src/strategy/reconcile"
 import { moduleId } from "../src/shared/ids"
 import { eq, ok, run, test } from "./harness"
@@ -9,7 +9,7 @@ import { eq, ok, run, test } from "./harness"
 const P: ReconcileParams = {
   warmupTicks: 600,
   confirm: 3,
-  shortfall: 0.25,
+  shortfall: 1 - 1 / 1.1,
   badShare: 0.5,
   minActive: 0.1,
   busyShare: 0.85,
@@ -123,6 +123,26 @@ test("B329 (D91), P144: a sink that gets less than planned grows the provider th
   const row = node(g, "row", "module", "steel-plate", 0.1, st({ working: 0, blocked: 1 }), 0, { crew: 0.1 })
   eq(classify(row, P).status, "ok", "its chest is full")
   eq(classify(row, P, 0.05).status, "backed-up", "with a consumer on its belt it is read like any producer")
+})
+
+test("B608: a row that makes less than the plan's margin allows is short, in whole items of the window", () => {
+  const row = (out: number, planned = 33 / 60): string => classify(node(newGraph(), "blue", "module", "chemical-science-pack", planned, st({ working: 0.69, starved: 0.31 }), out), P).status
+  eq(row(26 / 60), "starved", "26 of 33 a minute misses the goal of 30")
+  eq(row(30 / 60), "ok", "the goal is met")
+  eq(row(4 / 60, 5 / 60), "ok", "4.5 items are asked: 4 or 5 in a minute")
+  eq(row(3 / 60, 5 / 60), "starved", "not 3")
+  eq(row(0, 1 / 60), "starved", "nothing at all is never fine")
+  const g = newGraph()
+  node(g, "blue", "module", "chemical-science-pack", 0.55, st({ working: 1 }), 0.45)
+  const labs = node(g, "labs", "labs", "research-unit", 0.55, st({ working: 0.7, starved: 0.3 }), 0.45)
+  const packs = belt(g, "packs", "blue", "labs", "chemical-science-pack", 0.55, { rate: 0.5, from: 0, to: 0 })
+  const fed = (): boolean => fedAsPlanned(g, labs, "chemical-science-pack", () => true, 1 / 1.1, 600)
+  eq(fed(), true, "5 items in 10 s: 30 a minute")
+  packs.measuredRate = 0.4
+  eq(fed(), false, "4 items: 24 a minute")
+  packs.measuredRate = 0
+  packs.plannedRate = 0.1
+  eq(fed(), false, "nothing arrives")
 })
 
 test("edge verdict: stale, full (at its belt's capacity), intake-limited, broken, sparse", () => {

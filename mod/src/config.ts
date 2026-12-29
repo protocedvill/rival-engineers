@@ -164,8 +164,6 @@ export interface Config {
   reconcileWarmupTicks: number
   /** M5b reconciler: evaluations a new status must hold before a node's status changes. */
   reconcileConfirm: number
-  /** M5b reconciler: output below planned x (1 - this) is a deficit. */
-  reconcileShortfall: number
   /** M5b reconciler: ticks between two remedies for the same root cause, and remedies per root cause. */
   reconcileCooldownTicks: number
   reconcileMaxRemedies: number

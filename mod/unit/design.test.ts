@@ -1260,15 +1260,15 @@ test("B367: labs fed what their feeds were planned for are not short, though the
   const fresh = (e: { measuredRate?: number }): boolean => e.measuredRate !== undefined
   const labs = g.nodes[moduleId("l")]
   g.edges["a"].measuredRate = 0.3
-  eq(fedAsPlanned(g, labs, RED, fresh, 0.9), false, "an unmeasured feed: no verdict")
+  eq(fedAsPlanned(g, labs, RED, fresh, 0.9, 6000), false, "an unmeasured feed: no verdict")
   g.edges["b"].measuredRate = 0.24
-  eq(fedAsPlanned(g, labs, RED, fresh, 0.9), true, "0.54 of 0.55 planned arrives: fed")
+  eq(fedAsPlanned(g, labs, RED, fresh, 0.9, 6000), true, "0.54 of 0.55 planned arrives: fed")
   g.edges["b"].measuredRate = 0.1
-  eq(fedAsPlanned(g, labs, RED, fresh, 0.9), false, "0.4 of 0.55: really short")
+  eq(fedAsPlanned(g, labs, RED, fresh, 0.9, 6000), false, "0.4 of 0.55: really short")
   g.edges["b"].measuredRate = 0.24
   labs.kind = "module"
-  eq(fedAsPlanned(g, labs, RED, fresh, 0.9), true, "P144: the same for any consumer")
-  eq(fedAsPlanned(g, g.nodes[moduleId("m2")], RED, fresh, 0.9), false, "no feed planned: no verdict")
+  eq(fedAsPlanned(g, labs, RED, fresh, 0.9, 6000), true, "P144: the same for any consumer")
+  eq(fedAsPlanned(g, g.nodes[moduleId("m2")], RED, fresh, 0.9, 6000), false, "no feed planned: no verdict")
 })
 
 test("P144: the current plan's rates are written onto the rows and belts that stand", () => {

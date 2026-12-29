@@ -3438,7 +3438,9 @@ export function reconcileParams(config: Config): ReconcileParams {
   return {
     warmupTicks: config.reconcileWarmupTicks,
     confirm: config.reconcileConfirm,
-    shortfall: config.reconcileShortfall,
+    // B608 (user, in-session 2026-12-28: "Yeah go ahead"; to compare, not merged): the plan is the goal times this margin, so
+    // a row further below its plan than that misses the goal.
+    shortfall: 1 - 1 / math.max(1, config.factoryDesignMargin),
     badShare: BAD_SHARE,
     minActive: MIN_ACTIVE,
     busyShare: BUSY_SHARE,

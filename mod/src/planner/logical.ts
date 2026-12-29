@@ -488,13 +488,22 @@ export function elasticNode(n: LogicalNode | undefined): boolean {
 }
 
 /**
+ * B608: whether a reading of `rate` over `ticks` shows at least `share` of `planned`. Counted in whole items: a steady
+ * flow of 0.55/s brings 5 or 6 items in 10 s, so what is asked is rounded down, but never to none.
+ */
+export function madeEnough(rate: number, planned: number, share: number, ticks: number): boolean {
+  const asked = math.max(1, math.floor((planned * share * ticks) / 60 + 1e-6))
+  return (rate * ticks) / 60 + 1e-6 >= asked
+}
+
+/**
  * Whether the belt feeds of `item` into consumer `n` bring at least what they are planned for (`share` of it), every feed
  * freshly measured (`fresh`). Such a consumer may still read "starved" (it could use more), but nothing upstream is short:
  * the plan says how much it needs. B367 (`b366pair` seed 3333) had this for labs only; plans were out of date for every
  * other consumer then (see `applyPlan`). Per-edge readings are each feed's share of its port (B186), so they add up to
- * the port's flow.
+ * the port's flow. `ticks`: a reading's window (`madeEnough`).
  */
-export function fedAsPlanned(g: LogicalGraph, n: LogicalNode, item: string, fresh: (this: void, e: LogicalEdge) => boolean, share: number): boolean {
+export function fedAsPlanned(g: LogicalGraph, n: LogicalNode, item: string, fresh: (this: void, e: LogicalEdge) => boolean, share: number, ticks: number): boolean {
   let planned = 0
   let arrived = 0
   for (const e of edgesInto(g, n.id)) {
@@ -503,7 +512,7 @@ export function fedAsPlanned(g: LogicalGraph, n: LogicalNode, item: string, fres
     planned += e.plannedRate
     arrived += e.measuredRate ?? 0
   }
-  return planned > 0 && arrived >= planned * share
+  return planned > 0 && madeEnough(arrived, planned, share, ticks)
 }
 
 /** What a plan asks of its rows and belts (`strategy/design.ts` `Design`, by role). */
