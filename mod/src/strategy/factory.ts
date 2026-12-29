@@ -1174,7 +1174,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   const end = ST.stageOver(stages, f.stage, LF.packsAutomated(f), f.stageReadyTick, ctx.tick, ctx.config.factoryStageMaxMinutes, waits)
   if (!end.ready) f.stageReadyTick = undefined
   else f.stageReadyTick ??= ctx.tick
-  if (end.over && selection.pending > 0) {
+  if (end.over) {
     f.stage++
     f.stageReadyTick = undefined
     f.stageStartTick = ctx.tick
