@@ -19,6 +19,7 @@ import { flatOut, MIN_ACTIVE } from "./reconcile"
 export { priorityGoals } from "./priority-builds"
 export { trackNeglected } from "../jobs/neglected"
 export { byLimit, limitOf, limitPriority, limitScores, trackLimits } from "./bottleneck"
+export { flatOut } from "./reconcile"
 
 /**
  * M7c (user-approved 2026-11-02): a building goal that has placed nothing for `stallTicks`. Growths stop waiting for it
@@ -30,73 +31,15 @@ export function goalStalled(tick: number, stallTicks: number, g: FactoryGoal | u
   return tick - (g.progressTick ?? g.plannedTick ?? g.createdTick) >= stallTicks
 }
 
+/** Whether a growth or upgrade of node `id` is under way (P137: an upgrade runs beside a growth). */
+export function growingNode(f: Pick<FactoryState, "goals">, id: string | undefined): boolean {
+  return f.goals.some((g) => g.kind === "grow" && (g.status === "planning" || g.status === "building") && g.growth?.node === id)
+}
+
 /** M7c: whether the goal building graph node `id` is stalled (`goalStalled`). */
 export function nodeGoalStalled(f: FactoryState, tick: number, stallTicks: number, id: string): boolean {
   const goal = f.graph.nodes[id]?.goal
   return goal !== undefined && goalStalled(tick, stallTicks, f.goals.find((g) => g.id === goal))
-}
-
-/** M7c: whether `spec` feeds an input of a module still being built that no edge of the graph feeds now. */
-export function feedsBuilding(f: FactoryState, spec: GoalSpec, stalled = false): boolean {
-  for (const e of spec.edges) {
-    const to = LG.nodeByRole(f.graph, e.to)
-    // B198: with a production goal stalled, an unfed input of a built module counts too (see `feedsBuildingAll`).
-    if (to === undefined || !(to.lifecycle === "building" || (stalled && to.lifecycle === "built"))) continue
-    let fed = false
-    for (const id of f.graph.edgeOrder) {
-      const ge = f.graph.edges[id]
-      if (ge.to === to.id && ge.toPort === e.toPort) fed = true
-    }
-    if (!fed) return true
-  }
-  return false
-}
-
-/**
- * B198 (`m7-b197` seed 3333, min 330): `feedsBuilding` for every spec. While a production goal is stalled, a goal that
- * restores an input nothing feeds on a built module may start too, and so may the goals upstream of one that may (a
- * chain is split into layer goals: the mine's goal has no edge of its own). The steel column's iron supplier was torn
- * down (B51); its replacement chain waited for the oil complex, whose refinery craft waited for that steel.
- */
-export function feedsBuildingAll(f: FactoryState, specs: GoalSpec[], stalled: boolean): boolean[] {
-  return upstreamOf(specs, specs.map((s) => s.kind === "production" && feedsBuilding(f, s, stalled)))
-}
-
-/** `out` with the production specs upstream of a flagged one flagged too. */
-function upstreamOf(specs: GoalSpec[], out: boolean[]): boolean[] {
-  for (let changed = true; changed; ) {
-    changed = false
-    for (let i = 0; i < specs.length; i++) {
-      if (out[i] || specs[i].kind !== "production") continue
-      const roles: Record<string, boolean> = {}
-      for (const n of specs[i].nodes) roles[n.role] = true
-      for (let j = 0; j < specs.length && !out[i]; j++) {
-        if (out[j] && specs[j].edges.some((e) => roles[e.from] === true)) out[i] = true
-      }
-      if (out[i]) changed = true
-    }
-  }
-  return out
-}
-
-/**
- * B450 (`uc27`, `uf27` seed 3333, 5.2 h to the end): the production specs a stalled power goal waits for: the stock rows
- * of the buildings its solar fields lack, and everything upstream of them. The field waited for five accumulators, their
- * batteries for a battery row, and that row, like all production, for the power goal; the crew idled for 10 game-hours.
- * These pass a stalled power goal (`feedsBuilding`); other production still waits for it.
- */
-export function feedsStalledPower(f: FactoryState, specs: GoalSpec[], tick: number, stallTicks: number, itemOf: (this: void, entity: string) => string): boolean[] {
-  const stock: Record<string, boolean> = {}
-  for (const g of f.goals) {
-    if (g.kind !== "power" || !goalStalled(tick, stallTicks, g)) continue
-    for (const m of f.layout.modules) {
-      const n = f.graph.nodes[m.id]
-      if (n === undefined || n.goal !== g.id || n.lifecycle === "built" || n.generator !== "solar-field") continue
-      for (const e of m.canonical.entities) stock[`stock:${itemOf(e.name)}`] = true
-    }
-  }
-  const out = specs.map((s) => s.kind === "production" && s.nodes.some((n) => stock[n.role] === true))
-  return upstreamOf(specs, out)
 }
 
 /** What a belt is there to carry: its plan, or what it brings now if that is more. */
@@ -269,16 +212,24 @@ export function keepsOldLine(g: Pick<FactoryGoal, "kind" | "growth" | "growBuild
  * with its goal. A remedy that changed one of them under such a goal left that goal placing pieces no layout owned any
  * more (reported as orphans) and then blocked it on the new pieces; the remedy waits for the goal instead. A stalled
  * goal places nothing, so nothing waits for it (as in B52), but for a repair whose old line still runs (B535).
+ * `growing`: asked for a growth. P137: a stalled growth no longer holds the others, but its pieces stay its own: nothing
+ * ends it, and it goes on when its parts come.
  */
-export function placingOwners(f: FactoryState, tick: number, stallTicks: number, planParts: (this: void, plan: string) => BuildParts | undefined): Record<string, GoalId> {
+export function placingOwners(f: FactoryState, tick: number, stallTicks: number, buildOf: (this: void, plan: string) => { parts?: BuildParts; extraAdd?: { owner?: string }[] } | undefined, growing = false): Record<string, GoalId> {
   const out: Record<string, GoalId> = {}
   for (const g of f.goals) {
-    if (g.status !== "building" || (goalStalled(tick, stallTicks, g) && !keepsOldLine(g))) continue
-    for (const e of g.growBuild?.add ?? []) out[e.owner] ??= g.id
-    const parts = g.plan !== undefined ? planParts(g.plan) : undefined
-    for (const id of [...(parts?.routes ?? []), ...(parts?.modules ?? [])]) out[id] ??= g.id
+    if (!holdsPieces(tick, stallTicks, g, growing)) continue
+    const b = g.plan !== undefined ? buildOf(g.plan) : undefined
+    // A plan also lays again the routes it tunnels below, and completes a mine it shares (`extraAdd`).
+    for (const e of [...(g.growBuild?.add ?? []), ...(g.rework?.add ?? []), ...(b?.extraAdd ?? [])]) if (e.owner !== undefined) out[e.owner] ??= g.id
+    for (const id of [...(b?.parts?.routes ?? []), ...(b?.parts?.modules ?? [])]) out[id] ??= g.id
   }
   return out
+}
+
+/** Whether what goal `g` is placing is still its own (`placingOwners`). */
+export function holdsPieces(tick: number, stallTicks: number, g: FactoryGoal, growing: boolean): boolean {
+  return g.status === "building" && (!goalStalled(tick, stallTicks, g) || keepsOldLine(g) || (growing && g.growth !== undefined))
 }
 
 /**
@@ -433,25 +384,6 @@ export function feederGoals(f: Pick<FactoryState, "goals" | "graph">, g: Factory
  */
 export function upgradeStalled(g: Pick<FactoryGoal, "progressTick" | "plannedTick" | "createdTick">, jobsOpen: boolean, tick: number, stallTicks: number): boolean {
   return jobsOpen && tick - (g.progressTick ?? g.plannedTick ?? g.createdTick) >= stallTicks
-}
-
-/**
- * B288: growths have waited `stallTicks` since `since` (pending, none started): new production waits for a growth's
- * turn. Bounded: see `nextGrowWait`.
- */
-export function growsStarved(since: number | undefined, tick: number, stallTicks: number): boolean {
-  return since !== undefined && tick - since >= stallTicks
-}
-
-/**
- * B288: the next `growWaitSince`. None while no growth is pending; the first tick one is pending otherwise. After a
- * hold of `stallTicks` more (no growth could start, e.g. each one's reroute was refused) it starts over, so production
- * waits at most half the time and never for good.
- */
-export function nextGrowWait(since: number | undefined, growPending: boolean, tick: number, stallTicks: number): number | undefined {
-  if (!growPending) return undefined
-  if (since === undefined || tick - since >= 2 * stallTicks) return tick
-  return since
 }
 
 /**
@@ -855,22 +787,6 @@ export function goalJobs(g: Pick<FactoryGoal, "growBuild" | "rework">, build: Co
   all(g.growBuild)
   add(g.rework?.clearJobs)
   return out
-}
-
-/** P93: what `selectGoals` needs to start an upgrade beside other builds. */
-export function upgradeRoom(f: FactoryState, tick: number, stallTicks: number, most: number): { upgradeGoalsAtOnce: number; running: number; growMovesNothing?: boolean } {
-  let running = 0
-  let moves = false
-  let upgrades = false
-  for (const g of f.goals) {
-    if (g.status !== "planning" && g.status !== "building") continue
-    if (g.kind === "grow") {
-      if (g.growBuild?.upgrade !== undefined) upgrades = true
-      else moves = true
-    }
-    if (g.kind !== "robots" && !goalStalled(tick, stallTicks, g)) running++
-  }
-  return { upgradeGoalsAtOnce: most, running, growMovesNothing: (upgrades && !moves) || undefined }
 }
 
 /**

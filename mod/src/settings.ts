@@ -933,16 +933,6 @@ data.extend([
     order: "l-kk",
   },
   {
-    // P93 (user, 2026-12-23): 0 while it is compared with the present behaviour.
-    type: "int-setting",
-    name: Settings.upgradeGoalsAtOnce,
-    setting_type: "runtime-global",
-    default_value: 0,
-    minimum_value: 0,
-    maximum_value: 10,
-    order: "l-km",
-  },
-  {
     // P105: on for good, no off value (user, in-session 2026-12-27).
     type: "double-setting",
     name: Settings.powerFirstShare,
@@ -951,16 +941,6 @@ data.extend([
     minimum_value: 0.01,
     maximum_value: 1,
     order: "l-kp",
-  },
-  {
-    // P117 (user, in-session 2026-12-25): 0 while it is compared with the present behaviour.
-    type: "double-setting",
-    name: Settings.powerGrowsFirstShare,
-    setting_type: "runtime-global",
-    default_value: 0,
-    minimum_value: 0,
-    maximum_value: 1,
-    order: "l-kx",
   },
   {
     type: "int-setting",
