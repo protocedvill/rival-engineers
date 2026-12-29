@@ -1,6 +1,6 @@
 # Rival Engineers — Spec
 
-Status: **Draft v0.46** (2026-11-16; decisions through D86). Mod internal name / repo / remote interface: `rival-engineers`. This document is the source of truth for the buildout.
+Status: **Draft v0.48** (2026-12-28; decisions through D105). Mod internal name / repo / remote interface: `rival-engineers`. This document is the source of truth for the buildout.
 Agents: if the code and this spec disagree, either fix the code or propose a spec change in your
 milestone report. Never silently diverge.
 
@@ -665,8 +665,8 @@ Each milestone ends with a PR and a report (§9). Acceptance criteria are tests,
 | M5 | **Power and planner** | Steam power + pole planner. Recipe-graph planner drives a faction from first electricity to automated red science feeding labs, placing and routing on **real generated terrain with cliffs, water and existing structures** through the active `LayoutPolicy`. Factory Graph **solver** and **logical layer**, **measurement**, **reconciler** and **in-game overlay** (§5.8): T1 solver ratio tests, and a T2 test where a deliberately starved module is classified *starved* with the right upstream cause. |
 | M6 | **v1** | Green science, full red/green research, multi-faction runs, all of §3 green on the seed sweep, Space Age smoke test, final timelapses for user approval. Conflict repair relocates only the blocked module and its routes (D47). Factory Graph **scorecard metrics** (§5.8: utilization, starved/backed-up node counts, how often measured throughput falls short of plan). |
 | M7 | **Blue science** | Decisions D72–D79, phases P45. Each faction sustains **≥ 30 red + 30 green + 30 blue science/min over 30 game-minutes** within **16 game-hours** and researches the D74 set, on ≥ 18/20 random seeds, ≥ 9/10 fixed seeds and two factions (D75). Crude piped home (D73); advanced oil processing with cracking (D78); construction robots, network and personal (D77), and the full mall (D79) in place before the 30/min bar (D72). Verified handover removed (D76), the D69 refactor and the D71 fixes done first. Determinism, Space Age smoke test and timelapse approval as in v1. |
-Later phases (spec them after v1): **P2** biters + defense (turrets, walls, ammo logistics) · **P3**
-oil, blue science and bots (crew switches to construction robots) · **P4** inter-faction diplomacy and war
+Later phases (P3, oil, blue science and bots, became M7): **P2** biters + defense (turrets, walls, ammo
+logistics) · **P4** inter-faction diplomacy and war
 (Biter Battles-style arenas as test maps) · **remote outposts** (trains to far fields, on-site smelting; D62 uses
 long belts in v1) · **P5** Space Age · optional **external strategist**
 (LLM over RCON) for server-only experiments.
@@ -1399,6 +1399,7 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
 - v0.45 (2026-11-10, user decision in-session): D84 amended (B178): providers of build materials the crew cannot hand-craft (engine units for pumps) come before the oil field.
 - v0.46 (2026-11-16, user decisions in-session): P57 widened (M7d.6: every building gets a generated stock row); D86 (the 2026-10-19 growth-area weights from `b37-pole-eviction` applied).
 - v0.47 (2026-12-17, user decisions in-session): D104 (dead crew members respawn after `crew-respawn-seconds`), D105 (stacked members step apart by a short teleport, an exception to D2).
+- v0.48 (2026-12-28, user approved in-session): "Later phases" no longer lists oil, blue science and bots, which became M7. No decision changed.
 - v0.38 (2026-10-30, user decisions in-session): D72–D79 (M7: blue science at 30/min, crude piped home, research set without combat-only red/green techs, 16 game-hours, handover removed, construction robots network and personal, advanced oil with cracking, full mall). M7 row; P45–P49 approved in-session.
 - v0.33 (2026-10-28, user decisions in-session): D65 (module power demand scales with utilization) and D66 (crew prefetch for far builds).
 - v0.32 (2026-10-24, user decision in-session): D64 (verified provider handover kept for M6, its necessity or refactor decided in M7; the provider-group rule stays "keep the short provider, add parallel providers").
