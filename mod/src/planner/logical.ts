@@ -512,7 +512,9 @@ export function fedAsPlanned(g: LogicalGraph, n: LogicalNode, item: string, fres
     planned += e.plannedRate
     arrived += e.measuredRate ?? 0
   }
-  return planned > 0 && madeEnough(arrived, planned, share, ticks)
+  // A row raised after its belts were planned (`supplyPass`: the crew's draw) needs more than they are planned for.
+  const needs = math.max(planned, rateIn(n.planned.inputs, item))
+  return planned > 0 && madeEnough(arrived, needs, share, ticks)
 }
 
 /** What a plan asks of its rows and belts (`strategy/design.ts` `Design`, by role). */
@@ -533,7 +535,8 @@ export function applyPlan(g: LogicalGraph, plan: PlanRates): { changed: number; 
     if (n === undefined) continue
     const inputs: Rate[] = []
     for (const x of p.inputs) inputs.push({ item: x.item, perSecond: x.rate })
-    const most = n.kind === "labs" ? p.need : math.min(p.need, rateIn(n.capacity.outputs, p.item))
+    // Labs are planned in research units, a sink (the mall) at a share of its full speed: no rate of `item` to cap.
+    const most = n.kind === "labs" || n.kind === "sink" ? p.need : math.min(p.need, rateIn(n.capacity.outputs, p.item))
     n.planned = { inputs, outputs: [{ item: p.item, perSecond: most }] }
   }
   const covered: Record<string, boolean> = {}

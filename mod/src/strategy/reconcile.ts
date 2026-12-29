@@ -525,13 +525,12 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       // B346: a producer starved because its ore ran out is the fallback cause (see below): another feed may say more.
       // B541 (`c1rand117` seed 3891760, 9.2-12.7 h): below `badShare` too when dry drills are what it lacks most. Retiring
       // mine n49 had 33-40% dry drills; the trace ended at it and never reached the 1/s mine beside it, flat out for 16/s.
-      // P144: with current plans a mine short of a few drills reads starved too. Its other drills flat out, it is undersized
-      // (`partlyDry` below), not worked out.
+      // P144: with current plans a mine short of a few drills reads starved too. It is not worked out: it is judged like any
+      // producer below (a broken belt, or its other drills flat out: `partlyDry`).
       const dry = prod.measured?.missing?.depleted ?? 0
       const fewDry = prod.status === "starved" && dry < p.badShare && missingItems(t, prod)[0] === "depleted" && t.input.retiring?.(prod) !== true
-      const grows = fewDry && flatOut(prod, p.busyShare, p.badShare)
-      if (!grows && prod.status === "starved" && (dry >= p.badShare || missingItems(t, prod)[0] === "depleted")) {
-        const dep = fewDry ? partlyDepleted(prod) : depleted(t, prod)
+      if (!fewDry && prod.status === "starved" && (dry >= p.badShare || missingItems(t, prod)[0] === "depleted")) {
+        const dep = depleted(t, prod)
         if (passive === undefined || passive.what !== "depleted") passive = dep
         continue
       }
@@ -539,7 +538,7 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
         const spiral = powerSpiral(t, item, prod)
         if (spiral !== undefined) return spiral
       }
-      if (!grows && (prod.status === "starved" || prod.status === "unfuelled" || prod.status === "unpowered")) return trace(t, prod, depth + 1)
+      if (!fewDry && (prod.status === "starved" || prod.status === "unfuelled" || prod.status === "unpowered")) return trace(t, prod, depth + 1)
       // B348 (b346r seed 3333, 11-13 h): a producer neither flat out nor starved enough to be called starved, but whose
       // machines spend part of the time short of an input, is held back by that input. The blue chain's circuit block
       // (77% working, 23% short of iron plate) and its smelter (likewise) read "below plan" with no remedy for 2 game-h

@@ -4,7 +4,7 @@ import { Config } from "../config"
 import { FactionState } from "../jobs/types"
 import { curatedIds, curatedModule } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
-import { crewTakes, edgeDraw, edgesFrom, edgesInto, inputCapacity, labsStanding, nodeByRole, rateIn } from "../planner/logical"
+import { crewTakes, edgeDraw, edgesFrom, edgesInto, elasticConsumer, inputCapacity, labsStanding, nodeByRole, rateIn } from "../planner/logical"
 import type { LogicalGraph, LogicalNode } from "../planner/logical"
 import { findModule, growthDef } from "../planner/layout"
 import { tiers } from "../planner/runtime"
@@ -474,12 +474,18 @@ function feedAskKey(f: FactoryState): string {
 
 /**
  * M7c: the design cache key's part for this session's signals: mines about to run out (`oreRunsOut`, no new taps), and
- * what the crew takes from the chests, in quarter item/s steps so measurement noise does not redesign every think.
+ * what consumers take beyond their plan (it counts against what a provider can still offer) and the crew from the chests,
+ * in quarter item/s steps so measurement noise does not redesign every think.
  */
 export function designSignals(f: FactoryState): string {
   const runningOut: string[] = []
   for (const [role] of pairs(f.oreLeft ?? {})) if (oreRunsOut(f, role as string)) runningOut.push(role as string)
   runningOut.sort()
+  const draws: string[] = []
+  for (const id of f.graph.edgeOrder) {
+    const e = f.graph.edges[id]
+    if (e.kind === "belt" && !elasticConsumer(f.graph, e) && (e.measuredRate ?? 0) > e.plannedRate) draws.push(`${id}:${math.floor((e.measuredRate! - e.plannedRate) * DRAW_KEY_STEPS)}`)
+  }
   // B337 (Codex review): the crew's depot draws (design.ts supplyPass), in the same steps.
   const depots: string[] = []
   for (const id of f.graph.nodeOrder) {
@@ -492,7 +498,7 @@ export function designSignals(f: FactoryState): string {
     const units = f.growRoom?.[id]?.units ?? 0
     if (units > 0 && (CS.value(f.constraints, "growFails", f.graph.nodes[id].role) ?? 0) === 0) rooms.push(`${id}:${units}`)
   }
-  return `${runningOut.join(";")}|${rooms.join(";")}|${depots.join(";")}|${feedAskKey(f)}`
+  return `${runningOut.join(";")}|${rooms.join(";")}|${draws.join(";")}|${depots.join(";")}|${feedAskKey(f)}`
 }
 
 /**

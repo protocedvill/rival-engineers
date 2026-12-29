@@ -1268,6 +1268,8 @@ test("B367: labs fed what their feeds were planned for are not short, though the
   g.edges["b"].measuredRate = 0.24
   labs.kind = "module"
   eq(fedAsPlanned(g, labs, RED, fresh, 0.9, 6000), true, "P144: the same for any consumer")
+  labs.planned.inputs = [{ item: RED, perSecond: 0.7 }]
+  eq(fedAsPlanned(g, labs, RED, fresh, 0.9, 6000), false, "P144 review: it needs more than its belts were planned for")
   eq(fedAsPlanned(g, g.nodes[moduleId("m2")], RED, fresh, 0.9, 6000), false, "no feed planned: no verdict")
 })
 
@@ -1293,6 +1295,9 @@ test("P144: the current plan's rates are written onto the rows and belts that st
   near(g.nodes[moduleId("r")].planned.inputs[0].perSecond, 3, 1e-9)
   near(g.nodes[moduleId("s")].planned.outputs[0].perSecond, 2, 1e-9, "never more than the row can make: the plan grows it")
   eq(applyPlan(g, plan).changed, 0, "the same plan again changes nothing")
+  const mall = addNode(g, { id: moduleId("mall"), role: "mall", kind: "sink", item: "mall", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "ok" } as never)
+  applyPlan(g, { nodes: [{ role: "mall", item: "mall", need: 0.25, inputs: [] }], edges: [] })
+  near(mall.planned.outputs[0].perSecond, 0.25, 1e-9, "a sink's plan is a share of its full speed (review)")
   plan.edges[0].rate = 0.5
   applyPlan(g, plan)
   near(g.edges["a"].plannedRate, 0.5, 1e-9, "and a smaller plan lowers it")
