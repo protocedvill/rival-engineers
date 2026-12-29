@@ -314,20 +314,21 @@ export function fedPorts(g: LG.LogicalGraph): Record<string, boolean> {
  * longer leads out: built routes and other modules walled it in while a tap fed it. No plan can feed such a port. B565:
  * of every kind but power (hand-fed when its fuel stops, D54). Labs and stock rows were left out ("have no such lane")
  * and waited for B256, which acts only while nothing is planned or built. A port that never had a feed (a pack not made
- * yet, D49) is no reason to move.
+ * yet, D49) is no reason to move. B613: nor is one the old mine still feeds (`jobs/held.ts`): it works.
  */
 export function sealedConsumers(ctx: Pick<FuelCtx, "faction" | "f">, ids: string[], had: Record<string, boolean>): LogicalNode[] {
   const f = ctx.f
   const t = storage.terrains?.[f.terrain]
   if (t === undefined) return []
   const view = laneView(ctx.faction, terrainView(t))
+  const held = HELD.heldPorts(ctx.faction)
   const out: LogicalNode[] = []
   for (const id of ids) {
     const n = f.graph.nodes[id]
     if (n === undefined || n.kind === "power" || out.indexOf(n) >= 0) continue
     const fed: Record<string, boolean> = {}
     for (const e of LG.edgesInto(f.graph, id)) if (e.kind === "belt" && e.toPort !== undefined) fed[e.toPort] = true
-    if (sealedInputs(f.layout, view, id, fed, LANE_ESCAPE).some((p) => had[`${id}.${p}`] === true)) out.push(n)
+    if (sealedInputs(f.layout, view, id, fed, LANE_ESCAPE).some((p) => had[`${id}.${p}`] === true && held[`${id}.${p}`] !== true)) out.push(n)
   }
   return out
 }
@@ -834,6 +835,7 @@ export function relocateNoFeed(ctx: FuelCtx): string | undefined {
   const t = storage.terrains?.[f.terrain]
   if (t === undefined) return undefined
   const view = laneView(ctx.faction, terrainView(t))
+  const held = HELD.heldPorts(ctx.faction)
   // The escape `markSealedNoFeed` proved the seal with (factory.ts), or the recheck could disagree and flip the mark.
   const escape = RT.entryPolicy({ request: { modules: [], connections: [], center: { x: 0, y: 0 }, region: { x: 0, y: 0, w: 0, h: 0 } }, policy: ctx.config.layoutPolicy } as never).placement.portEscape ?? 0
   if (escape <= 0) return undefined
@@ -855,6 +857,8 @@ export function relocateNoFeed(ctx: FuelCtx): string | undefined {
       log(`[rival-engineers] faction ${ctx.faction.name}: ${role} has its ${port} port open again: its input is planned again (B256)`)
       return undefined
     }
+    // B613: the old mine still feeds it, so it works: it moves once that is let go.
+    if (held[`${n.id}.${port}`] === true) continue
     const moves = (f.noFeedMoves ??= {})
     if ((moves[role] ?? 0) >= NOFEED_MAX_MOVES) continue
     moves[role] = (moves[role] ?? 0) + 1

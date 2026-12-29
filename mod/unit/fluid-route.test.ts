@@ -115,6 +115,21 @@ test("fluid route: never runs a plain pipe next to another module's pipe port", 
   ok(job.layout.routeOcc[tkey(15, 11)] === undefined, "the other port's tile stays its own")
 })
 
+test("B613: a belt input whose only way out is a module's margin ring is not walled in; a pipe input is", () => {
+  // Own ground everywhere but four tiles north from the lane's end and the module's own ring (x 9 and 15, y 9 and 15).
+  const ring = (x: number, y: number): boolean => x >= 9 && x <= 15 && y >= 9 && y <= 15
+  const end = (x: number, y: number): boolean => x === 8 && y >= 9 && y <= 12
+  const closed: TerrainView = { block: (x, y) => (end(x, y) ? FREE : OWN), ore: () => undefined }
+  const open: TerrainView = { block: closed.block, belt: (x, y) => (end(x, y) || ring(x, y) ? FREE : OWN), ore: closed.ore }
+  const belt = newLayout()
+  place(belt, box("dst", 5, 5, [{ id: "in", kind: "belt-in", pos: { x: 0.5, y: 2.5 }, dir: EAST as 0, item: "iron-ore" }]), 10, 10)
+  eq(sealedInputs(belt, open, "dst", {}, 8).length, 0, "the router may lay the belt along the ring (B439)")
+  eq(sealedInputs(belt, closed, "dst", {}, 8).length, 1, "closed where the view does not open rings to belts")
+  const pipe = newLayout()
+  place(pipe, box("dst", 5, 5, [{ id: "in", kind: "pipe-in", pos: { x: 0.5, y: 2.5 }, dir: EAST as 0, item: "crude-oil" }]), 10, 10)
+  eq(sealedInputs(pipe, open, "dst", {}, 8).length, 1, "no pipe may use it")
+})
+
 test("B157 phase 3: a pipe lane is judged with pipe rules, not a belt's", () => {
   // The dst crude port's lane end is (8,12), walled by 1x1 modules north and south (a module blocks an underground too).
   // A 1x1 water module's pipe-out outside tile at (7,12) and its moat cover (8,11..13): every way out would mix fluids.

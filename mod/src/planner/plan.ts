@@ -16,7 +16,7 @@ import type { MergeGoal } from "./merge"
 import * as MV from "./move"
 import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, routesLand, RouteStep, tapTree, unmarkModule } from "./layout"
 import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch"
-import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
+import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, ringCloses, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
 import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicFront, organicPolicy } from "./policy"
 import { BuiltPole, newPoleJob, PoleJob, stepPlanPoles } from "./power"
 import { exposeTap, minTileCost, newSearch, proveBeltClosed, retargetSearch, RouteRequest, Search, searchResult, stepSearch, tileCost, underPassable } from "./router"
@@ -1917,7 +1917,7 @@ function guardNewLanes(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy)
         if (occ !== undefined && string.sub(occ, 1, 2) === "m:") return false
         const res = layout.reserved[k]
         if (res === tag || res === laneTag(tag)) return true
-        return res === undefined && !margins[k]
+        return res === undefined && !(ringCloses(terrain, false) && margins[k])
       }
       tried[tag] = true
       const path = laneWayOut(a, lifted, need, g.hop)

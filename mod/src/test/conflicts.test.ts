@@ -1508,6 +1508,12 @@ describe("faction conflicts", () => {
       graph.nodes["smelt"].kind = kind as never
       assert(moved() === 1, `${kind} too`)
     }
+    // B613 (rates609 seed 7718665, 6.6 h): the smelter whose old mine goes on feeding it was torn down in the same tick.
+    a.handovers = [{ role: "old", ports: ["smelt.in-ore"], ready: [], jobs: [] }]
+    assert(moved() === 0, "a port the old mine still feeds is no reason to move")
+    a.handovers = [{ role: "old", ports: ["smelt.in-coal"], ready: [], jobs: [] }]
+    assert(moved() === 1, "another port's old mine does not help it")
+    a.handovers = undefined
     assert(sealedConsumers({ faction: a, f }, ["smelt"], {}).length === 0, "a port that never had a feed is no reason to move")
     graph.nodes["smelt"].kind = "power"
     assert(moved() === 0, "power is fed by hand (D54)")
