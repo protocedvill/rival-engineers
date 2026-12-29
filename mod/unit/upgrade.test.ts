@@ -1,6 +1,6 @@
 import { expandModule } from "../src/modules/build"
 import { generate } from "../src/modules/generators"
-import { cachedUpgrade, inPlaceSwaps, upgradedDef } from "../src/modules/upgrade"
+import { cachedUpgrade, inPlaceSwaps, upgradedDef, upgradePairs } from "../src/modules/upgrade"
 import { planUpgrade, upgradeFor } from "../src/planner/grow"
 import { commitModule, newLayout } from "../src/planner/layout"
 import { moduleId } from "../src/shared/ids"
@@ -159,6 +159,14 @@ test("review2 distant D82 swap generation keeps adjacent entities distinct", () 
   eq(plan.remove.length, 0, "no removals")
   eq(plan.swaps.length, def.entities.filter((e) => e.name === "inserter").length, "one swap per inserter")
   for (const swap of plan.swaps) eq(swap.from + ">" + swap.to, "inserter>fast-inserter", "the swap stays on its own tile")
+})
+
+test("B615: whether an entity can be made is asked for as many as the module has", () => {
+  const def = generate(F, "smelter-column", { recipe: "iron-plate", furnaces: 4 })
+  const asked: Record<string, number> = {}
+  const pairs = upgradePairs(def, F, (e, n) => { asked[e] = n; return e !== "steel-furnace" || n <= 3 })
+  eq(asked["steel-furnace"], 4, "four furnaces to swap")
+  eq(pairs["stone-furnace"], undefined, "three are not enough")
 })
 
 run("upgrade")

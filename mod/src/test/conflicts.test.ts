@@ -69,6 +69,12 @@ function place(layout: LayoutState, id: string, gen: Parameters<typeof generated
   return m
 }
 
+/** A built module making steel, so that steel furnaces have a source (B615). */
+function addSteelSource(graph: { nodes: Record<string, unknown>; nodeOrder: string[] }): void {
+  graph.nodes["steel-source"] = { id: "steel-source", role: "steel-plate>test", kind: "module", item: "steel-plate", lifecycle: "built", capacity: { inputs: [], outputs: [{ item: "steel-plate", perSecond: 1 }] }, planned: { inputs: [], outputs: [] } }
+  graph.nodeOrder.push("steel-source")
+}
+
 function revive(ghosts: LuaEntity[]): number {
   let n = 0
   for (const g of ghosts) {
@@ -331,6 +337,7 @@ describe("faction conflicts", () => {
     const def = findModule(layout, moduleId("smelt"))!.canonical
     const node = { id: "smelt", role: "iron-plate>smelt", kind: "module", item: "iron-plate", lifecycle: "built", capacity: { inputs: def.rates.inputs, outputs: def.rates.outputs } } as never
     const f = { layout, graph: { nodes: { smelt: node }, nodeOrder: ["smelt"], edges: {}, edgeOrder: [] }, center: { x: ox, y: oy }, terrain: t.id, goals: [] as FactoryGoal[], nextGoal: 1, reconciler: { remedies: {} } } as never
+    addSteelSource((f as { graph: never }).graph)
     const ctx = { faction: a, f, force, config: getConfig(), surface: s, tick: game.tick, entities: {}, waiting: [] as string[] } as never
     const said: string[] = []
     const remedy = { key: "b331", kind: "grow", node: "smelt", why: "test" } as never
@@ -510,6 +517,7 @@ describe("faction conflicts", () => {
     addNode(f.graph, { ...node, id: m.id, role: "iron", item: "iron-plate", measured: { states: { ...shares, working: 0.7, idle: 0.3 }, outputs: capacity.outputs, missing: {} } } as never)
     addNode(f.graph, { ...node, id: moduleId("starved"), role: "starved", measured: { states: { ...shares, working: 0.4, starved: 0.6 }, outputs: [], missing: { "iron-plate": 0.6 } } } as never)
     addEdge(f.graph, { id: "relief", role: connectionId("relief"), kind: "belt", from: m.id, fromPort: "out", to: moduleId("starved"), toPort: "in", item: "iron-plate", plannedRate: 1, physical: [] })
+    addSteelSource(f.graph as never)
     assert(growNow(a, f, { node: m.id, role: "iron", units: 0, have: 1, need: 2, upgrade: true }) === true, f.waiting.join("; "))
     const want = getConfig().factoryBuildPriority + 5
     const b = f.goals[0].growBuild!
@@ -663,6 +671,38 @@ describe("faction conflicts", () => {
     assert(c?.providerShort?.["iron-ore>mine"] !== undefined, "marked a short provider")
   })
 
+  test("B615: an upgrade starts only when its parts are in stock or being made", () => {
+    // freeze538 seed 1212121, 87-108 min: three smelters were upgraded to steel furnaces before anything made steel. They
+    // waited `stall-ticks`, everything planned after them waited too, and they were rolled back.
+    const lab = createLab(64)
+    const a = faction(lab, "b615", 40, 0)
+    const f = startFactory(a)
+    const m = place(f.layout, "iron", "smelter-column", { recipe: "iron-plate", furnaces: 4 }, { x: math.floor(lab.origin.x) - 5, y: math.floor(lab.origin.y) - 12 })
+    const stamp = stampParts(lab.surface, a.force, f.layout, allParts(f.layout), false)
+    assert(stamp.failed.length === 0, stamp.failed.join("; "))
+    game.forces[a.force].recipes["steel-furnace"].enabled = true
+    const capacity = m.canonical.rates
+    addNode(f.graph, { id: m.id, role: "iron", item: "iron-plate", kind: "module", capacity, planned: capacity, powerW: 0, lifecycle: "built", status: "ok", createdTick: game.tick } as never)
+    const chest = lab.surface.create_entity({ name: "iron-chest", position: at(lab, 0.5, 20.5), force: a.force })!
+    addStockpile(a, chest)
+    const upgrade = () => growNow(a, f, { node: m.id, role: "iron", units: 0, have: 1, need: 2, upgrade: true })
+    assert(upgrade() !== true && f.goals.length === 0, "nothing makes steel: no upgrade")
+    chest.insert({ name: "steel-furnace", count: 3 })
+    // The crew's holdings are read once per game tick.
+    after_ticks(1, () => {
+      assert(upgrade() !== true && f.goals.length === 0, "three of the four furnaces in stock, and no steel for the last")
+      chest.insert({ name: "steel-furnace", count: 1 })
+      after_ticks(1, () => {
+        const min = getConfig().supplyMinTake
+        const held = takeable(a, min).filter((h) => h.item === "steel-furnace").reduce((n, h) => n + h.amount, 0)
+        assert(held === 4, `four in stock (${held})`)
+        assert(upgrade() === true && f.goals.length === 1 && f.goals[0].growBuild?.upgrade !== undefined, `all four in stock: it starts (${f.waiting.join("; ")})`)
+        done()
+      })
+    })
+    async(60)
+  })
+
   test("B338: a rolled-back upgrade restores the entities it already upgraded, including a swap that lands after the rollback", () => {
     // b337f seed 3333, 8-10.7 h: a stalled upgrade rolled the layout back but left its swapped entities upgraded; the next
     // growth and every repair could not place the old tier over them and the advanced-circuit block made nothing.
@@ -681,6 +721,7 @@ describe("faction conflicts", () => {
     const def = findModule(layout, moduleId("smelt"))!.canonical
     const node = { id: "smelt", role: "iron-plate>smelt", kind: "module", item: "iron-plate", lifecycle: "built", capacity: { inputs: def.rates.inputs, outputs: def.rates.outputs } } as never
     const f = { layout, graph: { nodes: { smelt: node }, nodeOrder: ["smelt"], edges: {}, edgeOrder: [] }, center: { x: ox, y: oy }, terrain: t.id, goals: [] as FactoryGoal[], nextGoal: 1, reconciler: { remedies: {} } } as never
+    addSteelSource((f as { graph: never }).graph)
     const ctx = { faction: a, f, force, config: getConfig(), surface: s, tick: game.tick, entities: {}, waiting: [] as string[] } as never
     growNode(ctx, { key: "b338", kind: "grow", node: "smelt", why: "test" } as never, () => undefined, node, false)
     const g = (f as { goals: FactoryGoal[] }).goals[0]
@@ -742,6 +783,7 @@ describe("faction conflicts", () => {
     const def = findModule(layout, moduleId("smelt"))!.canonical
     const node = { id: "smelt", role: "iron-plate>smelt", kind: "module", item: "iron-plate", lifecycle: "built", capacity: { inputs: def.rates.inputs, outputs: def.rates.outputs } } as never
     const f = { layout, graph: { nodes: { smelt: node }, nodeOrder: ["smelt"], edges: {}, edgeOrder: [] }, center: { x: ox, y: oy }, terrain: t.id, goals: [] as FactoryGoal[], nextGoal: 1, reconciler: { remedies: {} } } as never
+    addSteelSource((f as { graph: never }).graph)
     const ctx = { faction: a, f, force, config: getConfig(), surface: s, tick: game.tick, entities: {}, waiting: [] as string[] } as never
     growNode(ctx, { key: "b461", kind: "grow", node: "smelt", why: "test" } as never, () => undefined, node, false)
     const g = (f as { goals: FactoryGoal[] }).goals[0]

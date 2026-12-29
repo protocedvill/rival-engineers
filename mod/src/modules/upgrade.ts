@@ -22,13 +22,21 @@ export interface Upgrade {
   swaps: number
 }
 
+/** Whether the faction can make `count` of `entity` now. */
+export type CanMake = (this: void, entity: string, count: number) => boolean
+
 /** Old → new for each entity of `def` whose `next_upgrade` the faction can make (`canMake`). */
-export function upgradePairs(def: ModuleDef, facts: ProtoFacts, canMake: (this: void, entity: string) => boolean): Record<string, string> {
+export function upgradePairs(def: ModuleDef, facts: ProtoFacts, canMake: CanMake): Record<string, string> {
   const out: Record<string, string> = {}
+  const counts: Record<string, number> = {}
+  const names: string[] = []
   for (const e of def.entities) {
-    if (out[e.name] !== undefined) continue
-    const next = facts.entity(e.name)?.nextUpgrade
-    if (next !== undefined && facts.entity(next) !== undefined && canMake(next)) out[e.name] = next
+    if (counts[e.name] === undefined) names.push(e.name)
+    counts[e.name] = (counts[e.name] ?? 0) + 1
+  }
+  for (const name of names) {
+    const next = facts.entity(name)?.nextUpgrade
+    if (next !== undefined && facts.entity(next) !== undefined && canMake(next, counts[name])) out[name] = next
   }
   return out
 }
@@ -153,7 +161,7 @@ function upgradeKey(def: ModuleDef, params: Record<string, number | string>, pai
 let cachedFacts: ProtoFacts | undefined
 let upgrades: Record<string, Upgrade | false> = {}
 
-export function cachedUpgrade(def: ModuleDef, facts: ProtoFacts, canMake: (this: void, entity: string) => boolean): Upgrade | undefined {
+export function cachedUpgrade(def: ModuleDef, facts: ProtoFacts, canMake: CanMake): Upgrade | undefined {
   if (def.source !== "generated" || def.generator === undefined || def.params === undefined) return undefined
   const pairs = upgradePairs(def, facts, canMake)
   if (Object.keys(pairs).length === 0) return undefined
@@ -173,7 +181,7 @@ export function cachedUpgrade(def: ModuleDef, facts: ProtoFacts, canMake: (this:
  * stands in place; params are tried one at a time, so one that would move the layout (a faster belt changing an
  * underground's reach) is left as it is while the others upgrade.
  */
-export function upgradedDef(def: ModuleDef, facts: ProtoFacts, canMake: (this: void, entity: string) => boolean): Upgrade | undefined {
+export function upgradedDef(def: ModuleDef, facts: ProtoFacts, canMake: CanMake): Upgrade | undefined {
   return regenerateUpgrade(def, facts, regenerationParams(def, facts), upgradePairs(def, facts, canMake))
 }
 
