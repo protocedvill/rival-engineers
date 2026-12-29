@@ -865,20 +865,16 @@ export function portLaneEnd(m: PlacedModule, p: Port): LaneEnd {
 }
 
 /**
- * B85: a module's margin ring is own ground once built (reserved by the faction): not a way out. B613: except for a belt
- * where the view opens the rings to belts (`TerrainView.belt`, B439), as the router reads them.
- */
-export function ringCloses(terrain: TerrainView, pipe: boolean): boolean {
-  return pipe || terrain.belt === undefined
-}
-
-/**
  * B51 / B57: the ground a lane of port `tag` may lead out over in a layout (not a module, route, mine claim or another
- * port's reservation; trees and rocks pass), and what its undergrounds may go under (anything but a module).
+ * port's reservation; trees and rocks pass), and what its undergrounds may go under (anything but a module). `ring`: the tile is
+ * a module's margin ring that is closed to it.
  */
-export function layoutLaneGround(state: LayoutState, terrain: TerrainView, tag: string, pipe?: { conflicts: Record<number, boolean>; hop: number }): { free: (this: void, x: number, y: number) => boolean; hop: LaneHop } {
+export function layoutLaneGround(state: LayoutState, terrain: TerrainView, tag: string, pipe?: { conflicts: Record<number, boolean>; hop: number }): { free: (this: void, x: number, y: number) => boolean; ring: (this: void, k: number) => boolean; hop: LaneHop } {
   const protectedLane = laneTag(tag)
-  const margins = layoutMargins(state)
+  // B85: a module's margin ring is own ground once built (reserved by the faction): not a way out. B613: except for a belt
+  // where the view opens the rings to belts (`TerrainView.belt`, B439), as the router reads them.
+  const margins = pipe !== undefined || terrain.belt === undefined ? layoutMargins(state) : undefined
+  const ring = (k: number): boolean => margins !== undefined && margins[k] === true
   const conflicts = pipe?.conflicts
   const free = (x: number, y: number): boolean => {
     const k = tkey(x, y)
@@ -887,7 +883,7 @@ export function layoutLaneGround(state: LayoutState, terrain: TerrainView, tag: 
     if (laneClaimConflict(state, k, tag, protectedLane) !== undefined) return false
     const r = state.reserved[k]
     if (r === tag || r === protectedLane) return true
-    if (ringCloses(terrain, pipe !== undefined) && margins[k]) return false
+    if (ring(k)) return false
     const b = (pipe === undefined ? terrain.belt?.(x, y) : undefined) ?? terrain.block(x, y)
     return b === FREE || b === TREE || b === ROCK
   }
@@ -895,7 +891,7 @@ export function layoutLaneGround(state: LayoutState, terrain: TerrainView, tag: 
     const o = state.occ[tkey(x, y)]
     return !(o !== undefined && string.sub(o, 1, 2) === "m:") && terrain.block(x, y) !== UNKNOWN
   }
-  return { free, hop: { under, max: pipe?.hop ?? LANE_HOP, state, pipe: pipe !== undefined } }
+  return { free, ring, hop: { under, max: pipe?.hop ?? LANE_HOP, state, pipe: pipe !== undefined } }
 }
 
 /** B57: the reservation tag of a protected lane's way out (a plan keeps it clear; see plan.ts `guardLanes`). */
