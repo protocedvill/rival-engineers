@@ -14,32 +14,6 @@
 
 import * as LG from "../planner/logical"
 
-export interface RebuildDemand {
-  item: string
-  rate: number
-  to: string
-  toPort: string
-  /** This port already receives the retiring provider's output. */
-  merge?: boolean
-}
-
-export interface Rebuild {
-  role: string
-  generator: string
-  item: string
-  need: number
-  demands: RebuildDemand[]
-}
-
-export const REBUILD_LARGER = "D103 rebuilt larger"
-
-// Same rate tolerance as diffDesign.
-export function shouldRebuild(kind: string, built: boolean, expandable: boolean, retiring: boolean, have: number, need: number, maximum: number, failedNeed?: number): boolean {
-  const epsilon = 1e-6
-  return kind === "module" && built && !expandable && !retiring &&
-    need > have + epsilon && maximum > have + epsilon && (failedNeed === undefined || need > failedNeed + epsilon)
-}
-
 /** One provider being retired while its replacement is planned and built. */
 export interface RetireRecord {
   /** Role being retired (the replacement gets a distinct parallel role). */
@@ -60,7 +34,6 @@ export interface RetireRecord {
   kept?: boolean
   /** B543: the most it was measured making since it began retiring (items/s). */
   peak?: number
-  rebuild?: Rebuild
 }
 
 /** One belt feed between two graph nodes, as the retirement decision sees it. */
@@ -115,7 +88,7 @@ export function replacement(r: RetireRecord, feeds: RetireFeed[], noMerge?: Reco
       continue
     }
     let by: string | undefined
-    for (const f of feeds) if (f.built && f.port === port && f.role !== r.role && (r.rebuild === undefined || f.role === r.rebuild.role) && r.had.indexOf(`${f.role}@${port}`) < 0) by = by ?? f.role
+    for (const f of feeds) if (f.built && f.port === port && f.role !== r.role && r.had.indexOf(`${f.role}@${port}`) < 0) by = by ?? f.role
     if (by === undefined) return undefined
     first = first ?? by
   }
@@ -194,7 +167,7 @@ export function stillMakes(peak: number, capacity: number, dryShare: number): nu
 
 /** Whether the provider goes now: its drills ran dry, or its replacement feeds every consumer port it fed. */
 export function shouldRetire(r: RetireRecord, dry: boolean, feeds: RetireFeed[]): boolean {
-  return (r.rebuild === undefined && dry) || replacement(r, feeds) !== undefined
+  return dry || replacement(r, feeds) !== undefined
 }
 
 /** Drops records whose role is no longer in the graph; returns the dropped roles (sorted). */

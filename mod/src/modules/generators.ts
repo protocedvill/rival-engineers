@@ -20,7 +20,7 @@ import { finalizeModule, ModuleDraft } from "./build"
 import { ProtoFacts, RecipeFacts } from "./facts"
 import { inserterCapacity } from "./rates"
 import { placePoles } from "./poles"
-import { Dir, EAST, ModuleDef, ModuleEntity, NORTH, Port, SOUTH, WEST } from "./types"
+import { Dir, EAST, ModuleDef, ModuleRates, ModuleEntity, NORTH, Port, SOUTH, WEST } from "./types"
 
 export interface CommonParams {
   belt?: string
@@ -1932,22 +1932,7 @@ export function chemRow(facts: ProtoFacts, p: ChemRowParams): ModuleDef {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// Oil complex (M7d, D81)
-
-export interface OilComplexParams extends CommonParams {
-  refineries: number
-  /** Lubricant plants (0: none, the complex makes only petroleum gas). */
-  lubePlants: number
-  refinery?: string
-  chemPlant?: string
-  pipe?: string
-  pipeToGround?: string
-  /** Recipes (2.0 defaults). */
-  processing?: string
-  heavyCracking?: string
-  lightCracking?: string
-  lubricant?: string
-}
+// Oil complex (M7d, D81, P143)
 
 /** M7d: the fluid of a recipe in fluid box `box` (1-based) on the input or output side: `box` if pinned, else order. */
 function fluidInBox(list: { name: string; fluid?: boolean; box?: number }[], box: number): string | undefined {
@@ -1965,33 +1950,60 @@ function fluidAmount(list: { name: string; amount: number }[], name: string): nu
   return 0
 }
 
+export interface OilComplexParams extends CommonParams {
+  /** Blocks of `OIL_UNIT_REFINERIES` refineries with their crackers and a lubricant plant. */
+  units: number
+  refinery?: string
+  chemPlant?: string
+  pipe?: string
+  pipeToGround?: string
+  pump?: string
+  tank?: string
+  processing?: string
+  heavyCracking?: string
+  lightCracking?: string
+  lubricant?: string
+}
+
+/** P143: tiles before the first block: the ports, the connector columns, the tanks with their pumps, and the poles. */
+const OIL_HEAD_W = 10
+/** P143: a block's width: two refineries, or four chemical plants, with their poles. */
+const OIL_UNIT_W = 14
+const OIL_UNIT_REFINERIES = 2
+/** The most blocks one plant grows to: twelve refineries, as before (`OIL_COMPLEX_MAX_REFINERIES`). */
+export const OIL_MAX_UNITS = 6
+/** P143 (user, in-session 2026-12-28: "less than 80% capacity"): a cracking pump runs while the tank it fills holds less. */
+export const OIL_TANK_SHARE = 0.8
+
 /**
- * D81 (the user, in-session 2026-11-03): one module for advanced oil processing. Advanced-oil refineries, heavy-oil and
- * light-oil cracking plants, and lubricant plants; crude and water piped in, petroleum gas and lubricant piped out.
- * Crackers are sized to take all the heavy and light oil, so no refinery output backs up; lubricant plants come first
- * for heavy oil (the rates assume so; on the ground the plants share the manifold).
+ * D81 (the user, in-session 2026-11-03): one module for advanced oil processing: refineries, heavy-oil and light-oil crackers and
+ * lubricant plants; crude and water piped in, petroleum gas and lubricant piped out. P143 (approved by the user in-session
+ * 2026-12-28; before, a complex too small was replaced by a larger one, D103): equal blocks, so it grows by adding blocks at
+ * its east end while the rest keeps running. All ports are on the west edge: nothing that stands moves.
  *
- * Rows, top to bottom (every machine faces north: a refinery's inputs are below it and its outputs above, a chemical
- * plant's inputs above and its outputs below):
- *    0 water, 2 heavy, 4 light            the plants' input manifolds (1, 3: their pipe-to-ground exits)
- *    5                                    the plants' input boxes (risers)
- *    6–8 chemical plants                  (cracking, lubricant)
- *    9                                    the plants' output boxes
- *   10 lubricant, 12 light, 14 petroleum, 16 heavy   (11, 13, 15: exits)
- *   17                                    the refineries' output boxes
- *   18–22 refineries
- *   23                                    their input boxes
- *   24 crude, 26 water                    (25: exits)
- * A box's riser is a plain pipe into the nearest manifold, or a pipe-to-ground pair under the nearer ones, so only risers
- * touch a machine and two fluids never meet. Columns 0, 2 and 4 carry water (0–26), heavy oil (2–16) and light oil
- * (4–12) up to the plants' manifolds; each of those manifolds starts at its column, the others at column 6 or later.
- * Poles: in the gaps between machines and a relay column at x = 5.
+ * Every machine faces north (a refinery's inputs are below it and its outputs above, a chemical plant's inputs above and its
+ * outputs below). A box's riser is a plain pipe into the nearest manifold, or a pipe-to-ground pair under the nearer ones, so
+ * only risers touch a machine and two fluids never meet.
+ *
+ * Rows, top to bottom: 0 water, 2 heavy oil for the lubricant plants, 4 heavy oil for cracking, 6 light oil for cracking, 8-10 chemical plants, 12 lubricant, 14 light oil, 16 petroleum, 18 heavy oil, 20-24
+ * refineries, 26 water, 28 crude. Each block, from its first column: light cracker 0-2, light cracker 3-5, heavy cracker
+ * 7-9, lubricant plant 10-12, poles at 6 and 13; refineries 0-4 and 6-10, poles at 5 and 12. With the vanilla recipes its
+ * crackers can take all the oil two refineries make.
+ *
+ * West part: ports (column 0), water (1), heavy oil (3), light oil (5), poles. Light oil, petroleum and lubricant each have
+ * a tank. The user: "use pumps and circuit wiring to make sure certain networks aren't overflowing and others starving. So
+ * pump is only on if a tank reads as less than 80% capacity." The cracking manifolds (rows 4, 6) are fed only by a pump
+ * each. All tanks and pumps are on one red wire along the poles.
  */
 export function oilComplex(facts: ProtoFacts, p: OilComplexParams): ModuleDef {
   const refinery = p.refinery ?? "oil-refinery"
   const chem = p.chemPlant ?? "chemical-plant"
   const pipe = p.pipe ?? "pipe"
   const ptg = p.pipeToGround ?? "pipe-to-ground"
+  const pump = p.pump ?? "pump"
+  const tank = p.tank ?? "storage-tank"
+  const units = p.units
+  if (units < 1 || units > OIL_MAX_UNITS) error(`oil-complex: units must be 1..${OIL_MAX_UNITS}`)
   const L = new Layout(p.belt ?? "transport-belt", p.inserter ?? "inserter", p.pole ?? "small-electric-pole")
   const proc = solidRecipe(facts, p.processing ?? "advanced-oil-processing")
   const hc = solidRecipe(facts, p.heavyCracking ?? "heavy-oil-cracking")
@@ -2003,67 +2015,61 @@ export function oilComplex(facts: ProtoFacts, p: OilComplexParams): ModuleDef {
   const light = need(fluidInBox(proc.products, 2), `${proc.name}: no fluid in output box 2`)
   const petroleum = need(fluidInBox(proc.products, 3), `${proc.name}: no fluid in output box 3`)
   const lubricant = need(lube.products.find((x) => x.fluid === true), `${lube.name} makes no fluid`).name
-  const R = math.max(1, p.refineries)
-  const lp = math.max(0, p.lubePlants)
-  const refSpeed = facts.entity(refinery)?.craftingSpeed ?? 1
-  const chemSpeed = facts.entity(chem)?.craftingSpeed ?? 1
-  // Per second at full speed.
-  const procRate = (R * refSpeed) / proc.energy
-  const heavyMade = procRate * fluidAmount(proc.products, heavy)
-  const lightMade = procRate * fluidAmount(proc.products, light)
-  const petMade = procRate * fluidAmount(proc.products, petroleum)
-  const lubeHeavyCap = (lp * chemSpeed * fluidAmount(lube.ingredients, heavy)) / lube.energy
-  const hcHeavyPer = (chemSpeed * fluidAmount(hc.ingredients, heavy)) / hc.energy
-  const hcLightPer = (chemSpeed * fluidAmount(hc.products, light)) / hc.energy
-  const lcLightPer = (chemSpeed * fluidAmount(lc.ingredients, light)) / lc.energy
-  // Enough crackers for every drop: all heavy oil (no lubricant drawn) and all light oil that makes.
-  const nHC = math.ceil(heavyMade / hcHeavyPer - 1e-9)
-  const nLC = math.ceil((lightMade + (heavyMade * hcLightPer) / hcHeavyPer) / lcLightPer - 1e-9)
-  // Plants into slots 4 tiles apart from x = 6. A light cracker's petroleum exits on row 13 at its box-1 column, where a
-  // refinery's light-oil exit may be: such a slot takes another plant.
-  const refLightCols: Record<number, boolean> = {}
-  for (let i = 0; i < R; i++) refLightCols[8 + 6 * i] = true
-  const plants: { recipe: RecipeFacts; slot: number }[] = []
-  let leftLC = nLC
-  let leftOther: RecipeFacts[] = []
-  for (let i = 0; i < nHC; i++) leftOther.push(hc)
-  for (let i = 0; i < lp; i++) leftOther.push(lube)
-  for (let slot = 0; leftLC > 0 || leftOther.length > 0; slot++) {
-    if (slot > 200) error("oil-complex: no slots")
-    const okLC = !refLightCols[6 + 4 * slot]
-    if (leftLC > 0 && okLC) {
-      plants.push({ recipe: lc, slot })
-      leftLC--
-    } else if (leftOther.length > 0) {
-      plants.push({ recipe: leftOther[0], slot })
-      leftOther = leftOther.slice(1)
-    }
+  const full = OIL_TANK_SHARE * (facts.entity(tank)?.fluidCapacity ?? 25000)
+  const W = OIL_HEAD_W + OIL_UNIT_W * units
+  const rows: Record<string, number> = { [water]: 0, [heavy]: 4, [light]: 6 }
+  const outRows: Record<string, number> = { [lubricant]: 12, [light]: 14, [petroleum]: 16, [heavy]: 18 }
+  const inRows: Record<string, number> = { [water]: 26, [crude]: 28 }
+  const down = (x: number, y0: number, y1: number): void => {
+    for (let y = y0; y <= y1; y++) L.add(pipe, x + 0.5, y + 0.5)
   }
-  let slots = 0
-  for (const pl of plants) slots = math.max(slots, pl.slot + 1)
-  const W = math.max(6 + 4 * slots, 6 + 6 * R) + 1
-  const H = 27
-  const rows: Record<string, number> = { [water]: 0, [heavy]: 2, [light]: 4 }
-  const outRows: Record<string, number> = { [lubricant]: 10, [light]: 12, [petroleum]: 14, [heavy]: 16 }
-  // Manifolds.
-  const run = (y: number, from: number): void => {
-    for (let x = from; x < W; x++) L.add(pipe, x + 0.5, y + 0.5)
+  const across = (y: number, x0: number, x1: number): void => {
+    for (let x = x0; x <= x1; x++) L.add(pipe, x + 0.5, y + 0.5)
   }
-  run(0, 0)
-  run(2, 2)
-  run(4, 4)
-  if (lp > 0) run(10, 6)
-  run(12, 4)
-  run(14, 6)
-  run(16, 2)
-  run(24, 6)
-  run(26, 0)
-  // Connector columns.
-  for (let y = 1; y < 26; y++) L.add(pipe, 0.5, y + 0.5)
-  for (let y = 3; y < 16; y++) L.add(pipe, 2.5, y + 0.5)
-  for (let y = 5; y < 12; y++) L.add(pipe, 4.5, y + 0.5)
-  // A riser from a box tile (x, y0) to the manifold at row `to`: a plain pipe when it is the next row, else a
-  // pipe-to-ground pair whose exit sits beside the manifold. `up`: the manifold is above the box tile.
+  // Water and crude from their ports; heavy oil up to the lubricant plants' manifold.
+  down(1, 0, 26)
+  across(0, 2, W - 1)
+  across(26, 0, 0)
+  across(26, 2, W - 1)
+  across(28, 0, W - 1)
+  down(3, 2, 18)
+  across(2, 4, W - 1)
+  across(18, 4, W - 1)
+  // The two cracking pumps, each between a fluid's own network and its crackers' manifold.
+  const circuit = (from: { x: number; y: number }, to: { x: number; y: number }): { x: number; y: number } => ({ x: to.x - from.x, y: to.y - from.y })
+  const nearPumps = { x: 7.5, y: 5.5 }
+  const top = { x: 9.5, y: 9.5 }
+  const mid = { x: 9.5, y: 15.5 }
+  const low = { x: 9.5, y: 22.5 }
+  const heavyPump = { x: 5, y: 4.5 }
+  const lightPump = { x: 5.5, y: 8 }
+  L.add(pump, heavyPump.x, heavyPump.y, EAST, { wire: circuit(heavyPump, nearPumps), runsWhen: { less: light, than: full } })
+  across(4, 6, W - 1)
+  L.add(pump, lightPump.x, lightPump.y, NORTH, { wire: circuit(lightPump, nearPumps), runsWhen: { less: petroleum, than: full } })
+  across(6, 5, W - 1)
+  down(5, 9, 14)
+  across(14, 6, W - 1)
+  // Light oil's tank stands on its column; petroleum's and lubricant's hang on their manifolds by a pipe under those below.
+  const tanks: [number, number, { x: number; y: number }][] = [[7.5, 9.5, top], [4.5, 21.5, low], [7.5, 21.5, low]]
+  for (const [x, y, at] of tanks) L.add(tank, x, y, EAST, { twoWay: true, wire: circuit({ x, y }, at) })
+  L.add(ptg, 5.5, 17.5, NORTH)
+  L.add(ptg, 5.5, 19.5, SOUTH)
+  L.add(ptg, 8.5, 13.5, NORTH)
+  L.add(ptg, 8.5, 19.5, SOUTH)
+  // Petroleum passes under the heavy oil and the water to its port, lubricant under the light oil as well.
+  L.add(ptg, 0.5, 16.5, WEST)
+  L.add(ptg, 4.5, 16.5, EAST)
+  across(16, 5, W - 1)
+  L.add(ptg, 0.5, 12.5, WEST)
+  L.add(ptg, 6.5, 12.5, EAST)
+  across(12, 7, W - 1)
+  L.add(L.pole, nearPumps.x, nearPumps.y, undefined, { wire: circuit(nearPumps, top) })
+  L.add(L.pole, top.x, top.y, undefined, { wire: circuit(top, mid) })
+  L.add(L.pole, mid.x, mid.y, undefined, { wire: circuit(mid, low) })
+  L.poleAt(low.x, low.y)
+  // The power port, on the edge.
+  L.poleAt(6.5, 15.5)
+  L.poleAt(0.5, 14.5)
   const riser = (x: number, y0: number, to: number): void => {
     const up = to < y0
     if (math.abs(to - y0) === 1) {
@@ -2073,77 +2079,85 @@ export function oilComplex(facts: ProtoFacts, p: OilComplexParams): ModuleDef {
     L.add(ptg, x + 0.5, y0 + 0.5, up ? SOUTH : NORTH)
     L.add(ptg, x + 0.5, (up ? to + 1 : to - 1) + 0.5, up ? NORTH : SOUTH)
   }
-  // Chemical plants (centre 7.5 + 4 slot, 7.5) and their gap poles.
-  for (const pl of plants) {
-    const cx = 7 + 4 * pl.slot
-    L.add(chem, cx + 0.5, 7.5, NORTH, { recipe: pl.recipe.name })
-    for (let b = 1; b <= 2; b++) {
-      const fin = fluidInBox(pl.recipe.ingredients, b)
-      if (fin !== undefined) {
-        const t = boxTile(facts, chem, "input", b, cx + 0.5, 7.5, 0)
-        riser(t.x, t.y, need(rows[fin], `oil-complex: no input manifold for ${fin}`))
-      }
-      const fout = fluidInBox(pl.recipe.products, b)
-      if (fout !== undefined) {
-        const t = boxTile(facts, chem, "output", b, cx + 0.5, 7.5, 0)
-        riser(t.x, t.y, need(outRows[fout], `oil-complex: no output manifold for ${fout}`))
-      }
-    }
-  }
-  for (let slot = 0; slot < slots; slot++) L.poleAt(9.5 + 4 * slot, 7.5)
-  // Refineries (centre x0 + 0.5, 20.5) and their gap poles.
-  for (let i = 0; i < R; i++) {
-    const x0 = 8 + 6 * i
-    L.add(refinery, x0 + 0.5, 20.5, NORTH, { recipe: proc.name })
+  const risers = (machine: string, cx: number, cy: number, recipe: RecipeFacts, ins: Record<string, number>, outs: Record<string, number>): void => {
     for (let b = 1; b <= 3; b++) {
-      const t = boxTile(facts, refinery, "output", b, x0 + 0.5, 20.5, 0)
-      riser(t.x, t.y, outRows[need(fluidInBox(proc.products, b), `${proc.name}: output box ${b}`)])
+      const fin = fluidInBox(recipe.ingredients, b)
+      if (fin !== undefined) {
+        const t = boxTile(facts, machine, "input", b, cx, cy, 0)
+        riser(t.x, t.y, need(ins[fin], `oil-complex: no input manifold for ${fin}`))
+      }
+      const fout = fluidInBox(recipe.products, b)
+      if (fout !== undefined) {
+        const t = boxTile(facts, machine, "output", b, cx, cy, 0)
+        riser(t.x, t.y, need(outs[fout], `oil-complex: no output manifold for ${fout}`))
+      }
     }
-    for (let b = 1; b <= 2; b++) {
-      const t = boxTile(facts, refinery, "input", b, x0 + 0.5, 20.5, 0)
-      riser(t.x, t.y, need(fluidInBox(proc.ingredients, b), `${proc.name}: input box ${b}`) === water ? 26 : 24)
-    }
-    L.poleAt(x0 + 3.5, 20.5)
   }
-  for (const y of [7.5, 13.5, 20.5]) L.poleAt(5.5, y)
-  // Rates: the lubricant plants and the heavy crackers draw from one heavy-oil manifold, and the engine splits it
-  // between them (no priority without circuits): declare the lubricant plants' share in proportion to their draw (T2
-  // measured more than that: 5 of 10 heavy/s against 1 cracker), the crackers take the rest. The crackers are sized for
-  // all the heavy oil so that unused lubricant never backs heavy oil up into the refineries.
-  const lubeHeavy = lp === 0 ? 0 : math.min(lubeHeavyCap, (heavyMade * lubeHeavyCap) / (lubeHeavyCap + nHC * hcHeavyPer))
-  const crackHeavy = heavyMade - lubeHeavy
-  const hcCrafts = crackHeavy / fluidAmount(hc.ingredients, heavy)
-  const lightAll = lightMade + hcCrafts * fluidAmount(hc.products, light)
-  const lcCrafts = lightAll / fluidAmount(lc.ingredients, light)
+  for (let u = 0; u < units; u++) {
+    const x0 = OIL_HEAD_W + OIL_UNIT_W * u
+    for (const [recipe, at] of [[lc, 0], [lc, 3], [hc, 7], [lube, 10]] as [RecipeFacts, number][]) {
+      L.add(chem, x0 + at + 1.5, 9.5, NORTH, { recipe: recipe.name })
+      risers(chem, x0 + at + 1.5, 9.5, recipe, recipe === lube ? { [heavy]: 2 } : rows, outRows)
+    }
+    for (const at of [0, 6]) {
+      L.add(refinery, x0 + at + 2.5, 22.5, NORTH, { recipe: proc.name })
+      risers(refinery, x0 + at + 2.5, 22.5, proc, inRows, outRows)
+    }
+    L.poleAt(x0 + 6.5, 9.5)
+    L.poleAt(x0 + 13.5, 9.5)
+    L.poleAt(x0 + 5.5, 22.5)
+    L.poleAt(x0 + 12.5, 22.5)
+  }
+  // One block's rates at full speed. Lubricant and heavy cracking draw from the same heavy oil: each gets its share by draw.
+  const refSpeed = facts.entity(refinery)?.craftingSpeed ?? 1
+  const chemSpeed = facts.entity(chem)?.craftingSpeed ?? 1
+  const procRate = (OIL_UNIT_REFINERIES * refSpeed) / proc.energy
+  const heavyMade = procRate * fluidAmount(proc.products, heavy)
+  const lightMade = procRate * fluidAmount(proc.products, light)
+  const lubeCap = (chemSpeed * fluidAmount(lube.ingredients, heavy)) / lube.energy
+  const hcCap = (chemSpeed * fluidAmount(hc.ingredients, heavy)) / hc.energy
+  const lcCap = (2 * chemSpeed * fluidAmount(lc.ingredients, light)) / lc.energy
+  const lightMost = lightMade + (heavyMade / fluidAmount(hc.ingredients, heavy)) * fluidAmount(hc.products, light)
+  if (hcCap < heavyMade - 1e-9 || lcCap < lightMost - 1e-9) error("oil-complex: a block's crackers cannot take all its oil")
+  const lubeHeavy = math.min(lubeCap, (heavyMade * lubeCap) / (lubeCap + hcCap))
+  const hcCrafts = (heavyMade - lubeHeavy) / fluidAmount(hc.ingredients, heavy)
+  const lcCrafts = (lightMade + hcCrafts * fluidAmount(hc.products, light)) / fluidAmount(lc.ingredients, light)
   const lubeCrafts = lubeHeavy / fluidAmount(lube.ingredients, heavy)
-  const waterIn = procRate * fluidAmount(proc.ingredients, water) + hcCrafts * fluidAmount(hc.ingredients, water) + lcCrafts * fluidAmount(lc.ingredients, water)
-  const outputs = [{ item: petroleum, perSecond: petMade + lcCrafts * fluidAmount(lc.products, petroleum), kind: "fluid" as const }]
-  if (lp > 0) outputs.push({ item: lubricant, perSecond: lubeCrafts * fluidAmount(lube.products, lubricant), kind: "fluid" as const })
-  const ports: Port[] = [
-    { id: `out-${petroleum}`, kind: "pipe-out", pos: { x: W - 0.5, y: 14.5 }, dir: EAST, item: petroleum },
-    { id: `in-${crude}`, kind: "pipe-in", pos: { x: W - 0.5, y: 24.5 }, dir: WEST, item: crude },
-    { id: `in-${water}`, kind: "pipe-in", pos: { x: 0.5, y: 26.5 }, dir: EAST, item: water },
-    { id: "power", kind: "power", pos: { x: 5.5, y: 13.5 }, dir: NORTH },
-  ]
-  if (lp > 0) ports.push({ id: `out-${lubricant}`, kind: "pipe-out", pos: { x: W - 0.5, y: 10.5 }, dir: EAST, item: lubricant })
+  const rates = (n: number): ModuleRates => ({
+    inputs: [
+      { item: crude, perSecond: n * procRate * fluidAmount(proc.ingredients, crude), kind: "fluid" },
+      { item: water, perSecond: n * (procRate * fluidAmount(proc.ingredients, water) + hcCrafts * fluidAmount(hc.ingredients, water) + lcCrafts * fluidAmount(lc.ingredients, water)), kind: "fluid" },
+    ],
+    outputs: [
+      { item: petroleum, perSecond: n * (procRate * fluidAmount(proc.products, petroleum) + lcCrafts * fluidAmount(lc.products, petroleum)), kind: "fluid" },
+      { item: lubricant, perSecond: n * lubeCrafts * fluidAmount(lube.products, lubricant), kind: "fluid" },
+    ],
+  })
   const draft: ModuleDraft = {
-    id: `oil-complex/${R}/${lp}`,
+    id: `oil-complex/${units}`,
     source: "generated",
     generator: "oil-complex",
     provenance: "generator oil-complex (Rival Engineers)",
-    description: `${R} ${refinery} (${proc.name}), ${nHC} + ${nLC} crackers, ${lp} lubricant plants`,
-    footprint: { w: W, h: H },
+    description: `${OIL_UNIT_REFINERIES * units} ${refinery} (${proc.name}), ${units} + ${2 * units} crackers, ${units} lubricant plants`,
+    footprint: { w: W, h: 29 },
     entities: L.entities,
-    ports,
+    ports: [
+      { id: `out-${petroleum}`, kind: "pipe-out", pos: { x: 0.5, y: 16.5 }, dir: WEST, item: petroleum },
+      { id: `out-${lubricant}`, kind: "pipe-out", pos: { x: 0.5, y: 12.5 }, dir: WEST, item: lubricant },
+      { id: `in-${crude}`, kind: "pipe-in", pos: { x: 0.5, y: 28.5 }, dir: EAST, item: crude },
+      { id: `in-${water}`, kind: "pipe-in", pos: { x: 0.5, y: 26.5 }, dir: EAST, item: water },
+      { id: "power", kind: "power", pos: { x: 0.5, y: 14.5 }, dir: NORTH },
+    ],
     rotatable: true,
     mirrorable: false,
-    params: { refineries: R, lubePlants: lp },
-    rates: {
-      inputs: [
-        { item: crude, perSecond: procRate * fluidAmount(proc.ingredients, crude), kind: "fluid" },
-        { item: water, perSecond: waterIn, kind: "fluid" },
-      ],
-      outputs,
+    params: { units },
+    rates: rates(units),
+    unitRates: rates(1),
+    expand: {
+      unit: { footprint: { w: OIL_UNIT_W, h: 29 }, entities: sliceUnit(L.entities, "x", OIL_HEAD_W, OIL_HEAD_W + OIL_UNIT_W) },
+      axis: "x",
+      insertAt: W,
+      maxUnits: OIL_MAX_UNITS - units,
     },
   }
   return finalizeModule(draft, facts)

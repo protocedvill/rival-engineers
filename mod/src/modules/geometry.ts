@@ -160,6 +160,12 @@ export function transformEntity(e: ModuleEntity, w: number, h: number, t: Transf
   const p = transformPoint(e, w, h, t)
   const out: ModuleEntity = { ...e, x: p.x, y: p.y }
   out.dir = transformDir(e.dir ?? 0, t)
+  if (e.twoWay === true) out.dir = (out.dir % 8) as Dir
+  if (e.wire !== undefined) {
+    const o = transformPoint({ x: 0, y: 0 }, 0, 0, t)
+    const q = transformPoint(e.wire, 0, 0, t)
+    out.wire = { x: q.x - o.x, y: q.y - o.y }
+  }
   return out
 }
 

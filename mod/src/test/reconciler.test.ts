@@ -18,7 +18,7 @@ import { entityDiff, partEntities } from "../planner/build-list"
 import { portSnapshot } from "../planner/conflicts"
 import { FREE, OWN, tkey, Vec } from "../planner/grid"
 import { commitModule, findModule, findPort, LayoutState, newLayout, PlacedModule, portTile } from "../planner/layout"
-import { addEdge, addNode, LogicalGraph, LogicalNode, NodeKind } from "../planner/logical"
+import { addEdge, addNode, LogicalGraph, LogicalNode, NodeKind, rateIn } from "../planner/logical"
 import { newRoutingJob, runJob } from "../planner/plan"
 import { tryExpand } from "../planner/placement"
 import { prepareWholePatchPlacement } from "../planner/whole-patch"
@@ -1407,14 +1407,14 @@ describe("M5b reconciler", () => {
     const { faction, f } = testFaction(lab, 30, 30)
     const s = lab.surface
     const layout = newLayout()
-    const def = generatedModule("oil-complex", { refineries: 1, lubePlants: 0 })
-    const cx = placeDef(layout, "oil", def, { x: math.floor(lab.origin.x) - 14, y: math.floor(lab.origin.y) - 8 })
+    const def = generatedModule("oil-complex", { units: 1 })
+    const cx = placeDef(layout, "oil", def, { x: math.floor(lab.origin.x) - 12, y: math.floor(lab.origin.y) - 15 })
     const r = stampParts(s, faction.force, layout, { modules: [moduleId("oil")], routes: [], poles: [] }, false)
     assert(r.failed.length === 0, r.failed.join("; "))
     power(s, faction.force, cx)
     f.layout = layout
-    node(f.graph, cx, "module", "petroleum-gas", 19.5, game.tick)
-    for (const name of ["advanced-oil-processing", "heavy-oil-cracking", "light-oil-cracking"]) game.forces[faction.force].recipes[name].enabled = true
+    node(f.graph, cx, "module", "petroleum-gas", rateIn(def.rates.outputs, "petroleum-gas"), game.tick)
+    for (const name of ["advanced-oil-processing", "heavy-oil-cracking", "light-oil-cracking", "lubricant"]) game.forces[faction.force].recipes[name].enabled = true
     // Crude and water from infinity pipes at the input ports; nothing takes the petroleum.
     for (const port of def.ports) {
       if (port.kind !== "pipe-in") continue
@@ -1422,6 +1422,9 @@ describe("M5b reconciler", () => {
       assert(src !== undefined, `no room for the ${port.item} source`)
       src!.set_infinity_pipe_filter({ name: port.item!, percentage: 1, mode: "at-least" })
     }
+    // Its tanks are full, as after a long time.
+    const tanks = def.entities.filter((e) => e.name === "storage-tank")
+    for (let i = 0; i < 3; i++) s.find_entity("storage-tank", worldPos(cx.origin, tanks[i]))!.insert_fluid({ name: ["light-oil", "petroleum-gas", "lubricant"][i], amount: 25000 })
     const meter = newMeter()
     sampleNodes(meter, f.graph, layout, s, faction.force, game.tick, 5)
     for (const mc of meter.nodes["oil"].machines) if (mc.recipe !== undefined) mc.entity.set_recipe(mc.recipe)

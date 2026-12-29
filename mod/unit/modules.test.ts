@@ -295,7 +295,7 @@ test("M7d.5 (seed 11 g154): every belt and pipe port is fed from (or leads to) a
   const defs = [...allGenerated()]
   for (const recipe of ["battery", "plastic-bar", "sulfur", "sulfuric-acid"]) for (const c of [1, 2, 4]) defs.push(chemRow(F, { recipe, chemPlants: c }))
   defs.push(assemblerRow(F, { recipe: "flying-robot-frame", count: 2 }), assemblerRow(F, { recipe: "electric-engine-unit", count: 2 }))
-  defs.push(oilComplex(F, { refineries: 2, lubePlants: 1 }))
+  defs.push(oilComplex(F, { units: 2 }))
   const D = [[0, -1], [1, 0], [0, 1], [-1, 0]]
   for (const def of defs) {
     for (const p of def.ports) {

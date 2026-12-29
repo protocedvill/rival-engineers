@@ -205,16 +205,14 @@ test("B449 (sf25 seed 46464): a small live feed beside a retiring one does not h
   eq(mk(1, 0, 0.7), "false", "0.7/s and 0.38/s read at one port are not 1.08/s: 1/s covers it")
 })
 
-test("B424 (fx12 seed 8080808): the larger replacement of a working provider (D103) restores no lost supply", () => {
+test("a replacement for a worn-out provider restores a supply that is running out", () => {
   const g = newGraph()
   addNode(g, { id: "n1", role: "battery", kind: "module", lifecycle: "built" } as never)
   addNode(g, { id: "n2", role: "oil", kind: "module", lifecycle: "built" } as never)
   addEdge(g, { id: "e1", role: "oil=>battery.in", kind: "belt", item: "petroleum-gas", from: "n2", to: "n1", toPort: "in" } as never)
   const spec = { kind: "production", nodes: [{ role: "oil~2" }], edges: [{ from: "oil~2", to: "battery", toPort: "in" }], techs: [] } as unknown as GoalSpec
-  const larger = { graph: g, goals: [], retiring: { oil: { node: "n2", rebuild: { role: "oil~2" } } } } as unknown as FactoryState
-  eq(restoresSupplyAll(larger, [spec]).join(","), "false", "the old complex works until the larger one stands")
   const dry = { graph: g, goals: [], retiring: { oil: { node: "n2" } } } as unknown as FactoryState
-  eq(restoresSupplyAll(dry, [spec]).join(","), "true", "a worn-out provider is still a supply running out")
+  eq(restoresSupplyAll(dry, [spec]).join(","), "true")
 })
 
 test("B518: the goal a busy connection waits for is the one re-laying its route, also when that is a growth", () => {

@@ -118,8 +118,6 @@ function context(base: DesignContext, stage: number): DesignContext {
   const providerFeeds: Record<string, Record<string, boolean>> = {}
   const labPacks: Record<string, string[]> = {}
   const labCounts: Record<string, number> = {}
-  const oilCaps: Record<string, Record<string, number>> = {}
-  const oilLube: Record<string, boolean> = {}
   const installedSteam: NonNullable<DesignContext["installedSteam"]> = []
   const keep: Record<string, string> = {}
   const spare: Record<string, Record<string, number>> = {}
@@ -148,12 +146,6 @@ function context(base: DesignContext, stage: number): DesignContext {
       const capacity = graph.rateIn(n.capacity.outputs, "electricity")
       installedSteam.push({ role: n.role, capacity, usable: capacity, grows: blockedSteam[n.role] === undefined })
     }
-    if (n.generator === "oil-complex") {
-      const outputs: Record<string, number> = {}
-      for (const rate of n.capacity.outputs) outputs[rate.item] = rate.perSecond
-      oilCaps[n.role] = outputs
-      oilLube[n.role] = (outputs.lubricant ?? 0) > 0
-    }
     const cap = weakened[n.role]
     if (cap !== undefined) providerShort[n.role] = true
     if (n.item === undefined) continue
@@ -165,7 +157,7 @@ function context(base: DesignContext, stage: number): DesignContext {
     }
   }
   const sharing = base.sharing !== undefined || stage >= 1 ? { keep, spare, blocked: blockedFeeds } : undefined
-  return { ...base, builtGenerators, providerCaps, providerShort, providerFeeds, labCounts, labPacks, oilCaps, oilLube, sharing, installedSteam }
+  return { ...base, builtGenerators, providerCaps, providerShort, providerFeeds, labCounts, labPacks, sharing, installedSteam }
 }
 
 function fieldRequest(n: DesignNode, id: string, ctx: DesignContext, taken: Record<string, boolean>): ModuleRequest | undefined {

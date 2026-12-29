@@ -61,7 +61,6 @@ interface Built {
   labs?: number
   packs?: string[]
   outputs: Record<string, number>
-  lube?: boolean
 }
 
 export interface SimStep extends Complexity {
@@ -136,8 +135,6 @@ export function simulate(base: DesignContext, mall: DesignTarget["mall"], plan: 
     const builtGenerators: Record<string, string> = {}
     const labCounts: NonNullable<DesignContext["labCounts"]> = {}
     const labPacks: NonNullable<DesignContext["labPacks"]> = {}
-    const oilCaps: NonNullable<DesignContext["oilCaps"]> = {}
-    const oilLube: NonNullable<DesignContext["oilLube"]> = {}
     const installedSteam: NonNullable<DesignContext["installedSteam"]> = []
     for (const role of Object.keys(built).sort()) {
       const b = built[role]
@@ -145,10 +142,6 @@ export function simulate(base: DesignContext, mall: DesignTarget["mall"], plan: 
       if (b.labs !== undefined && b.packs !== undefined) {
         labCounts[role] = b.labs
         labPacks[role] = b.packs
-      }
-      if (b.generator === "oil-complex") {
-        oilCaps[role] = b.outputs
-        oilLube[role] = b.lube === true
       }
       if (b.generator === "steam-block" && string.match(role, "^power#?%d*$")[0] !== undefined) {
         const delivered = existingFuel.filter((e) => e.to === role && retiring[e.from] !== true).reduce((sum, e) => {
@@ -161,7 +154,7 @@ export function simulate(base: DesignContext, mall: DesignTarget["mall"], plan: 
     }
     const ctx: DesignContext = {
       ...base, builtGenerators, providerCaps: caps, providerShort: short, retiring,
-      labCounts, labPacks, oilCaps, oilLube, installedSteam, providerFeeds,
+      labCounts, labPacks, installedSteam, providerFeeds,
     }
     // A capture with splitters and sharing enabled can use both from the first step of this technology-fixed simulation.
     ctx.sharing = base.sharing !== undefined || stageIndex >= 1 ? { keep, spare } : undefined
@@ -195,7 +188,6 @@ export function simulate(base: DesignContext, mall: DesignTarget["mall"], plan: 
         entities: math.max(entities, old?.entities ?? 0),
         labs: labs !== undefined ? math.max(labs, old?.labs ?? 0) : undefined,
         packs: n.kind === "labs" ? (old?.packs ?? n.params.packs as string[]) : undefined,
-        lube: outputs.lubricant !== undefined,
       }
       if (short[n.role] !== true) caps[n.role] = capacity
     }

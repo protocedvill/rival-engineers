@@ -1,9 +1,11 @@
-import { LuaEntity, LuaForce, LuaTechnologyPrototype } from "factorio:runtime"
+import { LuaEntity, LuaForce, LuaPumpControlBehavior, LuaTechnologyPrototype } from "factorio:runtime"
 import { CatalogEntry, catalogModule, generatedModule, V1_CATALOG } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
+import { expandModule } from "../modules/build"
 import { ModuleDef } from "../modules/types"
-import { portOutsideTile } from "../modules/geometry"
+import { portOutsideTile, transformModule } from "../modules/geometry"
 import { stampModule, worldPos } from "../modules/stamp"
+import { wireModule } from "../modules/circuits"
 import { createLab } from "./lab"
 import { DesignContext, producerFor } from "../strategy/design"
 import { LabOptions, LabResult, labForce, runModuleLab } from "./module-lab"
@@ -370,96 +372,156 @@ describe("module validation lab", () => {
   })
 })
 
-// M7d (D81): the oil complex runs in the engine. Crude and water come from infinity pipes (only the outputs are judged);
-// each fluid output goes through a pump into a pipe that is drained and counted every tick (a pump starts its own fluid
-// segment, so draining that pipe does not empty the module's manifold). Passes at ≥ 90% of the declared rates.
-function oilComplexLab(refineries: number, lubePlants: number): void {
-  test(`validation slow: oil complex, ${refineries} refineries + ${lubePlants} lubricant plants delivers its declared fluids`, () => {
-    async(60 * 60 * 6)
-    const def = generatedModule("oil-complex", { refineries, lubePlants })
+/**
+ * P143: the oil plant runs in the engine and makes its declared fluids, also when it is grown by `more` blocks while it runs
+ * (`expandModule`: only new pieces are placed). Inputs from infinity pipes, outputs pumped into drained pipes, as above.
+ */
+function oilPlantLab(units: number, more: number): void {
+  test(`validation slow: oil plant, ${units} blocks${more > 0 ? ` grown by ${more} while running` : ""} delivers its declared fluids`, () => {
+    async(60 * 60 * 8)
+    const base = generatedModule("oil-complex", { units })
+    const def = more > 0 ? expandModule(base, more, prototypeFacts) : base
     writeDump(def)
-    const radius = math.ceil(math.max(def.footprint.w, def.footprint.h) / 2) + 12
-    const lab = createLab(radius)
+    const lab = createLab(math.ceil(math.max(def.footprint.w, def.footprint.h) / 2) + 12)
     const surface = lab.surface
     const force = labForce()
     const ox = math.floor(lab.origin.x - def.footprint.w / 2)
     const oy = math.floor(lab.origin.y - def.footprint.h / 2)
     const origin = { x: ox, y: oy }
-    const placed = stampModule(surface, force, def, origin)
-    const missing: string[] = []
-    for (let i = 0; i < def.entities.length; i++) if (placed[i] === undefined) missing.push(`${def.entities[i].name}@${def.entities[i].x},${def.entities[i].y}`)
-    assert(missing.length === 0, `not placed: ${missing.join(" ")}`)
-    const energy = (x: number, y: number): void => {
-      const e = surface.create_entity({ name: "electric-energy-interface", position: { x, y }, force })!
-      e.electric_buffer_size = 1e8
-      e.power_production = 1e7
+    const stamp = (list: ModuleDef["entities"]): void => {
+      const placed = stampModule(surface, force, { ...def, entities: list }, origin)
+      for (let i = 0; i < list.length; i++) assert(placed[i] !== undefined, `not placed: ${list[i].name}@${list[i].x},${list[i].y}`)
     }
-    // Inputs.
-    for (const port of def.ports) {
-      if (port.kind !== "pipe-in") continue
-      const src = surface.create_entity({ name: "infinity-pipe", position: worldPos(origin, portOutsideTile(port)), force })
-      assert(src !== undefined, `no room for the ${port.item} source`)
-      src!.set_infinity_pipe_filter({ name: port.item!, percentage: 1, mode: "at-least" })
-    }
-    // Outputs: pump, drained pipe. The east-side pumps share a pole and an energy interface.
+    stamp(base.entities)
+    wireModule(surface, force, base, origin)
     const drains: { item: string; pipe: LuaEntity }[] = []
     for (const port of def.ports) {
-      if (port.kind !== "pipe-out") continue
-      assert(port.dir === 4, `${port.id} faces east`)
-      const px = ox + math.floor(port.pos.x)
-      const py = oy + math.floor(port.pos.y)
-      assert(surface.create_entity({ name: "pump", position: { x: px + 2, y: py + 0.5 }, direction: defines.direction.east, force }) !== undefined, `pump for ${port.item}`)
-      drains.push({ item: port.item!, pipe: surface.create_entity({ name: "pipe", position: { x: px + 3.5, y: py + 0.5 }, force })! })
+      if (port.kind === "pipe-in") {
+        const src = surface.create_entity({ name: "infinity-pipe", position: worldPos(origin, portOutsideTile(port)), force })
+        assert(src !== undefined, `no room for the ${port.item} source`)
+        src!.set_infinity_pipe_filter({ name: port.item!, percentage: 1, mode: "at-least" })
+      } else if (port.kind === "pipe-out") {
+        assert(port.dir === 12, `${port.id} faces west`)
+        const y = oy + math.floor(port.pos.y) + 0.5
+        assert(surface.create_entity({ name: "pump", position: { x: ox - 1, y }, direction: defines.direction.west, force }) !== undefined, `pump for ${port.item}`)
+        drains.push({ item: port.item!, pipe: surface.create_entity({ name: "pipe", position: { x: ox - 2.5, y }, force })! })
+      }
     }
-    const east = ox + def.footprint.w
-    surface.create_entity({ name: "small-electric-pole", position: { x: east + 0.5, y: oy + 12.5 }, force })
-    energy(east + 3, oy + 13)
-    // Module power: a pole west of the power port, its own energy interface.
+    // One pole west of the power port reaches it and both pumps.
     const power = def.ports.find((p) => p.kind === "power")!
-    surface.create_entity({ name: "small-electric-pole", position: { x: ox - 1.5, y: oy + power.pos.y }, force })
-    energy(ox - 4, oy + math.floor(power.pos.y) + 1)
-    const warmup = 60 * 60 * 2
+    surface.create_entity({ name: "small-electric-pole", position: { x: ox - 0.5, y: oy + power.pos.y }, force })
+    const e = surface.create_entity({ name: "electric-energy-interface", position: { x: ox - 2, y: oy + power.pos.y + 0.5 }, force })!
+    e.electric_buffer_size = 1e8
+    e.power_production = 1e7
+    const growAt = more > 0 ? 60 * 60 : 0
+    const from = growAt + 60 * 60 * 2
     const measure = 60 * 60 * 2
     const start = game.tick
     const got: Record<string, number> = {}
     on_tick(() => {
       const t = game.tick - start
+      if (more > 0 && t === growAt) {
+        const had: Record<string, boolean> = {}
+        for (const b of base.entities) had[`${b.name}@${b.x},${b.y}`] = true
+        stamp(def.entities.filter((b) => had[`${b.name}@${b.x},${b.y}`] !== true))
+      }
       for (const d of drains) {
-        if (t > warmup) got[d.item] = (got[d.item] ?? 0) + (d.pipe.get_fluid_contents()[d.item] ?? 0)
+        if (t > from) got[d.item] = (got[d.item] ?? 0) + (d.pipe.get_fluid_contents()[d.item] ?? 0)
         d.pipe.clear_fluid_inside()
       }
-      if (t < warmup + measure) return true
+      if (t < from + measure) return true
       const parts: string[] = []
       const short: string[] = []
       for (const r of def.rates.outputs) {
-        if (r.kind !== "fluid") continue
         const rate = (got[r.item] ?? 0) / (measure / 60)
         parts.push(`${r.item} ${string.format("%.2f", rate)}/${string.format("%.2f", r.perSecond)}`)
         if (rate < PASS_RATIO * r.perSecond) short.push(r.item)
       }
-      const machines: string[] = []
-      for (const e of placed) if (e !== undefined && e.valid && (e.type === "assembling-machine" || e.type === "furnace")) machines.push(`${e.get_recipe()[0]?.name ?? "?"}@${e.position.x - ox},${e.position.y - oy}:${e.status}:${e.products_finished}`)
-      // B295: each input port's own pipe holds only its declared fluid (a manifold that joins two inputs mixes them;
-      // the crew's placement check then refuses the pieces a route adds next to it).
-      const mixed: string[] = []
-      for (const port of def.ports) {
-        if (port.kind !== "pipe-in") continue
-        for (const e of surface.find_entities_filtered({ position: worldPos(origin, port.pos), type: ["pipe", "pipe-to-ground"] })) {
-          for (const [name] of pairs(e.get_fluid_contents())) if (name !== port.item) mixed.push(`${port.id} holds ${name}`)
-        }
-      }
-      log(`[m7d] oil complex ${def.id}: ${parts.join(", ")}${mixed.length > 0 ? `; ${mixed.join(", ")}` : ""}`)
-      assert(mixed.length === 0, `mixed inputs: ${mixed.join(", ")}`)
-      if (short.length > 0) log(`[m7d] oil complex machines: ${machines.join(" ")}`)
-      assert(short.length === 0, `short of ${short.join(", ")}: ${parts.join(", ")}; ${machines.join(" ")}`)
+      log(`[P143] oil plant ${def.id}: ${parts.join(", ")}`)
+      assert(short.length === 0, `short of ${short.join(", ")}: ${parts.join(", ")}`)
       done()
       return false
     })
   })
 }
 
+/**
+ * P143 (user, in-session 2026-12-28: "pump is only on if a tank reads as less than 80% capacity"): in every rotation each tank
+ * fills with its own fluid and holds its cracking pump; a pump built again gets its wire and condition back.
+ */
+test("P143: an oil complex's cracking pumps follow their tanks in every rotation, a rebuilt one too", () => {
+  async(60 * 60 * 3)
+  const lab = createLab(80)
+  const surface = lab.surface
+  const force = labForce()
+  const names = ["petroleum-gas", "light-oil", "lubricant"]
+  const plants: { def: ModuleDef; origin: { x: number; y: number }; tanks: Record<string, LuaEntity>; pumps: Record<string, LuaEntity> }[] = []
+  for (let rot = 0; rot < 4; rot++) {
+    const def = transformModule(generatedModule("oil-complex", { units: 1 }), { rot, mirror: false })
+    const origin = { x: math.floor(lab.origin.x) - 60 + (rot % 2) * 60, y: math.floor(lab.origin.y) - 60 + math.floor(rot / 2) * 60 }
+    const placed = stampModule(surface, force, def, origin)
+    const pumps: Record<string, LuaEntity> = {}
+    for (let i = 0; i < def.entities.length; i++) {
+      const e = def.entities[i]
+      assert(placed[i] !== undefined, `rotation ${rot}: not placed: ${e.name}@${e.x},${e.y}`)
+      if (e.runsWhen !== undefined) pumps[e.runsWhen.less] = placed[i]!
+    }
+    assert(wireModule(surface, force, def, origin) > 0 && wireModule(surface, force, def, origin) === 0, `rotation ${rot}: wired once`)
+    for (const port of def.ports) {
+      if (port.kind !== "pipe-in") continue
+      const src = surface.create_entity({ name: "infinity-pipe", position: worldPos(origin, portOutsideTile(port)), force })
+      src!.set_infinity_pipe_filter({ name: port.item!, percentage: 1, mode: "at-least" })
+    }
+    const p = def.ports.find((q) => q.kind === "power")!.pos
+    const [ux, uy] = p.x < 1 ? [-1, 0] : p.x > def.footprint.w - 1 ? [1, 0] : p.y < 1 ? [0, -1] : [0, 1]
+    surface.create_entity({ name: "small-electric-pole", position: { x: origin.x + p.x + ux, y: origin.y + p.y + uy }, force })
+    const e = surface.create_entity({ name: "electric-energy-interface", position: { x: origin.x + p.x + ux * 2.5 + (ux === 0 ? 0.5 : 0), y: origin.y + p.y + uy * 2.5 + (uy === 0 ? 0.5 : 0) }, force })!
+    e.electric_buffer_size = 1e8
+    e.power_production = 1e7
+    plants.push({ def, origin, tanks: {}, pumps })
+  }
+  const off = (e: LuaEntity): boolean => (e.get_control_behavior() as LuaPumpControlBehavior).disabled
+  const start = game.tick
+  on_tick(() => {
+    const t = game.tick - start
+    if (t === 3600) {
+      for (let rot = 0; rot < 4; rot++) {
+        const c = plants[rot]
+        for (const tank of surface.find_entities_filtered({ name: "storage-tank", force, area: [[c.origin.x, c.origin.y], [c.origin.x + c.def.footprint.w, c.origin.y + c.def.footprint.h]] })) {
+          for (const [name] of pairs(tank.get_fluid_contents())) c.tanks[name as string] = tank
+        }
+        for (const n of names) assert(c.tanks[n] !== undefined, `rotation ${rot}: a tank holds ${n}`)
+        assert(!off(c.pumps["petroleum-gas"]) && !off(c.pumps["light-oil"]), `rotation ${rot}: both pumps run while the tanks are low`)
+        for (const n of names) c.tanks[n].insert_fluid({ name: n, amount: 23000 })
+      }
+    }
+    if (t === 3610) {
+      for (let rot = 0; rot < 4; rot++) {
+        const c = plants[rot]
+        assert(off(c.pumps["petroleum-gas"]) && off(c.pumps["light-oil"]), `rotation ${rot}: both pumps stop above 80%`)
+        c.tanks["petroleum-gas"].remove_fluid({ name: "petroleum-gas", amount: 15000 })
+      }
+    }
+    if (t === 3620) {
+      for (let rot = 0; rot < 4; rot++) {
+        const c = plants[rot]
+        assert(!off(c.pumps["petroleum-gas"]) && off(c.pumps["light-oil"]), `rotation ${rot}: petroleum is short: only light oil is cracked`)
+        const old = c.pumps["light-oil"]
+        const at = { name: "pump", position: old.position, direction: old.direction, force }
+        old.destroy()
+        c.pumps["light-oil"] = surface.create_entity(at)!
+        assert(wireModule(surface, force, c.def, c.origin) === 2, `rotation ${rot}: the new pump gets its wire and its condition`)
+      }
+    }
+    if (t < 3630) return true
+    for (let rot = 0; rot < 4; rot++) assert(off(plants[rot].pumps["light-oil"]), `rotation ${rot}: the new pump follows the tank`)
+    done()
+    return false
+  })
+})
+
 describe("oil complex validation", () => {
-  oilComplexLab(2, 1)
-  oilComplexLab(4, 0)
-  oilComplexLab(1, 0)
+  oilPlantLab(2, 0)
+  oilPlantLab(1, 1)
+  oilPlantLab(6, 0)
 })

@@ -30,6 +30,8 @@ export interface ModuleDraft {
    * the oil, which the generic model cannot balance). The module's electric demand still comes from `computeRates`.
    */
   rates?: ModuleRates
+  /** With `rates` and `expand`: what each further unit adds to them. */
+  unitRates?: ModuleRates
   /** B589: what the module's own belt brings of an input (items/s): its machines are not rated, nor added, beyond it. */
   limits?: Record<string, number>
 }
@@ -136,6 +138,9 @@ export function miningAreas(entities: ModuleEntity[], facts: ProtoFacts): Rect[]
   return out
 }
 
+/** The technology that lets a player lay circuit wires (2.0: they cost no items). */
+const CIRCUIT_TECH = "circuit-network"
+
 /**
  * Technologies needed to build a layout: unlocks of the machines' recipes and of every placed item's recipe. P135: a
  * mall (a module with several chest products) does not wait for what its products need: each of those machines keeps its
@@ -161,6 +166,8 @@ export function requiredTech(entities: ModuleEntity[], facts: ProtoFacts, ports:
     const item = facts.itemToPlace(e.name)
     if (item !== undefined) need(facts.recipeForItem(item))
   }
+  // P143: circuit wires.
+  if (entities.some((e) => e.wire !== undefined)) techs[CIRCUIT_TECH] = true
   const out: string[] = []
   for (const [t] of pairs(techs)) out.push(t)
   out.sort()
@@ -176,6 +183,28 @@ function withElectricity(own: ModuleRates, computed: ModuleRates): ModuleRates {
   const inputs = own.inputs.filter((r) => r.item !== "electricity")
   for (const r of computed.inputs) if (r.item === "electricity") inputs.push(r)
   return { inputs, outputs: [...own.outputs] }
+}
+
+/** `a` plus `k` times `b`, item by item, without electricity (`withElectricity` adds that). */
+function plusUnits(a: Rate[], b: Rate[], k: number): Rate[] {
+  const out = a.filter((r) => r.item !== "electricity").map((r) => ({ ...r }))
+  for (const u of b) {
+    if (u.item === "electricity") continue
+    const same = out.find((r) => r.item === u.item && r.kind === u.kind)
+    if (same !== undefined) same.perSecond += k * u.perSecond
+    else out.push({ ...u, perSecond: k * u.perSecond })
+  }
+  return out
+}
+
+/** The generator's own rates of `def` grown by `k` units, for `finalizeModule`; none for a module rated from its machines. */
+function grownRates(def: ModuleDef, k: number): { rates?: ModuleRates; unitRates?: ModuleRates } {
+  const unit = def.expand?.perUnit
+  if (unit === undefined || unit.own !== true) return {}
+  return {
+    rates: { inputs: plusUnits(def.rates.inputs, unit.rates.inputs, k), outputs: plusUnits(def.rates.outputs, unit.rates.outputs, k) },
+    unitRates: unit.rates,
+  }
 }
 
 export function finalizeModule(draft: ModuleDraft, facts: ProtoFacts, checkBelts = true): ModuleDef {
@@ -221,9 +250,13 @@ export function finalizeModule(draft: ModuleDraft, facts: ProtoFacts, checkBelts
   if (draft.expand) {
     const grown = expandLayout(draft, draft.expand, 1)
     const grownReport = computeRates(grown.entities, grown.ports, facts, opts)
-    const perUnit: { rates: ModuleRates; machines: MachineCount[] } = {
+    const perUnit: ModuleExpand["perUnit"] = {
       rates: { inputs: diffRates(grownReport.rates.inputs, report.rates.inputs), outputs: diffRates(grownReport.rates.outputs, report.rates.outputs) },
       machines: diffMachines(grownReport.machines, report.machines),
+    }
+    if (draft.unitRates !== undefined) {
+      perUnit.rates = withElectricity(draft.unitRates, perUnit.rates)
+      perUnit.own = true
     }
     def.expand = { unit: draft.expand.unit, axis: draft.expand.axis, insertAt: draft.expand.insertAt, maxUnits: unitsWithin(draft.expand.maxUnits, report.rates, perUnit.rates, draft.limits), perUnit, ports: "shift" }
   }
@@ -271,6 +304,7 @@ export function expandHeadModule(def: ModuleDef, k: number, facts: ProtoFacts): 
       site: def.site,
       anchor: def.anchor,
       params,
+      ...grownRates(def, k),
       limits: def.limits,
       notes: def.notes?.filter((n) => !n.startsWith("rates:")),
       expand: { unit: spec.unit, axis: spec.axis, insertAt: spec.insertAt + d, maxUnits: spec.maxUnits - k },
@@ -309,6 +343,7 @@ export function expandModule(def: ModuleDef, k: number, facts: ProtoFacts, stand
       site: def.site,
       anchor: def.anchor,
       params,
+      ...grownRates(def, k),
       limits: def.limits,
       notes: def.notes?.filter((n) => !n.startsWith("rates:")),
       expand: { unit: spec.unit, axis: spec.axis, insertAt: spec.insertAt + k * size, maxUnits: math.max(0, spec.maxUnits - k) },

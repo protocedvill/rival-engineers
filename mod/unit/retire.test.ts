@@ -1,5 +1,5 @@
 import { eq, run, test } from "./harness"
-import { beginRetire, mineDrainRate, mineShortIn, pruneRetiring, replacement, RetireFeed, RetireRecord, shouldRebuild, shouldRetire, smallHeirs, stillMakes, takenByOther, Takeover, takeOver } from "../src/strategy/retire"
+import { beginRetire, mineDrainRate, mineShortIn, pruneRetiring, replacement, RetireFeed, RetireRecord, shouldRetire, smallHeirs, stillMakes, takenByOther, Takeover, takeOver } from "../src/strategy/retire"
 
 // T1: D76 retirement (replaces goalpost 1's verified handover). A retiring provider keeps producing until its drills run
 // dry or every consumer port it feeds is also fed by a built provider that did not feed that port when it began.
@@ -79,29 +79,6 @@ test("B259: a depleting provider whose every port takes no merge goes without wa
   eq(replacement(r, fed, { "n2.in-ore": true }), undefined, "not while it still mines well")
   r.depleting = true
   eq(replacement(records.burner, burner, { "n2.in-ore": true }), undefined, "a provider retired for a better one keeps producing")
-})
-
-test("D103: only a built short module without expansion and with a larger size rebuilds", () => {
-  eq(shouldRebuild("module", true, false, false, 20, 26, 80), true)
-  eq(shouldRebuild("module", true, true, false, 20, 26, 80), false, "expansion unit even at its cap")
-  eq(shouldRebuild("module", true, false, false, 80, 90, 80), false, "largest generator size")
-  eq(shouldRebuild("module", true, false, true, 20, 26, 80), false, "already retiring")
-  eq(shouldRebuild("module", false, false, false, 20, 26, 80), false, "still building")
-  eq(shouldRebuild("outpost", true, false, false, 20, 26, 80), false, "outposts use B60")
-  eq(shouldRebuild("module", true, false, false, 20, 26, 80, 26), false, "same failed need")
-  eq(shouldRebuild("module", true, false, false, 20, 25, 80, 26), false, "lower need")
-  eq(shouldRebuild("module", true, false, false, 20, 27, 80, 26), true, "need grew")
-})
-
-test("D103: only the designated built successor counts on every port", () => {
-  const records: Record<string, RetireRecord> = {}
-  const feeds = [feed("oil", "plastic.in"), feed("oil", "sulfur.in")]
-  beginRetire(records, "oil", "n1", 0, "D103 rebuilt larger", feeds)
-  const r = records.oil
-  r.rebuild = { role: "oil~2", generator: "oil-complex", item: "petroleum-gas", need: 30, demands: [] }
-  eq(shouldRetire(r, true, feeds), false, "no mine anchor cannot make a D103 module dry")
-  eq(replacement(r, [...feeds, feed("oil~2", "plastic.in"), feed("oil~3", "sulfur.in")]), undefined)
-  eq(replacement(r, [...feeds, feed("oil~2", "plastic.in"), feed("oil~2", "sulfur.in")]), "oil~2")
 })
 
 test("retire: a mine drains its patch at what its drills mine, not at its planned belt rate (fx7 222 n115)", () => {

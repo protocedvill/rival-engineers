@@ -129,6 +129,17 @@ export function oilBooked(f: FactoryState | undefined): Record<string, Record<st
   return out
 }
 
+/** P143: petroleum a second each oil complex is proven able to add by growing where it stands, by role. */
+export function oilGrows(f: FactoryState | undefined): Record<string, number> {
+  const out: Record<string, number> = {}
+  if (f === undefined) return out
+  for (const id of f.graph.nodeOrder) {
+    const n = f.graph.nodes[id]
+    if (n.generator === "oil-complex" && n.item !== undefined) out[n.role] = growableInPlace(f, id, n.item)
+  }
+  return out
+}
+
 /**
  * B575: the ports mines were built for that they are not connected to yet: those nobody but a retiring mine feeds. One that
  * got its belt from another mine, or whose feed from this one has no path, is no longer meant for it. `port`: by node id.

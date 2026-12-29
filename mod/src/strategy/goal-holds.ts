@@ -96,10 +96,7 @@ export function restoringEdges(f: FactoryState, spec: GoalSpec, chain: { labs?: 
       planned += ge.plannedRate ?? 0
       // Merged feeds of one port may each read the port's total (B140): the highest reading, not their sum.
       arrives = math.max(arrives, ge.measuredRate ?? 0)
-      // B424 (`fx12` seed 8080808, 12.2-14.25 h): a provider making way for a larger one (D103) is not a lost supply: it
-      // works until the new one stands. Oil complexes rebuilt larger took the one urgent turn (D92) one after another
-      // while the second advanced-circuit row blue science lacked (D94) waited.
-      if (rec !== undefined && rec.node === from!.id && rec.rebuild === undefined) retiring = true
+      if (rec !== undefined && rec.node === from!.id) retiring = true
       else {
         live = true
         left += from !== undefined ? roomFor(f, from, ge) : math.huge
