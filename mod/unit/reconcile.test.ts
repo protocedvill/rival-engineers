@@ -156,6 +156,21 @@ test("edge verdict B375: a reading whose window began before the edge's routes w
   eq(other.builtTick, undefined, "other routes leave it alone")
 })
 
+test("edge verdict B614: a reading from before items could come along the rebuilt belt is stale", () => {
+  // power613 seed 7718665, 9.54 h: a repair closed a gap in a 926-tile ore belt; a reading 23 s later saw the gap pass by.
+  const g = newGraph()
+  node(g, "a", "module", "x", 1, st({ working: 1 }), 1)
+  node(g, "b", "module", "y", 1, st({ working: 1 }), 1)
+  const e = belt(g, "e0", "a", "b", "x", 5, { rate: 0, from: 1, to: 0 })
+  e.measuredFrom = TICK - 200
+  // The repaired route is a trunk this edge's own route merges into.
+  markEdgesBuilt(g, { "route:trunk": true }, TICK - 300, (rids) => ({ routes: [...rids, "route:trunk"], ticks: 250 }))
+  eq(e.builtTick, TICK - 300, "its items go along the rebuilt trunk")
+  eq(edgeVerdict(e, TICK, P), "stale", "they cannot have arrived yet")
+  e.measuredFrom = TICK - 50
+  eq(edgeVerdict(e, TICK, P), "broken", "now a 0/s counts")
+})
+
 test("B124: a starved consumer whose port is full while nothing goes in is a stopped lane: repair, not intake-limited", () => {
   // Seed 11 (min 610-770): iron ore stranded on a copper smelter's coal lane; coal waited at the port, 0/s went in.
   const g = chain(st({ working: 0.1, blocked: 0.9 }), 0.1, st({ working: 0.05, starved: 0.95 }), 0.1, st({ working: 0.1, starved: 0.9 }), 0.1)

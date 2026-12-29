@@ -156,7 +156,7 @@ export interface FactoryGoal {
   /** Growth goals: the node and units, and their own build (pick up moved entities, then build the new ones). */
   growth?: { node: string; units: number }
   /** A growth or repair build: `poles` (D71 b) stages compatible replacements before the entities in `breakAfter` are picked up. */
-  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; poleWait?: RT.PoleWait; breakAfter?: LuaEntity[]; priority?: number; /** B596: what its module counted for before a growth raised it. */ before?: LogicalNode["capacity"]; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
+  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; poleWait?: RT.PoleWait; breakAfter?: LuaEntity[]; priority?: number; /** B614: its old line is cut: its belts and pipes go ahead of other building. */ cut?: boolean; /** B596: what its module counted for before a growth raised it. */ before?: LogicalNode["capacity"]; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
   /** Conflict repairs (M5a.2): reroutes and relocations so far, and a reroute waiting for its pick-ups. */
   repairs?: number
   /** D36: given up because undergrounds were worth researching first (planned again after it). */
@@ -1671,7 +1671,8 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   const poleJobs = breakAfter.length === 0 ? [] : replacesRoutes
     ? RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add.filter((e) => e.owner !== gr.node || prototypes.entity[e.name]?.type === "electric-pole"), clearJobs, old, RT.beforeBreak, buildOpts, poleWait)
     : RT.placeReplacementPoles(ctx.surface, ctx.faction, plan.add, clearJobs, buildOpts, poleWait)
-  const staged = poleJobs.length > 0 || poleWait.specs.length > 0
+  // B614: a line's old pieces go in the order `updateGrowing` gives them, also when nothing could be placed first.
+  const staged = poleJobs.length > 0 || poleWait.specs.length > 0 || (replacesRoutes && breakAfter.length > 0)
   if (!staged) for (const e of breakAfter) pickUp(e)
   g.growBuild = { phase: staged ? "poles" : "clear", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs, poleWait, breakAfter: staged ? breakAfter : undefined, priority, before }
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} grows ${gr.role} by ${gr.units} units${priority > ctx.config.factoryBuildPriority ? " ahead of other builds (P78)" : ""}: ${plan.remove.length} entities to pick up, ${plan.add.length} to build, rerouted ${plan.rerouted.join(", ")}${plan.keptWhy !== undefined ? ` (routes not kept: ${plan.keptWhy})` : ""}`)
@@ -1696,6 +1697,25 @@ function clearObstacles(ctx: Ctx, w: { clearJobs: IDS.JobId[]; add: EntitySpec[]
   return queued
 }
 
+/** Tiles per tick. */
+function beltSpeed(belt: string): number {
+  return prototypeFacts.entity(belt)?.beltSpeed ?? 0.03125
+}
+
+/** B354: the `routes` (and those hanging off them) that break the layout's own connection rules, and what the first two break. */
+function brokenRoutes(layout: LayoutState, routes: IDS.RouteId[]): { broken: IDS.RouteId[]; first: string[] } {
+  const mine: Record<string, boolean> = {}
+  for (const rid of LO.dependentRoutes(layout, routes)) mine[rid] = true
+  const broken: IDS.RouteId[] = []
+  const first: string[] = []
+  for (const prob of LO.checkLayout(layout, { block: () => 0 } as never, (ug) => prototypes.entity[ug]?.max_underground_distance ?? 5).broken) {
+    if (mine[prob.route] !== true) continue
+    if (broken.indexOf(prob.route as IDS.RouteId) < 0) broken.push(prob.route as IDS.RouteId)
+    if (first.length < 2) first.push(`${prob.route}: ${prob.what}`)
+  }
+  return { broken, first }
+}
+
 /** Exported for tests. */
 export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
   const b = g.growBuild!
@@ -1709,11 +1729,17 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     if (placed > (b.polesDone ?? 0)) g.progressTick = ctx.tick
     b.polesDone = placed
     if (RT.stagedPolesPending(ctx.surface, ctx.faction, b, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority })) return
-    for (const e of b.breakAfter ?? []) {
-      if (!e.valid) continue
-      const id = JF.claimClearJob(ctx.faction, e, b.priority ?? ctx.config.factoryBuildPriority)
-      b.clearJobs.push(id)
+    // B614: only the old pieces in the way of the last new ones go before them, and both ahead of other building: the line
+    // is cut meanwhile. What else is left of the old line is picked up as ordinary work, and nothing waits for it.
+    const old = (b.breakAfter ?? []).filter((e) => e.valid)
+    const first: Record<number, boolean> = {}
+    for (const e of RT.inTheWay(ctx.surface, ctx.faction, b.add, old)) {
+      first[e.unit_number ?? 0] = true
+      const line = RT.isLine(e.type)
+      if (line) b.cut = true
+      b.clearJobs.push(JF.claimClearJob(ctx.faction, e, line ? HELD.SWITCH_JOB_PRIORITY : b.priority ?? ctx.config.factoryBuildPriority))
     }
+    for (const e of old) if (first[e.unit_number ?? 0] !== true) JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority)
     b.breakAfter = undefined
     b.poleWait = undefined
     b.phase = "clear"
@@ -1752,6 +1778,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     const d = applyDiff(ctx.surface, ctx.faction, [], b.add, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority ?? ctx.config.factoryBuildPriority }, ctx.f.layout, planned)
     for (const gh of d.ghosts) b.ghosts.push(gh)
     for (const id of d.placeJobs) b.placeJobs.push(id)
+    if (b.cut === true) HELD.hurryLines(ctx.faction, b.placeJobs)
     // B99: say so (a clear job that failed leaves its entity standing, and the goal ends with nothing placed).
     // B138 (random seed 1212121): two route belts could not be ghosted, but the growth still reported "grew" because
     // the failed specs were only logged. Retry them with backoff; after `build-stuck-rounds`, abandon the growth like a
@@ -1825,6 +1852,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     const fake = { placeJobs: [] as IDS.JobId[], fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority ?? ctx.config.factoryBuildPriority, phase: "place" }
     replanGhosts(ctx, g, fake as never, left, ctx.f.layout)
     b.placeJobs = fake.placeJobs
+    if (b.cut === true) HELD.hurryLines(ctx.faction, b.placeJobs)
     return
   }
   b.phase = "done"
@@ -1833,7 +1861,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
   // B375: edges whose routes this build placed are measured again before any remedy judges them.
   const rebuilt: Record<string, boolean> = {}
   for (const s of b.add) rebuilt[s.owner] = true
-  LG.markEdgesBuilt(ctx.f.graph, rebuilt, ctx.tick)
+  LG.markEdgesBuilt(ctx.f.graph, rebuilt, ctx.tick, (rids) => LO.itemWay(ctx.f.layout, rids, beltSpeed))
   if (g.growth !== undefined) rebuilt[g.growth.node] = true
   EX.recountBuilt(ctx, rebuilt)
   if (g.growth === undefined) {
@@ -3004,7 +3032,7 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
   // before its belts stood judged them, and a 1037-piece reroute started three minutes after they were built.
   const builtRoutes: Record<string, boolean> = {}
   for (const rid of b.parts?.routes ?? entry.job?.layout.routeOrder ?? []) builtRoutes[rid] = true
-  LG.markEdgesBuilt(f.graph, builtRoutes, ctx.tick)
+  LG.markEdgesBuilt(f.graph, builtRoutes, ctx.tick, (rids) => LO.itemWay(f.layout, rids, beltSpeed))
   for (const n of g.nodes) {
     const node = f.graph.nodes[n.id]
     if (node !== undefined) {
@@ -3704,7 +3732,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
      * their physical routes follow. Returns false when no reroute was found. `verify` (B398) judges the new layout: a
      * reason from it means the reroute would not fix what it is for, and it is not built.
      */
-    const rerouteInPlace = (routes: IDS.RouteId[], why: string, verify?: (this: void, layout: LayoutState, routes: IDS.RouteId[]) => string | undefined): boolean => {
+    const rerouteInPlace = (routes: IDS.RouteId[], why: string, fault: string, verify?: (this: void, layout: LayoutState, routes: IDS.RouteId[]) => string | undefined): boolean => {
       const t = storage.terrains?.[f.terrain]
       if (t === undefined || routes.length === 0) return false
       const tree = LO.dependentRoutes(f.layout, routes)
@@ -3787,8 +3815,8 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${tree[0]} (B296)`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, priority))
       const poleWait: RT.PoleWait = { specs: [], blockers: [] }
       const early = RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add, clearJobs, old, RT.beforeBreak, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority }, poleWait)
-      const staged = early.length > 0 || poleWait.specs.length > 0
-      if (!staged) for (const e of old) clearJobs.push(JF.addClearJob(ctx.faction, e, priority))
+      // B614: the old pieces go in the order `updateGrowing` gives them, also when nothing could be placed first.
+      const staged = early.length > 0 || poleWait.specs.length > 0 || old.length > 0
       const g: FactoryGoal = {
         id: IDS.goalId(`g${f.nextGoal++}`),
         kind: "repair",
@@ -3809,7 +3837,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       }
       f.goals.push(g)
       EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, plan.layout, RT.getPlannerEntry)
-      say(`its routes do not reach their port in the layout: goal ${g.id} reroutes ${tree.length} routes in place (${plan.remove.length} entities to pick up, ${plan.add.length} to build, ${early.length} of them before the pick-up) (B83, B88, B360)`)
+      say(`${fault}: goal ${g.id} reroutes ${tree.length} routes in place (${plan.remove.length} entities to pick up, ${plan.add.length} to build, ${early.length} of them before the pick-up) (B83, B88, B360)`)
       return true
     }
     /**
@@ -3938,7 +3966,26 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
           return
         }
       }
-      if (rerouteInPlace(routes, r.why)) return
+      // B614 (`power613` seed 7718665, 9.5 h): the copper smelter's only ore belt, whole and as planned, was laid again
+      // (835 pieces) and science stood still for an hour. 331 of the 488 such reroutes in 609 games took up belts that
+      // still delivered. The same rules lay the same line again, so belts that stand as planned, land at the port and
+      // still bring items stay. Only a fault in the layout, or nothing arriving at all, is a reason to lay them again.
+      let astray = 0
+      let arrives = 0
+      for (const id of f.graph.edgeOrder) {
+        const o = f.graph.edges[id]
+        if (o === undefined || o.kind !== "belt" || o.to !== rep.to || o.toPort !== rep.toPort || o.item !== rep.item) continue
+        arrives = math.max(arrives, o.measuredRate ?? 0)
+        const to = LG.connectModule(f.graph, o.to, (m: string) => LO.findModule(f.layout, m) !== undefined) ?? o.to
+        if (o.toPort !== undefined && !LO.routesLand(f.layout, o.physical, { module: to, port: o.toPort })) astray++
+      }
+      const { broken, first } = brokenRoutes(f.layout, routes)
+      if (astray === 0 && broken.length === 0 && arrives > 0) {
+        say("nothing missing: its belts stand as planned and still deliver, so they stay (B614)")
+        return
+      }
+      const fault = astray > 0 ? `${astray} of its feeds do not reach the port in the layout` : broken.length > 0 ? `${broken.length} route(s) break the layout's connection rules (${first.join("; ")})` : "nothing arrives though its belts stand as planned"
+      if (rerouteInPlace(routes, r.why, fault)) return
       say("could not reroute the shared port")
       return
     }
@@ -4022,7 +4069,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
               return
             }
           }
-          if (rerouteInPlace(own, r.why)) return
+          if (rerouteInPlace(own, r.why, `its routes do not reach ${e.to}.${e.toPort} in the layout`)) return
           // The reroute failed. A kept tapped route still bore the connection's id, and planned again the new route
           // replaced it in place (ripping its taps) while tapping one of them: an orphan tap. Its taps go with it, and
           // their edges are planned again too.
@@ -4054,7 +4101,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
             return
           }
           say(`${long.length} fluid taps share a segment past the pipeline extent: routing them again with pumps (B248)`)
-          if (rerouteInPlace(long, r.why, (layout, routes) => {
+          if (rerouteInPlace(long, r.why, "a segment past the pipeline extent", (layout, routes) => {
             const left = overlongSegment(layout, routes)
             return left.taps.length === 0 ? undefined : `${left.taps.length} taps still share a ${left.extent}-tile segment`
           })) return
@@ -4069,22 +4116,14 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       // a plain pipe of its line, a tap splitter stands on a straight belt, a route ends into its port...) are checked on
       // the edge's routes; any route that breaks one is routed again in place.
       if (e.kind === "belt" && check.missing.length === 0 && check.conflicts.length === 0) {
-        const mine: Record<string, boolean> = {}
-        for (const rid of LO.dependentRoutes(f.layout, e.physical.map((x) => IDS.routeId(x)))) mine[rid] = true
-        const broken: IDS.RouteId[] = []
-        const first: string[] = []
-        for (const prob of LO.checkLayout(f.layout, { block: () => 0 } as never, (ug) => prototypes.entity[ug]?.max_underground_distance ?? 5).broken) {
-          if (mine[prob.route] !== true) continue
-          if (broken.indexOf(prob.route as IDS.RouteId) < 0) broken.push(prob.route as IDS.RouteId)
-          if (first.length < 2) first.push(`${prob.route}: ${prob.what}`)
-        }
+        const { broken, first } = brokenRoutes(f.layout, e.physical.map((x) => IDS.routeId(x)))
         if (broken.length > 0) {
           if (planning(f) !== undefined) {
             say(`${broken.length} route(s) break the layout's connection rules (${first.join("; ")}): rerouted after the current plan (B354)`, true)
             return
           }
           say(`${broken.length} route(s) break the layout's connection rules (${first.join("; ")}): routing them again (B354)`)
-          if (rerouteInPlace(broken, r.why)) return
+          if (rerouteInPlace(broken, r.why, "connection rules broken")) return
         }
       }
       // B67: with every planned pole standing, say whether the plan itself leaves the consumer off the network (a layout

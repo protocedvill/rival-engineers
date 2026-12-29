@@ -1346,8 +1346,8 @@ function aloneInLine(surface: LuaSurface, faction: FactionState, spec: EntitySpe
   return findEntities(surface, { name: spec.name, force: faction.force, area: { left_top: { x: spec.x - dx, y: spec.y - dy }, right_bottom: { x: spec.x + dx, y: spec.y + dy } }, limit: 1 }).length === 0
 }
 
-/** B591: the held pick-ups in the way of `specs`: on their tiles or beside them, and undergrounds a new one could pair with. */
-function heldInWay(faction: FactionState, olds: HELD.Handover[], specs: EntitySpec[]): JobId[] {
+/** B591: whether an old piece is in the way of `specs`: on their tiles or beside them, or an underground a new one could pair with. */
+function wayOf(specs: EntitySpec[]): (this: void, old: LuaEntity) => boolean {
   const near: Record<number, boolean> = {}
   const line: Record<string, Record<number, boolean>> = {}
   for (const e of specs) {
@@ -1360,15 +1360,35 @@ function heldInWay(faction: FactionState, olds: HELD.Handover[], specs: EntitySp
     const upright = e.dir === 0 || e.dir === 8
     for (let i = -reach; i <= reach; i++) (line[e.name] ??= {})[tkey(math.floor(e.x) + (upright ? 0 : i), math.floor(e.y) + (upright ? i : 0))] = true
   }
+  return (t) => {
+    const box = t.bounding_box
+    return boxTiles(box.left_top, box.right_bottom, box.orientation).some((c) => near[tkey(c.x, c.y)] === true || line[t.name]?.[tkey(c.x, c.y)] === true)
+  }
+}
+
+/** B591: the held pick-ups in the way of `specs`. */
+function heldInWay(faction: FactionState, olds: HELD.Handover[], specs: EntitySpec[]): JobId[] {
+  const inWay = wayOf(specs)
   const out: JobId[] = []
   for (const h of olds) for (const id of h.jobs) {
     const j = getJob(faction.board, id)
     if (j === undefined || j.held !== true || j.payload.kind !== "clear" || !j.payload.target.valid) continue
-    const t = j.payload.target
-    const box = t.bounding_box
-    if (boxTiles(box.left_top, box.right_bottom, box.orientation).some((c) => near[tkey(c.x, c.y)] === true || line[t.name]?.[tkey(c.x, c.y)] === true)) out.push(id)
+    if (inWay(j.payload.target)) out.push(id)
   }
   return out
+}
+
+/**
+ * B614: of the `old` pieces a rebuilt line leaves behind, those in the way of what is still to be placed of `add`. Only these
+ * must go before the last pieces: `power613` seed 7718665 picked up 835 pieces along 900 tiles before it placed the last 82,
+ * and the copper smelter had no ore for over an hour.
+ */
+export function inTheWay(surface: LuaSurface, faction: FactionState, add: EntitySpec[], old: LuaEntity[]): LuaEntity[] {
+  const leaving: Record<number, boolean> = {}
+  for (const e of old) leaving[e.unit_number ?? 0] = true
+  const rest = add.filter((s) => findEntities(surface, { name: s.name, position: { x: s.x, y: s.y }, force: faction.force, limit: 1 }).every((e) => leaving[e.unit_number ?? 0] === true))
+  const inWay = wayOf(rest)
+  return old.filter((e) => inWay(e))
 }
 
 /** How far an underground belt or pipe pairs; undefined for anything else. */
@@ -1441,6 +1461,8 @@ function laidAhead(entry: PlannerEntry, faction: FactionState, b: BuildState): b
   if (b.ahead === "wait") {
     if (polesPending(faction, b.poleJobs ?? [], opts)) return false
     b.ahead = "ready"
+    // B614: the consumer has no feed from here until the rest stands, so the rest goes ahead of other building.
+    b.priority = math.max(b.priority ?? 0, HELD.SWITCH_JOB_PRIORITY)
     // What is in the way of the rest goes first, and the stamp waits for it.
     const theirs: Record<number, boolean> = {}
     for (const h of olds) for (const id of h.jobs) {
