@@ -1053,6 +1053,15 @@ data.extend([
     order: "j-bc",
   },
   {
+    type: "double-setting",
+    name: Settings.factoryPassRate,
+    setting_type: "runtime-global",
+    default_value: 30,
+    minimum_value: 1,
+    maximum_value: 100000,
+    order: "j-bca",
+  },
+  {
     type: "int-setting",
     name: Settings.factorySharedProviders,
     setting_type: "runtime-global",

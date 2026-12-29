@@ -120,6 +120,7 @@ export const Settings = {
   factoryDesignMargin: "rival-engineers-factory-design-margin",
   factoryLabSizing: "rival-engineers-factory-lab-sizing",
   factorySustainMinutes: "rival-engineers-factory-sustain-minutes",
+  factoryPassRate: "rival-engineers-factory-pass-rate",
   factorySharedProviders: "rival-engineers-factory-shared-providers",
   factoryMinTopUp: "rival-engineers-factory-min-top-up",
   logisticsShareMinModules: "rival-engineers-logistics-share-min-modules",

@@ -7,7 +7,7 @@ import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, elasticF
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
 import { StockItem, solarBuildable, stockMakeable, shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor, finalTotals, isMaker } from "../src/strategy/design"
-import { freeOutput, horizon, openSplits, fallbackProducers, parseStages, providerCaps, providerFeeds, providerOverdraw, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
+import { freeOutput, horizon, openSplits, passRate, fallbackProducers, parseStages, providerCaps, providerFeeds, providerOverdraw, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
 import { add as markConstraint } from "../src/strategy/constraints"
 import type { FactoryState } from "../src/strategy/factory"
 import { nodeServes, rolePower as isPowerRole } from "../src/strategy/node-facts"
@@ -3041,6 +3041,12 @@ test("P110: the look ahead counts what the makers in the graph are planned for, 
   horizon(f, 2, "k2", isMaker, totals)
   eq(runs, 2, "computed again for another target")
   eq(horizon(f, 2, "k3", isMaker, () => undefined) === undefined, true, "no totals: no look ahead")
+})
+
+test("B612: the goal passes at the passing rate, not at what the last stage is built for (P82)", () => {
+  eq(passRate(33, 30), 30, "built for 33, passes at 30")
+  eq(passRate(30, 30), 30, "built for the passing rate")
+  eq(passRate(10, 30), 10, "a smaller last stage passes at its own target")
 })
 
 run("design")

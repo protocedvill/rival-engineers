@@ -2618,6 +2618,12 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     relaid[`${p.name}@${p.x},${p.y}`] = true
     relaid[`${p.x},${p.y}`] = true
   }
+  // B611: a pole of the plan's own modules on an evicted pole's tile, too.
+  for (const e of BL.partEntities(layout, { modules: parts.modules, routes: [], poles: [] })) {
+    if (prototypes.entity[e.name]?.type !== "electric-pole") continue
+    relaid[`${e.name}@${math.floor(e.x)},${math.floor(e.y)}`] = true
+    relaid[`${math.floor(e.x)},${math.floor(e.y)}`] = true
+  }
   const queued: Record<number, boolean> = {}
   for (const e of evicted) if (e.valid && e.unit_number !== undefined) queued[e.unit_number] = true
   // D71 (b): built evicted poles are picked up once the plan's new poles stand (make before break, `RT.startBuild`).

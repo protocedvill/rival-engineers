@@ -662,6 +662,45 @@ describe("M5a power and growth", () => {
     destroyFaction("d71b")
   })
 
+  test("B611: a build that evicts a pole line also places its own modules' poles before the old ones are picked up", () => {
+    // pass-fixed seed 8080808, 9.2 h: the way round ran through a new plastic row. Its poles went up with the row, 11
+    // minutes after the old line went.
+    const lab = createLab(16)
+    const f = createFaction("b611", { position: at(lab, 0, 0), crew: 0 })
+    const s = lab.surface
+    const layout = newLayout()
+    const x = math.floor(lab.origin.x)
+    const y = math.floor(lab.origin.y)
+    const row = {
+      id: moduleId("row"),
+      origin: { x: x + 3, y },
+      rect: { x: x + 3, y, w: 3, h: 1 },
+      def: { id: "row", size: { w: 3, h: 1 }, ports: [], entities: [{ name: "wooden-chest", x: 0.5, y: 0.5 }, { name: "small-electric-pole", x: 2.5, y: 0.5 }] },
+    }
+    ;(layout.modules as unknown[]).push(row)
+    const old = s.create_entity({ name: "small-electric-pole", position: { x: x + 0.5, y: y + 0.5 }, force: f.force })!
+    const parts = { modules: [row.id], routes: [], poles: [] }
+    const entry = { id: "b611", surface: s.name, force: f.force, faction: f.name, terrain: "", phase: "done", request: {}, belt: "transport-belt", job: { layout }, startTick: 0, scanTicks: 0, planTicks: 0 } as unknown as PlannerEntry
+    const b = startBuild(entry, { parts, breakAfter: [old], priority: 90 })
+    assert(b.phase === "poles", `the build starts with the row's pole (${b.phase})`)
+    const ghosts = s.find_entities_filtered({ name: "entity-ghost", force: f.force })
+    assert(ghosts.length === 1 && ghosts[0].ghost_name === "small-electric-pole", `only the pole is ghosted ahead (${ghosts.length})`)
+    stepBuild(entry)
+    assert(clearJobFor(f, old) === undefined, "the old pole waits for it")
+    ghosts[0].revive({ raise_revive: true })
+    for (const id of b.poleJobs ?? []) {
+      claim(f.board, [id], 1, game.tick)
+      complete(f.board, id, 1, game.tick)
+    }
+    stepBuild(entry)
+    assert(clearJobFor(f, old) !== undefined, "then it is picked up")
+    // The row's stamp takes the standing pole as it is: no ghost over it, no failure.
+    const r = stampParts(s, f.force, layout, parts, true)
+    assert(r.failed.length === 0, `no failed ghost (${r.failed.join("; ")})`)
+    assert(r.entities.length === 1 && r.entities[0].ghost_name === "wooden-chest", `only the chest is left to build (${r.entities.length})`)
+    destroyFaction("b611")
+  })
+
   test("B483: a replacement pole on ground still to be filled is waited for, and ghosted once the fill is done", () => {
     const lab = createLab(16)
     const f = createFaction("b483", { position: at(lab, 0, 0), crew: 0 })

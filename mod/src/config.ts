@@ -253,6 +253,8 @@ export interface Config {
   factoryLabSizing: string
   /** M6 (SPEC §3): game minutes the last stage's science rate must hold to count as sustained. */
   factorySustainMinutes: number
+  /** D75 / P82: packs a minute of each science that pass; a last stage built for less passes at its own target. */
+  factoryPassRate: number
   /** M6: from this stage on (1-based, 0 = never), new fuel consumers share one fuel producer per cluster (splitter taps). */
   factorySharedProviders: number
   /** M7 (C, proposed): items/s below which a top-up into a belt still feeding its consumer gets no provider (0 = always). */

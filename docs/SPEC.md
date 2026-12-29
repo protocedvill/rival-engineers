@@ -886,7 +886,8 @@ M6a proposals (2026-10-16/17, all **proposed**; evidence in `docs/reports/M6-rep
   cap the 30 + 30 rate). Cluster 1's goals come first (power growth, its green chain, its grows), then cluster 2's labs and
   production.
 - **P31, how "30 + 30 sustained" is measured (proposed, §3):** packs **consumed by the labs** (force item statistics),
-  sampled every game-minute; the bar holds once every pack of the last stage averaged at least its target over
+  sampled every game-minute; the bar holds once every pack of the last stage averaged at least `factory-pass-rate` (30,
+  D75; its own target when that is lower, B612) over
   `factory-sustain-minutes` (30) consecutive minutes (`science-sustained`). With `research-goal-done` that is `v1-done`.
   The scorecard recomputes it from the samples.
 - **P32, shared providers (proposed, B19):** from stage `factory-shared-providers` (1) on and once splitters can be built,

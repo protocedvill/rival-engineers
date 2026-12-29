@@ -859,6 +859,11 @@ export function packsResearched(force: LuaForce): Record<string, number> {
   return out
 }
 
+/** B612: the packs a minute that pass: the passing rate, or the stage's own target when it asks for less. */
+export function passRate(target: number, pass: number): number {
+  return math.min(target, pass)
+}
+
 /** Once per game minute: packs made and used, the `automated:<pack>`, `science-sustained`, `research-goal-done` and `v1-done` milestones. */
 export function sampleScience(ctx: { f: FactoryState; faction: FactionState; force: LuaForce; surface: LuaSurface; tick: number; config: Config }, automated: Record<string, boolean>, mark: (this: void, name: string) => void): void {
   const f = ctx.f
@@ -887,7 +892,7 @@ export function sampleScience(ctx: { f: FactoryState; faction: FactionState; for
   if (sc.samples.length > SCIENCE_MAX_SAMPLES) sc.samples.shift()
   // Automated packs beyond the first (green): its producer is built and the labs used some.
   for (const t of target) if (brain.milestones[`automated:${t.item}`] === undefined && automated[t.item] && used[t.item] >= 10) mark(`automated:${t.item}`)
-  // Sustained: every pack over the window at its target rate.
+  // Sustained: every pack over the window at the passing rate. P82: the last stage is built for more than that (B612).
   const window = ctx.config.factorySustainMinutes
   const n = sc.samples.length
   if (n <= window || target.length === 0) return
@@ -898,7 +903,7 @@ export function sampleScience(ctx: { f: FactoryState; faction: FactionState; for
   for (const t of target) {
     const r = (used[t.item] - (then.used[t.item] ?? 0)) / minutes
     rates[t.item] = r
-    worst = math.min(worst, r / t.perMinute)
+    worst = math.min(worst, r / passRate(t.perMinute, ctx.config.factoryPassRate))
   }
   sc.rates = rates
   if (worst > sc.best) {

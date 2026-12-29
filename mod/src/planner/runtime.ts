@@ -947,9 +947,11 @@ export function stampParts(surface: LuaSurface, force: string, layout: LayoutSta
   for (const id of parts.modules) mods[id] = true
   for (const m of layout.modules) {
     if (!mods[m.id]) continue
-    const placed = stampModule(surface, force, m.def, m.origin, { ghost })
+    const standing: Record<number, boolean> = {}
+    const placed = stampModule(surface, force, m.def, m.origin, { ghost, standing })
     registerModuleBuffers(surface, force, m.def.entities, placed)
     for (let i = 0; i < m.def.entities.length; i++) {
+      if (standing[i] === true) continue
       const e = placed[i]
       if (e === undefined) {
         const me = m.def.entities[i]
@@ -1000,9 +1002,11 @@ export function stampLayout(surface: LuaSurface, force: string, layout: LayoutSt
   const failed: string[] = []
   const failedSpecs: EntitySpec[] = []
   for (const m of layout.modules) {
-    const placed = stampModule(surface, force, m.def, m.origin, { ghost })
+    const standing: Record<number, boolean> = {}
+    const placed = stampModule(surface, force, m.def, m.origin, { ghost, standing })
     registerModuleBuffers(surface, force, m.def.entities, placed)
     for (let i = 0; i < m.def.entities.length; i++) {
+      if (standing[i] === true) continue
       const e = placed[i]
       if (e === undefined) {
         const me = m.def.entities[i]
@@ -1201,9 +1205,12 @@ export function startBuild(entry: PlannerEntry, opts: { fuel?: { item: string; c
   // D71 (b) (user decision in-session 2026-10-30): make before break. Evicted pole lines (`breakAfter`) are picked up
   // only after the plan's new poles stand; until then they keep the modules they served powered (two-faction seed 222:
   // a goal that evicted 22 poles left most of the factory dark for ~30 game-min while its 153-entity build went up).
+  // B611 (`pass-fixed` seed 8080808, 9.2 h): the poles inside the plan's own modules too. The plan counts on them to carry
+  // the power round (`stepPlanPoles`), but they went up with their modules: 182 poles, six mines and rows among them, were
+  // dark for 11 minutes, until a pole of a new plastic row stood.
   const breakAfter = (opts.breakAfter ?? []).filter((e) => e.valid)
   const poleWait: PoleWait = { specs: [], blockers: [] }
-  const poleJobs = breakAfter.length > 0 && opts.parts !== undefined ? placeReplacementPoles(surface, faction, partEntities(entry.job.layout, { modules: [], routes: [], poles: opts.parts.poles }), clearJobs, opts, poleWait) : []
+  const poleJobs = breakAfter.length > 0 && opts.parts !== undefined ? placeReplacementPoles(surface, faction, partEntities(entry.job.layout, { modules: opts.parts.modules, routes: [], poles: opts.parts.poles }), clearJobs, opts, poleWait) : []
   if (poleJobs.length > 0 || poleWait.specs.length > 0) {
     entry.build.phase = "poles"
     entry.build.poleJobs = poleJobs
