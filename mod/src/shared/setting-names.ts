@@ -105,8 +105,6 @@ export const Settings = {
   moduleBufferMinutes: "rival-engineers-module-buffer-minutes",
   mineMovesCapped: "rival-engineers-mine-moves-capped",
   newPiecesFirst: "rival-engineers-new-pieces-first",
-  stockHandMadeBelts: "rival-engineers-stock-hand-made-belts",
-  stockHandMadeBeltParts: "rival-engineers-stock-hand-made-belt-parts",
   rankByLimit: "rival-engineers-rank-by-bottleneck",
   partsFollowRank: "rival-engineers-parts-follow-rank",
   powerFirstShare: "rival-engineers-power-first-share",
