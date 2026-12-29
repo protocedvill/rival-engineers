@@ -1249,7 +1249,8 @@ function touchesLiveLine(surface: LuaSurface, faction: FactionState, spec: Entit
       for (const e of findEntities(surface, { position: { x: spec.x + d[0], y: spec.y + d[1] }, force: faction.force, limit: 4 })) {
         if (!e.valid || !LP.isBelt(e.type) || source?.(math.floor(e.position.x), math.floor(e.position.y)) === true) continue
         const f = DIR_STEP[e.direction as number]
-        if (f !== undefined && e.position.x + f[0] === spec.x && e.position.y + f[1] === spec.y) return true
+        // By the tile looked at, not the entity's middle: a splitter lies on two.
+        if (f !== undefined && d[0] + f[0] === 0 && d[1] + f[1] === 0) return true
       }
     }
   }

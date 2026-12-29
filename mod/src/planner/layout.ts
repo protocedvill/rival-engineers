@@ -1736,19 +1736,26 @@ export function routesLand(layout: LayoutState, rids: string[], to: PortRef): bo
 }
 
 /**
- * B614: the routes the items of `rids` go along, the belts they merge into included, and how many ticks the way takes at
- * `speed` tiles/tick. Pipes take no time.
+ * B614: the routes the items of `rids` go along, the lines they tap and those they merge into included, and how many ticks
+ * the way takes at `speed` tiles/tick (a tapped trunk counts whole). Pipes take no time.
  */
 export function itemWay(layout: LayoutState, rids: string[], speed: (this: void, belt: string) => number): { routes: string[]; ticks: number } {
   const routes: string[] = []
   const seen: Record<string, boolean> = {}
   let ticks = 0
-  for (const rid of rids) {
-    let r: Route | undefined = layout.routes[rid as RouteId]
+  const open: RouteId[] = []
+  for (const rid of rids) open.push(rid as RouteId)
+  while (open.length > 0) {
+    const rid = open.pop()
+    let r: Route | undefined = rid !== undefined ? layout.routes[rid] : undefined
     while (r !== undefined && seen[r.id] !== true) {
       seen[r.id] = true
       routes.push(r.id)
-      if (r.fluid !== undefined) break
+      if (r.tapOf !== undefined) open.push(r.tapOf)
+      if (r.fluid !== undefined) {
+        r = r.joins !== undefined ? layout.routes[r.joins] : undefined
+        continue
+      }
       let tiles = 1
       for (let i = 1; i < r.steps.length; i++) tiles += math.abs(r.steps[i].x - r.steps[i - 1].x) + math.abs(r.steps[i].y - r.steps[i - 1].y)
       ticks += math.ceil(tiles / speed(r.belt))

@@ -156,7 +156,7 @@ export interface FactoryGoal {
   /** Growth goals: the node and units, and their own build (pick up moved entities, then build the new ones). */
   growth?: { node: string; units: number }
   /** A growth or repair build: `poles` (D71 b) stages compatible replacements before the entities in `breakAfter` are picked up. */
-  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; poleWait?: RT.PoleWait; breakAfter?: LuaEntity[]; priority?: number; /** B614: its old line is cut: its belts and pipes go ahead of other building. */ cut?: boolean; /** B596: what its module counted for before a growth raised it. */ before?: LogicalNode["capacity"]; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
+  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; poleWait?: RT.PoleWait; breakAfter?: LuaEntity[]; priority?: number; /** B614: its line is cut (a switch, or a repair of single pieces): its belts and pipes go ahead of other building. */ cut?: boolean; /** B596: what its module counted for before a growth raised it. */ before?: LogicalNode["capacity"]; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
   /** Conflict repairs (M5a.2): reroutes and relocations so far, and a reroute waiting for its pick-ups. */
   repairs?: number
   /** D36 / B2: given up because undergrounds or splitters were worth researching first (planned again after it). */
@@ -1745,12 +1745,11 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     // B614: only the old pieces in the way of the last new ones go before them, and both ahead of other building: the line
     // is cut meanwhile. What else is left of the old line is picked up as ordinary work, and nothing waits for it.
     const old = (b.breakAfter ?? []).filter((e) => e.valid)
+    if (old.some((e) => RT.isLine(e.type))) b.cut = true
     const first: Record<number, boolean> = {}
     for (const e of RT.inTheWay(ctx.surface, ctx.faction, b.add, old)) {
       first[e.unit_number ?? 0] = true
-      const line = RT.isLine(e.type)
-      if (line) b.cut = true
-      b.clearJobs.push(JF.claimClearJob(ctx.faction, e, line ? HELD.SWITCH_JOB_PRIORITY : b.priority ?? ctx.config.factoryBuildPriority))
+      b.clearJobs.push(JF.claimClearJob(ctx.faction, e, b.cut === true ? HELD.SWITCH_JOB_PRIORITY : b.priority ?? ctx.config.factoryBuildPriority))
     }
     for (const e of old) if (first[e.unit_number ?? 0] !== true) JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority)
     b.breakAfter = undefined
@@ -3878,7 +3877,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         reason: why,
         growBuild: staged
           ? { phase: "poles", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs: early, poleWait, breakAfter: old, priority }
-          : { phase: clearJobs.length > 0 ? "clear" : "place", clearJobs, add: plan.add, ghosts: [], placeJobs: [], priority },
+          : { phase: clearJobs.length > 0 ? "clear" : "place", clearJobs, add: plan.add, ghosts: [], placeJobs: [], priority, cut: true },
       }
       f.goals.push(g)
       EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, plan.layout, RT.getPlannerEntry)
@@ -3936,7 +3935,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         rounds: 0,
         reason: r.why,
         // B101: the missing pieces too go through the clear phase (trees in their way are cleared before their ghosts).
-        growBuild: { phase: "clear", clearJobs, add: [...check.misdirected.map((w) => w.spec), ...check.stale.map((s) => s.spec), ...check.missing, ...clogged.map((c) => c.spec)], ghosts: [], placeJobs: [], priority },
+        growBuild: { phase: "clear", clearJobs, add: [...check.misdirected.map((w) => w.spec), ...check.stale.map((s) => s.spec), ...check.missing, ...clogged.map((c) => c.spec)], ghosts: [], placeJobs: [], priority, cut: true },
       }
       f.goals.push(g)
       let turned = check.misdirected.length > 0 ? `, turns ${check.misdirected.length} facing the wrong way (first ${check.misdirected[0].spec.name} at ${check.misdirected[0].spec.x},${check.misdirected[0].spec.y})` : ""
@@ -4004,7 +4003,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
             placed: 0,
             rounds: 0,
             reason: r.why,
-            growBuild: { phase: "clear", clearJobs, add: clog.map((c) => c.spec), ghosts: [], placeJobs: [], priority },
+            growBuild: { phase: "clear", clearJobs, add: clog.map((c) => c.spec), ghosts: [], placeJobs: [], priority, cut: true },
           }
           f.goals.push(g)
           say(`goal ${g.id} empties ${clog.length} belt(s) holding a foreign item or another input on both lanes (first ${clog[0].spec.owner} at ${clog[0].spec.x},${clog[0].spec.y}) (B340, B107, B124)`)
@@ -4020,7 +4019,8 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       for (const id of f.graph.edgeOrder) {
         const o = f.graph.edges[id]
         if (o === undefined || o.kind !== "belt" || o.to !== rep.to || o.toPort !== rep.toPort || o.item !== rep.item) continue
-        arrives = math.max(arrives, o.measuredRate ?? 0)
+        // A reading of the belts before their last rebuild says nothing.
+        if (!LG.readTooEarly(o)) arrives = math.max(arrives, o.measuredRate ?? 0)
         const to = LG.connectModule(f.graph, o.to, (m: string) => LO.findModule(f.layout, m) !== undefined) ?? o.to
         if (o.toPort !== undefined && !LO.routesLand(f.layout, o.physical, { module: to, port: o.toPort })) astray++
       }
