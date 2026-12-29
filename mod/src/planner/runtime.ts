@@ -30,6 +30,7 @@ import { buildGraph, FactoryGraph } from "./graph"
 import { claimed, otherClaims, otherOreFields } from "../world/claims"
 import { boxTiles, CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, OWN, Rect, ROCK, isWet, TerrainView, tkey, TREE, unionRect, UNKNOWN, Vec, WATER } from "./grid"
 import { findModule, isPoleTag, layoutMargins, LayoutState } from "./layout"
+import type { LogicalGraph } from "./logical"
 import { newPlanJob, PlanJob, PlanRequest, stepPlan } from "./plan"
 import { LayoutPolicy, selectPolicy } from "./policy"
 import { markDirty, newTerrain, requestArea, stepTerrain, terrainReady, terrainView } from "./terrain"
@@ -37,7 +38,7 @@ import { chunkKnown, KnownGround } from "../strategy/arms"
 import { countWork, findEntities } from "../work"
 import { blastItemFor, canBlastFor, canFillFor, fillItemFor, fillReachTiles, obstacleTypes } from "../character/cliffs"
 import { takeable } from "../jobs/supply"
-import { expandRecipe, handRecipe } from "../strategy/catalog"
+import { expandRecipe, handRecipe, productAmount } from "../strategy/catalog"
 import { cache as registerCache } from "../cache-registry"
 import { present } from "../shared/present"
 
@@ -301,8 +302,10 @@ function natural(item: string): boolean {
  * game-hours in its clear phase for a capsule nothing could make while the stage waited for the mine. The item is in
  * stock, or every leaf of its hand-craft chain is covered by the stock, mined (resources, trees, rocks), smelted from
  * ore, or made by a built module of the faction's factory.
+ *
+ * B615: for `amount` of it, what the stock lacks must have a source. `from`: the factory asking and what its crew can take.
  */
-export function itemSourced(faction: FactionState, force: LuaForce, item: string | undefined): boolean {
+export function itemSourced(faction: FactionState, force: LuaForce, item: string | undefined, amount = 1, from?: { stock: Record<string, number>; graph: LogicalGraph }): boolean {
   if (item === undefined) return false
   const hand = handRecipe(force, item)
   const catalog = faction.brain?.catalog
@@ -313,30 +316,32 @@ export function itemSourced(faction: FactionState, force: LuaForce, item: string
     for (const [k] of pairs(expandRecipe(force, hand.recipe, 1, undefined, 0, {}).raw)) if (!dug(k as string)) all = false
     if (all) return true
   }
+  const before = from?.stock ?? takeableStock(faction)
+  const lacking = amount - (before[item] ?? 0)
+  if (lacking <= 0) return true
   const have: Record<string, number> = {}
-  for (const h of takeable(faction, getConfig().supplyMinTake)) have[h.item] = (have[h.item] ?? 0) + h.amount
-  if ((have[item] ?? 0) >= 1) return true
-  const before: Record<string, number> = {}
-  for (const [k, v] of pairs(have)) before[k as string] = v
-  const raw: Record<string, number> = hand !== undefined && hand.enabled ? expandRecipe(force, hand.recipe, 1, undefined, 0, have).raw : { [item]: 1 }
-  let made: Record<string, boolean> | undefined
+  for (const [k, v] of pairs(before)) have[k as string] = v
+  const made: Record<string, boolean> = {}
+  const graph = from?.graph ?? storage.factories?.[faction.name]?.graph
+  for (const id of graph?.nodeOrder ?? []) {
+    const node = graph!.nodes[id]
+    if (node === undefined || node.lifecycle !== "built") continue
+    for (const o of node.capacity.outputs) made[o.item] = true
+  }
+  if (made[item] === true) return true
+  const raw: Record<string, number> = hand !== undefined && hand.enabled ? expandRecipe(force, hand.recipe, math.ceil(lacking / productAmount(hand.recipe, item)), undefined, 0, have).raw : { [item]: lacking }
   for (const [k, n] of pairs(raw)) {
     const it = k as string
-    if ((before[it] ?? 0) >= n || dug(it)) continue
-    if (made === undefined) {
-      made = {}
-      const graph = storage.factories?.[faction.name]?.graph
-      if (graph !== undefined) {
-        for (const id of graph.nodeOrder) {
-          const node = graph.nodes[id]
-          if (node === undefined || node.lifecycle !== "built") continue
-          for (const o of node.capacity.outputs) made[o.item] = true
-        }
-      }
-    }
-    if (made[it] !== true) return false
+    if ((before[it] ?? 0) < n && !dug(it) && made[it] !== true) return false
   }
   return true
+}
+
+/** What the crew can take now, per item (`takeable`). */
+export function takeableStock(faction: FactionState): Record<string, number> {
+  const have: Record<string, number> = {}
+  for (const h of takeable(faction, getConfig().supplyMinTake)) have[h.item] = (have[h.item] ?? 0) + h.amount
+  return have
 }
 
 /** Entity types `faction`'s builds clear off their tiles first (`character/cliffs.ts` `obstacleTypes`). */

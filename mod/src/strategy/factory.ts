@@ -8,6 +8,7 @@ import { FactionState } from "../jobs/types"
 import * as LIB from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { ModuleDef } from "../modules/types"
+import type { CanMake } from "../modules/upgrade"
 import type { BuildParts, EntitySpec } from "../planner/build-list"
 import * as BL from "../planner/build-list"
 import * as GROW from "../planner/grow"
@@ -1295,10 +1296,22 @@ function startGoal(ctx: Ctx, spec: GoalSpec, site?: FactoryGoal["site"], anchor?
  * cluster is the remedy, M5b/M6).
  */
 /** D82 a: whether the faction can make entity `name` now (the recipe of its item is enabled). */
-function canMakeEntity(ctx: Ctx): (this: void, name: string) => boolean {
-  return (name) => {
-    const item = prototypes.entity[name]?.items_to_place_this?.[0]?.name
-    return item !== undefined && ctx.force.recipes[item]?.enabled === true
+/**
+ * What an in-place upgrade may use: a better entity whose recipe is unlocked and whose parts are in stock or being made.
+ * B615: the unlocked recipe alone was enough. Steel furnaces were asked for before anything made steel: the upgrades waited
+ * `stall-ticks`, held everything planned after them, and were rolled back.
+ */
+function canMakeEntity(ctx: Ctx): CanMake {
+  let stock: Record<string, number> | undefined
+  const known: Record<string, boolean> = {}
+  return (name, count) => {
+    const key = `${name}|${count}`
+    if (known[key] === undefined) {
+      const item = prototypes.entity[name]?.items_to_place_this?.[0]?.name
+      const unlocked = item !== undefined && ctx.force.recipes[item]?.enabled === true
+      known[key] = unlocked && RT.itemSourced(ctx.faction, ctx.force, item, count, { stock: (stock ??= RT.takeableStock(ctx.faction)), graph: ctx.f.graph })
+    }
+    return known[key]
   }
 }
 

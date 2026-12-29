@@ -8,7 +8,7 @@ import { expandMoves } from "../modules/build"
 import { laneCapacity } from "../modules/generators"
 import { positionKey, transformModule } from "../modules/geometry"
 import { ModuleDef, Rate } from "../modules/types"
-import { cachedUpgrade, inPlaceSwaps, upgradePairs, withLegacyCellGrowth } from "../modules/upgrade"
+import { cachedUpgrade, CanMake, inPlaceSwaps, upgradePairs, withLegacyCellGrowth } from "../modules/upgrade"
 import type { ModuleId, PoleId, RouteId } from "../shared/ids"
 import { ProtoFacts } from "../modules/facts"
 import { beltTiers, BeltTier } from "./capacity"
@@ -628,7 +628,7 @@ function rateOf(rs: Rate[], item: string): number {
 }
 
 /** D82 a: the in-place upgrade of built module `id` (`modules/upgrade.ts`), or undefined when it has none. */
-export function upgradeFor(layout: LayoutState, id: string, facts: ProtoFacts, canMake: (this: void, entity: string) => boolean): ModuleDef | undefined {
+export function upgradeFor(layout: LayoutState, id: string, facts: ProtoFacts, canMake: CanMake): ModuleDef | undefined {
   const m = findModule(layout, id)
   if (m === undefined || m.minePlan !== undefined) return undefined
   const up = cachedUpgrade(m.canonical, facts, canMake)
@@ -640,7 +640,7 @@ export function upgradeFor(layout: LayoutState, id: string, facts: ProtoFacts, c
  * rect and ports; its entities are swapped one for one where they stand (and the ones it no longer needs are picked
  * up), so no route or pole changes.
  */
-export function planUpgrade(base: LayoutState, id: string, facts: ProtoFacts, canMake: (this: void, entity: string) => boolean, corridor: number): UpgradePlan {
+export function planUpgrade(base: LayoutState, id: string, facts: ProtoFacts, canMake: CanMake, corridor: number): UpgradePlan {
   const layout = cloneLayout(base)
   const m = findModule(layout, id)
   if (m === undefined || m.minePlan !== undefined) return { ok: false, reason: `no upgradable module ${id}`, layout: base, swaps: [], remove: [] }
