@@ -386,6 +386,18 @@ test("B339: a mine whose drills are mostly dry is the cause of a starved consume
   eq(r.remedies.filter((x) => x.kind === "repair" && x.edge === "ore-b").length, 1, "the route is repaired")
 })
 
+test("P144 review: a mine with a few dry drills whose belt lost a piece: the belt is repaired", () => {
+  const g = newGraph()
+  const m = (item: string, out: number, states: StateShares, missing: Record<string, number>): Partial<LogicalNode> => ({
+    measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item, perSecond: out }], machines: 4, states, missing },
+  })
+  node(g, "mine", "outpost", "iron-ore", 2, st({ working: 0.55, starved: 0.3, blocked: 0.15 }), 0, m("iron-ore", 1.2, st({ working: 0.55, starved: 0.3, blocked: 0.15 }), { depleted: 0.3 }))
+  node(g, "smelt", "module", "iron-plate", 2, st({ starved: 1 }), 0, m("iron-plate", 0, st({ starved: 1 }), { "iron-ore": 1 }))
+  belt(g, "ore", "mine", "smelt", "iron-ore", 2, { rate: 0, from: 0, to: 0 })
+  const { r } = settle(g)
+  eq(r.remedies.map((x) => `${x.kind}:${x.edge ?? x.node}`).join(","), "repair:ore", g.nodes.smelt.cause?.why)
+})
+
 test("B463: a mine with a few dry drills whose others never stop runs flat out and grows", () => {
   // yf34 seed 46464, 8.2 h: 1 of n55's 4 drills dry, 1.5/s made against a stale plan of 0.68/s, its smelter 65% short.
   const mk = (working: number, dry: number): ReturnType<typeof reconcile> => {
