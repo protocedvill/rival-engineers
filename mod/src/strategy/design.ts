@@ -3046,12 +3046,15 @@ function promoteEdge(ctx: DesignContext, e: DesignEdge, belt: string): void {
 }
 
 /** B609: the belts `supplyPass` raised are checked as the design's own were: a faster tier where the load asks for one. */
-function checkRaised(ctx: DesignContext, edges: DesignEdge[], raised: DesignEdge[], overflow: Record<string, string>, asked?: Record<string, number>): void {
+function checkRaised(ctx: DesignContext, nodes: DesignNode[], edges: DesignEdge[], raised: DesignEdge[], overflow: Record<string, string>, asked?: Record<string, number>): void {
   const tier = ctx.tiers[0]
   if (tier === undefined || raised.length === 0) return
-  // A raw feed is laid for its consumer's full rate and only partly asked for; raised above that, all of it is.
+  // A raw feed is laid for its consumer's full rate and asked for in part: a larger part of a raised consumer's, all of it at most.
   asked = { ...(asked ?? {}) }
-  for (const e of raised) asked[e.to] = 1
+  for (const n of nodes) {
+    const part = asked[n.role]
+    if (part !== undefined && n.capacity > EPS) asked[n.role] = math.max(part, math.min(1, n.need / n.capacity))
+  }
   const available = availableTiers(ctx.tiers, ctx.researched)
   for (const e of raised) {
     if (isCrew(e) || ctx.facts.isFluid?.(e.item) === true) continue
@@ -3393,7 +3396,7 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
       if (rate > cap + EPS) errors.push(`${n.role}: ${item} outgoing ${rate}/s exceeds ${cap}/s`)
     }
   }
-  checkRaised(ctx, edges, supplyPass(ctx, nodes, edges), overflow, asked)
+  checkRaised(ctx, nodes, edges, supplyPass(ctx, nodes, edges), overflow, asked)
   takeCrewEdges(target, nodes, edges)
   for (const n of nodes) stampNodeFacts(n)
   servesByFeeds(nodes, edges)
@@ -3499,11 +3502,15 @@ function labCount(def: ModuleDef | undefined, lab: string): number | undefined {
 /** What built node `have` would make upgraded to `up`: a mine's productivity counts, up to what its new belt carries (B610). */
 function upgradedRate(tiers: BeltTier[], have: LogicalNode, def: ModuleDef | undefined, up: ModuleDef): number {
   const base = rateIn(up.rates.outputs, have.item ?? "")
+  return base * mineGain(base, have.drillGain, outletAfter(tiers, have, def, up))
+}
+
+/** What the belt out of mine `have` carries once its module is `up` instead of `def`. */
+export function outletAfter(tiers: BeltTier[], have: LogicalNode, def: ModuleDef | undefined, up: ModuleDef): number | undefined {
   const carries = (m: ModuleDef | undefined): number | undefined => (typeof m?.params?.belt === "string" ? tierByBelt(tiers, m.params.belt)?.laneCapacity : undefined)
   const was = carries(def)
   const now = carries(up)
-  const outlet = have.outlet !== undefined && was !== undefined && now !== undefined ? (have.outlet * now) / was : have.outlet
-  return base * mineGain(base, have.drillGain, outlet)
+  return have.outlet !== undefined && was !== undefined && now !== undefined ? (have.outlet * now) / was : have.outlet
 }
 
 export function diffDesign(d: Design, g: LogicalGraph, canonical: (this: void, node: string) => ModuleDef | undefined, upgraded?: (this: void, node: string) => ModuleDef | undefined): DesignDiff {

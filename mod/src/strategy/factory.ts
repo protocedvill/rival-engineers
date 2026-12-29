@@ -1351,6 +1351,8 @@ function startUpgrade(ctx: Ctx, gr: NonNullable<GoalSpec["growth"]>): boolean {
   f.goals.push(g)
   f.layout = plan.layout
   const m = LO.findModule(f.layout, gr.node)!
+  // B610: a faster belt out lets more of a mine's productivity through, before it is measured again too.
+  node.outlet = DS.outletAfter(RT.tiers(), node, plan.prev, m.canonical)
   LG.setNodeDef(node, m.canonical)
   node.lifecycle = "building"
   node.goal = g.id
@@ -1418,8 +1420,10 @@ export function upgradeUnfinished(ctx: Ctx, g: FactoryGoal, stalled = false): bo
       return true
     }
     const node = ctx.f.graph.nodes[g.growth?.node ?? ""]
+    const upgradedDef = LO.findModule(ctx.f.layout, g.growth?.node ?? "")?.canonical
     GROW.setModuleDef(ctx.f.layout, g.growth?.node ?? "", up.prev, prototypeFacts, policyFor(ctx.config).corridor.preferred)
     if (node !== undefined) {
+      node.outlet = DS.outletAfter(RT.tiers(), node, upgradedDef, up.prev)
       LG.setNodeDef(node, up.prev)
       CS.setValue((ctx.f.constraints ??= {}), "noUpgrade", node.id, 1)
     }

@@ -1,6 +1,6 @@
 import { findModule, newLayout } from "../src/planner/layout"
 import { addNode, LogicalNode, newGraph, designGraphKey, outputShare, rateIn, setMineGain, setNodeDef, standingShare, withoutGain } from "../src/planner/logical"
-import { diffDesign } from "../src/strategy/design"
+import { diffDesign, outletAfter } from "../src/strategy/design"
 import type { FactoryState } from "../src/strategy/factory"
 import { builtLabCounts, providerCaps } from "../src/strategy/stage"
 import { generate } from "../src/modules/generators"
@@ -104,6 +104,11 @@ test("B610: a mine with a full belt is not grown by drills; a faster belt is wor
   eq(diffDesign(want, g, () => def).grow[0].units, -1, "more drills on a full belt add nothing: another mine makes the rest")
   const fast = { ...def, params: { ...def.params, belt: "fast-transport-belt" } }
   eq(diffDesign(want, g, () => def, () => fast).grow[0].upgrade, true, "on a belt twice as fast the same drills make more")
+  // Its belt full without any bonus: the upgrade counts as soon as the module is the new one.
+  setMineGain(n, 0.5, base)
+  n.outlet = outletAfter(beltTiers(F), n, def, fast)
+  setNodeDef(n, fast)
+  near(rateIn(n.capacity.outputs, "iron-ore"), base * 1.5, 1e-9, "all of the bonus on the faster belt")
   setMineGain(n, 0.2, base * 3)
   ok(diffDesign(want, g, () => def).grow[0].units > 0, "with room on the belt it grows")
 })

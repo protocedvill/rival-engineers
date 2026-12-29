@@ -277,7 +277,7 @@ export function rateIn(list: Rate[], item: string): number {
 export function setNodeDef(n: LogicalNode, def: { id: string; rates: { inputs: Rate[]; outputs: Rate[] } }): void {
   const share = n.builtShare ?? 1
   const part = (rates: Rate[], by: number): Rate[] => (by === 1 ? rates : rates.map((r) => ({ ...r, perSecond: r.perSecond * by })))
-  if (n.gain !== undefined && n.item !== undefined) n.gain = mineGain(rateIn(def.rates.outputs, n.item) * share, n.drillGain, n.outlet)
+  if (n.drillGain !== undefined && n.item !== undefined) n.gain = mineGain(rateIn(def.rates.outputs, n.item) * share, n.drillGain, n.outlet)
   n.capacity = { inputs: part(def.rates.inputs, share), outputs: part(def.rates.outputs, share * (n.gain ?? 1)) }
   if (n.kind === "power") n.powerW = rateIn(n.capacity.outputs, "electricity")
   n.module = def.id
