@@ -106,6 +106,8 @@ export interface LogicalNode {
   gain?: number
   /** B610: the same without the belt's limit: how fast its drills mine while they work. */
   drillGain?: number
+  /** B610: what its belt out carries (items/s): more drills add nothing beyond it. */
+  outlet?: number
   /** Electric demand at full speed (W); generators: supply (W). */
   powerW: number
   lifecycle: NodeLifecycle
@@ -275,9 +277,15 @@ export function rateIn(list: Rate[], item: string): number {
 export function setNodeDef(n: LogicalNode, def: { id: string; rates: { inputs: Rate[]; outputs: Rate[] } }): void {
   const share = n.builtShare ?? 1
   const part = (rates: Rate[], by: number): Rate[] => (by === 1 ? rates : rates.map((r) => ({ ...r, perSecond: r.perSecond * by })))
+  if (n.gain !== undefined && n.item !== undefined) n.gain = mineGain(rateIn(def.rates.outputs, n.item) * share, n.drillGain, n.outlet)
   n.capacity = { inputs: part(def.rates.inputs, share), outputs: part(def.rates.outputs, share * (n.gain ?? 1)) }
   if (n.kind === "power") n.powerW = rateIn(n.capacity.outputs, "electricity")
   n.module = def.id
+}
+
+/** B610: what mining productivity (`drills`) multiplies a mine's own rate `base` by, up to what its belt out carries. */
+export function mineGain(base: number, drills = 1, outlet = math.huge): number {
+  return base > 0 ? math.max(1, math.min(drills, outlet / base)) : 1
 }
 
 /**
@@ -290,7 +298,8 @@ export function setMineGain(n: LogicalNode, bonus: number, belt: number): void {
   const base = n.item !== undefined ? rateIn(n.capacity.outputs, n.item) / old : 0
   if (base <= 0) return
   n.drillGain = 1 + bonus
-  const gain = math.max(1, math.min(1 + bonus, belt / base))
+  n.outlet = belt
+  const gain = mineGain(base, n.drillGain, belt)
   if (math.abs(gain - old) < 1e-9) return
   n.capacity = { inputs: n.capacity.inputs, outputs: withoutGain(n).outputs.map((r) => ({ ...r, perSecond: r.perSecond * gain })) }
   n.gain = gain

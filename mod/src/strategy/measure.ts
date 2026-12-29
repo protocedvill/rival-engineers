@@ -590,7 +590,8 @@ function mineCapacity(n: LogicalNode, layout: LayoutState, machines: Machine[], 
   for (const mc of machines) if (mc.kind !== "drill") return
   const def = findModule(layout, n.id)?.canonical
   if (def === undefined) return
-  const lanes = def.params?.sides === 1 ? 1 : 2
+  // A whole-patch mine keeps the `sides` of the strip it was planned from; its lines have drills on both.
+  const lanes = def.params?.sides === 1 && def.params.wholePatch !== 1 ? 1 : 2
   let belt = 0
   for (const p of def.ports) {
     if (p.kind !== "belt-out" || p.item !== n.item) continue

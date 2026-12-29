@@ -7,7 +7,8 @@ import { generate } from "../src/modules/generators"
 import { ModuleDef } from "../src/modules/types"
 import { commitModule } from "../src/planner/layout"
 import { moduleId } from "../src/shared/ids"
-import { eq, near, run, test } from "./harness"
+import { beltTiers } from "../src/planner/capacity"
+import { eq, near, ok, run, test } from "./harness"
 import { vanillaFacts as F } from "./vanilla-facts"
 
 // T1: B596, what a module counts for once its growth was given up (T2: conflicts "B596").
@@ -86,6 +87,25 @@ test("B610: a mine's capacity and measured output hold the force's mining produc
   near(made(), base, 1e-9, "no more than the belt carries")
   near(outputShare(n, 1 / 1.3), 1, 1e-9, "drills working 77%: a full belt")
   near(outputShare(n, 1), 1, 1e-9, "never above what the belt carries")
+  // Review: grown on the same belt, it makes no more than that belt carries, before it is measured again too.
+  setMineGain(n, 0.5, base * 1.25)
+  const grown = { ...def, rates: { ...def.rates, outputs: def.rates.outputs.map((r) => ({ ...r, perSecond: r.perSecond * 1.1 })) } }
+  setNodeDef(n, grown)
+  near(made(), base * 1.25, 1e-9, "the belt still limits it")
+})
+
+test("B610: a mine with a full belt is not grown by drills; a faster belt is worth the upgrade", () => {
+  const def = generate(F, "mining-outpost", { resource: "iron-ore", rows: 4, sides: 2 }) as ModuleDef
+  const base = rateIn(def.rates.outputs, "iron-ore")
+  const g = newGraph()
+  const n = addNode(g, node("mine", def, { kind: "outpost", item: "iron-ore" }))
+  const want = { tiers: beltTiers(F), nodes: [{ role: "mine", kind: "outpost", generator: "mining-outpost", params: {}, def, item: "iron-ore", need: base * 1.4, capacity: base, inputs: [], powerW: 0, cluster: 1 }], edges: [] } as never
+  setMineGain(n, 0.5, base * 1.25)
+  eq(diffDesign(want, g, () => def).grow[0].units, -1, "more drills on a full belt add nothing: another mine makes the rest")
+  const fast = { ...def, params: { ...def.params, belt: "fast-transport-belt" } }
+  eq(diffDesign(want, g, () => def, () => fast).grow[0].upgrade, true, "on a belt twice as fast the same drills make more")
+  setMineGain(n, 0.2, base * 3)
+  ok(diffDesign(want, g, () => def).grow[0].units > 0, "with room on the belt it grows")
 })
 
 run("give-up")

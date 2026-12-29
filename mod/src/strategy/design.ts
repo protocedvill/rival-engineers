@@ -23,7 +23,7 @@ import { encodeWells } from "../modules/generators"
 import { CHEM_ROW_MAX_PLANTS, ENGINE_CELL_MAX_COUNT, GeneratorName, SOLAR_MAX_UNITS, smelterMaxFurnaces } from "../modules/generators"
 import { ModuleDef, Rate } from "../modules/types"
 import { availableTiers, BeltTier, decideOverflow, OverflowDecision, tierByBelt } from "../planner/capacity"
-import { edgeByRole, FeedNext, labsStanding, LogicalGraph, nodeByRole, NodeKind, rateIn } from "../planner/logical"
+import { edgeByRole, FeedNext, labsStanding, LogicalGraph, LogicalNode, mineGain, nodeByRole, NodeKind, rateIn } from "../planner/logical"
 import { requiredRates, SupplyEdge, SupplyNode } from "./growth-plan"
 import { LayoutPolicy } from "../planner/policy"
 import { familyOfRole as roleFamily, nodeServes, rolePower, stampNodeFacts } from "./node-facts"
@@ -3049,6 +3049,9 @@ function promoteEdge(ctx: DesignContext, e: DesignEdge, belt: string): void {
 function checkRaised(ctx: DesignContext, edges: DesignEdge[], raised: DesignEdge[], overflow: Record<string, string>, asked?: Record<string, number>): void {
   const tier = ctx.tiers[0]
   if (tier === undefined || raised.length === 0) return
+  // A raw feed is laid for its consumer's full rate and only partly asked for; raised above that, all of it is.
+  asked = { ...(asked ?? {}) }
+  for (const e of raised) asked[e.to] = 1
   const available = availableTiers(ctx.tiers, ctx.researched)
   for (const e of raised) {
     if (isCrew(e) || ctx.facts.isFluid?.(e.item) === true) continue
@@ -3493,6 +3496,16 @@ function labCount(def: ModuleDef | undefined, lab: string): number | undefined {
   return n
 }
 
+/** What built node `have` would make upgraded to `up`: a mine's productivity counts, up to what its new belt carries (B610). */
+function upgradedRate(tiers: BeltTier[], have: LogicalNode, def: ModuleDef | undefined, up: ModuleDef): number {
+  const base = rateIn(up.rates.outputs, have.item ?? "")
+  const carries = (m: ModuleDef | undefined): number | undefined => (typeof m?.params?.belt === "string" ? tierByBelt(tiers, m.params.belt)?.laneCapacity : undefined)
+  const was = carries(def)
+  const now = carries(up)
+  const outlet = have.outlet !== undefined && was !== undefined && now !== undefined ? (have.outlet * now) / was : have.outlet
+  return base * mineGain(base, have.drillGain, outlet)
+}
+
 export function diffDesign(d: Design, g: LogicalGraph, canonical: (this: void, node: string) => ModuleDef | undefined, upgraded?: (this: void, node: string) => ModuleDef | undefined): DesignDiff {
   const missing: DesignNode[] = []
   const grow: Growth[] = []
@@ -3540,11 +3553,13 @@ export function diffDesign(d: Design, g: LogicalGraph, canonical: (this: void, n
     const up = have.lifecycle === "built" ? upgraded?.(have.id) : undefined
     // B610: a module's rates hold no mining productivity, the built mine's capacity does.
     const gain = have.gain ?? 1
-    if (up !== undefined && rateIn(up.rates.outputs, n.item) * gain > cap + 1e-6) {
+    if (up !== undefined && upgradedRate(d.tiers ?? [], have, def, up) > cap + 1e-6) {
       grow.push({ role: n.role, node: have.id, units: 0, need: n.need, have: cap, upgrade: true })
       continue
     }
-    const units = def !== undefined ? unitsFor(def, n.item, (n.need - cap) / gain) : undefined
+    // B610: nor do more drills help a mine whose belt out is full.
+    const full = have.outlet !== undefined && cap >= have.outlet - 1e-6
+    const units = def !== undefined && !full ? unitsFor(def, n.item, (n.need - cap) / gain) : undefined
     // `units = -1` means this provider has no expansion unit. The caller records it as a fixed-capacity group member
     // and the design plans a parallel provider for the residual (B60); this provider is never deconstructed for it.
     grow.push({ role: n.role, node: have.id, units: units ?? -1, need: n.need, have: cap })
