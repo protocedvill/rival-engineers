@@ -64,6 +64,31 @@ test("B531: the labs get a second red science row once their port may merge agai
   ok(red(undefined) > 0.6, "forgotten: the whole need is planned")
 })
 
+test("B609: the belts into a row are planned for what the row is planned to use", () => {
+  // Before, a row raised for the crew's draw kept the belts of its first size (steel at 1.25 iron/s on a belt planned for
+  // 0.017), and one with ore booked for the whole smelter lost that booking.
+  for (const name of ["b450-seed3333-solar", "arena/b376-s11-min480", "arena/b376-s3333-min720"]) {
+    const c = load(name)
+    const d = design(contextOf(c), c.target)
+    const bad: string[] = []
+    let checked = 0
+    for (const n of d.nodes) {
+      const need: Record<string, number> = {}
+      for (const p of n.inputs) need[p.item] = (need[p.item] ?? 0) + p.rate
+      for (const item of Object.keys(need).sort()) {
+        const feeds = d.edges.filter((e) => e.to === n.role && e.item === item)
+        // No belt: the crew brings it. A supplier that cannot grow gives what it makes.
+        if (feeds.length === 0 || feeds.some((e) => c.ctx.providerShort?.[e.from] === true)) continue
+        checked++
+        const planned = feeds.reduce((sum, e) => sum + e.rate, 0)
+        if (math.abs(planned - need[item]) > (c.ctx.minTopUp ?? 0) + 1e-4) bad.push(`${n.role} ${item}: ${need[item]} on ${planned}`)
+      }
+    }
+    ok(checked > 50, `${name}: ${checked} inputs checked`)
+    eq(bad.join("; "), "", name)
+  }
+})
+
 test("B450: a solar field brings the rows its buildings come from, whichever pass plans it (uf27 seed 3333, 5.25 h)", () => {
   // The steam design's extra stock rows raised its power need, and only then was solar the faster choice: the field came
   // without an accumulator row and its goal stood for 10 game-hours.

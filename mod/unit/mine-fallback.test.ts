@@ -2,7 +2,7 @@
 // (user direction in-session 2026-12-18: "393, can fall back to multiple mines that merge together").
 
 import { miningOutpost } from "../src/modules/generators"
-import { asciiTerrain, TerrainView } from "../src/planner/grid"
+import { asciiTerrain } from "../src/planner/grid"
 import { newLayout } from "../src/planner/layout"
 import { deadKey, freeOrePatches, freePatchRate, placeNow } from "../src/planner/placement"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
@@ -131,35 +131,6 @@ test("P77 (a): ragged remains hold ore tiles but no drill's coverage; a solid pa
   const both = freePatchRate(state, terrain, p, "iron-ore", [solid.keys, ragged.keys, solid.keys], drill, 0.5, 5)
   eq(both.searched, 2, "stops after the solid patch")
   eq(both.rate, s.drills * 0.5, "at 0.5/s a drill")
-})
-
-// P100 / B495 (rr68 seed 1264816): copper mines kept going to the same 20x25 tiles, worked out hours before.
-test("P100: a mine goes to ground that lasts, if there is any in the region; else where it went before", () => {
-  // Near patch nearly emptied, far patch rich.
-  const rows = field(200, 60)
-  ore(rows, 20, 10, 31, 31)
-  ore(rows, 150, 10, 161, 31)
-  const amount = (near: number, far: number): TerrainView => ({ ...asciiTerrain(rows), oreLeft: (x, _y) => (x < 100 ? near : far) })
-  const req = { id: "mine", def: mine(4), targets: {}, center: { x: 5, y: 20 }, region: { x: 0, y: 0, w: 200, h: 60 } }
-  const keep = (): LayoutPolicy => ({ ...policy(), placement: { ...policy().placement, mineMinHours: 4 } })
-  const at = (terrain: TerrainView, p: LayoutPolicy): number => {
-    const s = placeNow(req, newLayout(), terrain, p)
-    eq(s.phase, "done", `placed (${s.reason})`)
-    return s.result!.origin.x
-  }
-  ok(at(amount(20, 3000), policy()) < 100, "off: the near patch, however little it holds")
-  ok(at(amount(20, 3000), keep()) > 100, "on: the far patch")
-  ok(at(amount(3000, 3000), keep()) < 100, "the near one while it is rich")
-  ok(at(amount(20, 20), keep()) < 100, "nothing lasts: as before")
-  ok(at(asciiTerrain(rows), keep()) < 100, "amounts not known: as before")
-  // One patch, its west half emptied: the mine stands on the east half.
-  const half = field(120, 60)
-  ore(half, 20, 10, 61, 31)
-  const split: TerrainView = { ...asciiTerrain(half), oreLeft: (x, _y) => (x < 40 ? 20 : 3000) }
-  const r = { ...req, region: { x: 0, y: 0, w: 120, h: 60 } }
-  const old = placeNow(r, newLayout(), split, policy()).result!.origin.x
-  const now = placeNow(r, newLayout(), split, keep()).result!.origin.x
-  ok(now > old && now >= 36, `on the full half (x ${now}, without the rule ${old})`)
 })
 
 run("mine-fallback")

@@ -2079,6 +2079,8 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 
 | Name | Where | Value | Why | Setting? |
 |---|---|---|---|---|
+| Priority of the pieces that close a cut line (B614) | `jobs/held.ts` `SWITCH_JOB_PRIORITY` | 99 | ahead of all other building (90-95), just below power (100). The user approved the order in-session 2026-12-29; the number is proposed | no |
+| Packs a minute that pass (B612) | setting `rival-engineers-factory-pass-rate` | 30 | D75's number, confirmed by the user in-session 2026-12-29; the check used the 33/min the last stage is built for | yes |
 | How full a belt may be planned (D25, B559) | setting `rival-engineers-belt-utilization` | 1 (was 0.99) | 0.99 made every line at exactly 15/s fast: 66 of 5,497 lines in 52 saved designs. Rates already hold the 1.1 design margin. One limit for every item, and the number 1, confirmed by the user in-session 2026-12-27 | yes |
 | Minutes until a build nobody works on gets a turn (P131) | setting `rival-engineers-crew-neglected-build-minutes` | 30 | also how long the turn may go on making parts before it leaves with what there is. Most builds are up in 5-17 min (median by distance), so 30 min without one finished job is far outside the usual. Agent value, approved by the user in-session 2026-12-27 | yes |
 | Raw ore's worth of spare stock in a mall chest (P112) | `rival-engineers-mall-spare-ore` | 1000 (on for every mall chest since 2026-12-28) | the spare is at most as much again as the most ever needed at once; 1,000 ore cuts it to 37 assemblers or 36 drills, so each fills 2 stacks at the peaks seen (46 and 64) instead of 32. Agent guess; the rule (need and cost) is the user's, 2026-12-24 | yes |
@@ -2086,7 +2088,6 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 | Share of power in use from which power builds go first (P105) | `rival-engineers-power-first-share` | 0.8 by default, no off value (user, 2026-12-27) | the one case built 18 MW of steam and 26.5 MW of solar at 0.58 in use; 0.8 leaves a fifth in hand while a plant goes up. A machine without power counts as short whatever the share. Agent guess, to compare | yes |
 | Share of power in use from which power growths hold other goals (P117) | `rival-engineers-power-grows-first-share` | 0 (off); 0.8 in the comparison run | P105's number for the growth queue: in 15 games the plants ran at 18-39% on average, never above 70%, while a power growth held the others. Agent guess, to compare | yes |
 | Stacks each chest of the roboport row keeps (P118) | `mall-stock.ts` `ROBOPORT_CHEST_STACKS` | 1 (10 roboports) | the row is planned to stock 10 and made 65 (B536). User, in-session 2026-12-25 | no |
-| Hours a new mine's ore must last (P100) | `rival-engineers-mine-min-hours` | 0 (off); 4 in the comparison run | 56% of the mines put on an earlier mine's ground were short or worked out within 2 h; 4 h is a quarter of the 16 h game. Suggested by the agent, approved with P100 (user, 2026-12-24); not shortened near the end of a game, which the mod cannot know | yes |
 | Consumers whose routes fail before a provider is not tapped again (P98) | `strategy/failure-rules.ts` `BAN_CONSUMERS` | 2 | today one is enough and bans providers with most of their output spare (B491); 2 is the smallest change. Agent guess, to compare | no |
 | Goals at once with an upgrade (P93) | setting `rival-engineers-upgrade-goals-at-once` | 0 (off); 2 in the comparison | the user asked for a limit and the number was missing; 2 is one build and one upgrade, the smallest that changes anything. Agent guess, confirmed by the user 2026-12-23 | yes |
 | Search key numbering (B485) | `router.ts` `LARGE_WINDOW`, `pipe-router.ts` `NEAR`, `NEAR_SPAN` | 2^20 states; 7,000 tiles; 14,143 | only how searches number their positions, never which route they find: 2^20 is where the slow table size starts, 7,000 tiles keeps the numbers under 2^31, 14,143 was the best of 14 multipliers tried | no |
@@ -2585,7 +2586,7 @@ the power fix B532 (29dcc1d) is played beside it (`b532fix`, `b532rand`).
 
 **Still open for D75:** the random twenty, and two factions on one map (`tools/harness/m7-two-factions.toml`, new; no M7 run of it
 yet). **The sweeps are not the mod's defaults:** they set `factoryTargets` to the three-science list (default: red and green only),
-`factoryRowInputs` 4 (the default since 2026-12-27) and `factoryMaterialRows` on (default off), and the harness's `debugInfiniteResearch`. Whether
+`factoryRowInputs` 4 (the default since 2026-12-27) and `factoryMaterialRows` on (default off; always on since 2026-12-28), and the harness's `debugInfiniteResearch`. Whether
 the first three become defaults at the end of M7 is the user's decision.
 
 ### The exceptions audit and its first fixes (2026-12-27)
@@ -2628,7 +2629,7 @@ line (B590: coal in a circuit line, emptied 32 times, two advanced-circuit rows 
 No new number (B587 also waits the existing 10 s, `UNBOX_RETRY_TICKS`, once every piece had its turn).
 
 **Games of that night.** Fixed seeds on ed0331f (before B584-B590): one belt tier 10 of 10, 517-804 min; belt tier per line (P101) 8 of 10
-(3333 stopped by B585, 98765 missed at 24.5/min with 43 of 1,743 belt lines booked over their limit). P101 stays off. Random seeds on 1c6433c,
+(3333 stopped by B585, 98765 missed at 24.5/min with 43 of 1,743 belt lines booked over their limit). P101 stayed off and was deleted 2026-12-28. Random seeds on 1c6433c,
 one tier, first eight: 7 passed, 3891760 missed at 27.8/min. Trials on branches of their own, none merged and none approved: belts joined and
 tapped only where they have room (B586, `proto/trunk-room`), poles at 95 instead of 150 (D61), what a waiting goal waits for (B592, B593),
 robots-only priority, build order of crafts (P132). Results and what speaks against each: the night report of 2026-12-28 (`out/night/report.md`,

@@ -1,13 +1,14 @@
 import { findModule, newLayout } from "../src/planner/layout"
-import { addNode, LogicalNode, newGraph, setNodeDef, standingShare } from "../src/planner/logical"
-import { diffDesign } from "../src/strategy/design"
+import { addNode, LogicalNode, newGraph, designGraphKey, outputShare, rateIn, setMineGain, setNodeDef, standingShare, withoutGain } from "../src/planner/logical"
+import { diffDesign, outletAfter } from "../src/strategy/design"
 import type { FactoryState } from "../src/strategy/factory"
 import { builtLabCounts, providerCaps } from "../src/strategy/stage"
 import { generate } from "../src/modules/generators"
 import { ModuleDef } from "../src/modules/types"
 import { commitModule } from "../src/planner/layout"
 import { moduleId } from "../src/shared/ids"
-import { eq, near, run, test } from "./harness"
+import { beltTiers } from "../src/planner/capacity"
+import { eq, near, ok, run, test } from "./harness"
 import { vanillaFacts as F } from "./vanilla-facts"
 
 // T1: B596, what a module counts for once its growth was given up (T2: conflicts "B596").
@@ -59,6 +60,57 @@ test("B596: capacity and supplied power follow what counts; the design sees neit
   // A mine whose move was given up with no drill left: known to give nothing, not read as "not built yet".
   const gone = addNode(graph, node("mine", labs, { kind: "outpost", item: "iron-ore", capacity: { inputs: [], outputs: [{ item: "iron-ore", perSecond: 0 }] }, builtShare: 0 }))
   eq(providerCaps(f)[gone.role], 0, "a provider of nothing")
+})
+
+test("B610: a mine's capacity and measured output hold the force's mining productivity, up to what its belt carries", () => {
+  const def = generate(F, "mining-outpost", { resource: "iron-ore", rows: 4, sides: 2 }) as ModuleDef
+  const base = rateIn(def.rates.outputs, "iron-ore")
+  const g = newGraph()
+  const n = addNode(g, node("mine", def, { kind: "outpost", item: "iron-ore" }))
+  const made = (): number => rateIn(n.capacity.outputs, "iron-ore")
+  near(outputShare(n, 0.5), 0.5, 1e-9, "no research: the working share")
+  const key = designGraphKey(g)
+  setMineGain(n, 0.2, 15)
+  near(made(), base * 1.2, 1e-9, "+20%")
+  eq(designGraphKey(g) !== key, true, "the plan is made again")
+  setMineGain(n, 0.2, 15)
+  near(made(), base * 1.2, 1e-9, "not added twice")
+  setMineGain(n, 0.3, 15)
+  near(made(), base * 1.3, 1e-9, "the next level replaces the last")
+  near(outputShare(n, 0.5), 0.5, 1e-9, "its drills work half the time: half of that")
+  // Grown, or counted again after a build that was given up.
+  setNodeDef(n, def)
+  near(made(), base * 1.3, 1e-9, "a new module keeps the gain")
+  near(rateIn(withoutGain(n).outputs, "iron-ore"), base, 1e-9, "and the module's own rate is known")
+  // A belt that is full already: the drills stand idle part of the time, and it still carries all it can.
+  setMineGain(n, 0.3, base)
+  near(made(), base, 1e-9, "no more than the belt carries")
+  near(outputShare(n, 1 / 1.3), 1, 1e-9, "drills working 77%: a full belt")
+  near(outputShare(n, 1), 1, 1e-9, "never above what the belt carries")
+  // Review: grown on the same belt, it makes no more than that belt carries, before it is measured again too.
+  setMineGain(n, 0.5, base * 1.25)
+  const grown = { ...def, rates: { ...def.rates, outputs: def.rates.outputs.map((r) => ({ ...r, perSecond: r.perSecond * 1.1 })) } }
+  setNodeDef(n, grown)
+  near(made(), base * 1.25, 1e-9, "the belt still limits it")
+})
+
+test("B610: a mine with a full belt is not grown by drills; a faster belt is worth the upgrade", () => {
+  const def = generate(F, "mining-outpost", { resource: "iron-ore", rows: 4, sides: 2 }) as ModuleDef
+  const base = rateIn(def.rates.outputs, "iron-ore")
+  const g = newGraph()
+  const n = addNode(g, node("mine", def, { kind: "outpost", item: "iron-ore" }))
+  const want = { tiers: beltTiers(F), nodes: [{ role: "mine", kind: "outpost", generator: "mining-outpost", params: {}, def, item: "iron-ore", need: base * 1.4, capacity: base, inputs: [], powerW: 0, cluster: 1 }], edges: [] } as never
+  setMineGain(n, 0.5, base * 1.25)
+  eq(diffDesign(want, g, () => def).grow[0].units, -1, "more drills on a full belt add nothing: another mine makes the rest")
+  const fast = { ...def, params: { ...def.params, belt: "fast-transport-belt" } }
+  eq(diffDesign(want, g, () => def, () => fast).grow[0].upgrade, true, "on a belt twice as fast the same drills make more")
+  // Its belt full without any bonus: the upgrade counts as soon as the module is the new one.
+  setMineGain(n, 0.5, base)
+  n.outlet = outletAfter(beltTiers(F), n, def, fast)
+  setNodeDef(n, fast)
+  near(rateIn(n.capacity.outputs, "iron-ore"), base * 1.5, 1e-9, "all of the bonus on the faster belt")
+  setMineGain(n, 0.2, base * 3)
+  ok(diffDesign(want, g, () => def).grow[0].units > 0, "with room on the belt it grows")
 })
 
 run("give-up")

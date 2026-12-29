@@ -5,7 +5,7 @@ import { positionKey } from "../modules/geometry"
 
 import { worldEntity } from "./world-entity"
 import { DX, DY, dirValue, tkey } from "./grid"
-import { LayoutState, moduleMargin, moduleTiles, Route, RouteStep, splitterName, stepTier } from "./layout"
+import { LayoutState, moduleMargin, moduleTiles, Route, RouteStep } from "./layout"
 import type { PoleId, RouteId } from "../shared/ids"
 
 export interface EntitySpec {
@@ -127,7 +127,7 @@ function routeEntityParts(layout: LayoutState, only: Record<string, boolean> | u
     const steps = r.blocker ? [...r.steps, r.blocker] : r.steps
     for (const s of steps) {
       if (s.kind === "splitter") {
-        splitters.push({ name: splitterName(layout, r, s), x: (s.x + s.x2!) / 2 + 0.5, y: (s.y + s.y2!) / 2 + 0.5, dir: dirValue(s.dir), owner: id, carries: r.item })
+        splitters.push({ name: r.splitter, x: (s.x + s.x2!) / 2 + 0.5, y: (s.y + s.y2!) / 2 + 0.5, dir: dirValue(s.dir), owner: id, carries: r.item })
         replaced[tkey(s.x, s.y)] = true
         continue
       }
@@ -135,7 +135,7 @@ function routeEntityParts(layout: LayoutState, only: Record<string, boolean> | u
         out.push(fluidEntity(r, s))
         continue
       }
-      const spec: EntitySpec = { name: s.kind === "belt" ? stepTier(r, s).belt : stepTier(r, s).underground, x: s.x + 0.5, y: s.y + 0.5, dir: dirValue(s.dir), owner: id, carries: r.item }
+      const spec: EntitySpec = { name: s.kind === "belt" ? r.belt : r.underground, x: s.x + 0.5, y: s.y + 0.5, dir: dirValue(s.dir), owner: id, carries: r.item }
       if (s.kind === "ug-in") spec.ioType = "input"
       if (s.kind === "ug-out") spec.ioType = "output"
       out.push(spec)

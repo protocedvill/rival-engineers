@@ -70,13 +70,16 @@ export function inPlaceSwaps(a: ModuleDef, b: ModuleDef, pairs: Record<string, s
 /** The generated module, grown by `expandedBy` units like the built one was (`expandModule` records them). */
 function build(facts: ProtoFacts, gen: GeneratorName, params: Record<string, unknown>, expandedBy: number): ModuleDef {
   const d = generate(facts, gen, params)
-  return expandedBy > 0 ? expandModule(d, expandedBy, facts) : d
+  return expandedBy > 0 ? expandModule(d, expandedBy, facts, true) : d
 }
 
 function tryGenerate(facts: ProtoFacts, gen: GeneratorName, params: Record<string, unknown>, expandedBy: number): ModuleDef | undefined {
   const [ok, def] = pcall(build, facts, gen, params, expandedBy)
   return ok ? (def as ModuleDef) : undefined
 }
+
+/** B589: the parameter that names a machine of this prototype type, for the generators that keep it out of `params`. */
+const MACHINE_PARAMS: Record<string, string> = { furnace: "furnace", lab: "lab", "mining-drill": "drill", boiler: "boiler", generator: "engine" }
 
 /** Recover entity parameters omitted by older generators from the entities already in the template. */
 function regenerationParams(def: ModuleDef, facts: ProtoFacts): Record<string, number | string> {
@@ -86,10 +89,13 @@ function regenerationParams(def: ModuleDef, facts: ProtoFacts): Record<string, n
   for (const e of def.entities) {
     const f = facts.entity(e.name)
     if (f === undefined) continue
+    // B589: a column whose furnaces are steel was generated again with stone ones, stood nowhere in place, and never got
+    // the faster belts.
+    const machine: string | undefined = MACHINE_PARAMS[f.type]
+    if (machine !== undefined) params[machine] ??= e.name
     // B332: older definitions omitted the pole. Keep its type when regenerating.
     if (f.type === "electric-pole") params.pole ??= e.name
     if (!cell) {
-      if (params.pole !== undefined) break
       continue
     }
     if (f.type === "inserter") {

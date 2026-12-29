@@ -30,7 +30,11 @@ were good to go or not, in little batches." Nothing below is built before the us
 | 28 | fixed as B596 (approved: user, in-session 2026-12-28); the rolled-back upgrade had a fourth copy |
 | 24 | fixed as B597 (approved: user, in-session 2026-12-28); nine more places of the same kind converted |
 | 10 | fixed as B598 (approved: user, in-session 2026-12-28); to be compared in full games |
-| the rest | not started |
+| 7 | built as P137 on `proto/goal-order`, being compared (user, in-session 2026-12-28: "Yeah the goal order looks good") |
+| 13 | the 400-piece limit on mine moves is being played (user, in-session 2026-12-28: "Try testing 400") |
+| 21, 23, 26, 30, 32 | closed without a change (user, in-session 2026-12-28: "Yeah go ahead"): swaps 0.08% of the crew's busy time (walking not counted); failed growths tried again failed again in the saves tried; other waits 14 min in the median; 0-5 lasting holes in factories of 167-318 modules; never seen in 589 designs |
+| section 6 | `providers.ts` and the unused half of `growth-plan.ts` deleted (user, in-session 2026-12-28: "Yeah go ahead"); `OUTPOST_FAR_RADIUS` not looked at |
+| the rest | see the entries' own notes |
 
 **Entry 3, measured** (`out/checks/spare/`; 1,081 hourly graphs of 141 `c*` games, from 4 h). Correction to the audit: P96's approved text says the
 last-resort list (D68) is unchanged and pumpjack fields are exempt, so those two were written down when the user approved it. The fallback was used
@@ -172,5 +176,5 @@ These may be fine. They are listed because the spec text still says "proposed" o
 
 ## 6. Code that nothing uses
 
-- `strategy/providers.ts` (118 lines) and most of `strategy/growth-plan.ts` (`planGrowth`, `describeGrowth`): only their own unit tests use them.
+- Deleted 2026-12-28: `strategy/providers.ts` (118 lines) and most of `strategy/growth-plan.ts` (`planGrowth`, `describeGrowth`): only their own unit tests use them.
 - `planner/placement.ts:603,622` (`OUTPOST_FAR_RADIUS`): appears unreachable for mines, which search by patch. Not confirmed.

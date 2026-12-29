@@ -30,7 +30,6 @@ researchSciencePacks = "automation-science-pack,logistic-science-pack,chemical-s
 researchExcludedTriggers = "uranium-ore"
 researchSkipCombat = true
 factoryRowInputs = 4
-factoryMaterialRows = true
 rankByLimit = true
 partsFollowRank = true
 # P112 (user, in-session 2026-12-24): compare with the same commit without.

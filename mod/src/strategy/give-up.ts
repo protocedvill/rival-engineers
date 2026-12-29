@@ -30,7 +30,7 @@ export function unbuiltPieces(ctx: GiveUpCtx, layout: LayoutState, id: string, b
   return check.missing.filter((e) => listed[`${e.name}@${e.x},${e.y}`] !== true)
 }
 
-/** Sets what `node` counts for from the pieces that stand; `before`: what it made before the build that was given up. */
+/** Sets what `node` counts for from the pieces that stand; `before`: what it made before the build that was given up (`withoutGain`). */
 function countStanding(ctx: GiveUpCtx, node: LG.LogicalNode, before: LG.LogicalNode["capacity"] | undefined): void {
   const def = findModule(ctx.f.layout, node.id)?.canonical
   if (def === undefined) return
@@ -55,7 +55,7 @@ function countStanding(ctx: GiveUpCtx, node: LG.LogicalNode, before: LG.LogicalN
  * it needless. Counts those of `owners` again that count for less than their whole module.
  */
 export function recountBuilt(ctx: GiveUpCtx, owners: Record<string, boolean>): void {
-  for (const node of LG.nodesOf(ctx.f.graph)) if (node.builtShare !== undefined && owners[node.id]) countStanding(ctx, node, node.capacity)
+  for (const node of LG.nodesOf(ctx.f.graph)) if (node.builtShare !== undefined && owners[node.id]) countStanding(ctx, node, LG.withoutGain(node))
 }
 
 /**
@@ -75,7 +75,7 @@ export function giveUpGrowth(ctx: GiveUpCtx, g: FactoryGoal, fail: (this: void, 
   if (node === undefined) return
   node.lifecycle = "built"
   node.builtTick = ctx.tick
-  countStanding(ctx, node, kind === "upgrade" ? node.capacity : b.before)
+  countStanding(ctx, node, kind === "upgrade" ? LG.withoutGain(node) : b.before)
   if (kind === "upgrade") return
   const c = (ctx.f.constraints ??= {})
   CS.setValue(c, "growFails", node.role, GROW_MAX_FAILS)

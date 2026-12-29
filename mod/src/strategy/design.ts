@@ -23,7 +23,7 @@ import { encodeWells } from "../modules/generators"
 import { CHEM_ROW_MAX_PLANTS, ENGINE_CELL_MAX_COUNT, GeneratorName, SOLAR_MAX_UNITS, smelterMaxFurnaces } from "../modules/generators"
 import { ModuleDef, Rate } from "../modules/types"
 import { availableTiers, BeltTier, decideOverflow, OverflowDecision, tierByBelt } from "../planner/capacity"
-import { edgeByRole, FeedNext, labsStanding, LogicalGraph, nodeByRole, NodeKind, rateIn } from "../planner/logical"
+import { edgeByRole, FeedNext, labsStanding, LogicalGraph, LogicalNode, mineGain, nodeByRole, NodeKind, rateIn } from "../planner/logical"
 import { requiredRates, SupplyEdge, SupplyNode } from "./growth-plan"
 import { LayoutPolicy } from "../planner/policy"
 import { familyOfRole as roleFamily, nodeServes, rolePower, stampNodeFacts } from "./node-facts"
@@ -180,14 +180,7 @@ export interface DesignContext {
   /** Seconds per research unit the lab count is sized for. */
   researchUnitTime: number
   tiers: BeltTier[]
-  /** P101: the built belt lines by connection: a branch hangs on another line and carries only its own load. */
-  lines?: Record<string, "trunk" | "branch">
   policy: LayoutPolicy
-  /**
-   * B2 (D36): items whose producer feeds these consumer roles through splitter taps (one producer, role `item`), decided
-   * when splitters were worth researching. Other demands for the item stay point-to-point.
-   */
-  taps?: Record<string, string[]>
   /**
    * Curated modules by the item they make (M6: the green science line). Generators come first (D34); a curated module
    * is used for an item no generator rule can make with a producible input chain.
@@ -202,11 +195,9 @@ export interface DesignContext {
    * of the item could not be placed (the first one takes them all and grows). B393: `fallbackRoom` (role → items/s it
    * can still take: spare full-speed output plus growth in place) caps what each takes; absent, no cap. `blocked` is an exact
    * `provider=>consumer.port` deny-list: the historical assignment stays visible, but the design must not preserve it.
-   * `draw` (M7c, user-approved 2026-11-01): `item@consumer role@port` → the rate a built consumer was measured taking;
-   * a demand counts at least that (consumers with room take what they can, not what was planned).
    * `at` (B552): where each placed module stands, by role, and `center` the base's: spare is taken from the nearest provider.
    */
-  sharing?: { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; draw?: Record<string, number>; at?: Record<string, { x: number; y: number }>; next?: Record<string, { role: string; rate: number; built: boolean }>; center?: { x: number; y: number } }
+  sharing?: { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; at?: Record<string, { x: number; y: number }>; next?: Record<string, { role: string; rate: number; built: boolean }>; center?: { x: number; y: number } }
   /**
    * M6: the largest share of the stage target production cluster 1 may take (0..1): some of its modules (the previous
    * stage's) can't grow far enough, so the other clusters make the rest. Absent: equal shares.
@@ -509,6 +500,9 @@ export function stockRole(item: string): string {
 function isCrew(d: { to: string }): boolean {
   return d.to === CREW
 }
+
+/** The generators that assemble the same item from different inputs: a built one keeps its kind (`addProducer`). */
+const ASSEMBLED: Record<string, boolean> = { "assembler-row": true, "red-line": true, "circuit-block": true, "engine-cell": true, "robot-cell": true }
 
 /** The generators whose solid product passes a chest the crew takes from (`chestFor`). */
 const CHESTED: Record<string, boolean> = { "smelter-column": true, "red-line": true, "circuit-block": true, "engine-cell": true, "assembler-row": true, "chem-row": true }
@@ -947,7 +941,7 @@ export function finalTotals(ctx: DesignContext, target: DesignTarget, recipes: R
   // Tables spread in Lua keep a key set to undefined: copy, then clear what the map and the built factory add.
   const c: DesignContext = { ...ctx, enabled: recipes, sharing: ctx.sharing !== undefined ? { keep: {}, spare: {} } : undefined }
   for (const k of ["horizon", "providerShort", "untappable", "retiring", "runningOut", "rebuilds", "trackOilRebuilds", "providerCaps", "providerOverdraw", "labCounts", "labPacks", "installedSteam",
-    "providerFeeds", "noMerge", "ownSite", "oilLube", "oilCaps", "oilBooked", "depotDraw", "builtGenerators", "taps", "cluster1Max", "inlandPower", "solarPower",
+    "providerFeeds", "noMerge", "ownSite", "oilLube", "oilCaps", "oilBooked", "depotDraw", "builtGenerators", "cluster1Max", "inlandPower", "solarPower",
     "coalDistance", "feedAsks", "noFeed", "chests"]) (c as unknown as Record<string, undefined>)[k] = undefined
   const d = design(c, target)
   if (d.errors.length > 0) return undefined
@@ -1311,9 +1305,8 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   // input, circuit-block split copper, robot-cell frame inputs) do not exist on an assembler row built before the
   // change; planning to them failed "no belt-in port". New roles still get the cell.
   const builtGen = ctx.builtGenerators?.[builtRole]
-  if (builtGen !== undefined && builtGen !== gen && (builtGen === "assembler-row" || builtGen === "circuit-block" || builtGen === "engine-cell" || builtGen === "robot-cell")) {
-    if (gen === "engine-cell" || gen === "robot-cell" || gen === "circuit-block" || gen === "assembler-row") gen = builtGen
-  }
+  // B604: the red line too (since P136 boilers and fast belts are stocked from one; older saves have assembler rows).
+  if (builtGen !== undefined && gen !== undefined && ASSEMBLED[builtGen] === true && ASSEMBLED[gen] === true) gen = builtGen as GeneratorName
   if (gen === undefined) {
     w.errors.push(`no module makes ${item}`)
     return
@@ -1372,11 +1365,10 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   }
   // M7 (C, user request in-session 2026-11-03): a top-up into a belt that still feeds its consumer (a merge edge) below
   // `factory-min-top-up` items/s gets no provider: seed 11 g111 planned a coal mine and a 550-tile belt for 0.004/s.
-  // A lab feed is the stage target itself. A residual there must survive even when an existing belt carries most of it.
+  // Labs as well (audit 27; user, in-session 2026-12-28: "1, 2, are good").
   const minTopUp = ctx.minTopUp ?? 0
   if (fixedCapacity === undefined && !plannedParallel && minTopUp > 0 && mergePorts !== undefined) {
-    const kept = consumers.filter((c) => mergePorts![`${c.to}.${c.toPort}`] !== true || c.rate >= minTopUp - EPS ||
-      w.nodes.some((n) => n.role === c.to && n.kind === "labs"))
+    const kept = consumers.filter((c) => mergePorts![`${c.to}.${c.toPort}`] !== true || c.rate >= minTopUp - EPS)
     if (kept.length < consumers.length) {
       for (const c of consumers) if (kept.indexOf(c) < 0) rate -= c.rate
       consumers = kept
@@ -1919,16 +1911,6 @@ function expandOilComplex(w: Walk): void {
   for (const d of mine) {
     const kept = ctx.sharing?.keep[`${d.item}@${d.to}@${d.toPort}`] ?? ctx.sharing?.keep[`${d.item}@${d.to}`]
     if (kept !== undefined && isOilComplexRole(kept)) {
-      if (ctx.trackOilRebuilds === true) {
-        const key = `${d.item}@${d.to}@${d.toPort}`
-        const measured = ctx.sharing?.draw?.[key]
-        if (measured !== undefined) {
-          const seen = w.bookedRates[`draw:${key}`]
-          const total = (seen ?? 0) + d.rate
-          w.bookedRates[`draw:${key}`] = total
-          d.rate = math.max(total, measured) - (seen !== undefined ? math.max(seen, measured) : 0)
-        }
-      }
       // B336: its burner still counts what this complex feeds.
       w.oilKept = w.oilKept ?? {}
       const k = (w.oilKept[kept] = w.oilKept[kept] ?? {})
@@ -2263,19 +2245,7 @@ function expandItem(w: Walk, item: string): void {
   const rest: Demand[] = []
   for (const d of w.demands) {
     if (d.item !== item) rest.push(d)
-    else if (!coveredByRebuild(w.ctx, d)) {
-      const key = `${item}@${d.to}@${d.toPort}`
-      const measured = w.ctx.sharing?.draw?.[key]
-      if (measured === undefined) mine.push(d)
-      else {
-        // A consumer port can recur in a later walk. Allocate max(total planned, measured) just once.
-        const seen = w.bookedRates[`draw:${key}`]
-        const total = (seen ?? 0) + d.rate
-        w.bookedRates[`draw:${key}`] = total
-        const rate = math.max(total, measured) - (seen !== undefined ? math.max(seen, measured) : 0)
-        if (rate > EPS) mine.push({ ...d, rate })
-      }
-    }
+    else if (!coveredByRebuild(w.ctx, d)) mine.push(d)
   }
   w.demands = rest
   if (mine.length === 0) return
@@ -2290,18 +2260,7 @@ function expandItem(w: Walk, item: string): void {
     expandShared(w, item, mine, shared)
     return
   }
-  // B2: the consumers recorded for splitter taps share one producer (the power node's fuel stays its own, so the
-  // power goal never waits for production).
-  const tapped = w.ctx.taps?.[item]
-  const group: Demand[] = []
-  const single: Demand[] = []
-  for (const d of mine) (tapped !== undefined && tapped.indexOf(d.to) >= 0 && !isPowerRole(d.to) ? group : single).push(d)
-  if (group.length >= 2) {
-    let total = 0
-    for (const d of group) total += d.rate
-    addProducer(w, item, total, group, true)
-  } else for (const d of group) single.push(d)
-  for (const d of single) addProducer(w, item, d.rate, [d])
+  for (const d of mine) addProducer(w, item, d.rate, [d])
 }
 
 /** Every pack of a target with its rate (packs/s). */
@@ -2523,21 +2482,39 @@ function designCluster(ctx: DesignContext, target: DesignTarget, order: string[]
  *
  * Growth by expansion units and forking a new module are still decided by `diffDesign`; this pass only removes the
  * stale sizing that kept those decisions from being made at all.
+ *
+ * B609 (user, in-session 2026-12-28): the belts rise with the row. Before, the raised rates of its feeds were worked out
+ * here and dropped, so the plan asked a row for more than it planned to bring it: in 11 of 12 recorded designs, up to 19
+ * inputs each. Returns the raised belts, whose load was checked before.
  */
-function supplyPass(ctx: DesignContext, all: DesignNode[], allEdges: DesignEdge[]): void {
+function supplyPass(ctx: DesignContext, all: DesignNode[], allEdges: DesignEdge[]): DesignEdge[] {
   const nodes: SupplyNode[] = []
   const edges: SupplyEdge[] = []
+  const brought: Record<string, Record<string, number>> = {}
+  for (const e of allEdges) {
+    const by = (brought[e.to] ??= {})
+    by[e.item] = (by[e.item] ?? 0) + e.rate
+  }
   for (const n of all) {
     if (n.kind === "sink") continue
     const out = rateIn(n.def.rates.outputs, n.item)
+    // B609: what the plan leaves out of a row's feeds as it stands stays out: a consumer a built complex keeps has no edge
+    // for that part (D103), one at a port that takes no merge was cut (B71). Only what the row is raised by is new.
+    const elsewhere: Record<string, number> = {}
+    for (const p of n.inputs) elsewhere[p.item] = (elsewhere[p.item] ?? 0) + p.rate
+    for (const [item, rate] of pairs(elsewhere)) elsewhere[item as string] = math.max(0, (rate as number) - (brought[n.role]?.[item as string] ?? 0))
     const inputs: { item: string; perOutput: number }[] = []
     if (out > EPS) for (const r of n.def.rates.inputs) if (r.item !== "electricity" && r.perSecond > EPS) inputs.push({ item: r.item, perOutput: r.perSecond / out })
     // B464: an oil complex's lubricant is made alongside its petroleum, not out of the same output.
     let alongside: Record<string, number> | undefined
     if (out > EPS) for (const r of n.def.rates.outputs) if (r.item !== n.item && r.perSecond > EPS) (alongside ??= {})[r.item] = out / r.perSecond
-    nodes.push({ role: n.role, item: n.item, planned: n.need, capacity: out, unitRate: 0, maxUnits: 0, inputs, alongside })
+    // B199: a built provider that cannot grow stays at its real capacity (B60); what its consumers lack beyond it was
+    // dropped on purpose (B71: a port that takes no merge). Raised, it only became a grow spec nothing could meet.
+    const cap = ctx.providerShort?.[n.role] === true ? ctx.providerCaps?.[n.role] : undefined
+    const limit = cap !== undefined ? math.max(n.need, cap) : undefined
+    nodes.push({ role: n.role, item: n.item, inputs, alongside, limit, elsewhere })
   }
-  if (nodes.length === 0) return
+  if (nodes.length === 0) return []
   for (const e of allEdges) edges.push({ from: e.from, to: e.to, item: e.item, rate: e.rate })
   // B337: the crew's measured draw from a module's depot is one more consumer of its product (to a virtual "crew" node),
   // so the module is sized for it and its inputs' providers with it. The draw takes the product ahead of every consumer
@@ -2555,15 +2532,22 @@ function supplyPass(ctx: DesignContext, all: DesignNode[], allEdges: DesignEdge[
   const req = requiredRates(nodes, edges)
   for (const n of all) {
     if (n.kind === "sink") continue
-    let want = req[n.role] ?? 0
-    // B199: a built provider that cannot grow stays at its real capacity (B60); what its consumers lack beyond it was
-    // dropped on purpose (B71: a port that takes no merge). Raised, it only became a grow spec nothing could meet.
-    const cap = ctx.providerCaps?.[n.role]
-    if (cap !== undefined && ctx.providerShort?.[n.role] === true) want = math.min(want, math.max(n.need, cap))
+    const want = req[n.role] ?? 0
     if (want <= n.need + EPS) continue
     n.need = want
-    n.inputs = inputPorts(n.def, n.capacity > EPS ? math.min(1, want / n.capacity) : 1)
+    const full = rateIn(n.def.rates.outputs, n.item)
+    // For the size it grows to, as its belts are. A raw feed is planned for the whole provider already (`feedPorts`).
+    n.inputs = inputPorts(n.def, full > EPS ? want / full : 1).map((p) => ({ ...p, rate: math.max(p.rate, n.inputs.find((o) => o.port === p.port)?.rate ?? 0) }))
   }
+  const raised: DesignEdge[] = []
+  for (let i = 0; i < allEdges.length; i++) {
+    const e = allEdges[i]
+    if (edges[i].rate <= e.rate + EPS) continue
+    e.headroomRate += (edges[i].rate - e.rate) * ctx.policy.headroom
+    e.rate = edges[i].rate
+    raised.push(e)
+  }
+  return raised
 }
 
 /** Whether a role is the power node or a fuel supply of it, while the design walks (graph nodes: `nodeServes`). */
@@ -2921,8 +2905,7 @@ export function checkEdges(ctx: DesignContext, w: Walk, overflow: Record<string,
   const outputsAsked: Record<string, number> = {}
   const faster: Record<string, boolean> = {}
   for (const n of w.nodes ?? []) if (typeof n.params.belt === "string" && n.params.belt !== ctx.tiers[0]?.belt) faster[n.role] = true
-  // P101: a line answers for its own load; a port's whole load raises its trunk (`checkSharedLoads`).
-  if (ctx.policy.overflow.perLine !== true) for (const e of w.edges) if (faster[e.from] === true && !isCrew(e)) {
+  for (const e of w.edges) if (faster[e.from] === true && !isCrew(e)) {
     const key = `${e.from}.${e.fromPort}`
     outputsAsked[key] = (outputsAsked[key] ?? 0) + askedRate(ctx, e, asked)
   }
@@ -3007,7 +2990,7 @@ export function checkMergeLoads(ctx: DesignContext, edges: DesignEdge[], overflo
     const demand = full * (group[0].rate > EPS ? askedRate(ctx, group[0], asked) / group[0].rate : 1)
     const d = beltDecision(ctx, tier, 1, demand, available)
     if (d.action === "upgrade-tier") {
-      for (const e of trunksOf(ctx, group, (x) => x.merge === true)) {
+      for (const e of group) {
         promoteEdge(ctx, e, d.belt)
         overflow[e.role] = `merged lane → ${e.belt}`
       }
@@ -3022,25 +3005,32 @@ export function checkMergeLoads(ctx: DesignContext, edges: DesignEdge[], overflo
   return split
 }
 
-/**
- * P101: the lines of `group` (one port's) that carry its shared load: all but the branches, whose belts carry only their own.
- * A built line is a branch when it hangs on another and nothing hangs on it (`ctx.lines`); one still to be laid when
- * `newBranch` says so. All of them when none is known to be the trunk, or with the setting off.
- */
-function trunksOf(ctx: DesignContext, group: DesignEdge[], newBranch: (this: void, e: DesignEdge) => boolean): DesignEdge[] {
-  if (ctx.policy.overflow.perLine !== true) return group
-  const out = group.filter((e) => {
-    const line = ctx.lines?.[e.role]
-    return line !== undefined ? line === "trunk" : !newBranch(e)
-  })
-  return out.length > 0 ? out : group
-}
-
 function promoteEdge(ctx: DesignContext, e: DesignEdge, belt: string): void {
   const speed = (name: string): number => tierByBelt(ctx.tiers, name)?.laneCapacity ?? 0
   if (speed(belt) <= speed(e.belt)) return
   e.belt = belt
   e.decision = { action: "upgrade-tier", belt, usable: 2 * speed(belt) * ctx.policy.utilization }
+}
+
+/** B609: the belts `supplyPass` raised are checked as the design's own were: a faster tier where the load asks for one. */
+function checkRaised(ctx: DesignContext, nodes: DesignNode[], edges: DesignEdge[], raised: DesignEdge[], overflow: Record<string, string>, asked?: Record<string, number>): void {
+  const tier = ctx.tiers[0]
+  if (tier === undefined || raised.length === 0) return
+  // A raw feed is laid for its consumer's full rate and asked for in part: a larger part of a raised consumer's, all of it at most.
+  asked = { ...(asked ?? {}) }
+  for (const n of nodes) {
+    const part = asked[n.role]
+    if (part !== undefined && n.capacity > EPS) asked[n.role] = math.max(part, math.min(1, n.need / n.capacity))
+  }
+  const available = availableTiers(ctx.tiers, ctx.researched)
+  for (const e of raised) {
+    if (isCrew(e) || ctx.facts.isFluid?.(e.item) === true) continue
+    const d = beltDecision(ctx, tier, 2, askedRate(ctx, e, asked), available)
+    if (d.action === "upgrade-tier") promoteEdge(ctx, e, d.belt)
+    if (d.action !== "none") overflow[e.role] = `${d.action}: raised to ${string.format("%.4g", e.rate)}/s`
+  }
+  checkMergeLoads(ctx, edges, overflow, {}, {}, asked)
+  checkSharedLoads(ctx, edges, overflow, {}, {}, asked)
 }
 
 /** Size the common output before propagating tier through all taps and joins of a connected belt network. */
@@ -3063,7 +3053,7 @@ function checkSharedLoads(ctx: DesignContext, edges: DesignEdge[], overflow: Rec
     const demand = group.reduce((sum, e) => sum + askedRate(ctx, e, asked), 0)
     const d = beltDecision(ctx, tier, 2, demand, available)
     if (d.action === "upgrade-tier") {
-      for (const e of trunksOf(ctx, group, (x) => ctx.lines?.[x.role] === undefined && group.some((y) => ctx.lines?.[y.role] !== undefined))) promoteEdge(ctx, e, d.belt)
+      for (const e of group) promoteEdge(ctx, e, d.belt)
     } else if (d.action !== "none") {
       const id = `tap:${key}`
       overflow[id] = `${d.action}: ${demand}/s on a common output`
@@ -3072,7 +3062,6 @@ function checkSharedLoads(ctx: DesignContext, edges: DesignEdge[], overflow: Rec
       split = math.max(split, math.ceil(demand / (tier.laneCapacity * 2 * ctx.policy.utilization) - EPS))
     }
   }
-  if (ctx.policy.overflow.perLine === true) return split
   const visited: Record<string, boolean> = {}
   for (const e of edges) {
     if (visited[e.role] || ctx.facts.isFluid?.(e.item) === true) continue
@@ -3373,7 +3362,7 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
       if (rate > cap + EPS) errors.push(`${n.role}: ${item} outgoing ${rate}/s exceeds ${cap}/s`)
     }
   }
-  supplyPass(ctx, nodes, edges)
+  checkRaised(ctx, nodes, edges, supplyPass(ctx, nodes, edges), overflow, asked)
   takeCrewEdges(target, nodes, edges)
   for (const n of nodes) stampNodeFacts(n)
   servesByFeeds(nodes, edges)
@@ -3476,6 +3465,20 @@ function labCount(def: ModuleDef | undefined, lab: string): number | undefined {
   return n
 }
 
+/** What built node `have` would make upgraded to `up`: a mine's productivity counts, up to what its new belt carries (B610). */
+function upgradedRate(tiers: BeltTier[], have: LogicalNode, def: ModuleDef | undefined, up: ModuleDef): number {
+  const base = rateIn(up.rates.outputs, have.item ?? "")
+  return base * mineGain(base, have.drillGain, outletAfter(tiers, have, def, up))
+}
+
+/** What the belt out of mine `have` carries once its module is `up` instead of `def`. */
+export function outletAfter(tiers: BeltTier[], have: LogicalNode, def: ModuleDef | undefined, up: ModuleDef): number | undefined {
+  const carries = (m: ModuleDef | undefined): number | undefined => (typeof m?.params?.belt === "string" ? tierByBelt(tiers, m.params.belt)?.laneCapacity : undefined)
+  const was = carries(def)
+  const now = carries(up)
+  return have.outlet !== undefined && was !== undefined && now !== undefined ? (have.outlet * now) / was : have.outlet
+}
+
 export function diffDesign(d: Design, g: LogicalGraph, canonical: (this: void, node: string) => ModuleDef | undefined, upgraded?: (this: void, node: string) => ModuleDef | undefined): DesignDiff {
   const missing: DesignNode[] = []
   const grow: Growth[] = []
@@ -3521,11 +3524,15 @@ export function diffDesign(d: Design, g: LogicalGraph, canonical: (this: void, n
     // D82 a: an upgrade is one more way to grow in place, and the first one tried: it needs no ground and moves no
     // route. What it leaves short is grown by units (of the upgraded module) on a later pass.
     const up = have.lifecycle === "built" ? upgraded?.(have.id) : undefined
-    if (up !== undefined && rateIn(up.rates.outputs, n.item) > cap + 1e-6) {
+    // B610: a module's rates hold no mining productivity, the built mine's capacity does.
+    const gain = have.gain ?? 1
+    if (up !== undefined && upgradedRate(d.tiers ?? [], have, def, up) > cap + 1e-6) {
       grow.push({ role: n.role, node: have.id, units: 0, need: n.need, have: cap, upgrade: true })
       continue
     }
-    const units = def !== undefined ? unitsFor(def, n.item, n.need - cap) : undefined
+    // B610: nor do more drills help a mine whose belt out is full.
+    const full = have.outlet !== undefined && cap >= have.outlet - 1e-6
+    const units = def !== undefined && !full ? unitsFor(def, n.item, (n.need - cap) / gain) : undefined
     // `units = -1` means this provider has no expansion unit. The caller records it as a fixed-capacity group member
     // and the design plans a parallel provider for the residual (B60); this provider is never deconstructed for it.
     grow.push({ role: n.role, node: have.id, units: units ?? -1, need: n.need, have: cap })

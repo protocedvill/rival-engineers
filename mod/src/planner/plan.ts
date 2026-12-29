@@ -14,7 +14,7 @@ import { mergeGoals } from "./merge"
 import * as TU from "./tunnel"
 import type { MergeGoal } from "./merge"
 import * as MV from "./move"
-import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, layoutMargins, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, routesLand, RouteStep, tapTree, unmarkModule, raiseLine } from "./layout"
+import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, routesLand, RouteStep, tapTree, unmarkModule } from "./layout"
 import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch"
 import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, laneTag, laneWayOut, layoutLaneGround, portLaneEnd, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
 import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicFront, organicPolicy } from "./policy"
@@ -67,8 +67,6 @@ export interface ConnectionRequest {
   belt?: string
   /** Promote the installed connection in place if its route is still present. */
   upgrade?: boolean
-  /** P83: whichever end is placed second (or again) looks for a site around the other's port. */
-  beside?: boolean
   /**
    * B60 provider groups: another provider already feeds this consumer. Join that route with a side-load instead of
    * routing a second belt into the input port.
@@ -100,7 +98,7 @@ export interface PlanRequest {
   /** B210: the faction's built poles by tile key, with their electric network and copper wires (`PoleJob.built`). */
   builtPoles?: Record<number, BuiltPole>
   /**
-   * D36 / B2: after routing, route the same placement again with what an unresearched technology would allow, and
+   * D36: after routing, route the same placement again with what an unresearched technology would allow, and
    * report how much shorter it is (the strategy researches it first when the saving is big enough).
    */
   compare?: CompareOptions
@@ -128,33 +126,23 @@ export interface PlanRequest {
   routeAvoid?: Record<string, Rect[]>
 }
 
-/** What the comparison routes (SPEC D36, backlog B2). */
+/** What the comparison routes (SPEC D36). */
 export interface CompareOptions {
   /** The belt tiers with their real undergrounds (the plan itself has them clamped to none). */
   undergrounds?: { tiers: BeltTier[] }
-  /**
-   * Point-to-point producers of these items that feed several consumers in this plan: route with one producer per
-   * item feeding the others' consumers through splitter taps (D22 splitter-tap), the rest of their supply chain gone.
-   */
-  splitters?: { items: string[] }
   /** Bound per alternative: this many times the plan's own routing work (at least `minWork`). */
   workFactor: number
   minWork: number
 }
 
 export interface CompareResult {
-  kind: "undergrounds" | "splitters"
-  status: "done" | "failed" | "capped" | "none"
+  status: "done" | "failed" | "capped"
   /** Route length (entities: belts, underground ends, splitters) of the plan's new routes, and of the alternative. */
   base: number
   alt?: number
   /** base − alt (positive: the alternative is shorter). */
   saving?: number
   work: number
-  /** Splitters: per item, the consumer modules (request ids) one producer would feed. */
-  merged?: Record<string, string[]>
-  /** Splitters: producers dropped (request ids). */
-  dropped?: string[]
   reason?: string
   /** D36: the plan itself failed to route (no plan without undergrounds): a routed alternative saves infinitely much. */
   baseFailed?: boolean
@@ -168,7 +156,7 @@ export interface PlanStats {
   routeWork: number
   /** Placement candidates scored (work counters). */
   candidates: number
-  /** D36 / B2: work of the comparison alternatives (also in `work`). */
+  /** D36: work of the comparison alternatives (also in `work`). */
   compareWork?: number
   expansions: number
   searches: number
@@ -257,7 +245,7 @@ export interface PlanJob {
   /** M7: the fluid connection being routed (its search runs over several steps). */
   pipe?: PipeJob
   /**
-   * B383: chunks of unknown ground a failed pipe search reached; the runtime scans them (generating them if needed) and
+   * B383: chunks of unknown ground a failed pipe search reached (P142: or that lie between a mine's ore and what it feeds); the runtime scans them (generating them if needed) and
    * holds the plan until they are scanned, then the search starts over. `groundRounds` counts the rounds so far.
    */
   wantGround?: { x: number; y: number }[]
@@ -304,8 +292,8 @@ export interface PlanJob {
   /** Old footprints a re-placed module must avoid. */
   avoid: Record<string, Rect[]>
   stats: PlanStats
-  /** D36 / B2 comparison (request.compare): alternatives still to route, the running one, and the results. */
-  compare?: { queue: CompareResult["kind"][]; current?: { kind: CompareResult["kind"]; job: PlanJob; cap: number; base: number; merged?: Record<string, string[]>; dropped?: string[] }; results: CompareResult[] }
+  /** D36 comparison (request.compare): alternatives still to route, the running one, and the results. */
+  compare?: { current?: { job: PlanJob; cap: number; base: number }; results: CompareResult[] }
   /** D36: routing failed; the underground comparison still runs (the infinite case), then the plan fails. */
   routingFailed?: boolean
   /**
@@ -1299,28 +1287,11 @@ function routeAvoidFor(job: PlanJob, conn: string, avoid: Record<number, boolean
   return out
 }
 
-/** P101: raises the installed line of `conn` alone to `tier`; what it joins keeps its own (`splitterName` joins the two). */
-function promoteLine(job: PlanJob, c: ConnectionRequest, conn: string, tier: BeltTier): BeltTier | PlanFailure {
-  const slow = (belt: string): boolean => (tierByBelt(job.tiers!, belt)?.laneCapacity ?? 0) < tier.laneCapacity
-  const busy = busyRoutes(job)
-  const lines: Route[] = []
-  for (const id of job.layout.routeOrder) {
-    const r = job.layout.routes[id]
-    if (r.conn !== conn || r.fluid !== undefined || !slow(r.belt)) continue
-    if (busy[id]) return planFailure("busy", `the belt line of ${c.id} is still building`)
-    lines.push(r)
-  }
-  for (const r of lines) raiseLine(r, tier, slow)
-  if (lines.length > 0) bumpLayout(job.layout)
-  return tier
-}
-
 /** Every belt connected by a tap or join must use the same tier where a splitter replaces a trunk tile. */
-function promoteConnectedBelts(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, carrier: string = c.id): BeltTier | PlanFailure {
+function promoteConnectedBelts(job: PlanJob, c: ConnectionRequest): BeltTier | PlanFailure {
   const tiers = job.tiers
   if (tiers === undefined) return job.tier
   let tier = tierByBelt(tiers, c.belt ?? job.tier.belt) ?? job.tier
-  if (policy.overflow.perLine === true) return promoteLine(job, c, carrier, tier)
   const outgoing: Record<string, Route[]> = {}
   const incoming: Record<string, Route[]> = {}
   const children: Record<string, Route[]> = {}
@@ -1366,8 +1337,11 @@ function promoteConnectedBelts(job: PlanJob, c: ConnectionRequest, policy: Layou
   const changes = routes.filter((r) => r.belt !== tier.belt)
   const busy = busyRoutes(job)
   if (changes.some((r) => busy[r.id])) return planFailure("busy", `the belt network for ${c.id} is still building`)
-  const slow = (belt: string): boolean => (tierByBelt(tiers, belt)?.laneCapacity ?? 0) < tier.laneCapacity
-  for (const r of changes) raiseLine(r, tier, slow)
+  for (const r of changes) {
+    r.belt = tier.belt
+    r.underground = tier.underground
+    r.splitter = tier.splitter
+  }
   if (changes.length > 0) bumpLayout(job.layout)
   return tier
 }
@@ -1379,7 +1353,7 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
   if (!tm || !tp || tp.kind !== "belt-in") return planFailure("other", `no belt-in port ${to.module}.${to.port}`)
   const goalTile = portTile(tm, tp)
   const own: Record<string, boolean> = { [portTag(tm.id, tp.id)]: true, [laneTag(portTag(tm.id, tp.id))]: true }
-  const tier = promoteConnectedBelts(job, c, policy)
+  const tier = promoteConnectedBelts(job, c)
   if (isPlanFailure(tier)) return tier
   const req: RouteRequest = {
     id: `route:${c.id}`,
@@ -1507,20 +1481,14 @@ function searchPlacement(job: PlanJob, s: PlacementSearch, terrain: TerrainView,
   if (s.phase === "done") return 0
   const c0 = s.candidates ?? 0
   const p = organicFor(job, policy)
-  // P83 (B446): a module whose partner must stand beside it searches around the partner's port. Each went to the growth
-  // front on the side of its other connections instead, a median 271 tiles apart, and the belt between filled up.
-  let near: Vec | undefined
-  if (s.organicFront !== true && s.req.def.site === undefined) {
-    for (const c of connectionsOf(job.request, s.req.id)) if (c.beside === true) near ??= s.req.targets[c.from?.module === s.req.id ? c.from.port : c.to.port]
-  }
   // D90: on an organic base a module without a site searches around the growth front, on the side of its connections;
   // the region grows to hold that search (the router has no region; unknown terrain is hard).
-  if ((p.organic !== undefined || near !== undefined) && s.organicFront !== true && s.req.def.site === undefined) {
+  if (p.organic !== undefined && s.organicFront !== true && s.req.def.site === undefined) {
     s.organicFront = true
     const fp = s.req.def.footprint
     const ts: Vec[] = []
     for (const [, t] of pairs(s.req.targets)) ts.push(t as Vec)
-    const f = near !== undefined || p.organic === undefined ? { x: near!.x, y: near!.y } : organicFront(s.req.center, p.organic.envelope + (p.placement.crowdRing ?? 0) + math.ceil(math.max(fp.w, fp.h) / 2), ts)
+    const f = organicFront(s.req.center, p.organic.envelope + (p.placement.crowdRing ?? 0) + math.ceil(math.max(fp.w, fp.h) / 2), ts)
     s.req.center = f
     s.target = f
     const half = ORGANIC_REGION_PAD
@@ -1529,8 +1497,19 @@ function searchPlacement(job: PlanJob, s: PlacementSearch, terrain: TerrainView,
     const y1 = math.min(r.y, f.y - half)
     s.req.region = { x: x1, y: y1, w: math.max(r.x + r.w, f.x + half) - x1, h: math.max(r.y + r.h, f.y + half) - y1 }
   }
+  if (s.req.def.site === "resource-patch") {
+    // The undergrounds of the belt its own connection asks for (`promoteConnectedBelts`).
+    let under = job.tier.maxUnderground
+    for (const c of job.request.connections) if (c.from?.module === s.req.id && c.belt !== undefined && job.tiers !== undefined) under = math.max(under, tierByBelt(job.tiers, c.belt)?.maxUnderground ?? 0)
+    // P142: as far round as the widest route search goes (`widenSearch`: nine margins, the plan's own scale included).
+    s.req.ground = { margin: (policy.router.margin * 9) / (job.request.windowScale ?? 1), crossing: math.max(0, under - 1), ask: job.scanGround === true }
+  }
   const used = stepPlacement(s, job.layout, terrain, p, budget)
   keepDeadPatches(job, s)
+  if (s.wantGround !== undefined) {
+    job.wantGround = s.wantGround
+    s.wantGround = undefined
+  }
   job.stats.placeWork += used
   job.stats.candidates = (job.stats.candidates ?? 0) + (s.candidates ?? 0) - c0
   return used
@@ -1927,7 +1906,6 @@ function guardNewLanes(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy)
       const a = portLaneEnd(m, p)
       const g = layoutLaneGround(layout, terrain, tag)
       if (laneWayOut(a, g.free, need, g.hop) !== undefined) continue
-      const margins = layoutMargins(layout)
       // The plan's own (unbuilt) routes lifted: the tiles they hold would be ground again.
       const lifted = (x: number, y: number): boolean => {
         if (g.free(x, y)) return true
@@ -1938,7 +1916,7 @@ function guardNewLanes(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy)
         if (occ !== undefined && string.sub(occ, 1, 2) === "m:") return false
         const res = layout.reserved[k]
         if (res === tag || res === laneTag(tag)) return true
-        return res === undefined && !margins[k]
+        return res === undefined && !g.ring(k)
       }
       tried[tag] = true
       const path = laneWayOut(a, lifted, need, g.hop)
@@ -2018,7 +1996,7 @@ function startConnection(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, 
     const own = job.layout.routeOrder.some((rid) => job.layout.routes[rid].conn === c.id)
     const carrier = own ? c.id : coveredBy(job, c)
     if (carrier !== undefined) {
-      const promotion = promoteConnectedBelts(job, c, policy, carrier)
+      const promotion = promoteConnectedBelts(job, c)
       if (isPlanFailure(promotion)) fail(job, id, promotion)
       else {
         // Pre-soak review (DeepSeek V4.1 Flash): an upgrade is done only when every installed route of the connection
@@ -2489,8 +2467,8 @@ function badTunnel(layout: LayoutState, tunnels: { x: number; y: number; dir: nu
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// D36 / B2 comparison: the same placement routed again with undergrounds, or with splitter taps instead of one
-// producer per consumer. Bounded: each alternative is a routing-only job on a copy of the layout (no placement, which is
+// D36 comparison: the same placement routed again with undergrounds. Bounded: a routing-only job on a copy of the
+// layout (no placement, which is
 // ~90% of a plan's work), capped at `workFactor` × the plan's routing work. A capped or failed alternative is no
 // evidence (the strategy then keeps the plan).
 
@@ -2510,11 +2488,6 @@ function unroutedCopy(job: PlanJob): LayoutState {
   const l = cloneLayout(job.layout)
   for (const id of [...l.routeOrder]) if (!job.baseRoutes[id] && l.routes[id] !== undefined) ripRoute(l, id)
   return l
-}
-
-function portItem(job: PlanJob, ref: PortRef): string | undefined {
-  const m = findModule(job.layout, resolve(job, ref).module)
-  return m !== undefined ? findPort(m, ref.port)?.item : undefined
 }
 
 /** The patch a mining module was placed on (absent for every other module). */
@@ -2553,147 +2526,33 @@ function altJob(job: PlanJob, request: PlanRequest, tier: BeltTier, tiers: BeltT
   return alt
 }
 
-/**
- * Splitter alternative: per candidate item, the new producers feeding this plan's consumers of it are merged into the
- * one nearest to all those consumers; the others and everything that only feeds them (their supply chain) are dropped,
- * and their consumers are fed from the kept producer through splitter taps. Undefined when no item has two producers.
- */
-interface SplitterAlt {
-  request: PlanRequest
-  layout: LayoutState
-  merged: Record<string, string[]>
-  dropped: string[]
-}
-
-function splitterAlt(job: PlanJob, items: string[], facts: ProtoFacts): SplitterAlt | undefined {
-  const req = job.request
-  const isNew = (id: string): boolean => job.alias[id] === undefined && !job.baseModules[id] && findModule(job.layout, id) !== undefined
-  const groups: Record<string, ConnectionRequest[]> = {}
-  const order: string[] = []
-  for (const c of req.connections) {
-    if (c.from === undefined || !isNew(c.from.module)) continue
-    const item = portItem(job, c.to)
-    if (item === undefined || items.indexOf(item) < 0) continue
-    if (groups[item] === undefined) {
-      groups[item] = []
-      order.push(item)
-    }
-    groups[item].push(c)
-  }
-  const dropped: Record<string, boolean> = {}
-  const rewire: Record<string, PortRef> = {}
-  const merged: Record<string, string[]> = {}
-  for (const item of order) {
-    const g = groups[item]
-    const producers: string[] = []
-    for (const c of g) if (producers.indexOf(c.from!.module) < 0) producers.push(c.from!.module)
-    if (producers.length < 2) continue
-    // Keep the producer whose out port is nearest to all the group's consumers (first in request order on ties).
-    let keep: ConnectionRequest | undefined
-    let best = math.huge
-    for (const c of g) {
-      const pm = findModule(job.layout, c.from!.module)!
-      const o = portOutside(pm, findPort(pm, c.from!.port)!)
-      let d = 0
-      for (const other of g) {
-        const cm = findModule(job.layout, resolve(job, other.to).module)!
-        const ct = portTile(cm, findPort(cm, other.to.port)!)
-        d += math.abs(o.x - ct.x) + math.abs(o.y - ct.y)
-      }
-      if (d < best) {
-        best = d
-        keep = c
-      }
-    }
-    merged[item] = []
-    for (const c of g) {
-      merged[item].push(c.to.module)
-      if (c.from!.module === keep!.from!.module) continue
-      dropped[c.from!.module] = true
-      rewire[c.id] = keep!.from!
-    }
-  }
-  if (order.filter((i) => merged[i] !== undefined).length === 0) return undefined
-  // Supply chains of dropped producers: new modules all of whose consumers are dropped.
-  for (let changed = true; changed; ) {
-    changed = false
-    for (const m of req.modules) {
-      if (dropped[m.id] || !isNew(m.id)) continue
-      let outs = 0
-      let toDropped = 0
-      for (const c of req.connections) {
-        if (c.from?.module !== m.id) continue
-        outs++
-        if (dropped[c.to.module]) toDropped++
-      }
-      if (outs > 0 && outs === toDropped) {
-        dropped[m.id] = true
-        changed = true
-      }
-    }
-  }
-  const connections: ConnectionRequest[] = []
-  for (const c of req.connections) {
-    if (dropped[c.to.module]) continue
-    if (rewire[c.id] !== undefined) connections.push({ ...c, from: rewire[c.id] })
-    else if (c.from === undefined || !dropped[c.from.module]) connections.push(c)
-  }
-  const layout = unroutedCopy(job)
-  const droppedIds: string[] = []
-  for (const m of req.modules) {
-    if (!dropped[m.id]) continue
-    droppedIds.push(m.id)
-    const pm = findModule(layout, m.id)
-    if (pm !== undefined) {
-      unmarkModule(layout, pm, facts)
-      layout.modules = layout.modules.filter((x) => x.id !== m.id)
-    }
-  }
-  return { request: { ...req, modules: req.modules.filter((m) => !dropped[m.id]), connections }, layout, merged, dropped: droppedIds }
-}
-
 function compareStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, budget: number): number {
   const opts = job.request.compare!
-  if (job.compare === undefined) {
-    const queue: CompareResult["kind"][] = []
-    if (opts.undergrounds !== undefined) queue.push("undergrounds")
-    if (opts.splitters !== undefined && opts.splitters.items.length > 0 && job.routingFailed !== true) queue.push("splitters")
-    job.compare = { queue, results: [] }
-  }
-  const cmp = job.compare
+  const cmp = (job.compare ??= { results: [] })
   if (cmp.current === undefined) {
-    const kind = cmp.queue.shift()
-    if (kind === undefined) {
+    if (cmp.results.length > 0 || opts.undergrounds === undefined) {
       job.phase = job.routingFailed === true ? "failed" : job.request.poles !== undefined ? "poles" : "done"
       return 0
     }
-    const base = newRouteLength(job.layout, job.baseRoutes)
-    const cap = math.max(opts.minWork, opts.workFactor * job.stats.routeWork)
-    if (kind === "undergrounds") {
-      const tiers = opts.undergrounds!.tiers
-      const tier = tierByBelt(tiers, job.tier.belt) ?? tiers[0]
-      cmp.current = { kind, job: altJob(job, job.request, tier, tiers, unroutedCopy(job)), cap, base }
-    } else {
-      const s = splitterAlt(job, opts.splitters!.items, facts)
-      if (s === undefined) {
-        cmp.results.push({ kind, status: "none", base, work: 0, reason: "no item has two producers in this plan" })
-        return 1
-      }
-      cmp.current = { kind, job: altJob(job, s.request, job.tier, job.tiers, s.layout), cap, base, merged: s.merged, dropped: s.dropped }
+    const tiers = opts.undergrounds.tiers
+    const tier = tierByBelt(tiers, job.tier.belt) ?? tiers[0]
+    cmp.current = {
+      job: altJob(job, job.request, tier, tiers, unroutedCopy(job)),
+      cap: math.max(opts.minWork, opts.workFactor * job.stats.routeWork),
+      base: newRouteLength(job.layout, job.baseRoutes),
     }
     return 1
   }
   const cur = cmp.current
-  const altPolicy: LayoutPolicy = cur.kind === "splitters" ? { ...policy, topology: "splitter-tap" } : policy
   const e0 = cur.job.stats.expansions
   const w0 = cur.job.stats.work
-  stepPlan(cur.job, terrain, facts, altPolicy, budget)
+  stepPlan(cur.job, terrain, facts, policy, budget)
   const used = cur.job.stats.work - w0
   job.stats.expansions += cur.job.stats.expansions - e0
   job.stats.compareWork = (job.stats.compareWork ?? 0) + used
   const done = cur.job.phase === "done" || cur.job.phase === "failed"
   if (!done && cur.job.stats.work < cur.cap) return used
-  const r: CompareResult = { kind: cur.kind, status: "capped", base: cur.base, work: cur.job.stats.work, merged: cur.merged, dropped: cur.dropped }
+  const r: CompareResult = { status: "capped", base: cur.base, work: cur.job.stats.work }
   if (cur.job.phase === "done") {
     r.status = "done"
     r.alt = newRouteLength(cur.job.layout, job.baseRoutes)
@@ -2716,31 +2575,21 @@ function compareStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, poli
 export interface LogisticsDecision {
   /** Research the technology first (and plan again afterwards). */
   undergrounds: boolean
-  splitters: boolean
-  /** Splitters: per item, the consumer modules one producer feeds through taps (request ids). */
-  taps: Record<string, string[]>
-  /** One line per alternative, for logs and telemetry. */
+  /** One line per comparison, for logs and telemetry. */
   why: string[]
 }
 
 /**
- * D36 / B2: research what unlocks undergrounds (splitters) before building this plan when the alternative is at least
- * `minUnderground` (`minSplitter`) tiles shorter. 0 turns a rule off. Capped, failed or missing alternatives are no
- * evidence (keep the plan).
+ * D36: research what unlocks undergrounds before building this plan when the alternative is at least `minSaving` tiles
+ * shorter (0 turns the rule off). A capped, failed or missing alternative is no evidence (keep the plan).
  */
-export function logisticsFirst(results: CompareResult[], minUnderground: number, minSplitter: number): LogisticsDecision {
-  const d: LogisticsDecision = { undergrounds: false, splitters: false, taps: {}, why: [] }
+export function logisticsFirst(results: CompareResult[], minSaving: number): LogisticsDecision {
+  const d: LogisticsDecision = { undergrounds: false, why: [] }
   for (const r of results) {
-    const min = r.kind === "undergrounds" ? minUnderground : minSplitter
-    const hit = r.status === "done" && min > 0 && r.saving !== undefined && r.saving >= min
-    const done = r.baseFailed === true ? ` (no plan without them) → ${r.alt} tiles` : ` ${r.base} → ${r.alt} tiles (saves ${r.saving}, threshold ${min})`
-    d.why.push(`${r.kind}: ${r.status}${r.status === "done" ? done : r.reason !== undefined ? ` (${r.reason})` : ""}, work ${math.floor(r.work)}${hit ? ": research first" : ""}`)
-    if (!hit) continue
-    if (r.kind === "undergrounds") d.undergrounds = true
-    else {
-      d.splitters = true
-      for (const [item, consumers] of pairs(r.merged ?? {})) d.taps[item as string] = [...(consumers as string[])]
-    }
+    const hit = r.status === "done" && minSaving > 0 && r.saving !== undefined && r.saving >= minSaving
+    const done = r.baseFailed === true ? ` (no plan without them) → ${r.alt} tiles` : ` ${r.base} → ${r.alt} tiles (saves ${r.saving}, threshold ${minSaving})`
+    d.why.push(`undergrounds: ${r.status}${r.status === "done" ? done : r.reason !== undefined ? ` (${r.reason})` : ""}, work ${math.floor(r.work)}${hit ? ": research first" : ""}`)
+    if (hit) d.undergrounds = true
   }
   return d
 }
@@ -2773,7 +2622,7 @@ export function stepPlan(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, 
     if (job.lanes.length > 0) job.laneBase = cloneLayout(job.layout)
     used += job.lanes.length
   }
-  while (used < budget && (job.phase === "place" || job.phase === "route" || job.phase === "compare" || job.phase === "poles")) {
+  while (used < budget && job.wantGround === undefined && (job.phase === "place" || job.phase === "route" || job.phase === "compare" || job.phase === "poles")) {
     const before = used
     if (job.phase === "place") used += placeStep(job, terrain, facts, policy, budget - used)
     else if (job.phase === "route") used += routeStep(job, terrain, facts, policy, budget - used)

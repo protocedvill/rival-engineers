@@ -164,8 +164,6 @@ export interface Config {
   reconcileWarmupTicks: number
   /** M5b reconciler: evaluations a new status must hold before a node's status changes. */
   reconcileConfirm: number
-  /** M5b reconciler: output below planned x (1 - this) is a deficit. */
-  reconcileShortfall: number
   /** M5b reconciler: ticks between two remedies for the same root cause, and remedies per root cause. */
   reconcileCooldownTicks: number
   reconcileMaxRemedies: number
@@ -176,9 +174,7 @@ export interface Config {
    * undergrounds is at least this many tiles shorter (0 = off; a plan that fails without them always researches it).
    */
   logisticsUndergroundMinSaving: number
-  /** B2 (D36): the same for splitters: one producer feeding several consumers through splitter taps vs separate belts. */
-  logisticsSplitterMinSaving: number
-  /** D36 / B2: each comparison may use at most this many times the plan's own routing work (bounded extra work). */
+  /** D36: each comparison may use at most this many times the plan's own routing work (bounded extra work). */
   plannerCompareWorkFactor: number
   /** D50 / B9: placement cost per footprint tile on another module's growth area (policy placement.softClaim). */
   plannerPlacementSoftClaim: number
@@ -194,8 +190,6 @@ export interface Config {
   plannerPlacementGrowthBlocked: number
   /** D57: extra distance (tiles) a new mine pays to open a field the faction does not mine yet (policy placement.newField). */
   plannerPlacementNewField: number
-  /** P100: hours the ore under a new mine must last at its full rate, where such ground is in reach (0: off). */
-  mineMinHours: number
   planForFinal: boolean
   mallSpareOre: number
   /** D90 / P67: organic growth (crowding weight, organic threshold, spacing step and cap). */
@@ -217,10 +211,8 @@ export interface Config {
   plannerLandfillCost: number
   /** D50 / B7: cost factor of a route tile next to another route's belt (policy router.bundleFactor). */
   plannerRouterBundleFactor: number
-  /** D36 / B2: least planner work a comparison may use (tiny plans have tiny routing work). */
+  /** D36: least planner work a comparison may use (tiny plans have tiny routing work). */
   plannerCompareMinWork: number
-  /** D50 / B2: run the splitter-tap comparison at all (default off). */
-  logisticsSplitterCompare: boolean
   /** D42 / B5: chest entity of module buffer depots (smelter columns); "" = none. */
   moduleBuffer: string
   /** D42 / B5: usable slots of a buffer chest (the rest are barred). */
@@ -229,8 +221,6 @@ export interface Config {
   moduleBufferMinutes: number
   /** P85: a worn-out mine's move to the next part of its patch obeys `factoryGrowMaxPickup`; over it, a new mine replaces it. */
   mineMovesCapped: boolean
-  /** P83: items whose maker is placed right beside the row it feeds, so the belt between them stays short (comma-separated; empty = none). */
-  factoryBesideItems: string
   /** P90: a goal's belt swaps rank just below its new pieces, and the parts for new pieces are crafted first. */
   newPiecesFirst: boolean
   /** P91: belt tiers the crew keeps hand-crafting get a stock row also when only the route planner chose them. */
@@ -241,8 +231,6 @@ export interface Config {
   rankByLimit: boolean
   /** P95: that rank also orders the crew's build jobs, and a build's rank the crafts and gathers for its parts. */
   partsFollowRank: boolean
-  /** P101: each belt line gets the tier its own load needs, not that of the fastest line it is joined to. */
-  beltPerLine: boolean
   /** P93: an in-place upgrade starts beside other builds while no more than this many goals run, itself included (0: it waits for all). */
   upgradeGoalsAtOnce: number
   /** P105: power builds go before all others only while at least this share of the built power is in use (0: always). */
@@ -263,12 +251,12 @@ export interface Config {
   factoryLabSizing: string
   /** M6 (SPEC §3): game minutes the last stage's science rate must hold to count as sustained. */
   factorySustainMinutes: number
+  /** D75 / P82: packs a minute of each science that pass; a last stage built for less passes at its own target. */
+  factoryPassRate: number
   /** M6: from this stage on (1-based, 0 = never), new fuel consumers share one fuel producer per cluster (splitter taps). */
   factorySharedProviders: number
   /** M7 (C, proposed): items/s below which a top-up into a belt still feeding its consumer gets no provider (0 = always). */
   factoryMinTopUp: number
-  /** P76 (user, 2026-12-21: try both ways): a building material (stone-brick) the crew runs short of gets a stock row. */
-  factoryMaterialRows: boolean
   /** B19: research splitters before production when sharing providers saves at least this many modules (0 = never). */
   logisticsShareMinModules: number
   /** B20: leftover-ghost rounds (30 s apart) placing nothing before a build gives up its location (0 = never). */
@@ -281,8 +269,8 @@ export interface Config {
   factoryExploreAheadMinutes: number
   factorySiteRetryMinutes: number
   /**
-   * B272: game minutes a production stage may run once its packs are all automated before the factory moves to the next
-   * stage although goals are still pending (upkeep never empties the queue on a large base). 0 = only when all is built.
+   * B272, D93: game minutes the small blue stage waits for the robot technologies once its packs are automated (0 = no limit).
+   * Every other stage ends as soon as its packs are automated (P116).
    */
   factoryStageMaxMinutes: number
   /** B54: Job Board priority of electric-pole place jobs in factory builds (above every other job: power first). */

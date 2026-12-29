@@ -28,6 +28,42 @@ test("D82 a: an assembler row upgrades its machines and inserters in place", () 
   eq(out(up!.def) > out(row) * 1.4, true, `faster: ${out(row)} -> ${out(up!.def)}/s`)
 })
 
+test("B589: a row is rated by what its own belts bring; faster belts go in with the faster machines", () => {
+  const rate = (d: { rates: { inputs: { item: string; perSecond: number }[]; outputs: { item: string; perSecond: number }[] } }, item: string): number =>
+    [...d.rates.inputs, ...d.rates.outputs].filter((r) => r.item === item).reduce((a, r) => a + r.perSecond, 0)
+  const near = (a: number, b: number, what: string): void => eq(math.abs(a - b) < 0.01, true, `${what}: ${a}, expected ${b}`)
+  const col = generate(F, "smelter-column", { recipe: "iron-plate", furnaces: 24 })
+  near(rate(col, "iron-plate"), 7.5, "24 stone furnaces")
+  const slow = upgradedDef(col, F, (e) => e === "steel-furnace")!.def
+  near(rate(slow, "iron-plate"), 7.5, "24 steel furnaces, one yellow lane of ore")
+  near(rate(slow, "iron-ore"), 7.5, "and no more ore asked")
+  eq(slow.expand!.maxUnits, 0, "more furnaces would add nothing")
+  const fast = upgradedDef(col, F, all)!.def
+  near(rate(fast, "iron-plate"), 15, "with fast belts")
+  eq(fast.entities.some((e) => e.name === "transport-belt"), false, "every belt of the column is fast")
+  // Steel furnaces first, the belts once they can be made.
+  near(rate(upgradedDef(slow, F, (e) => e !== "electric-furnace")!.def, "iron-plate"), 15, "the belts later")
+  // A row that makes its own gears: ten units of the fast belt's need 20 iron plates a second, a yellow lane brings 7.5.
+  const red = generate(F, "red-line", { recipe: "fast-transport-belt", units: 1 })
+  const ten = generate(F, "red-line", { recipe: "fast-transport-belt", units: 10 })
+  eq(rate(ten, "iron-plate") <= 7.5 + 1e-6, true, `ten units take ${rate(ten, "iron-plate")}/s`)
+  eq(rate(red, "iron-plate") * (1 + red.expand!.maxUnits) <= 7.5 + 1e-6, true, `it grows by ${red.expand!.maxUnits} units at most`)
+})
+
+test("B589: a grown row upgrades like one built at its size, also past what its belts bring, and keeps to them when it grows", () => {
+  const rate = (d: { rates: { outputs: { item: string; perSecond: number }[] } }): number => d.rates.outputs.filter((r) => r.item === "iron-plate").reduce((a, r) => a + r.perSecond, 0)
+  const col = generate(F, "smelter-column", { recipe: "iron-plate", furnaces: 8 })
+  const grown = expandModule(col, 2, F)
+  const steel = upgradedDef(grown, F, (e) => e === "steel-furnace")
+  eq(steel !== undefined, true, "16 stone furnaces take steel ones, though a yellow lane feeds only 12")
+  eq(steel!.def.entities.filter((e) => e.name === "steel-furnace").length, 16, "all 16")
+  eq(math.abs(rate(steel!.def) - 7.5) < 0.01, true, `rated by the lane of ore: ${rate(steel!.def)}`)
+  eq(steel!.def.expand!.maxUnits, 0, "and not grown further")
+  // The limits go with the module: grown units are counted against them.
+  eq(expandModule(steel!.def, 1, F, true).rates.outputs[0].perSecond <= 7.5 + 1e-6, true, "a longer one makes no more")
+  eq(expandModule(col, 1, F).limits !== undefined, true)
+})
+
 test("D82 a: a smelter column takes steel furnaces; nothing the faction cannot make is used", () => {
   const col = generate(F, "smelter-column", { recipe: "iron-plate", furnaces: 8 })
   const up = upgradedDef(col, F, (e) => e === "steel-furnace")

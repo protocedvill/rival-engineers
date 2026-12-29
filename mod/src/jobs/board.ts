@@ -52,6 +52,8 @@ export interface Job<P = unknown> {
   deferrals?: number
   /** Not claimable before this tick (back-off after a failed attempt). */
   retryAt: number
+  /** B591: not to be done yet, whoever asks (a pick-up of an old mine that still feeds someone; `jobs/held.ts`). */
+  held?: boolean
   /** Why the last attempt failed, or why the job failed. */
   reason?: string
   /** B597: the crew action failure behind `reason` (`FailureReason`), for decisions; absent when none is. */
@@ -164,7 +166,7 @@ export function depsDone(board: Board<unknown>, job: Job<unknown>): boolean {
 
 /** Open, past its back-off, and every dependency done. */
 export function isReady(board: Board<unknown>, job: Job<unknown>, tick: number): boolean {
-  return job.status === "open" && job.retryAt <= tick && depsDone(board, job)
+  return job.status === "open" && job.held !== true && job.retryAt <= tick && depsDone(board, job)
 }
 
 export function distance(a: Pos, b: Pos): number {

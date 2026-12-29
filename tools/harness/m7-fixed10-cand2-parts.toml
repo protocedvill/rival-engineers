@@ -30,7 +30,6 @@ researchSciencePacks = "automation-science-pack,logistic-science-pack,chemical-s
 researchExcludedTriggers = "uranium-ore"
 researchSkipCombat = true
 factoryRowInputs = 4
-factoryMaterialRows = true
 rankByLimit = true
 partsFollowRank = true
 # P92: an old mine stays until its replacements can make what it still makes (B542); compare with -powershare.

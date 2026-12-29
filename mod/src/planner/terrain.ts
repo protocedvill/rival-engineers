@@ -14,8 +14,6 @@ export interface ChunkScan {
   block: Record<number, number>
   /** Tile index → resource index (TerrainState.resources), absent = none. */
   ore: Record<number, number>
-  /** P100: tile index → ore left at the scan (absent in saves from before). */
-  left?: Record<number, number>
   tick: number
   /** Whether any tile is water (absent on scans saved before 2026-12-17: computed on first use). */
   water?: boolean
@@ -145,8 +143,7 @@ export function scanChunk(t: TerrainState, surface: LuaSurface, cx: number, cy: 
   const x0 = cx * 32
   const y0 = cy * 32
   const area = { left_top: { x: x0, y: y0 }, right_bottom: { x: x0 + 32, y: y0 + 32 } }
-  const left: Record<number, number> = {}
-  const scan: ChunkScan = { block: {}, ore: {}, left, tick: game.tick }
+  const scan: ChunkScan = { block: {}, ore: {}, tick: game.tick }
   const set = (x: number, y: number, b: number): void => {
     const lx = x - x0
     const ly = y - y0
@@ -165,7 +162,6 @@ export function scanChunk(t: TerrainState, surface: LuaSurface, cx: number, cy: 
       if (x >= x0 && y >= y0 && x < x0 + 32 && y < y0 + 32) {
         const i = (y - y0) * 32 + (x - x0)
         scan.ore[i] = resourceId(t, e.name)
-        left[i] = e.amount
       }
       continue
     }
@@ -179,10 +175,12 @@ export function scanChunk(t: TerrainState, surface: LuaSurface, cx: number, cy: 
   const prev = t.chunks[tkey(cx, cy)]
   if (prev === undefined || landChanged(prev, scan)) {
     t.waterRev = (t.waterRev ?? 0) + 1
+    forgetGround(t, cx, cy)
     // B448: filled water may have joined an island to the mainland: forget the islands here; a failed walk finds them again.
     if (prev !== undefined && t.isle !== undefined && nearIsle(t, cx, cy)) {
       delete t.isle
       delete t.isleTries
+      delete groundMemos[t.id]
     }
   }
   t.chunks[tkey(cx, cy)] = scan
@@ -200,6 +198,14 @@ function landChunk(t: TerrainState, x: number, y: number): boolean {
   if (c === undefined) return false
   c.water ??= hasWater(c)
   return !c.water
+}
+
+/** P142: like `landChunk`, and no tile of it lies off the map. */
+function allLand(t: TerrainState, x: number, y: number): boolean {
+  if (!landChunk(t, x, y)) return false
+  const { block } = t.chunks[tkey(math.floor(x / 32), math.floor(y / 32))]!
+  for (let j = 0; j < 1024; j++) if (block[j] === UNKNOWN) return false
+  return true
 }
 
 /** Water, unscanned or land: all the island check reads of a tile. */
@@ -228,6 +234,27 @@ function islandMemo(t: TerrainState): Record<number, boolean> {
   const fresh = { t, rev, known: {} }
   islandMemos[t.id] = fresh
   return fresh.known
+}
+
+/**
+ * P142: the ground of each terrain's chunks (`ground.ts`), by what may be crossed. A chunk's answer depends on the water
+ * near it, and on whether land there is a small island (`runtime.ts` `islands`: up to 256 tiles, so 8 chunks long): a scan
+ * that changes water forgets that far around; a new large island forgets all. Never saved, like the island memo.
+ */
+const FORGET_CHUNKS = 9
+const groundMemos: Record<string, { t: TerrainState; by: Record<string, Record<number, true | number[]>> }> = registerCache("terrain.groundMemos", {})
+
+function forgetGround(t: TerrainState, cx: number, cy: number): void {
+  const m = groundMemos[t.id]
+  if (m === undefined) return
+  for (const [, chunks] of pairs(m.by)) for (let y = cy - FORGET_CHUNKS; y <= cy + FORGET_CHUNKS; y++) for (let x = cx - FORGET_CHUNKS; x <= cx + FORGET_CHUNKS; x++) delete chunks[tkey(x, y)]
+}
+
+/** The ground memo for undergrounds that cross `crossing` tiles and landfill that reaches `fill` tiles out. */
+export function groundMemo(t: TerrainState, crossing: number, fill: number): Record<number, true | number[]> {
+  let m = groundMemos[t.id]
+  if (m === undefined || m.t !== t) m = groundMemos[t.id] = { t, by: {} }
+  return (m.by[`${crossing}|${fill}`] ??= {})
 }
 
 /** B505: how long ground the crew could not stand on is no shore for fills (agent guess: buildings in the way can go). */
@@ -376,6 +403,7 @@ export function learnIsland(t: TerrainState, at: Vec, reach: Vec[], tick: number
     if (c === true || (c !== undefined && c[(py - cy * 32) * 32 + (px - cx * 32)])) return undefined
   }
   const isle = (t.isle ??= {})
+  delete groundMemos[t.id]
   for (const [k, c] of pairs(found)) {
     const old = isle[k as number]
     if (old === undefined || c === true) isle[k as number] = c
@@ -467,11 +495,6 @@ export function terrainView(t: TerrainState): TerrainView {
       const i = c.ore[(y - cy * 32) * 32 + (x - cx * 32)]
       return i !== undefined ? resources[i - 1] : undefined
     },
-    oreLeft: (x, y) => {
-      const cx = math.floor(x / 32)
-      const cy = math.floor(y / 32)
-      return chunks[tkey(cx, cy)]?.left?.[(y - cy * 32) * 32 + (x - cx * 32)]
-    },
     oreTiles: (resource, rect) => {
       const out: number[] = []
       const id = t.resourceIndex[resource]
@@ -494,6 +517,9 @@ export function terrainView(t: TerrainState): TerrainView {
     },
     islandMemo: () => islandMemo(t),
     landChunk: (x, y) => landChunk(t, x, y),
+    scanned: (x, y) => t.chunks[tkey(math.floor(x / 32), math.floor(y / 32))] !== undefined,
+    dryChunk: (x, y) => allLand(t, x, y) && !onIsle(t, x, y),
+    groundMemo: (crossing, fill) => groundMemo(t, crossing, fill ?? 0),
     isle: t.isle !== undefined ? (x, y) => onIsle(t, x, y) : undefined,
     noShore: t.noShore !== undefined ? (x, y) => (t.noShore![tkey(x, y)] ?? 0) > game.tick : undefined,
     stamp: (rect) => {

@@ -1,6 +1,6 @@
 import { mergeGoals } from "../src/planner/merge"
 import type { LayoutState, Route, RouteStep } from "../src/planner/layout"
-import { routeFeedsPort, routesLand } from "../src/planner/layout"
+import { itemWay, routeFeedsPort, routesLand } from "../src/planner/layout"
 import { connectionId, moduleId, routeId } from "../src/shared/ids"
 import { DX, DY, tkey } from "../src/planner/grid"
 import { eq, run, test } from "./harness"
@@ -183,6 +183,22 @@ test("M7 (seed 11 g78): a tap sealed in by the base is joined on its trunk, abov
   eq(routesLand(s, [stub.id], { module: moduleId("consumer"), port: "in-coal" }), true)
   // Below the splitter the trunk no longer carries the tap's items: nothing is offered there.
   eq(goals.some((g) => g.y >= 20), false)
+})
+
+test("B614: items of a merging belt go along the trunk too, and take the whole way's time", () => {
+  const t = trunk(20)
+  const stub: Route = { ...trunk(1), id: routeId("r:stub"), conn: connectionId("coal>new=>consumer.in-coal"), steps: [belt(8, 15, 1), belt(9, 15, 1)], tiles: [tkey(8, 15), tkey(9, 15)], merge: { x: 10, y: 15, dir: 2, side: "left" } }
+  const s = layoutOf([t, stub])
+  for (const k of t.tiles) s.routeOcc[k] = t.id
+  const way = itemWay(s, [stub.id], () => 0.5)
+  eq(way.routes.join(","), `${stub.id},${t.id}`, "the stub, then the trunk")
+  eq(way.ticks, 44, "2 + 20 tiles at half a tile a tick")
+  // A tap's items come along its trunk first.
+  const tap: Route = { ...trunk(1), id: routeId("r:tap2"), tapOf: t.id }
+  eq(itemWay(layoutOf([t, tap]), [tap.id], () => 0.5).ticks, 42, "20 + 1 tiles")
+  // An underground pair counts the ground it crosses.
+  const u: Route = { ...trunk(1), id: routeId("r:ug"), steps: [{ kind: "ug-in", x: 0, y: 0, dir: 1 } as RouteStep, { kind: "ug-out", x: 5, y: 0, dir: 1 } as RouteStep], tiles: [] }
+  eq(itemWay(layoutOf([u]), [u.id], () => 1).ticks, 6, "6 tiles")
 })
 
 test("B132: a tap whose first splitter is not on its parent route does not make the parent land", () => {

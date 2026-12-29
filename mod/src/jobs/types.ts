@@ -56,6 +56,8 @@ export interface FactionState {
    * deconstruction planner). An order whose job ends without the target gone is cancelled (`jobs/robot-orders.ts`).
    */
   deconOrders?: { job: JobId; target: LuaEntity }[]
+  /** B591: old mines that keep producing until their consumers' new line stands. */
+  handovers?: import("./held").Handover[]
   name: string
   /** Where the crew spawned; dead members respawn here (crew respawn, user in-session 2026-12-17). */
   spawn?: MapPosition

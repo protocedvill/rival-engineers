@@ -668,15 +668,6 @@ data.extend([
     order: "k-f",
   },
   {
-    type: "double-setting",
-    name: Settings.reconcileShortfall,
-    setting_type: "runtime-global",
-    default_value: 0.25,
-    minimum_value: 0.01,
-    maximum_value: 0.99,
-    order: "k-g",
-  },
-  {
     type: "int-setting",
     name: Settings.reconcileCooldownTicks,
     setting_type: "runtime-global",
@@ -711,15 +702,6 @@ data.extend([
     minimum_value: 0,
     maximum_value: 100000,
     order: "l-a",
-  },
-  {
-    type: "int-setting",
-    name: Settings.logisticsSplitterMinSaving,
-    setting_type: "runtime-global",
-    default_value: 50,
-    minimum_value: 0,
-    maximum_value: 100000,
-    order: "l-b",
   },
   {
     type: "double-setting",
@@ -777,13 +759,6 @@ data.extend([
     order: "l-g",
   },
   {
-    type: "bool-setting",
-    name: Settings.logisticsSplitterCompare,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-h",
-  },
-  {
     type: "double-setting",
     name: Settings.plannerPlacementGrowthBand,
     setting_type: "runtime-global",
@@ -818,16 +793,6 @@ data.extend([
     minimum_value: 0,
     maximum_value: 10000,
     order: "l-kb",
-  },
-  {
-    // P100 (user, in-session 2026-12-24): 0 while it is compared with the present behaviour.
-    type: "double-setting",
-    name: Settings.mineMinHours,
-    setting_type: "runtime-global",
-    default_value: 0,
-    minimum_value: 0,
-    maximum_value: 100,
-    order: "l-kq",
   },
   {
     // P110 (user, in-session 2026-12-24): off while it is compared with the present behaviour.
@@ -928,15 +893,6 @@ data.extend([
     order: "l-ke",
   },
   {
-    // P83 (user, 2026-12-22): empty while it is compared with the present behaviour ("steel-chest" in the comparison).
-    type: "string-setting",
-    name: Settings.factoryBesideItems,
-    setting_type: "runtime-global",
-    default_value: "",
-    allow_blank: true,
-    order: "l-kf",
-  },
-  {
     // P90 (user, 2026-12-23): off while it is compared with the present behaviour.
     type: "bool-setting",
     name: Settings.newPiecesFirst,
@@ -951,14 +907,6 @@ data.extend([
     setting_type: "runtime-global",
     default_value: false,
     order: "l-kh",
-  },
-  {
-    // P101 (user, 2026-12-27): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.beltPerLine,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-kza",
   },
   {
     // P121 (user, 2026-12-27): off while it is compared with the present behaviour.
@@ -1096,6 +1044,15 @@ data.extend([
     order: "j-bc",
   },
   {
+    type: "double-setting",
+    name: Settings.factoryPassRate,
+    setting_type: "runtime-global",
+    default_value: 30,
+    minimum_value: 1,
+    maximum_value: 100000,
+    order: "j-bca",
+  },
+  {
     type: "int-setting",
     name: Settings.factorySharedProviders,
     setting_type: "runtime-global",
@@ -1103,13 +1060,6 @@ data.extend([
     minimum_value: 0,
     maximum_value: 16,
     order: "j-bd",
-  },
-  {
-    type: "bool-setting",
-    name: Settings.factoryMaterialRows,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "j-bdb",
   },
   {
     type: "double-setting",

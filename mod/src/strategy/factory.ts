@@ -34,6 +34,7 @@ import type { RemedyKind } from "./reconcile"
 import * as WK from "../work"
 import { evictSites, isSitePart, resyncReserved } from "./evict"
 import * as FU from "./fuel"
+import * as HELD from "../jobs/held"
 import type { RetireRecord } from "./retire"
 import * as CS from "./constraints"
 import * as FR from "./failure-rules"
@@ -155,10 +156,10 @@ export interface FactoryGoal {
   /** Growth goals: the node and units, and their own build (pick up moved entities, then build the new ones). */
   growth?: { node: string; units: number }
   /** A growth or repair build: `poles` (D71 b) stages compatible replacements before the entities in `breakAfter` are picked up. */
-  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; poleWait?: RT.PoleWait; breakAfter?: LuaEntity[]; priority?: number; /** B596: what its module counted for before a growth raised it. */ before?: LogicalNode["capacity"]; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
+  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; poleWait?: RT.PoleWait; breakAfter?: LuaEntity[]; priority?: number; /** B614: its line is cut (a switch, or a repair of single pieces): its belts and pipes go ahead of other building. */ cut?: boolean; /** B596: what its module counted for before a growth raised it. */ before?: LogicalNode["capacity"]; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
   /** Conflict repairs (M5a.2): reroutes and relocations so far, and a reroute waiting for its pick-ups. */
   repairs?: number
-  /** D36 / B2: given up because undergrounds or splitters were worth researching first (planned again after it). */
+  /** D36: given up because undergrounds were worth researching first (planned again after it). */
   deferred?: boolean
   rework?: { clearJobs: IDS.JobId[]; add: EntitySpec[]; obstacles?: boolean }
   /** B330 / D92: started to restore a lost or running-out supply (`GH.restoringEdges`); one at a time is urgent. */
@@ -219,7 +220,7 @@ export interface FactoryState extends LatePoleState {
   growRoomNext?: number
   /** Last design (summary for telemetry and stall reports). */
   /** `short` (B470): roles the design wants to grow, i.e. it needs more of them than their capacity. */
-  design?: { cluster1Share?: number; short?: Record<string, boolean>; stage: number; nodes: number; edges: number; electricW: number; techs: string[]; errors: string[]; overflow: Record<string, string>; clusters: number; missing: number; grow: number }
+  design?: { unplanned?: number; cluster1Share?: number; short?: Record<string, boolean>; stage: number; nodes: number; edges: number; electricW: number; techs: string[]; errors: string[]; overflow: Record<string, string>; clusters: number; missing: number; grow: number }
   /** Why no goal is being worked on right now. */
   waiting: string[]
   jobKeys: Record<string, number>
@@ -246,9 +247,8 @@ export interface FactoryState extends LatePoleState {
    * tiles shorter, or (no plan at all without them) a goal failed every attempt without them.
    */
   needUndergrounds?: string
-  /** B2 (D36): the same for splitters (`logistics-splitter-min-saving`); `taps` = which consumers then share a producer. */
+  /** B19: the technology that unlocks splitters, once sharing providers is worth researching it first. */
   needSplitters?: string
-  taps?: Record<string, string[]>
   /** m7-b222: items the bootstrap found no source for, with the largest demand seen (each gets a stock row). */
   unsourced?: Record<string, number>
   /**
@@ -258,7 +258,7 @@ export interface FactoryState extends LatePoleState {
   handMade?: Record<string, number>
   /** P112: the most of each item the open jobs have asked for at once (`mall-stock.ts`). */
   itemPeaks?: Record<string, number>
-  /** D36 / B2 comparisons so far (telemetry): goal, attempt, decision and one line per alternative. */
+  /** D36 comparisons so far (telemetry): goal, attempt, decision and one line per alternative. */
   compares?: { goal: string; tick: number; research: boolean; why: string[] }[]
   /** D38: temporary factory cells built so far per product (never rebuilt once retired), and retired cells. */
   temp?: { built: Record<string, number>; retired: number }
@@ -665,8 +665,6 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     researchUnitTime: ST.labUnitTime(ctx.config, stage),
     tiers: RT.tiers(),
     policy: policyFor(ctx.config),
-    lines: ctx.config.beltPerLine && factory !== undefined ? LO.lineKinds(factory.layout) : undefined,
-    taps: getFactory(ctx.faction.name)?.taps,
     curated: ST.curatedProducers(),
     sharing: ST.sharing(ctx, getFactory(ctx.faction.name), stage, forceSharing),
     retiring: ST.retiringRoles(factory),
@@ -730,8 +728,6 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   ST.markSealedShort(ctx.faction.name, f)
   let researchedCount = 0
   for (const [, t] of pairs(ctx.force.technologies)) if (t.researched) researchedCount++
-  let taps = 0
-  for (const [, list] of pairs(f.taps ?? {})) taps += (list as string[]).length
   const c = f.constraints
   let blocked = ""
   for (const role of CS.keys(c, "growFails")) if ((CS.value(c, "growFails", role) ?? 0) >= ST.GROW_MAX_FAILS) blocked += `${role};`
@@ -741,9 +737,9 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   let retiring = ""
   for (const [role, rec] of pairs(f.retiring ?? {})) retiring += `${role as string}${rec.depleting === true ? "!" : ""};`
   const flagKey = ["fallback", "noTap", "providerSplit", "providerNoTap", "noMerge", "noFeed", "ownSite", "inlandPower", "solarPower", "noUpgrade"].map((k) => CS.keys(c, k as CS.ConstraintKind).join(";")).join("|")
-  const key = `${flagKey}|${blocked}|${short}|${retiring}|${ST.designSignals(f)}|${f.needUndergrounds ?? ""}|${f.needSplitters ?? ""}|${taps}|${ctx.faction.brain!.milestones["automated-science"] !== undefined}|${f.stage}|${targetKey}|${researchedCount}|${LG.designGraphKey(f.graph)}|${f.goals.length}|${ctx.faction.brain!.patches.length}|${ctx.config.factoryUpgrades}|${ctx.config.moduleBufferSlots}`
+  const key = `${flagKey}|${blocked}|${short}|${retiring}|${ST.designSignals(f)}|${f.needUndergrounds ?? ""}|${f.needSplitters ?? ""}|${ctx.faction.brain!.milestones["automated-science"] !== undefined}|${f.stage}|${targetKey}|${researchedCount}|${LG.designGraphKey(f.graph)}|${f.goals.length}|${ctx.faction.brain!.patches.length}|${ctx.config.factoryUpgrades}|${ctx.config.moduleBufferSlots}`
   // m7-b222 (user, 2026-11-14): storage chests and the items the crew has no source for (plastic) are stocked too.
-  DS.noteUnsourced((f.unsourced ??= {}), ctx.faction.brain!.shortfalls, ctx.config.factoryMaterialRows ? ctx.faction.brain!.catalog.materialSmelts : undefined)
+  DS.noteUnsourced((f.unsourced ??= {}), ctx.faction.brain!.shortfalls, ctx.faction.brain!.catalog.materialSmelts)
   const madeBy = (item: string): boolean => ctx.force.recipes[prototypeFacts.recipeForItem(item) ?? item]?.enabled === true
   const stock = [...DS.robotStock((t) => ctx.force.technologies[t]?.researched === true, madeBy), ...DS.supplyStock(f.unsourced, madeBy)]
   // B326 (D91, b325 soaks: the mall 93% blocked on full chests while the crew hand-crafted chemical plants, medium poles
@@ -799,6 +795,8 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
     // P136: a stock row of an older save is an ordinary producer now.
     if (gn !== undefined && gn.kind === "sink" && dn.crew !== undefined) gn.kind = dn.kind
   }
+  // P144: the rows and belts that stand carry what this plan asks of them (one with errors may lack consumers).
+  const applied = d.errors.length === 0 ? LG.applyPlan(f.graph, d) : undefined
   // P136: what each producer keeps for the crew; one the design no longer uses keeps nothing.
   for (const gn of LG.nodesOf(f.graph)) gn.crew = d.nodes.find((dn) => dn.role === gn.role)?.crew
   const canMake = canMakeEntity(ctx)
@@ -836,6 +834,7 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
     grow: diff.grow.length,
     cluster1Share: DS.clusterFraction(dctx, 1, d.clusters),
     short: {},
+    unplanned: applied?.unplanned,
   }
   for (const gr of diff.grow) f.design.short![gr.role] = true
   const researched = researchedTechs(ctx.force)
@@ -1168,24 +1167,25 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   for (const reason of selection.waiting) ctx.waiting.push(reason)
   f.growWaitSince = GH.nextGrowWait(f.growWaitSince, selection.growPending === true, ctx.tick, ctx.config.stallTicks)
   f.idle = false
-  // B272: a stage whose packs are all automated ends after `factory-stage-max-minutes`, pending upkeep or not.
-  const due = ST.stageOverdue(ST.parseStages(ctx.config.factoryTargets), f.stage, LF.packsAutomated(f), f.stageReadyTick, ctx.tick, ctx.config.factoryStageMaxMinutes, ctx.config.factoryRobots && LF.robotTechs(ctx).length === 0)
-  if (!due.ready) f.stageReadyTick = undefined
+  // P116: a stage ends once its packs are automated; the small blue one (D93) once the robot technologies are researched too.
+  const stages = ST.parseStages(ctx.config.factoryTargets)
+  const waits = LF.robotTechsWithin(ctx, (stages[f.stage] ?? []).map((t) => t.item)) ? "robots" : "none"
+  const end = ST.stageOver(stages, f.stage, LF.packsAutomated(f), f.stageReadyTick, ctx.tick, ctx.config.factoryStageMaxMinutes, waits)
+  if (!end.ready) f.stageReadyTick = undefined
   else f.stageReadyTick ??= ctx.tick
-  if (due.overdue && selection.pending > 0) {
+  if (end.over) {
     f.stage++
     f.stageReadyTick = undefined
     f.stageStartTick = ctx.tick
     CS.newStage(f.constraints)
     mark(ctx.faction, `stage-${f.stage + 1}`)
-    log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${ST.parseStages(ctx.config.factoryTargets).length} (${due.robots === true ? "D93: the robot technologies are researched" : `B272: the last stage's packs were automated ${ctx.config.factoryStageMaxMinutes} game-min ago`}; ${selection.pending} goals still pending)`)
+    log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${stages.length} (${waits === "robots" ? `robot technologies not researched ${ctx.config.factoryStageMaxMinutes} game-min after the packs were automated` : "the packs are automated"}; ${selection.pending} goals still pending)`)
     return
   }
   if (selection.pending === 0) {
     // The stage is fully planned: once everything is built, move to the next stage.
     let allBuilt = true
     for (const n of LG.nodesOf(f.graph)) if (n.lifecycle !== "built") allBuilt = false
-    const stages = ST.parseStages(ctx.config.factoryTargets)
     // B64: with the debug/soak infinite sink on, research is never finished: the labs still want packs, so the
     // factory must keep growing and repairing to sustain them (otherwise it idles and the sink only drains stockpiles).
     if (allBuilt && f.stage + 1 >= stages.length && activeGoal(f, "grow") === undefined && activeGoal(f, "repair") === undefined) f.idle = ST.researchDone(ctx.force) && !ctx.config.debugInfiniteResearch
@@ -1347,6 +1347,8 @@ function startUpgrade(ctx: Ctx, gr: NonNullable<GoalSpec["growth"]>): boolean {
   f.goals.push(g)
   f.layout = plan.layout
   const m = LO.findModule(f.layout, gr.node)!
+  // B610: a faster belt out lets more of a mine's productivity through, before it is measured again too.
+  node.outlet = DS.outletAfter(RT.tiers(), node, plan.prev, m.canonical)
   LG.setNodeDef(node, m.canonical)
   node.lifecycle = "building"
   node.goal = g.id
@@ -1414,8 +1416,10 @@ export function upgradeUnfinished(ctx: Ctx, g: FactoryGoal, stalled = false): bo
       return true
     }
     const node = ctx.f.graph.nodes[g.growth?.node ?? ""]
+    const upgradedDef = LO.findModule(ctx.f.layout, g.growth?.node ?? "")?.canonical
     GROW.setModuleDef(ctx.f.layout, g.growth?.node ?? "", up.prev, prototypeFacts, policyFor(ctx.config).corridor.preferred)
     if (node !== undefined) {
+      node.outlet = DS.outletAfter(RT.tiers(), node, upgradedDef, up.prev)
       LG.setNodeDef(node, up.prev)
       CS.setValue((ctx.f.constraints ??= {}), "noUpgrade", node.id, 1)
     }
@@ -1630,7 +1634,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   f.goals.push(g)
   const replacesRoutes = plan.remove.some((e) => f.layout.routes[e.owner] !== undefined)
   // B596 (review): what the whole module made, not what an earlier growth given up left of it: this one builds that too.
-  const before = LO.findModule(f.layout, gr.node)?.canonical.rates ?? node.capacity
+  const before = LO.findModule(f.layout, gr.node)?.canonical.rates ?? LG.withoutGain(node)
   f.layout = plan.layout
   // B37: the evicted poles are in `plan.remove`; the new lines join the power edges.
   EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, f.layout, RT.getPlannerEntry)
@@ -1675,7 +1679,8 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   const poleJobs = breakAfter.length === 0 ? [] : replacesRoutes
     ? RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add.filter((e) => e.owner !== gr.node || prototypes.entity[e.name]?.type === "electric-pole"), clearJobs, old, RT.beforeBreak, buildOpts, poleWait)
     : RT.placeReplacementPoles(ctx.surface, ctx.faction, plan.add, clearJobs, buildOpts, poleWait)
-  const staged = poleJobs.length > 0 || poleWait.specs.length > 0
+  // B614: a line's old pieces go in the order `updateGrowing` gives them, also when nothing could be placed first.
+  const staged = poleJobs.length > 0 || poleWait.specs.length > 0 || (replacesRoutes && breakAfter.length > 0)
   if (!staged) for (const e of breakAfter) pickUp(e)
   g.growBuild = { phase: staged ? "poles" : "clear", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs, poleWait, breakAfter: staged ? breakAfter : undefined, priority, before }
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} grows ${gr.role} by ${gr.units} units${priority > ctx.config.factoryBuildPriority ? " ahead of other builds (P78)" : ""}: ${plan.remove.length} entities to pick up, ${plan.add.length} to build, rerouted ${plan.rerouted.join(", ")}${plan.keptWhy !== undefined ? ` (routes not kept: ${plan.keptWhy})` : ""}`)
@@ -1700,6 +1705,25 @@ function clearObstacles(ctx: Ctx, w: { clearJobs: IDS.JobId[]; add: EntitySpec[]
   return queued
 }
 
+/** Tiles per tick. */
+function beltSpeed(belt: string): number {
+  return prototypeFacts.entity(belt)?.beltSpeed ?? 0.03125
+}
+
+/** B354: the `routes` (and those hanging off them) that break the layout's own connection rules, and what the first two break. */
+function brokenRoutes(layout: LayoutState, routes: IDS.RouteId[]): { broken: IDS.RouteId[]; first: string[] } {
+  const mine: Record<string, boolean> = {}
+  for (const rid of LO.dependentRoutes(layout, routes)) mine[rid] = true
+  const broken: IDS.RouteId[] = []
+  const first: string[] = []
+  for (const prob of LO.checkLayout(layout, { block: () => 0 } as never, (ug) => prototypes.entity[ug]?.max_underground_distance ?? 5).broken) {
+    if (mine[prob.route] !== true) continue
+    if (broken.indexOf(prob.route as IDS.RouteId) < 0) broken.push(prob.route as IDS.RouteId)
+    if (first.length < 2) first.push(`${prob.route}: ${prob.what}`)
+  }
+  return { broken, first }
+}
+
 /** Exported for tests. */
 export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
   const b = g.growBuild!
@@ -1713,11 +1737,16 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     if (placed > (b.polesDone ?? 0)) g.progressTick = ctx.tick
     b.polesDone = placed
     if (RT.stagedPolesPending(ctx.surface, ctx.faction, b, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority })) return
-    for (const e of b.breakAfter ?? []) {
-      if (!e.valid) continue
-      const id = JF.claimClearJob(ctx.faction, e, b.priority ?? ctx.config.factoryBuildPriority)
-      b.clearJobs.push(id)
+    // B614: only the old pieces in the way of the last new ones go before them, and both ahead of other building: the line
+    // is cut meanwhile. What else is left of the old line is picked up as ordinary work, and nothing waits for it.
+    const old = (b.breakAfter ?? []).filter((e) => e.valid)
+    if (old.some((e) => RT.isLine(e.type))) b.cut = true
+    const first: Record<number, boolean> = {}
+    for (const e of RT.inTheWay(ctx.surface, ctx.faction, b.add, old)) {
+      first[e.unit_number ?? 0] = true
+      b.clearJobs.push(JF.claimClearJob(ctx.faction, e, b.cut === true ? HELD.SWITCH_JOB_PRIORITY : b.priority ?? ctx.config.factoryBuildPriority))
     }
+    for (const e of old) if (first[e.unit_number ?? 0] !== true) JF.claimClearJob(ctx.faction, e, ctx.config.factoryBuildPriority)
     b.breakAfter = undefined
     b.poleWait = undefined
     b.phase = "clear"
@@ -1756,6 +1785,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     const d = applyDiff(ctx.surface, ctx.faction, [], b.add, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority ?? ctx.config.factoryBuildPriority }, ctx.f.layout, planned)
     for (const gh of d.ghosts) b.ghosts.push(gh)
     for (const id of d.placeJobs) b.placeJobs.push(id)
+    if (b.cut === true) HELD.hurryLines(ctx.faction, b.placeJobs)
     // B99: say so (a clear job that failed leaves its entity standing, and the goal ends with nothing placed).
     // B138 (random seed 1212121): two route belts could not be ghosted, but the growth still reported "grew" because
     // the failed specs were only logged. Retry them with backoff; after `build-stuck-rounds`, abandon the growth like a
@@ -1829,6 +1859,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     const fake = { placeJobs: [] as IDS.JobId[], fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority ?? ctx.config.factoryBuildPriority, phase: "place" }
     replanGhosts(ctx, g, fake as never, left, ctx.f.layout)
     b.placeJobs = fake.placeJobs
+    if (b.cut === true) HELD.hurryLines(ctx.faction, b.placeJobs)
     return
   }
   b.phase = "done"
@@ -1837,7 +1868,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
   // B375: edges whose routes this build placed are measured again before any remedy judges them.
   const rebuilt: Record<string, boolean> = {}
   for (const s of b.add) rebuilt[s.owner] = true
-  LG.markEdgesBuilt(ctx.f.graph, rebuilt, ctx.tick)
+  LG.markEdgesBuilt(ctx.f.graph, rebuilt, ctx.tick, (rids) => LO.itemWay(ctx.f.layout, rids, beltSpeed))
   if (g.growth !== undefined) rebuilt[g.growth.node] = true
   EX.recountBuilt(ctx, rebuilt)
   if (g.growth === undefined) {
@@ -1895,7 +1926,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
     const from = fromNode !== undefined ? LG.connectModule(f.graph, fromNode, inLayout) ?? fromNode : undefined
     const to = toNode !== undefined ? LG.connectModule(f.graph, toNode, inLayout) ?? toNode : undefined
     if (from === undefined || to === undefined) continue
-    connections.push({ id: IDS.connectionId(e.role), from: { module: from, port: e.fromPort }, to: { module: to, port: e.toPort }, rate: e.rate, belt: e.belt, upgrade: e.upgrade, merge: e.merge === true, beside: string.find(`,${string.gsub(ctx.config.factoryBesideItems, "%s", "")[0]},`, `,${e.item},`, 1, true)[0] !== undefined || undefined, fluid: OIL.fluidConnection(e.item, ctx.entities.pole ?? "small-electric-pole") })
+    connections.push({ id: IDS.connectionId(e.role), from: { module: from, port: e.fromPort }, to: { module: to, port: e.toPort }, rate: e.rate, belt: e.belt, upgrade: e.upgrade, merge: e.merge === true, fluid: OIL.fluidConnection(e.item, ctx.entities.pole ?? "small-electric-pole") })
   }
   // D62: plan regions stay in the home zone, plus the ground explored past it: an outpost's arm strip, or for a goal
   // with a mine every outpost's radar reach and strip.
@@ -1968,7 +1999,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
     if (m.def.generator !== "pumpjack-field") continue
     const n = g.nodes.find((x) => x.id === m.id)!
     const resource = (n.params.resource as string | undefined) ?? "crude-oil"
-    const field = OIL.fieldModule(ctx.surface, ctx.faction.force, region, EX.chunkKnownFor(ctx, g), center, resource, n.need, (n.params.pumpjack as string | undefined) ?? "pumpjack", (params) => makeModule("pumpjack-field", { ...params, pole: n.params.pole }), takenWells, [...moduleRects, ...fieldBoxes, ...EX.badBuildRects(ctx.faction, [n.role], ctx.tick)], claimed)
+    const field = OIL.fieldModule(ctx.surface, ctx.faction.force, region, EX.chunkKnownFor(ctx, g), center, resource, n.need, (n.params.pumpjack as string | undefined) ?? "pumpjack", (params) => makeModule("pumpjack-field", { ...params, pole: n.params.pole }), takenWells, [...moduleRects, ...fieldBoxes, ...EX.badBuildRects(ctx.faction, [n.role], ctx.tick)], claimed, (at) => EX.pipesReach(ctx, at))
     if (field === undefined) {
       transitionGoal(g, "failed")
       g.deferred = true
@@ -2031,7 +2062,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
   request.compare = compareOptions(ctx, g, maxUnderground)
   // P44 (b): whole-patch mines join several drill rows only with splitters.
   request.splitters = unresearchedTech(ctx, "splitter") === undefined
-  // Splitter taps: recorded B2 taps, or a shared fuel producer (M6) feeding several consumers.
+  // Splitter taps: a shared fuel producer (M6) feeding several consumers.
   let sharedProducer = false
   const fromCount: Record<string, number> = {}
   for (const e of g.edges) fromCount[e.from] = (fromCount[e.from] ?? 0) + 1
@@ -2046,7 +2077,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
   // another role was folded into, B78): point-to-point cannot start a second route there (vps-b77/eecca19 2229258:
   // 8 failures "port n6.out already feeds a route").
   if (!sharedProducer) for (const c of connections) if (c.from !== undefined && LO.portFeedsRoute(f.layout, c.from)) sharedProducer = true
-  const topology = (f.taps !== undefined && next(f.taps)[0] !== undefined) || sharedProducer ? "splitter-tap" : undefined
+  const topology = sharedProducer ? "splitter-tap" : undefined
   RT.startPlan({ id, surface: ctx.faction.surface, force: ctx.faction.force, faction: ctx.faction.name, request, terrain: f.terrain, baseFaction: ctx.faction.name, maxUnderground, topology, known: EX.knownGround(ctx, g) })
   g.plan = id
   transitionGoal(g, "planning")
@@ -2062,39 +2093,19 @@ function unresearchedTech(ctx: Ctx, what: "underground" | "splitter"): string | 
 }
 
 /**
- * D36 / B2: what to compare a production or mall plan against while the technology that unlocks undergrounds
- * (splitters) is not researched and not already decided: the same placement routed with undergrounds; and, for items
- * this goal makes in several point-to-point producers (and no earlier goal makes, except the power node's fuel), one
- * producer feeding the others' consumers through splitter taps.
+ * D36: what to compare a production or mall plan against while the technology that unlocks undergrounds is not
+ * researched and not already decided: the same placement routed with undergrounds.
  */
 function compareOptions(ctx: Ctx, g: FactoryGoal, maxUnderground: number | undefined): CompareOptions | undefined {
-  const f = ctx.f
   const c = ctx.config
   if (g.kind !== "production" && g.kind !== "mall") return undefined
-  const opts: CompareOptions = { workFactor: c.plannerCompareWorkFactor, minWork: c.plannerCompareMinWork }
-  if (c.logisticsUndergroundMinSaving > 0 && maxUnderground !== undefined && f.needUndergrounds === undefined && unresearchedTech(ctx, "underground") !== undefined) {
-    opts.undergrounds = { tiers: RT.tiers() }
-  }
-  if (c.logisticsSplitterCompare && c.logisticsSplitterMinSaving > 0 && f.needSplitters === undefined && policyFor(c).topology !== "splitter-tap" && unresearchedTech(ctx, "splitter") !== undefined) {
-    const count: Record<string, number> = {}
-    for (const n of g.nodes) count[n.item] = (count[n.item] ?? 0) + 1
-    const items: string[] = []
-    for (const n of g.nodes) {
-      if (count[n.item] < 2 || items.indexOf(n.item) >= 0) continue
-      let earlier = false
-      for (const other of LG.nodesOf(f.graph)) if (other.item === n.item && NF.nodeServes(other) !== "power") earlier = true
-      if (!earlier) items.push(n.item)
-    }
-    if (items.length > 0) opts.splitters = { items }
-  }
-  return opts.undergrounds !== undefined || opts.splitters !== undefined ? opts : undefined
+  if (c.logisticsUndergroundMinSaving <= 0 || maxUnderground === undefined || ctx.f.needUndergrounds !== undefined || unresearchedTech(ctx, "underground") === undefined) return undefined
+  return { workFactor: c.plannerCompareWorkFactor, minWork: c.plannerCompareMinWork, undergrounds: { tiers: RT.tiers() } }
 }
 
 /** Undergrounds only once they can be crafted (`logistics`): 1 (none) before. */
 function maxUndergroundNow(ctx: Ctx): number | undefined {
-  const ug = RT.tiers()[0]?.underground
-  const ugRecipe = ug !== undefined ? (prototypeFacts.recipeForItem(ug) ?? ug) : undefined
-  return ugRecipe !== undefined && ctx.force.recipes[ugRecipe]?.enabled ? undefined : 1
+  return RT.canTunnel(ctx.force) ? undefined : 1
 }
 
 function updateGoals(ctx: Ctx): void {
@@ -2503,44 +2514,28 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
 }
 
 /**
- * D36 / B2: a finished plan that compared itself with undergrounds / splitter taps. When an alternative is shorter by
- * at least the setting, the goal is given up (deferred, not a failure) and the technology becomes a prerequisite of
- * production and mall goals; the next design plans the same goal again once it is researched (with splitter taps for
- * the recorded consumers). Returns true when deferred.
+ * D36: a finished plan that compared itself with undergrounds. When the alternative is shorter by at least the setting,
+ * the goal is given up (deferred, not a failure) and the technology becomes a prerequisite of production and mall goals;
+ * the next design plans the same goal again once it is researched. Returns true when deferred.
  */
 function deferForLogistics(ctx: Ctx, g: FactoryGoal, entry: NonNullable<ReturnType<typeof RT.getPlannerEntry>>): boolean {
   const results: CompareResult[] = entry.job?.compare?.results ?? []
   if (results.length === 0) return false
   const f = ctx.f
-  const d = logisticsFirst(results, ctx.config.logisticsUndergroundMinSaving, ctx.config.logisticsSplitterMinSaving)
-  const research = d.undergrounds || d.splitters
+  const d = logisticsFirst(results, ctx.config.logisticsUndergroundMinSaving)
+  const research = d.undergrounds
   f.compares ??= []
   f.compares.push({ goal: `${g.id}-a${g.attempts}`, tick: ctx.tick, research, why: d.why })
   if (f.compares.length > 20) f.compares.shift()
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} logistics comparison: ${d.why.join("; ")}${research ? "" : ": build the plan as it is"}`)
   if (!research) return false
   const ugTech = d.undergrounds ? unresearchedTech(ctx, "underground") : undefined
-  const spTech = d.splitters ? unresearchedTech(ctx, "splitter") : undefined
   if (ugTech !== undefined) f.needUndergrounds = ugTech
-  if (spTech !== undefined) {
-    f.needSplitters = spTech
-    const roles: Record<string, string> = {}
-    for (const n of g.nodes) roles[n.id] = n.role
-    f.taps ??= {}
-    for (const [item, consumers] of pairs(d.taps)) {
-      const list = f.taps[item as string] ?? []
-      for (const id of consumers as string[]) {
-        const role = roles[id]
-        if (role !== undefined && list.indexOf(role) < 0) list.push(role)
-      }
-      f.taps[item as string] = list
-    }
-  }
   if (ctx.config.frameDumpIntervalTicks > 0) RT.exportPlanInput(entry, `rival-engineers/plans/${ctx.faction.name}/${g.id}-a${g.attempts}-t${ctx.tick}-deferred.input.lua`)
   RT.removePlan(entry.id)
   transitionGoal(g, "failed")
   g.deferred = true
-  g.reason = `research first: ${present(ugTech, spTech).join(", ")} (${d.why.join("; ")})`
+  g.reason = `research first: ${ugTech ?? "undergrounds"} (${d.why.join("; ")})`
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} deferred: ${g.reason}`)
   return true
 }
@@ -2594,7 +2589,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   const intent = AR.begin(ctx.faction, f, g, entry.id, ctx.tick)
   EX.exploreDone(ctx, g)
   // With frame dumps on (soaks), every adopted plan's input too (before its layout becomes the base): plan-replay
-  // fixtures for planner changes (D36 / B2).
+  // fixtures for planner changes (D36).
   if (ctx.config.frameDumpIntervalTicks > 0) RT.exportPlanInput(entry, `rival-engineers/plans/${ctx.faction.name}/${g.id}-a${g.attempts}-t${ctx.tick}.input.lua`, 3000)
   job.layout = layout
   f.layout = layout
@@ -2658,6 +2653,12 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   for (const p of layout.poles ?? []) {
     relaid[`${p.name}@${p.x},${p.y}`] = true
     relaid[`${p.x},${p.y}`] = true
+  }
+  // B611: a pole of the plan's own modules on an evicted pole's tile, too.
+  for (const e of BL.partEntities(layout, { modules: parts.modules, routes: [], poles: [] })) {
+    if (prototypes.entity[e.name]?.type !== "electric-pole") continue
+    relaid[`${e.name}@${math.floor(e.x)},${math.floor(e.y)}`] = true
+    relaid[`${math.floor(e.x)},${math.floor(e.y)}`] = true
   }
   const queued: Record<number, boolean> = {}
   for (const e of evicted) if (e.valid && e.unit_number !== undefined) queued[e.unit_number] = true
@@ -3038,7 +3039,7 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
   // before its belts stood judged them, and a 1037-piece reroute started three minutes after they were built.
   const builtRoutes: Record<string, boolean> = {}
   for (const rid of b.parts?.routes ?? entry.job?.layout.routeOrder ?? []) builtRoutes[rid] = true
-  LG.markEdgesBuilt(f.graph, builtRoutes, ctx.tick)
+  LG.markEdgesBuilt(f.graph, builtRoutes, ctx.tick, (rids) => LO.itemWay(f.layout, rids, beltSpeed))
   for (const n of g.nodes) {
     const node = f.graph.nodes[n.id]
     if (node !== undefined) {
@@ -3434,7 +3435,9 @@ export function reconcileParams(config: Config): ReconcileParams {
   return {
     warmupTicks: config.reconcileWarmupTicks,
     confirm: config.reconcileConfirm,
-    shortfall: config.reconcileShortfall,
+    // B608 (user, in-session 2026-12-28: "Yeah go ahead"; to compare, not merged): the plan is the goal times this margin, so
+    // a row further below its plan than that misses the goal.
+    shortfall: 1 - 1 / math.max(1, config.factoryDesignMargin),
     badShare: BAD_SHARE,
     minActive: MIN_ACTIVE,
     busyShare: BUSY_SHARE,
@@ -3580,9 +3583,11 @@ function relocateSealed(ctx: Ctx, g: FactoryGoal, evidence: PlanEvidence[]): str
   // a 32-tile lane-escape check) disagreed in all three and vetoed the only cheap remedy. A flood that hit the window
   // edge (`edge`) is not enclosure: the wider-window replan above answers that first.
   // B577 (user, in-session 2026-12-27): inputs and outputs by one rule.
+  const held = HELD.heldPorts(ctx.faction)
   for (const s of LO.sealedPorts(f.layout, evidence)) {
     const n = f.graph.nodes[s.port.module]
-    if (n === undefined) continue
+    // B613: the old mine still feeds it (B591): it works until that is let go.
+    if (n === undefined || held[`${s.port.module}.${s.port.port}`] === true) continue
     let busy: string | undefined
     for (const o of f.goals) {
       if (o === g || (o.status !== "building" && o.status !== "planning")) continue
@@ -3736,7 +3741,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
      * their physical routes follow. Returns false when no reroute was found. `verify` (B398) judges the new layout: a
      * reason from it means the reroute would not fix what it is for, and it is not built.
      */
-    const rerouteInPlace = (routes: IDS.RouteId[], why: string, verify?: (this: void, layout: LayoutState, routes: IDS.RouteId[]) => string | undefined): boolean => {
+    const rerouteInPlace = (routes: IDS.RouteId[], why: string, fault: string, verify?: (this: void, layout: LayoutState, routes: IDS.RouteId[]) => string | undefined): boolean => {
       const t = storage.terrains?.[f.terrain]
       if (t === undefined || routes.length === 0) return false
       const tree = LO.dependentRoutes(f.layout, routes)
@@ -3819,8 +3824,8 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${tree[0]} (B296)`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, priority))
       const poleWait: RT.PoleWait = { specs: [], blockers: [] }
       const early = RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add, clearJobs, old, RT.beforeBreak, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority }, poleWait)
-      const staged = early.length > 0 || poleWait.specs.length > 0
-      if (!staged) for (const e of old) clearJobs.push(JF.addClearJob(ctx.faction, e, priority))
+      // B614: the old pieces go in the order `updateGrowing` gives them, also when nothing could be placed first.
+      const staged = early.length > 0 || poleWait.specs.length > 0 || old.length > 0
       const g: FactoryGoal = {
         id: IDS.goalId(`g${f.nextGoal++}`),
         kind: "repair",
@@ -3837,11 +3842,11 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         reason: why,
         growBuild: staged
           ? { phase: "poles", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs: early, poleWait, breakAfter: old, priority }
-          : { phase: clearJobs.length > 0 ? "clear" : "place", clearJobs, add: plan.add, ghosts: [], placeJobs: [], priority },
+          : { phase: clearJobs.length > 0 ? "clear" : "place", clearJobs, add: plan.add, ghosts: [], placeJobs: [], priority, cut: true },
       }
       f.goals.push(g)
       EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, plan.layout, RT.getPlannerEntry)
-      say(`its routes do not reach their port in the layout: goal ${g.id} reroutes ${tree.length} routes in place (${plan.remove.length} entities to pick up, ${plan.add.length} to build, ${early.length} of them before the pick-up) (B83, B88, B360)`)
+      say(`${fault}: goal ${g.id} reroutes ${tree.length} routes in place (${plan.remove.length} entities to pick up, ${plan.add.length} to build, ${early.length} of them before the pick-up) (B83, B88, B360)`)
       return true
     }
     /**
@@ -3895,7 +3900,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         rounds: 0,
         reason: r.why,
         // B101: the missing pieces too go through the clear phase (trees in their way are cleared before their ghosts).
-        growBuild: { phase: "clear", clearJobs, add: [...check.misdirected.map((w) => w.spec), ...check.stale.map((s) => s.spec), ...check.missing, ...clogged.map((c) => c.spec)], ghosts: [], placeJobs: [], priority },
+        growBuild: { phase: "clear", clearJobs, add: [...check.misdirected.map((w) => w.spec), ...check.stale.map((s) => s.spec), ...check.missing, ...clogged.map((c) => c.spec)], ghosts: [], placeJobs: [], priority, cut: true },
       }
       f.goals.push(g)
       let turned = check.misdirected.length > 0 ? `, turns ${check.misdirected.length} facing the wrong way (first ${check.misdirected[0].spec.name} at ${check.misdirected[0].spec.x},${check.misdirected[0].spec.y})` : ""
@@ -3963,14 +3968,34 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
             placed: 0,
             rounds: 0,
             reason: r.why,
-            growBuild: { phase: "clear", clearJobs, add: clog.map((c) => c.spec), ghosts: [], placeJobs: [], priority },
+            growBuild: { phase: "clear", clearJobs, add: clog.map((c) => c.spec), ghosts: [], placeJobs: [], priority, cut: true },
           }
           f.goals.push(g)
           say(`goal ${g.id} empties ${clog.length} belt(s) holding a foreign item or another input on both lanes (first ${clog[0].spec.owner} at ${clog[0].spec.x},${clog[0].spec.y}) (B340, B107, B124)`)
           return
         }
       }
-      if (rerouteInPlace(routes, r.why)) return
+      // B614 (`power613` seed 7718665, 9.5 h): the copper smelter's only ore belt, whole and as planned, was laid again
+      // (835 pieces) and science stood still for an hour. 331 of the 488 such reroutes in 609 games took up belts that
+      // still delivered. The same rules lay the same line again, so belts that stand as planned, land at the port and
+      // still bring items stay. Only a fault in the layout, or nothing arriving at all, is a reason to lay them again.
+      let astray = 0
+      let arrives = 0
+      for (const id of f.graph.edgeOrder) {
+        const o = f.graph.edges[id]
+        if (o === undefined || o.kind !== "belt" || o.to !== rep.to || o.toPort !== rep.toPort || o.item !== rep.item) continue
+        // A reading of the belts before their last rebuild says nothing.
+        if (!LG.readTooEarly(o)) arrives = math.max(arrives, o.measuredRate ?? 0)
+        const to = LG.connectModule(f.graph, o.to, (m: string) => LO.findModule(f.layout, m) !== undefined) ?? o.to
+        if (o.toPort !== undefined && !LO.routesLand(f.layout, o.physical, { module: to, port: o.toPort })) astray++
+      }
+      const { broken, first } = brokenRoutes(f.layout, routes)
+      if (astray === 0 && broken.length === 0 && arrives > 0) {
+        say("nothing missing: its belts stand as planned and still deliver, so they stay (B614)")
+        return
+      }
+      const fault = astray > 0 ? `${astray} of its feeds do not reach the port in the layout` : broken.length > 0 ? `${broken.length} route(s) break the layout's connection rules (${first.join("; ")})` : "nothing arrives though its belts stand as planned"
+      if (rerouteInPlace(routes, r.why, fault)) return
       say("could not reroute the shared port")
       return
     }
@@ -4054,7 +4079,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
               return
             }
           }
-          if (rerouteInPlace(own, r.why)) return
+          if (rerouteInPlace(own, r.why, `its routes do not reach ${e.to}.${e.toPort} in the layout`)) return
           // The reroute failed. A kept tapped route still bore the connection's id, and planned again the new route
           // replaced it in place (ripping its taps) while tapping one of them: an orphan tap. Its taps go with it, and
           // their edges are planned again too.
@@ -4086,7 +4111,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
             return
           }
           say(`${long.length} fluid taps share a segment past the pipeline extent: routing them again with pumps (B248)`)
-          if (rerouteInPlace(long, r.why, (layout, routes) => {
+          if (rerouteInPlace(long, r.why, "a segment past the pipeline extent", (layout, routes) => {
             const left = overlongSegment(layout, routes)
             return left.taps.length === 0 ? undefined : `${left.taps.length} taps still share a ${left.extent}-tile segment`
           })) return
@@ -4101,22 +4126,14 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       // a plain pipe of its line, a tap splitter stands on a straight belt, a route ends into its port...) are checked on
       // the edge's routes; any route that breaks one is routed again in place.
       if (e.kind === "belt" && check.missing.length === 0 && check.conflicts.length === 0) {
-        const mine: Record<string, boolean> = {}
-        for (const rid of LO.dependentRoutes(f.layout, e.physical.map((x) => IDS.routeId(x)))) mine[rid] = true
-        const broken: IDS.RouteId[] = []
-        const first: string[] = []
-        for (const prob of LO.checkLayout(f.layout, { block: () => 0 } as never, (ug) => prototypes.entity[ug]?.max_underground_distance ?? 5).broken) {
-          if (mine[prob.route] !== true) continue
-          if (broken.indexOf(prob.route as IDS.RouteId) < 0) broken.push(prob.route as IDS.RouteId)
-          if (first.length < 2) first.push(`${prob.route}: ${prob.what}`)
-        }
+        const { broken, first } = brokenRoutes(f.layout, e.physical.map((x) => IDS.routeId(x)))
         if (broken.length > 0) {
           if (planning(f) !== undefined) {
             say(`${broken.length} route(s) break the layout's connection rules (${first.join("; ")}): rerouted after the current plan (B354)`, true)
             return
           }
           say(`${broken.length} route(s) break the layout's connection rules (${first.join("; ")}): routing them again (B354)`)
-          if (rerouteInPlace(broken, r.why)) return
+          if (rerouteInPlace(broken, r.why, "connection rules broken")) return
         }
       }
       // B67: with every planned pole standing, say whether the plan itself leaves the consumer off the network (a layout

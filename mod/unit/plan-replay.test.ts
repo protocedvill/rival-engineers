@@ -75,9 +75,6 @@ function load(name: string, captured = false): PlanInput {
     const wide = fx.request.windowScale ?? 1
     if (wide !== 1) fx.policy.router.margin = math.floor(fx.policy.router.margin * wide)
   }
-  // REPLAY_BESIDE="steel-chest" (P83): plan as if `factory-beside-items` named this item (a connection id starts with it).
-  const beside = os.getenv("REPLAY_BESIDE") ?? ""
-  if (beside !== "") for (const c of fx.request.connections) if (string.find(c.id, `^${string.gsub(beside, "%-", "%%-")[0]}[*>]`)[0] !== undefined) c.beside = true
   // Experiments, for every replay: REPLAY_ROUTER="maxRipups=6,rip=10" overrides router weights, REPLAY_PLACEMENT=
   // "growthBand=4,growthBlocked=8" placement weights (B26 judged on several replays).
   for (const [k, v] of string.gmatch(os.getenv("REPLAY_ROUTER") ?? "", "(%w+)=([%d.]+)")) (fx.policy.router as unknown as Record<string, number>)[k] = tonumber(v)!
@@ -438,11 +435,11 @@ test("replay seed222-production without undergrounds: routing fails, the undergr
   runJob(job, fixtureView(fx), F, fx.policy, 100000)
   if (os.getenv("REPLAY_DUMP") !== undefined) dumpModules(job.layout)
   const results: CompareResult[] = job.compare?.results ?? []
-  const d = logisticsFirst(results, 50, 50)
+  const d = logisticsFirst(results, 50)
   finishReplay("seed222-production-no-ug", job, job.phase === "failed" && d.undergrounds)
   ok(job.phase === "failed", `the plan fails without undergrounds (${job.phase})`)
   print(`  seed222 without undergrounds: ${d.why.join("; ")}`)
-  ok(results.length === 1 && results[0].kind === "undergrounds" && results[0].status === "done" && results[0].baseFailed === true, "the underground alternative routes")
+  ok(results.length === 1 && results[0].status === "done" && results[0].baseFailed === true, "the underground alternative routes")
   ok(d.undergrounds, "research undergrounds first")
 })
 
@@ -473,34 +470,16 @@ function stripPlan(base: LayoutState, req: PlanRequest): LayoutState {
   return base
 }
 
-/** Items made by two or more producers of this request, each feeding a different consumer (point-to-point). */
-function multiProducerItems(fx: PlanInput): string[] {
-  const producers: Record<string, string[]> = {}
-  const order: string[] = []
-  for (const c of fx.request.connections) {
-    if (c.from === undefined) continue
-    const m = fx.request.modules.filter((x) => x.id === c.from!.module)[0]
-    const item = m?.def.ports.filter((p) => p.id === c.from!.port)[0]?.item
-    if (item === undefined) continue
-    if (producers[item] === undefined) {
-      producers[item] = []
-      order.push(item)
-    }
-    if (producers[item].indexOf(c.from.module) < 0) producers[item].push(c.from.module)
-  }
-  return order.filter((i) => producers[i].length >= 2)
-}
-
 /**
- * D36 / B2 on a real adopted production plan (no undergrounds then): the plan with the comparison on, as the strategy
- * runs it (current router weights added to the captured policy). Prints both savings; `expect` pins the decision at the
- * default thresholds (50 / 50).
+ * D36 on a real adopted production plan (no undergrounds then): the plan with the comparison on, as the strategy
+ * runs it (current router weights added to the captured policy). Prints the saving; `expect` pins the decision at the
+ * default threshold (50).
  */
-function compareReplay(name: string, expect: { undergrounds: boolean; splitters: boolean }, adopted = true): void {
-  test(`replay ${name}: logistics comparison (undergrounds ${expect.undergrounds ? "≥" : "<"} 50, splitters ${expect.splitters ? "≥" : "<"} 50 tiles shorter)`, () => {
+function compareReplay(name: string, expect: { undergrounds: boolean }, adopted = true): void {
+  test(`replay ${name}: logistics comparison (undergrounds ${expect.undergrounds ? "≥" : "<"} 50 tiles shorter)`, () => {
     // Current weights (`load`), with the pins below (REPLAY_NO_BUNDLE / REPLAY_NO_SOFT leave one out).
     const fx = load(name)
-    // B26: these no-underground clusters pin the D36 / B2 decisions at the pre-B26 placement. Any B26 weight changes
+    // B26: these no-underground clusters pin the D36 decisions at the pre-B26 placement. Any B26 weight changes
     // the placements and the chaotic no-underground routing then fails (it routes with undergrounds: test below).
     // REPLAY_B26=1 keeps the current B26 weights.
     if (os.getenv("REPLAY_B26") === undefined) {
@@ -525,19 +504,18 @@ function compareReplay(name: string, expect: { undergrounds: boolean; splitters:
     const tier = tierByBelt(fx.tiers, fx.belt) ?? fx.tiers[0]
     ok(tier.maxUnderground <= 1 || os.getenv("REPLAY_UG") !== undefined, "captured without undergrounds")
     const base = fx.base !== undefined && adopted ? stripPlan(fx.base, fx.request) : fx.base
-    fx.request.compare = { undergrounds: { tiers: beltTiers(F) }, splitters: { items: multiProducerItems(fx) }, workFactor: 2, minWork: 5000 }
+    fx.request.compare = { undergrounds: { tiers: beltTiers(F) }, workFactor: 2, minWork: 5000 }
     const job = newPlanJob(fx.request, tier, base, fx.tiers)
     startTrace()
     runJob(job, fixtureView(fx), F, fx.policy, 100000)
     const why: string[] = []
     for (const [k, v] of pairs(job.failures)) why.push(`${k as string}: ${v as string}`)
     const results: CompareResult[] = job.compare?.results ?? []
-    const d = logisticsFirst(results, 50, 50)
-    finishReplay(`${name}-compare`, job, job.phase === "done" && d.undergrounds === expect.undergrounds && d.splitters === expect.splitters)
+    const d = logisticsFirst(results, 50)
+    finishReplay(`${name}-compare`, job, job.phase === "done" && d.undergrounds === expect.undergrounds)
     ok(job.phase === "done", `plan done (${why.join("; ")})`)
     print(`  ${name}: plan work ${math.floor(job.stats.work)} (routing ${math.floor(job.stats.routeWork)}, comparison ${math.floor(job.stats.compareWork ?? 0)}); ${d.why.join("; ")}`)
     ok(d.undergrounds === expect.undergrounds, `undergrounds decision ${d.undergrounds}`)
-    ok(d.splitters === expect.splitters, `splitters decision ${d.splitters}`)
   })
 }
 
@@ -556,8 +534,8 @@ function compareReplay(name: string, expect: { undergrounds: boolean; splitters:
 // B33: mines get their whole-patch plans in point-to-point plans too (one lane of the patch grid each) and strip mines
 // claim growth only over ore; seed 3333's mines moved again and one coal producer now saves 14 tiles (was 60): the
 // splitter decision flipped back (the comparison is still off by default). Undergrounds unchanged (seed 3333: 80).
-compareReplay("seed11-production-ok", { undergrounds: true, splitters: false })
-compareReplay("seed3333-production-ok", { undergrounds: true, splitters: false })
+compareReplay("seed11-production-ok", { undergrounds: true })
+compareReplay("seed3333-production-ok", { undergrounds: true })
 
 // B26 (growth bands): with the current placement weights the same two stage-1 clusters fail to route without
 // undergrounds (the smelters' input/growth side now turns away from ore and claims, so feeds wrap around them), and

@@ -28,8 +28,6 @@ export interface TerrainView {
   belt?(x: number, y: number): number
   /** The resource under a tile, if any. */
   ore(x: number, y: number): string | undefined
-  /** P100: the ore left on a tile when it was last scanned (absent, or undefined: not known). */
-  oreLeft?(x: number, y: number): number | undefined
   /** Live neighbor with a fluid connection in this direction. Used when growth touches plumbing absent from its layout. */
   untrackedFluidAt?(x: number, y: number, dir: number): boolean
   /**
@@ -52,6 +50,14 @@ export interface TerrainView {
    * flood or a memo entry. Only a view whose water is exactly the terrain's may offer it (like `islandMemo`).
    */
   landChunk?(x: number, y: number): boolean
+  /** P142: whether the tile's chunk was scanned (it may lie off the map all the same). */
+  scanned?(x: number, y: number): boolean
+  /** P142: whether the tile's chunk is scanned, holds no water, no tile off the map and no island: one piece of ground. */
+  dryChunk?(x: number, y: number): boolean
+  /** P142: how far out from land the crew can fill water (absent or 0: it cannot). */
+  fillReach?: number
+  /** P142: what is known of each chunk's ground (`ground.ts`), kept across views while its water stays the same. */
+  groundMemo?(crossing: number, fill?: number): Record<number, true | number[]>
   /** B448: whether the tile is on land a failed walk showed to be cut off from the base (`terrain.ts` `learnIsland`). */
   isle?(x: number, y: number): boolean
   /** B505: whether the crew lately found no way to stand on the tile when it was to fill water from there. */

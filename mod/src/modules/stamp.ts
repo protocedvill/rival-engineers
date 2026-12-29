@@ -11,6 +11,8 @@ export interface StampOptions {
   raiseBuilt?: boolean
   /** D42: usable slots of buffer chests stamped as real entities (default 0: every slot barred, as D33 validation wants). */
   bufferSlots?: number
+  /** B611: filled with the indices of poles that already stand (ghost stamps only): built ahead, so no ghost and no failure. */
+  standing?: Record<number, boolean>
 }
 
 export function worldPos(origin: MapPosition, p: { x: number; y: number }): MapPosition {
@@ -57,6 +59,13 @@ export function stampModule(surface: LuaSurface, force: LuaForce | string, def: 
       if (existing !== undefined) {
         out[i] = existing
         continue
+      }
+      // A ghost over a live pole is allowed and can never be revived (B41).
+      if (opts.standing !== undefined && prototypes.entity[def.entities[i].name]?.type === "electric-pole") {
+        if (surface.count_entities_filtered({ name: def.entities[i].name, position: worldPos(origin, def.entities[i]), force, limit: 1 }) > 0) {
+          opts.standing[i] = true
+          continue
+        }
       }
     }
     const params = createParams(def.entities[i], origin, force, opts.ghost === true)

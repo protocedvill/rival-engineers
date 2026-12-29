@@ -5,9 +5,11 @@ import { LuaEntity, LuaForce, LuaSurface, OnSectorScannedEvent } from "factorio:
 import { Config } from "../config"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { keyX, keyY, Rect, tkey, Vec } from "../planner/grid"
+import { groundBetween, GroundAnswer, nearestTile } from "../planner/ground"
 import { freeOrePatches, freePatchRate } from "../planner/placement"
+import type { LayoutPolicy } from "../planner/policy"
 import * as RT from "../planner/runtime"
-import { scanChunk, terrainView } from "../planner/terrain"
+import { requestArea, scanChunk, terrainView } from "../planner/terrain"
 import { findModule } from "../planner/layout"
 import * as LG from "../planner/logical"
 import * as Arms from "./arms"
@@ -498,6 +500,44 @@ function prepareOutpost(ctx: ExploreCtx, arm: number, step: number): Vec | undef
   return undefined
 }
 
+/** The policy of a plan that asks for nothing special. */
+function plainPolicy(ctx: ExploreCtx): LayoutPolicy {
+  return RT.entryPolicy({ request: { modules: [], connections: [], center: { x: 0, y: 0 }, region: { x: 0, y: 0, w: 0, h: 0 } }, policy: ctx.config.layoutPolicy } as never)
+}
+
+/**
+ * P142: whether ground leads from `from` to the base's centre, as far round as the widest route search goes
+ * (`plan.ts` `widenSearch`: nine margins), over water that undergrounds of `crossing` tiles or landfill can pass.
+ */
+function groundHome(ctx: ExploreCtx, from: Vec, crossing: number, ask = true): GroundAnswer {
+  const t = storage.terrains![ctx.f.terrain]!
+  const view = RT.claimView(ctx.faction.name, ctx.surface.name, terrainView(t), false)
+  return groundBetween(view, from, ctx.f.center, { margin: plainPolicy(ctx).router.margin * 9, crossing: math.max(0, crossing), ask })
+}
+
+/**
+ * P142 for oil: whether pipes can come home from a field at `at`. The field search reads the surface at once
+ * (`oil.ts` `fieldModule`), so ground on the way that does not exist yet is generated and scanned here and now.
+ */
+export function pipesReach(ctx: ExploreCtx, at: Vec): boolean {
+  const t = storage.terrains?.[ctx.f.terrain]
+  if (t === undefined) return true
+  const crossing = (prototypeFacts.entity("pipe-to-ground")?.maxPipeUnderground ?? 10) - 1
+  for (;;) {
+    const g = groundHome(ctx, at, crossing)
+    if (g.status !== "unknown") return g.status === "connected"
+    for (const c of g.chunks!) ctx.surface.request_to_generate_chunks({ x: c.x * 32 + 16, y: c.y * 32 + 16 }, 0)
+    ctx.surface.force_generate_chunk_requests()
+    let looked = 0
+    for (const c of g.chunks!) {
+      if (!ctx.surface.is_chunk_generated(c)) continue
+      scanChunk(t, ctx.surface, c.x, c.y)
+      looked++
+    }
+    if (looked === 0) return groundHome(ctx, at, crossing, false).status === "connected"
+  }
+}
+
 /**
  * P71 (a): the ore of `ore` a new mine could use on the ground a mine may plan on: free patches by the mine planner's own
  * rule (`freeOrePatches`: no structure, route, reservation or mine claim; at least `need` tiles). Measured on `b372s44`
@@ -535,7 +575,7 @@ function freeKnownOre(ctx: ExploreCtx, ore: string, mine: MineRef, draw: number)
     }
   }
   if (scanned > 0) return undefined
-  const policy = RT.entryPolicy({ request: { modules: [], connections: [], center: { x: 0, y: 0 }, region: { x: 0, y: 0, w: 0, h: 0 } }, policy: ctx.config.layoutPolicy } as never)
+  const policy = plainPolicy(ctx)
   const view = RT.claimView(ctx.faction.name, ctx.surface.name, terrainView(t), false)
   const usable: Record<number, boolean> = {}
   const patches: number[][] = []
@@ -545,6 +585,13 @@ function freeKnownOre(ctx: ExploreCtx, ore: string, mine: MineRef, draw: number)
     for (const k of p.keys) if (Arms.chunkKnown(math.floor(keyX(k) / 32), math.floor(keyY(k) / 32), known, charted)) keys.push(k)
     // Review: the known part of a patch must hold the smallest mine too.
     if (keys.length < need) continue
+    // P142: nor does ore count that no belt can bring home; unknown ground on its way is looked at first.
+    const g = groundHome(ctx, nearestTile(keys, f.center), RT.canTunnel(ctx.force) ? RT.tiers()[0].maxUnderground - 1 : 0)
+    if (g.status === "unknown") {
+      for (const c of g.chunks!) requestArea(t, { x: c.x * 32, y: c.y * 32, w: 32, h: 32 })
+      return undefined
+    }
+    if (g.status === "cut") continue
     for (const k of keys) usable[k] = true
     patches.push(keys)
   }
@@ -584,7 +631,7 @@ interface MineRef {
  * and the fastest drill its built mines use, whose grid estimates what the free patches deliver.
  */
 function mineNeed(ctx: ExploreCtx, ore: string): MineRef {
-  const policy = RT.entryPolicy({ request: { modules: [], connections: [], center: { x: 0, y: 0 }, region: { x: 0, y: 0, w: 0, h: 0 } }, policy: ctx.config.layoutPolicy } as never)
+  const policy = plainPolicy(ctx)
   let best = math.huge
   let drill: string | undefined
   let speed = 0

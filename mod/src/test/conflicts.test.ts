@@ -31,8 +31,10 @@ import { FactoryGoal, growNode, growNow, reroute, startFactory, updateGrowing, u
 import { getConfig } from "../config"
 import { openJobStocked } from "../strategy/upgrade-wait"
 import { goalId } from "../shared/ids"
-import { addClearJob, addPlaceJob, addStockpile, addUpgradeJob } from "../jobs/faction"
+import { addClearJob, addPlaceJob, addStockpile, addUpgradeJob, clearJobFor } from "../jobs/faction"
 import { failJob, getJob } from "../jobs/board"
+import { SWITCH_JOB_PRIORITY } from "../jobs/held"
+import { POWER_JOB_PRIORITY } from "../strategy/goal-holds"
 import * as CS from "../strategy/constraints"
 import { exploreStep, recountBuilt } from "../strategy/explore"
 
@@ -397,6 +399,37 @@ describe("faction conflicts", () => {
     assert((b.breakAfter?.length ?? 0) > 0 && b.clearJobs.length === 0, "old route pickups wait")
     assert(followRoute(lab.surface, job.layout, route) === undefined, "the built line still connects with replacement ghosts present")
     assert(f.graph.edges.edge.plannedRate === 2 && f.graph.edges.edge.physical[0] === rid, "the logical edge keeps its planned rate and physical route")
+    // B614 (power613 seed 7718665): the switch waits only for the old pieces in the way of the last new ones.
+    const old = b.breakAfter!.filter((e) => e.valid)
+    for (const id of b.poleJobs ?? []) {
+      const p = getJob(a.board, id)!.payload
+      if (p.kind === "place" && p.ghost.valid) p.ghost.revive()
+      failJob(a.board, id, "test", game.tick)
+    }
+    const look = (): void => updateGrowing({ faction: a, f, force: game.forces[a.force], config: getConfig(), surface: lab.surface, tick: game.tick, entities: {}, waiting: [] } as never, f.goals[0])
+    look()
+    assert(b.phase === "clear" && b.cut === true, `the switch (${b.phase})`)
+    const waits: Record<number, boolean> = {}
+    for (const id of b.clearJobs) waits[id] = true
+    assert(b.clearJobs.length > 0 && b.clearJobs.length <= old.length, `it waits for ${b.clearJobs.length} of ${old.length} old pieces`)
+    for (const e of old) {
+      const id = clearJobFor(a, e)
+      assert(id !== undefined, "every old piece has its pick-up")
+      const p = getJob(a.board, id as JobId)!.priority
+      assert(p === (waits[id!] ? SWITCH_JOB_PRIORITY : getConfig().factoryBuildPriority), `${waits[id!] ? "in the way" : "left over"}: priority ${p}`)
+    }
+    assert(SWITCH_JOB_PRIORITY === POWER_JOB_PRIORITY - 1, "just below power")
+    for (const id of b.clearJobs) {
+      const p = getJob(a.board, id)!.payload
+      if (p.kind === "clear" && p.target.valid) p.target.destroy()
+      failJob(a.board, id, "test", game.tick)
+    }
+    for (let i = 0; i < 3 && b.placeJobs.length === 0; i++) look()
+    const lines = b.placeJobs.map((id) => getJob(a.board, id)!).filter((j) => j.payload.kind === "place" && j.payload.ghost.valid && ["transport-belt", "underground-belt", "splitter"].indexOf(j.payload.ghost.ghost_type) >= 0)
+    assert(b.failed === undefined || b.failed.length === 0, `all are placed beside what is left of the old line (${b.failed?.join("; ")})`)
+    assert(lines.length > 0 && lines.every((j) => j.priority === SWITCH_JOB_PRIORITY), `the last belts go ahead of other building (${lines.map((j) => j.priority).join(",")})`)
+    const furnaces = b.placeJobs.map((id) => getJob(a.board, id)!).filter((j) => j.payload.kind === "place" && j.payload.ghost.valid && j.payload.ghost.ghost_name === "stone-furnace")
+    assert(furnaces.length > 0 && furnaces.every((j) => j.priority === getConfig().factoryBuildPriority), `the new furnaces wait their turn (${furnaces.map((j) => j.priority).join(",")})`)
   })
 
   test("B408: a build blasts a cliff under one of its pieces, not one elsewhere in a module's box", () => {
@@ -1508,6 +1541,12 @@ describe("faction conflicts", () => {
       graph.nodes["smelt"].kind = kind as never
       assert(moved() === 1, `${kind} too`)
     }
+    // B613 (rates609 seed 7718665, 6.6 h): the smelter whose old mine goes on feeding it was torn down in the same tick.
+    a.handovers = [{ role: "old", ports: ["smelt.in-ore"], ready: [], jobs: [] }]
+    assert(moved() === 0, "a port the old mine still feeds is no reason to move")
+    a.handovers = [{ role: "old", ports: ["smelt.in-coal"], ready: [], jobs: [] }]
+    assert(moved() === 1, "another port's old mine does not help it")
+    a.handovers = undefined
     assert(sealedConsumers({ faction: a, f }, ["smelt"], {}).length === 0, "a port that never had a feed is no reason to move")
     graph.nodes["smelt"].kind = "power"
     assert(moved() === 0, "power is fed by hand (D54)")

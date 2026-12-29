@@ -1,10 +1,11 @@
 import { fieldPotential, wellRate } from "../strategy/oil"
 import { LuaEntity, LuaForce, LuaSurface } from "factorio:runtime"
-import { getJob } from "../jobs/board"
+import { getJob, isReady } from "../jobs/board"
+import { hold, release } from "../jobs/held"
 import { clearConfigOverrides, getConfig, setConfigOverride } from "../config"
 import { moduleId, connectionId, routeId } from "../shared/ids"
 import type { ModuleId } from "../shared/ids"
-import { addPlaceJob, addStockpile, createFaction, destroyFaction } from "../jobs/faction"
+import { addClearJob, addPlaceJob, addStockpile, createFaction, destroyFaction } from "../jobs/faction"
 import { FactionState } from "../jobs/types"
 import { encodeWells, miningOutpost } from "../modules/generators"
 import { generatedModule } from "../modules/library"
@@ -21,7 +22,7 @@ import { newRoutingJob, runJob } from "../planner/plan"
 import { tryExpand } from "../planner/placement"
 import { prepareWholePatchPlacement } from "../planner/whole-patch"
 import { selectPolicy } from "../planner/policy"
-import { beforeBreak, placeBeforeBreak, stampParts } from "../planner/runtime"
+import { beforeBreak, inTheWay, leavingPieces, placeBeforeBreak, stampParts } from "../planner/runtime"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { startBootstrap } from "../strategy/bootstrap"
 import { unbuiltPoles } from "../strategy/built-poles"
@@ -429,10 +430,32 @@ describe("M5b reconciler", () => {
     assert(goal !== undefined, `a repair goal: ${serpent.line(said)}`)
     const add = goal.growBuild?.add ?? []
     // B501 (xx95fix seed 555555): a repair of a cut line goes ahead of plain builds (90), as a goal that restores a supply.
-    assert((goal.growBuild?.priority ?? 0) > getConfig().factoryBuildPriority, `the repair goes ahead of other builds (${goal.growBuild?.priority})`)
+    assert((goal.growBuild?.priority ?? 0) > getConfig().factoryBuildPriority && goal.growBuild?.cut === true, `the repair goes ahead of other builds (${goal.growBuild?.priority})`)
     const clears = (goal.growBuild?.clearJobs ?? []).map((id) => getJob(c.faction.board, id)?.priority)
     assert(clears.every((p) => p === goal.growBuild?.priority), `so do its pick-ups, trees and landfill (${clears.join(", ")})`)
     assert(add.some((e) => e.name === "transport-belt" && math.floor(e.x) === step.x && math.floor(e.y) === step.y), `the lost belt at ${step.x},${step.y} is rebuilt: ${serpent.line(add.map((e) => `${e.name}@${e.x},${e.y}`))} (${serpent.line(said)})`)
+  })
+
+  test("B614: a shared port's belts that stand as planned and still deliver are not laid again", () => {
+    // power613 seed 7718665 (9.5 h): 835 pieces of the copper smelter's only, whole ore belt were laid again.
+    const c = chainLab()
+    const ore = c.f.graph.edges.ore
+    ore.measuredRate = 1
+    const said = remedyNow(c.faction, c.f, { key: "shared:ore", kind: "repair", edge: "ore", why: "B614 test" })
+    assert(c.f.goals.filter((x) => x.kind === "repair").length === 0 && said.some((x) => string.find(x, "B614")[0] !== undefined), `they stay: ${serpent.line(said)}`)
+    // A reading from before the belts were last rebuilt does not keep them.
+    ore.measuredFrom = game.tick
+    ore.arrivesTick = game.tick + 1000
+    const early = remedyNow(c.faction, c.f, { key: "shared:ore", kind: "repair", edge: "ore", why: "B614 test" })
+    assert(early.some((x) => string.find(x, "nothing arrives")[0] !== undefined || string.find(x, "could not reroute")[0] !== undefined), `an early reading does not count: ${serpent.line(early)}`)
+    ore.arrivesTick = undefined
+    // The layout sends the belt to a port that is not the smelter's: that is a fault.
+    const route = c.f.layout.routes["route:ore"]
+    const to = route.to
+    route.to = { module: to.module, port: "in-fuel" }
+    const again = remedyNow(c.faction, c.f, { key: "shared:ore", kind: "repair", edge: "ore", why: "B614 test" })
+    assert(!again.some((x) => string.find(x, "B614")[0] !== undefined), `a belt that lands elsewhere does not stay: ${serpent.line(again)}`)
+    route.to = to
   })
 
   test("B385: a shared port's repair picks up an underground standing inside the merge tree's underground span", () => {
@@ -625,6 +648,58 @@ describe("M5b reconciler", () => {
     serviceRetiring(ctx)
     assert(findModule(f.layout, moduleId("old")) === undefined && f.graph.nodes["old"] === undefined, "the new mine stands: the old one goes")
     assert(nextFeeds(f).some((x) => x.node === "next" && x.key === "smelter.in-ore"), "and the port waits for the new one's belt")
+    // B591: it leaves the plans, but stands and works until that belt does.
+    const jobs = (): { held?: boolean }[] => faction.board.active.map((id) => faction.board.jobs[id]).filter((j) => j.payload.kind === "clear")
+    const drill = s.find_entities_filtered({ type: "mining-drill", force: faction.force })[0]
+    assert(faction.handovers?.length === 1 && faction.handovers[0].ports.join() === "smelt.in-ore", `it is held for the smelter's port: ${serpent.line(faction.handovers?.map((h) => h.ports))}`)
+    assert(jobs().length > 0 && jobs().every((j) => j.held === true) && !drill.to_be_deconstructed(), "nobody may pick it up yet")
+    const at0 = tkey(math.floor(drill.position.x), math.floor(drill.position.y))
+    assert(leavingPieces(faction, s.name)[at0] === undefined && leavingPieces(faction, s.name, { "other.in": true })[at0] === undefined, "for other plans its ground is taken")
+    assert(leavingPieces(faction, s.name, { "smelt.in-ore": true })[at0] === drill, "the plan that feeds the smelter may use it")
+    // Without power it brings nothing: it goes.
+    serviceRetiring(ctx)
+    assert(faction.handovers === undefined && jobs().every((j) => j.held === undefined), "it brings nothing any more: it is let go")
+  })
+
+  test("B591: a build lays what touches nothing standing first; then the old line goes and the rest follows", () => {
+    const lab = createLab(24)
+    const { faction } = testFaction(lab, 0, 0)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    // An old line runs east across the way of a new one that runs north.
+    const old: LuaEntity[] = []
+    for (let x = -3; x <= 3; x++) old.push(s.create_entity({ name: "transport-belt", position: { x: ox + x + 0.5, y: oy + 0.5 }, direction: EAST, force: faction.force })!)
+    const ids = old.map((e) => addClearJob(faction, e))
+    hold(faction, "old", ["smelt.in"], ids)
+    const specs = [3, 2, 1, 0, -1, -2].map((y) => ({ name: "transport-belt", x: ox + 0.5, y: oy + y + 0.5, dir: NORTH, owner: "route:x" })) as unknown as Parameters<typeof placeBeforeBreak>[2]
+    const jobs = placeBeforeBreak(s, faction, specs, [], [], () => true, { priority: 50 })
+    const ghost = (y: number): boolean => s.find_entities_filtered({ name: "entity-ghost", position: { x: ox + 0.5, y: oy + y + 0.5 } }).length > 0
+    assert(jobs.length === 4 && ghost(3) && ghost(2) && ghost(-1) && ghost(-2), `all but the crossing and the belt that would run into it (${jobs.length})`)
+    assert(!ghost(0) && !ghost(1), "those two wait")
+    assert(old.every((e) => e.valid && !e.to_be_deconstructed()) && ids.every((id) => !isReady(faction.board, faction.board.jobs[id], game.tick)), "the old line works on")
+    release(faction, faction.handovers![0], "test")
+    assert(faction.handovers === undefined && ids.every((id) => isReady(faction.board, faction.board.jobs[id], game.tick)), "then it goes")
+  })
+
+  test("B614: of a long old line only the pieces in the way of the last new ones go before them", () => {
+    const lab = createLab(24)
+    const { faction } = testFaction(lab, 0, 0)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const old: LuaEntity[] = []
+    for (let x = -15; x <= 15; x++) old.push(s.create_entity({ name: "transport-belt", position: { x: ox + x + 0.5, y: oy + 0.5 }, direction: EAST, force: faction.force })!)
+    // The new line runs north across it: its far ends stand, the crossing and the two belts beside it are still to come.
+    for (const y of [3, 2, -2]) s.create_entity({ name: "transport-belt", position: { x: ox + 0.5, y: oy + y + 0.5 }, direction: NORTH, force: faction.force })
+    const belts = [3, 2, 1, 0, -1, -2].map((y) => ({ name: "transport-belt", x: ox + 0.5, y: oy + y + 0.5, dir: NORTH, owner: "route:x" })) as unknown as Parameters<typeof inTheWay>[2]
+    const xs = (es: LuaEntity[]): string => es.map((e) => `${math.floor(e.position.x) - ox}`).join(",")
+    assert(xs(inTheWay(s, faction, belts, old)) === "-1,0,1", `the belt on the crossing and its neighbours (${xs(inTheWay(s, faction, belts, old))})`)
+    // An old underground a new one could pair with is in the way too, though it is tiles away.
+    const far = s.create_entity({ name: "underground-belt", position: { x: ox + 8.5, y: oy - 5.5 }, direction: NORTH, type: "input", force: faction.force } as never) as unknown as LuaEntity
+    const ug = [{ name: "underground-belt", x: ox + 8.5, y: oy - 8.5, dir: NORTH, ioType: "output", owner: "route:x" }] as unknown as Parameters<typeof inTheWay>[2]
+    const got = inTheWay(s, faction, ug, [...old, far])
+    assert(got.length === 1 && got[0] === far, `the underground only (${got.length})`)
   })
 
   test("D67, D76: a science chain's mine with less than factory-mine-lead-minutes of ore left retires; 0 turns it off", () => {
@@ -1202,6 +1277,38 @@ describe("M5b reconciler", () => {
     assert(math.abs(more - 9) < 0.1 && math.abs(left - 9) < 0.1, `+20%: 9/s measured (${more}) and left (${left})`)
     assert(math.abs(wellRate("crude-oil", "crude-oil", normal, "pumpjack", faction.force) - 12) < 0.1, "a full well for a new field")
     force.mining_drill_productivity_bonus = 0
+  })
+
+  test("B610: an ore mine's capacity follows the force's mining productivity, and a full belt limits it", () => {
+    const lab = createLab(32)
+    const { faction, f } = testFaction(lab, 20, 20)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const layout = newLayout()
+    const small = placeDef(layout, "small", generatedModule("mining-outpost", { resource: "iron-ore", rows: 2, sides: 2 }), { x: ox - 20, y: oy - 10 })
+    // One side of drills fills one lane of its belt.
+    const lane = placeDef(layout, "lane", generatedModule("mining-outpost", { resource: "iron-ore", rows: 14, sides: 1 }), { x: ox, y: oy - 25 })
+    for (const m of [small, lane]) for (let x = m.rect.x; x < m.rect.x + m.rect.w; x++) for (let y = m.rect.y; y < m.rect.y + m.rect.h; y++) s.create_entity({ name: "iron-ore", position: { x: x + 0.5, y: y + 0.5 }, amount: 1000 })
+    const r = stampParts(s, faction.force, layout, { modules: [moduleId("small"), moduleId("lane")], routes: [], poles: [] }, false)
+    assert(r.failed.length === 0, r.failed.join("; "))
+    f.layout = layout
+    const nodes = [node(f.graph, small, "outpost", "iron-ore", 2, game.tick), node(f.graph, lane, "outpost", "iron-ore", 7, game.tick)]
+    const made = (i: number): number => nodes[i].capacity.outputs[0].perSecond
+    const plain = [made(0), made(1)]
+    const meter = newMeter()
+    const force = game.forces[faction.force]
+    const read = (bonus: number): void => {
+      force.mining_drill_productivity_bonus = bonus
+      sampleNodes(meter, f.graph, layout, s, faction.force, game.tick, 5)
+    }
+    read(0)
+    assert(made(0) === plain[0] && made(1) === plain[1], "no research: the modules' own rates")
+    read(0.2)
+    assert(math.abs(made(0) - plain[0] * 1.2) < 1e-6, `+20%: ${plain[0]} -> ${made(0)}`)
+    assert(math.abs(made(1) - 7.5) < 1e-6, `one lane of a yellow belt carries 7.5/s: ${plain[1]} -> ${made(1)}`)
+    read(0)
+    assert(math.abs(made(0) - plain[0]) < 1e-6, "and back")
   })
 
   // B353 (b350r seed 3333): an oil complex whose petroleum could not leave read "starved, lacks heavy-oil" (its crackers
