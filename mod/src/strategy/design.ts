@@ -2518,7 +2518,7 @@ function supplyPass(ctx: DesignContext, all: DesignNode[], allEdges: DesignEdge[
     // B464: an oil complex's lubricant is made alongside its petroleum, not out of the same output.
     let alongside: Record<string, number> | undefined
     if (out > EPS) for (const r of n.def.rates.outputs) if (r.item !== n.item && r.perSecond > EPS) (alongside ??= {})[r.item] = out / r.perSecond
-    nodes.push({ role: n.role, item: n.item, planned: n.need, capacity: out, unitRate: 0, maxUnits: 0, inputs, alongside })
+    nodes.push({ role: n.role, item: n.item, inputs, alongside })
   }
   if (nodes.length === 0) return
   for (const e of allEdges) edges.push({ from: e.from, to: e.to, item: e.item, rate: e.rate })

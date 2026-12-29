@@ -340,7 +340,7 @@ function chainDraws(g: LogicalGraph): Record<string, number> {
     for (const r of n.capacity.inputs) if (r.item !== "electricity" && r.perSecond > 0) inputs.push({ item: r.item, perOutput: r.perSecond / out })
     let alongside: Record<string, number> | undefined
     for (const r of n.capacity.outputs) if (r.item !== n.item && r.perSecond > 0) (alongside ??= {})[r.item] = out / r.perSecond
-    nodes.push({ role: n.role, item: n.item, planned: 0, capacity: out, unitRate: 0, maxUnits: 0, inputs, alongside })
+    nodes.push({ role: n.role, item: n.item, inputs, alongside })
   }
   for (const id of g.edgeOrder) {
     const e = g.edges[id]

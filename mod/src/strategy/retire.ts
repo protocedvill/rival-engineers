@@ -9,7 +9,7 @@
 // consumers (fixed seed 222: `iron-ore>…labs~2` fed the parallel smelter while the family's first mine fed the first
 // one), so a new mine of the family is not necessarily this one's replacement.
 //
-// This is the pure decision boundary, like `relocation.ts` and `providers.ts`: `strategy/fuel.ts` owns the state and
+// This is the pure decision boundary, like `relocation.ts`: `strategy/fuel.ts` owns the state and
 // performs the deconstruction, this module only decides. Pure: no Factorio globals (T1: mod/unit/retire.test.ts).
 
 import * as LG from "../planner/logical"
