@@ -12,9 +12,9 @@ import { isPassing } from "../world/passing"
 import * as PF from "../profiling"
 import { evictableTiles } from "../strategy/evict"
 import type { JobId, RouteId } from "../shared/ids"
-import { hardGhostFailure, leavingPipesBeside, obstaclesFor, preflightSpecs, specKey, specTiles, staleUnderRoutes, staleUnderSpecs, tuneMergeSplitters } from "./conflicts"
+import { hardGhostFailure, leavingPipesBeside, obstaclesFor, preflightSpecs, specKey, specTiles, staleUnderRoutes, staleUnderSpecs, tuneMergeSplitters, tuneTapSplitters } from "./conflicts"
 
-export { tuneMergeSplitters }
+export { tuneMergeSplitters, tuneTapSplitters }
 export { requestCorridor } from "./terrain"
 import { LuaEntity, LuaForce, LuaSurface, MapPosition } from "factorio:runtime"
 import { Config, getConfig } from "../config"
@@ -461,8 +461,11 @@ export function claimView(name: string | undefined, surface: string, base: Terra
   // are clearable ground: `stepBuild` adopts their clear jobs and stamps only after they are gone (`adoptLeaving`).
   let leavingTiles: Record<number, LuaEntity> | undefined
   const leaving = (): Record<number, LuaEntity> => (leavingTiles ??= leavingPieces(faction!, surface, feeds))
+  const held = faction?.handovers !== undefined
+  let heldTiles: Record<number, boolean> | undefined
+  const oldOutput = (k: number): boolean => held && (heldTiles ??= heldOutputs(faction!, surface, feeds))[k] === true
   // (No faction: `canBlast` is false.)
-  if (name === undefined && reserved === undefined && others.length === 0 && evictable === undefined && !poles && !fill) return base
+  if (name === undefined && reserved === undefined && others.length === 0 && evictable === undefined && !poles && !fill && !held) return base
   const raw = (x: number, y: number): number => {
     const b = base.block(x, y)
     return b !== WATER && b !== UNKNOWN && isle(x, y) ? WATER : b
@@ -489,6 +492,7 @@ export function claimView(name: string | undefined, surface: string, base: Terra
     }
     if (b !== FREE && b !== TREE && b !== ROCK) return b
     if (others.length > 0 && claimed(others, k)) return FOREIGN
+    if ((layout === undefined || (layout.occ[k] === undefined && layout.routeOcc[k] === undefined)) && oldOutput(k)) return OWN
     if (reserved === undefined || !reserved[k]) return b
     if (layout !== undefined && (layout.occ[k] !== undefined || layout.routeOcc[k] !== undefined || layout.reserved[k] !== undefined || layout.mine?.[k] !== undefined)) return b
     if (belt && layout !== undefined && (rings ??= layoutMargins(layout))[k]) return b
@@ -537,9 +541,11 @@ export function claimBlocked(name: string, surface: string): (this: void, x: num
   const others = otherClaims(name, surface)
   const evictable = evictableTiles(faction?.brain)
   const layout = storage.factories?.[name]?.layout
+  const oldOutputs = faction?.handovers !== undefined ? heldOutputs(faction, surface) : undefined
   return (x, y) => {
     const k = tkey(x, y)
     const planned = layout !== undefined && (layout.occ[k] !== undefined || layout.routeOcc[k] !== undefined)
+    if (!planned && oldOutputs?.[k] === true) return true
     // An evictable bootstrap site's tile reads as clearable (TREE) before any claim.
     if (evictable !== undefined && evictable[k] && !planned) return false
     if (others.length > 0 && claimed(others, k)) return true
@@ -1245,6 +1251,35 @@ export function beforeBreak(type: string): boolean {
 
 /** Unit offsets of the four directions (2.0 `defines.direction`: north 0, east 4, south 8, west 12). */
 const DIR_STEP: Record<number, [number, number]> = { 0: [0, -1], 4: [1, 0], 8: [0, 1], 12: [-1, 0] }
+
+/**
+ * B618 (`both614` seed 7718665, from 440 min on): the free tiles an old mine that still produces (`held.ts`) puts items on:
+ * ahead of its belts, splitters and underground exits, and under its drills' and inserters' drop points. It is in no plan any
+ * more; the red science belt was laid beside its splitter and filled with iron ore. A mine whose
+ * ports the plan itself feeds (`feeds`) does not count: that plan takes its place.
+ */
+export function heldOutputs(faction: FactionState, surface: string, feeds?: Record<string, boolean>): Record<number, boolean> {
+  const out: Record<number, boolean> = {}
+  const own = feeds !== undefined ? HELD.feeding(faction, feeds) : []
+  for (const h of faction.handovers ?? []) {
+    if (own.indexOf(h) >= 0) continue
+    for (const id of h.jobs) {
+      const j = getJob(faction.board, id)
+      const t = j !== undefined && j.payload.kind === "clear" ? j.payload.target : undefined
+      if (t === undefined || !t.valid || t.surface.name !== surface) continue
+      if (t.type === "mining-drill" || t.type === "inserter") {
+        out[tkey(math.floor(t.drop_position.x), math.floor(t.drop_position.y))] = true
+        continue
+      }
+      if (!LP.isBelt(t.type) || (t.type === "underground-belt" && t.belt_to_ground_type === "input")) continue
+      const d = DIR_STEP[t.direction as number]
+      if (d === undefined) continue
+      const box = t.bounding_box
+      for (const c of boxTiles(box.left_top, box.right_bottom, box.orientation)) out[tkey(c.x + d[0], c.y + d[1])] = true
+    }
+  }
+  return out
+}
 
 /**
  * Codex review (B360): whether an early piece would connect to a live entity the moment it is built, changing the working

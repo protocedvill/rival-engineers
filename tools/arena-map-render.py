@@ -246,11 +246,10 @@ def write_report(path, out, summary):
         source = f" The checkout base at render time was `{revision.stdout.strip()}`." if revision.returncode == 0 else ""
     except PermissionError:
         source = ""
-    recovery = ("When a growth is impossible, the runner tries D103 replacement on a candidate layout and adopts it if "
-                "all its connections route. If the rebuild is unavailable or fails, it records the provider as short. "
+    recovery = ("When a growth is impossible, the runner records the provider as short. "
                 "A proved missing tap start also sends the affected demand to another provider. It runs a fresh design "
                 "after these decisions and skips identical attempts within that stage."
-                if summary.get("recovery") == "D103"
+                if summary.get("recovery") == "parallel"
                 else "It runs each goal once in emitted order. Later stages can ask for their missing pieces again.")
     report = f"""# Planning arena map
 

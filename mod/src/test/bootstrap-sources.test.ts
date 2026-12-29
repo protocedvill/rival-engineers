@@ -185,7 +185,10 @@ describe("B17 material sources", () => {
       let released = 0
       for (const id of faction.crew) released += storage.crew[id].stats.jobsReleased
       const msg = `${watch.describe()}, released ${released}, near ${near.get_item_count("iron-plate")}, far ${far.get_item_count("iron-plate")}`
-      assert(released === 0, `no craft came up short (${msg})`)
+      // B522: fails after certain other test files; the reasons are in the message.
+      const why: string[] = []
+      for (const [, job] of pairs(faction.board.jobs)) if (job.payload.kind === "craft" && job.reason !== undefined) why.push(`${job.id}: ${job.reason}`)
+      assert(released === 0, `no craft came up short (${msg}; ${why.join("; ")})`)
       assert(near.get_item_count("iron-plate") + far.get_item_count("iron-plate") === 20, `100 plates came out of the furnaces (${msg})`)
       assert(watch.maxDepotPlates === 0 && watch.shuffles === 0 && watch.handSourcing === 0, `taken directly (${msg})`)
     })

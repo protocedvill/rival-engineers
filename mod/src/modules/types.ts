@@ -47,6 +47,12 @@ export interface ModuleEntity {
    * graph or rates; its usable slots are limited when built and blocked in throughput validation (D33).
    */
   buffer?: boolean
+  /** A storage tank looks the same turned halfway round and the game knows it in two directions only: `dir` is 0 or 4. */
+  twoWay?: boolean
+  /** P143: a red circuit wire to the entity this far from it (module frame), laid once both stand (`circuits.ts`). */
+  wire?: { x: number; y: number }
+  /** P143: a pump that runs only while fluid `less` reads below `than` (another fluid, or an amount) on its wire. */
+  runsWhen?: { less: string; than: string | number }
 }
 
 export type PortKind = "belt-in" | "belt-out" | "pipe-in" | "pipe-out" | "power" | "chest-out" | "chest-in"
@@ -126,7 +132,8 @@ export interface ModuleExpand {
   insertAt: number
   /** Units that may be added on top of the base module (belt lane throughput, feeder capacity, …). */
   maxUnits: number
-  perUnit: { rates: ModuleRates; machines: MachineCount[] }
+  /** `own`: the generator gave these rates (and the module's) itself; a grown module's are the base's plus these per unit. */
+  perUnit: { rates: ModuleRates; machines: MachineCount[]; own?: boolean }
   ports: "shift" | Port[]
 }
 

@@ -1149,4 +1149,47 @@ describe("M7d armour, cliffs and landfill", () => {
     })
     async(60 * 60 * 10)
   })
+
+  test("P135 finding: a machine built with a recipe that is not researched keeps it, and starts once it is", () => {
+    const lab = createLab(12)
+    const s = lab.surface
+    const f = game.create_force("p135-locked")
+    const at = (dx: number, dy: number) => ({ x: lab.origin.x + dx, y: lab.origin.y + dy })
+    const tech = f.technologies["fast-inserter"]
+    const recipe = f.recipes["fast-inserter"]
+    assert(!recipe.enabled, "locked at the start")
+    s.create_entity({ name: "electric-energy-interface", position: at(-2, 0), force: f })
+    s.create_entity({ name: "medium-electric-pole", position: at(0.5, 0.5), force: f })
+    s.create_entity({ name: "entity-ghost", inner_name: "assembling-machine-1", position: at(3, 0), force: f, recipe: "fast-inserter" } as never)
+    const ghost = s.find_entities_filtered({ type: "entity-ghost", force: f })[0]
+    const m = ghost.revive({ raise_revive: true })[1] as LuaEntity
+    const name = (): string | undefined => m.get_recipe()[0]?.name
+    assert(name() === "fast-inserter", `revived with its recipe (${name() ?? "none"})`)
+    const power = s.find_entities_filtered({ name: "electric-energy-interface", force: f })[0]
+    power.electric_buffer_size = 1e8
+    power.power_production = 1e6
+    const put = (): number => m.insert({ name: "iron-plate", count: 10 }) + m.insert({ name: "electronic-circuit", count: 10 }) + m.insert({ name: "inserter", count: 5 })
+    const before = put()
+    on_tick(() => {
+      const t = game.tick - start
+      if (t === 300) {
+        log(`[p135] locked: took ${before}, made ${m.products_finished}, status ${m.status}`)
+        assert(m.status === defines.entity_status.recipe_not_researched, "it waits for the research")
+        assert(m.products_finished === 0, "makes nothing while locked")
+        assert(name() === "fast-inserter", "still set")
+        tech.researched = true
+        recipe.enabled = true
+        put()
+      }
+      if (t < 900) return
+      let word = ""
+      for (const [k, v] of pairs(defines.entity_status)) if (v === m.status) word = k as string
+      log(`[p135] researched: made ${m.products_finished}, status ${word}`)
+      assert(name() === "fast-inserter" && m.products_finished > 0, `runs once researched (${m.products_finished})`)
+      done()
+      return false
+    })
+    const start = game.tick
+    async(1200)
+  })
 })

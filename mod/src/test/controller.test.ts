@@ -83,6 +83,29 @@ describe("character controller", () => {
     })
   }
 
+  test("B620: a belt built over items on the ground does not carry them off; the member picks them up first", () => {
+    const lab = createLab(16)
+    const force = game.forces.player
+    const stones = (e: LuaEntity): number => {
+      let n = 0
+      for (let i = 1; i <= e.get_max_transport_line_index(); i++) n += e.get_transport_line(i).get_item_count("stone")
+      return n
+    }
+    // The game's own behaviour: what lies there goes onto the belt.
+    lab.surface.create_entity({ name: "item-on-ground", position: at(lab, 6.5, 6.5), stack: { name: "stone", count: 1 } })
+    const plain = lab.surface.create_entity({ name: "transport-belt", position: at(lab, 6.5, 6.5), direction: defines.direction.north, force })!
+    assert(stones(plain) === 1, `the engine puts the stone on the belt (${stones(plain)})`)
+    lab.surface.create_entity({ name: "item-on-ground", position: at(lab, 0.5, 0.7), stack: { name: "stone", count: 1 } })
+    const ghost = lab.surface.create_entity({ name: "entity-ghost", inner_name: "transport-belt", position: at(lab, 0.5, 0.5), direction: defines.direction.north, force })!
+    const character = spawnEngineer(lab, 3.5, 3.5)
+    character.insert({ name: "transport-belt", count: 1 })
+    const a = enqueue(createController(character), { kind: "place", item: "transport-belt", position: at(lab, 0.5, 0.5), direction: defines.direction.north, ghost })
+    awaitAction(a, 600, (r) => {
+      assert(r.status === "succeeded" && r.placed !== undefined, describeAction(r))
+      assert(stones(r.placed!) === 0 && character.get_item_count("stone") === 1, `the stone is in its pocket (${character.get_item_count("stone")}), not on the belt (${stones(r.placed!)})`)
+    })
+  })
+
   test("walks 200 tiles through a wall maze and arrives", () => {
     const lab = createLab(112)
     // A walled box 216 x 81 with five staggered inner walls: the route snakes up and down.

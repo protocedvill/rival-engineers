@@ -223,20 +223,12 @@ export interface Config {
   mineMovesCapped: boolean
   /** P90: a goal's belt swaps rank just below its new pieces, and the parts for new pieces are crafted first. */
   newPiecesFirst: boolean
-  /** P91: belt tiers the crew keeps hand-crafting get a stock row also when only the route planner chose them. */
-  stockHandMadeBelts: boolean
-  /** P121: underground belts and splitters the crew keeps hand-crafting get a stock row. */
-  stockHandMadeBeltParts: boolean
   /** P94: production, mall and growth goals start in the order of how far they hold science back. */
   rankByLimit: boolean
   /** P95: that rank also orders the crew's build jobs, and a build's rank the crafts and gathers for its parts. */
   partsFollowRank: boolean
-  /** P93: an in-place upgrade starts beside other builds while no more than this many goals run, itself included (0: it waits for all). */
-  upgradeGoalsAtOnce: number
   /** P105: power builds go before all others only while at least this share of the built power is in use (0: always). */
   powerFirstShare: number
-  /** P117: a pending growth of a power plant or its fuel holds other goals only while at least this share of the built power is in use (0: always). */
-  powerGrowsFirstShare: number
   /** D38: temporary chest-fed assembler cells per product (item=count, empty = none). */
   bootstrapFactories: string
   /** D38: seconds of a temporary factory's output the economy waits for before hand-crafting the rest. */

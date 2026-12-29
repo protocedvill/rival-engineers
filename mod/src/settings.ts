@@ -524,7 +524,7 @@ data.extend([
     type: "string-setting",
     name: Settings.factoryMall,
     setting_type: "runtime-global",
-    default_value: "mall-polse",
+    default_value: "mall-full",
     allow_blank: true,
     order: "j-h",
   },
@@ -532,7 +532,7 @@ data.extend([
     type: "double-setting",
     name: Settings.factoryMallUtilization,
     setting_type: "runtime-global",
-    default_value: 0.25,
+    default_value: 1,
     minimum_value: 0.01,
     maximum_value: 1,
     order: "j-i",
@@ -901,22 +901,6 @@ data.extend([
     order: "l-kg",
   },
   {
-    // P91 (user, 2026-12-23): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.stockHandMadeBelts,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-kh",
-  },
-  {
-    // P121 (user, 2026-12-27): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.stockHandMadeBeltParts,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-ky",
-  },
-  {
     // P94: on by default (user, in-session 2026-12-24: "BCD on by default is fine").
     type: "bool-setting",
     name: Settings.rankByLimit,
@@ -933,16 +917,6 @@ data.extend([
     order: "l-kk",
   },
   {
-    // P93 (user, 2026-12-23): 0 while it is compared with the present behaviour.
-    type: "int-setting",
-    name: Settings.upgradeGoalsAtOnce,
-    setting_type: "runtime-global",
-    default_value: 0,
-    minimum_value: 0,
-    maximum_value: 10,
-    order: "l-km",
-  },
-  {
     // P105: on for good, no off value (user, in-session 2026-12-27).
     type: "double-setting",
     name: Settings.powerFirstShare,
@@ -951,16 +925,6 @@ data.extend([
     minimum_value: 0.01,
     maximum_value: 1,
     order: "l-kp",
-  },
-  {
-    // P117 (user, in-session 2026-12-25): 0 while it is compared with the present behaviour.
-    type: "double-setting",
-    name: Settings.powerGrowsFirstShare,
-    setting_type: "runtime-global",
-    default_value: 0,
-    minimum_value: 0,
-    maximum_value: 1,
-    order: "l-kx",
   },
   {
     type: "int-setting",

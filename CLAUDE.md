@@ -36,9 +36,11 @@ the milestones, and §9 is the operating model (stacked PRs, `proto/*` branches,
   Rerun T1 with `--no-build -t <test>` after a build instead of recompiling for every run. T1 builds `mod/build-unit`;
   T2, soaks and the game load `mod/build`, and `--no-build` never rebuilds either (run `npm run build` after `mod/src`
   changes).
-- **Codex review before every soak** (user standing instruction). Before a change goes into a soak, run a read-only
-  Codex review of every commit since the last review: `codex exec -s read-only -C <worktree> -o <out.md> "<prompt naming
-  the commit range>"`, in the background. Act on real findings before or alongside the soak, and say in the milestone
+- **Outside review before every soak** (user standing instruction). Before a change goes into a soak, have a model other
+  than the author review every commit since the last review, read-only and in the background. Current tool: DeepSeek
+  (Codex is out of quota): write the range to a diff, then from the worktree run
+  `opencode run -m opencode-go/deepseek-v4.1-flash -f out/change.diff "<what changed, files to read, change no files>"`.
+  Check each finding against the code, act on the real ones before or alongside the soak, and say in the milestone
   report which range was reviewed.
 - **Escalate magic numbers to the user.** Every tuning number you introduce (thresholds, distances, counts, timeouts,
   weights, margins...) is listed in the milestone report's "Magic numbers for the user" table: name, where it lives,
@@ -184,8 +186,8 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
 - **A pole ghost's copper wires take the built pole's slots**: `connection_count` on a built pole counts wires to ghosts too (B372: a roboport's pole had 5 wires, all to ghosts of its planned pole line). Read the targets (`connections[i].target.owner`) before calling a pole full.
 - **A same-fluid join can end in a pipe-to-ground exit or a pump.** The B149 target is a free tile beside a plain
   pipe on the receiving line. The router can put an underground exit there, or put the output half of a pump there
-  when the receiving segment has reached its extent (B362). For D103, follow the endpoint's output direction and
-  keep its orientation when transferring the old pipe tail. Pinned by the B149 test in `mod/unit/fluid-route.test.ts`.
+  when the receiving segment has reached its extent (B362). When a pipe route is handed to another module, follow the
+  endpoint's output direction and keep the orientation of the old pipe tail. Pinned by the B149 test in `mod/unit/fluid-route.test.ts`.
 - **Poles skip redundant copper wires**: a medium-pole assembler row's poles each have up to 5 others within wire reach
   but only 2-3 wires, and a later pole still connects. Counting poles in reach overstates a pole's wires (planner/power.ts
   `wireDegree` is an upper bound). A wire's length is limited by the *shorter* reach of its two poles (small 7.5,

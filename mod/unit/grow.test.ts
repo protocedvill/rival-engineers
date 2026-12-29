@@ -1,4 +1,4 @@
-import { chemRow, engineCell, miningOutpost, smelterColumn } from "../src/modules/generators"
+import { chemRow, engineCell, miningOutpost, oilComplex, smelterColumn } from "../src/modules/generators"
 import { transformModule } from "../src/modules/geometry"
 import { connectionId, moduleId, routeId } from "../src/shared/ids"
 import { beltTiers } from "../src/planner/capacity"
@@ -7,7 +7,7 @@ import { entityDiff, EntitySpec, factoryReserveTiles, partEntities, routeEntitie
 import { DX, DY, FOREIGN, FREE, keyX, keyY, OWN, TerrainView, tkey, UNKNOWN, WATER } from "../src/planner/grid"
 import { adoptLegacyCellGrowth, interruptingPickups, limitUnderground, maxExpandable, planGrowth } from "../src/planner/grow"
 import { checkLayout, checkLayoutIndexes, commitModule, commitRoute, findModule, growthUnitRects, LayoutState, layoutRevision, newLayout, PlacedModule, portFeedsRoute, portOutside, portRate, PortRef, ripRoute, RouteStep, routesLand, sealedGoalPorts, tapTree } from "../src/planner/layout"
-import { growthRouteBlockers, placeNow, tryExpand } from "../src/planner/placement"
+import { confirmUnits, groundUnits, growthRouteBlockers, placeNow, tryExpand } from "../src/planner/placement"
 import { moduleTunnelEnds, TunnelEnd } from "../src/planner/tunnel-cuts"
 import { planReroute } from "../src/planner/reroute"
 import { ConnectionRequest, fluidSegments, newRoutingJob, runJob } from "../src/planner/plan"
@@ -265,6 +265,29 @@ test("growing a module fed by a tap reroutes only its own tap; the trunk and its
   eq(claims.length, 0, claims.join("; "))
 })
 
+test("P143: an oil complex grows by a block in every rotation, with nothing picked up and its pipes left as they are", () => {
+  for (let rot = 0; rot < 4; rot++) {
+    const view = free(200, 200)
+    const l = newLayout()
+    const canonical = oilComplex(F, { units: 1 })
+    const def = transformModule(canonical, { rot, mirror: false })
+    commitModule(l, { id: moduleId("oil"), canonical, def, transform: { rot, mirror: false }, origin: { x: 90, y: 90 }, rect: { x: 90, y: 90, w: def.footprint.w, h: def.footprint.h }, fixed: true }, F, 2)
+    place(l, "plastic", chemRow(F, { recipe: "plastic-bar", chemPlants: 1 }), 20, 20)
+    const conn: ConnectionRequest = { id: connectionId("gas"), from: { module: "oil", port: "out-petroleum-gas" }, to: { module: "plastic", port: "in-petroleum-gas" }, fluid: { name: "petroleum-gas", pipe: "pipe", underground: "pipe-to-ground", pump: "pump", maxUnderground: 10, extent: 320 } }
+    const job = runJob(newRoutingJob({ modules: [], connections: [conn], center: { x: 80, y: 80 }, region: { x: 0, y: 0, w: 200, h: 200 } }, TIER, l), view, F, POLICY)
+    eq(job.phase, "done", `rotation ${rot}: ${Object.values(job.failures ?? {}).join("; ")}`)
+    const m = findModule(job.layout, "oil")!
+    ok(confirmUnits(job.layout, view, F, POLICY, m, groundUnits(job.layout, view, F, POLICY, m)) >= 1, `rotation ${rot}: room to grow`)
+    const g = planGrowth(job.layout, view, F, POLICY, TIER, "oil", 1)
+    ok(g.ok, `rotation ${rot}: ${g.reason}`)
+    eq(g.remove.length, 0, `rotation ${rot}: nothing is picked up`)
+    eq(g.rerouted.length, 0, `rotation ${rot}: no pipe is laid again`)
+    eq(g.add.filter((e) => e.name === "oil-refinery").length, 2, `rotation ${rot}: one more block`)
+    const problems = checkLayout(g.layout, view, () => 5).problems
+    eq(problems.length, 0, problems.join("; "))
+  }
+})
+
 test("a mining outpost doesn't grow onto worked-out ground: every new drill needs its ore in reach (M6a.2, seed 222)", () => {
   const mk = (oreRows: number): TerrainView => ({
     block: (x, y) => (x < 0 || y < 0 || x >= 90 || y >= 90 ? UNKNOWN : FREE),
@@ -370,8 +393,13 @@ test("B75: growing a consumer fed by a provider-group merge keeps the merge: the
   eq(merged(job.layout), 1, "the second feed merges into the first")
   const g = planGrowth(job.layout, view, F, POLICY, TIER, "smelt", 1)
   ok(g.ok, `grown: ${g.reason}`)
-  eq([...g.rerouted].sort().join(","), "ore,ore~2", "both feeds rerouted")
   eq(merged(g.layout), 1, "the second feed merges again")
+  // P138: only what has to is laid again; the last resort lays both, and keeps the merge too.
+  const whole = planGrowth(job.layout, view, F, POLICY, TIER, "smelt", 1, undefined, undefined, false, false)
+  ok(whole.ok, `grown, every line routed whole: ${whole.reason}`)
+  eq([...whole.rerouted].sort().join(","), "ore,ore~2", "both feeds rerouted")
+  eq(merged(whole.layout), 1, "the second feed merges again after a whole reroute")
+  ok(g.remove.length <= whole.remove.length, `no more picked up than by the whole reroute (${g.remove.length}, ${whole.remove.length})`)
   const problems = checkLayout(g.layout, view, () => 5).problems
   eq(problems.length, 0, problems.join("; "))
 })

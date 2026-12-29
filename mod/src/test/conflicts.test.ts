@@ -9,7 +9,7 @@ import { prototypeFacts } from "../modules/prototype-facts"
 import { EAST, ModuleDef } from "../modules/types"
 import { allParts, factoryReserveTiles, partEntities } from "../planner/build-list"
 import { beltTiers } from "../planner/capacity"
-import { abandonParts, applyDiff, checkBuild, cloggedBelts, ghostBlockerKind, ghostKey, hardGhostFailure, mergeBranchOutlet, mergeTrunkSide, routeCheck, specKey, staleUnderRoutes, tuneMergeSplitters } from "../planner/conflicts"
+import { abandonParts, applyDiff, checkBuild, cloggedBelts, ghostBlockerKind, ghostKey, hardGhostFailure, mergeBranchOutlet, mergeTrunkSide, routeCheck, specKey, staleUnderRoutes, tuneMergeSplitters, tuneTapSplitters } from "../planner/conflicts"
 import { boxTiles, FOREIGN, FREE, keyX, keyY, OWN, TerrainView, tkey, TREE, Vec } from "../planner/grid"
 import { commitModule, findModule, growthUnitRects, layoutMargins, LayoutState, newLayout, PlacedModule } from "../planner/layout"
 import { addEdge, addNode, newGraph } from "../planner/logical"
@@ -1299,6 +1299,22 @@ describe("faction conflicts", () => {
     const have = typeof fl === "string" ? fl : (fl as { name?: string } | undefined)?.name
     assert(have === "iron-plate", `filter ${have}`)
     assert((sp.splitter_output_priority as string) === "left", "trunk side priority")
+  })
+
+  test("P135: a built tap splitter gives priority to the side that goes first, also where a merge stood before", () => {
+    const lab = createLab(24)
+    const f = faction(lab, "tap-first", 30, 0)
+    const x = math.floor(lab.origin.x)
+    const y = math.floor(lab.origin.y)
+    const sp = lab.surface.create_entity({ name: "splitter", position: { x: x + 1, y: y + 0.5 }, direction: 0 as never, force: f.force })!
+    const tap = { x, y, dir: 0, x2: x + 1, y2: y }
+    const side = (): string => sp.splitter_output_priority as string
+    assert(tuneTapSplitters(lab.surface, f.force, [{ ...tap, first: "tap" }]) === 1 && side() === "right", `the tap leaves on the right: ${side()}`)
+    assert(tuneTapSplitters(lab.surface, f.force, [{ ...tap, first: "tap" }]) === 0, "already set")
+    assert(tuneTapSplitters(lab.surface, f.force, [{ ...tap, first: "trunk" }]) === 1 && side() === "left", `the trunk: ${side()}`)
+    sp.splitter_filter = { name: "iron-plate" } as never
+    assert(tuneTapSplitters(lab.surface, f.force, [{ ...tap, merge: true }]) === 0 && sp.splitter_filter !== undefined, "a line merges here: left alone")
+    assert(tuneTapSplitters(lab.surface, f.force, [tap]) === 1 && sp.splitter_filter === undefined && side() === "none", "a left-over filter goes; an even split")
   })
 
   test("B126: a branch's merge splitter on the edge's trunk holding a foreign item is found", () => {

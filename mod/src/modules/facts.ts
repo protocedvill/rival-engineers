@@ -74,6 +74,8 @@ export interface EntityFacts {
   bufferJ?: number
   /** M7b: fluid boxes (north-facing), in prototype order. */
   fluidBoxes?: FluidBoxFacts[]
+  /** Storage tanks: the fluid they hold. */
+  fluidCapacity?: number
   /** Pipe-to-ground: the farthest an exit may be from its entrance. */
   maxPipeUnderground?: number
   /** M7d.5: roboports: half-widths of the logistic and construction areas. */

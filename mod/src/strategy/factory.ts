@@ -198,10 +198,6 @@ export interface FactoryState extends LatePoleState {
   stage: number
   /** B272: tick the current stage's packs were first all automated (cleared on each stage change). */
   stageReadyTick?: number
-  /** B277: tick the current stage began (undefined: before B277, counts as tick 0). */
-  stageStartTick?: number
-  /** B288: since when a growth has been pending without one starting (reset when one starts). */
-  growWaitSince?: number
   goals: FactoryGoal[]
   /** Last failed in-place growth plan by layout node, for diagnostics and the growth overlay. */
   growthDiagnostics?: Record<string, { tick: number; reason: string; units: number }>
@@ -293,7 +289,6 @@ export interface FactoryState extends LatePoleState {
   takeovers?: import("./retire").Takeover[]
   /** P94: the last readings of what holds science back (`strategy/bottleneck.ts`). */
   limits?: import("./bottleneck").LimitReading[]
-  rebuildFailedNeed?: Record<string, Record<string, number>>
   /**
    * B330 / D92: consumer ports (`role.port`) whose feeding provider was relocated or retired (`fuel.ts` `relocate`), with
    * the tick. A port with no feed counts as a lost supply only if it is here (`GH.restoringEdges`).
@@ -616,8 +611,6 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
   for (const [p] of string.gmatch(ctx.config.researchSciencePacks, "[^,%s]+")) packs.push(p)
   const e = ctx.entities
   const factory = getFactory(ctx.faction.name)
-  const oilLube: Record<string, boolean> = {}
-  const oilCaps: Record<string, Record<string, number>> = {}
   const depotDraw: Record<string, number> = {}
   if (factory !== undefined) {
     for (const id of factory.graph.nodeOrder) {
@@ -625,16 +618,6 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
       // B337: the crew's measured draw from a built module's depot.
       const draw = n.lifecycle === "built" ? n.measured?.depotDraw : undefined
       if (draw !== undefined && draw > 0) depotDraw[n.role] = draw
-      if (n.generator !== "oil-complex") continue
-      const m = LO.findModule(factory.layout, id)
-      // B336: only a built complex gets a burner (its power goal would otherwise need the complex's later goal).
-      if (n.lifecycle === "built") {
-        const caps: Record<string, number> = {}
-        for (const r of n.capacity.outputs) caps[r.item] = (caps[r.item] ?? 0) + r.perSecond
-        oilCaps[n.role] = caps
-      }
-      // Not laid out yet: unknown, so the design still sizes it for all it is asked.
-      if (m !== undefined) oilLube[n.role] = ((m.canonical.params?.lubePlants as number | undefined) ?? 0) > 0
     }
   }
   return {
@@ -670,8 +653,6 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     sharing: ST.sharing(ctx, getFactory(ctx.faction.name), stage, forceSharing),
     retiring: ST.retiringRoles(factory),
     runningOut: ST.runningOut(factory),
-    trackOilRebuilds: factory !== undefined,
-    rebuilds: FU.activeRebuilds(factory),
     providerShort: CS.flags(getFactory(ctx.faction.name)?.constraints, "providerShort"),
     untappable: CS.flags(getFactory(ctx.faction.name)?.constraints, "noTap"),
     noMerge: CS.flags(getFactory(ctx.faction.name)?.constraints, "noMerge"),
@@ -682,9 +663,9 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     labPacks: ST.builtLabPacks(factory),
     installedSteam: ST.installedSteam(factory, brain.catalog.fuel, ctx.force.recipes[e["electric-drill"] ?? "electric-mining-drill"]?.enabled === true),
     labCounts: ST.builtLabCounts(getFactory(ctx.faction.name), ctx.entities.lab ?? "lab"),
-    oilLube,
-    oilCaps,
+    oilGrows: ST.oilGrows(factory),
     oilBooked: ST.oilBooked(factory),
+    oilPlanned: ST.oilBooked(factory, true),
     depotDraw,
     builtGenerators: ST.builtGenerators(getFactory(ctx.faction.name)),
     providerFeeds: ST.providerFeeds(getFactory(ctx.faction.name)),
@@ -704,7 +685,7 @@ function policyFor(config: Config) {
 }
 
 /** The design of the current stage: the labs consume every pack of the stage target (times the design margin). */
-function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
+function designNow(ctx: Ctx): Design | undefined {
   const f = ctx.f
   const stages = ST.parseStages(ctx.config.factoryTargets)
   const stageIndex = math.min(f.stage, stages.length - 1)
@@ -761,15 +742,16 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   for (const [r, v] of pairs(handMade)) handKeys.push(`${r}=${string.format("%.3g", v)}`)
   handKeys.sort()
   const stockKey = `${stock.map((st) => `${st.item}=${string.format("%.6g", st.perSecond)}`).join(",")}|${handKeys.join(",")}`
+  // A mall that stands stays (a save from before another became the default): what it makes counts, not what the setting's would.
+  const stands = LG.nodeByRole(f.graph, "mall")
+  const mallId = (stands !== undefined ? LO.findModule(f.layout, stands.id)?.canonical.id : undefined) ?? ctx.config.factoryMall
+  const fullKey = `${key}|${stockKey}|${mallId}=${ctx.config.factoryMallUtilization}`
   const cached = designCache[ctx.faction.name]
-  if (cached !== undefined && cached.key === `${key}|${stockKey}`) return cached.design
+  if (cached !== undefined && cached.key === fullKey) return cached.design
   // The mall joins the design once science is automated (the crew hand-craft buildings until then).
-  const mallId = ctx.config.factoryMall
   const mall = mallId !== "" && ctx.faction.brain!.milestones["automated-science"] !== undefined ? { id: mallId, utilization: ctx.config.factoryMallUtilization } : undefined
   const dctx = designContext(ctx, stageIndex)
   dctx.handMade = handMade
-  dctx.stockHandMadeBelts = ctx.config.stockHandMadeBelts
-  dctx.stockHandMadeBeltParts = ctx.config.stockHandMadeBeltParts
   if (ctx.config.planForFinal) {
     const end = stages[stages.length - 1].map((t) => ({ item: t.item, perSecond: (t.perMinute / 60) * margin }))
     // The robot stock counts before its technology is researched: it always comes.
@@ -803,25 +785,18 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
   const canMake = canMakeEntity(ctx)
   const diff = DS.diffDesign(d, f.graph, (node) => { const m = LO.findModule(f.layout, node); return m !== undefined ? LO.growthDef(m) : undefined }, ctx.config.factoryUpgrades ? (node) => (CS.value(f.constraints, "noUpgrade", node) === undefined ? GROW.upgradeFor(f.layout, node, prototypeFacts, canMake) : undefined) : undefined)
   for (const e of DS.newDangling(ctx.faction.name, diff)) log(`[rival-engineers] faction ${ctx.faction.name}: DANGLING DESIGN EDGE (B422): ${e.role} (${e.from} -> ${e.to}): an end is neither built nor designed; left out`)
-  if (checkRebuilds && FU.rebuildOil(ctx, dctx, d.oilRebuilds)) return designNow(ctx, false)
-  let rebuilding = false
   // B60: remember built providers with no expansion unit. The next design keeps their capacity and plans the
   // residual as a parallel provider; it never relocates this one.
   for (const gr of diff.grow) {
     if (gr.node === undefined) continue
     const node = f.graph.nodes[gr.node]
     if (node === undefined || !FR.unexpandableProvider(node.kind, gr) || f.retiring?.[node.role] !== undefined) continue
-    if (checkRebuilds && node.item !== undefined && FU.rebuildLarger(ctx, node, dctx, node.item, gr.need, d.edges.filter((e) => e.from === node.role))) {
-      rebuilding = true
-      continue
-    }
     // B262 (Codex review): this rule wants it short too; the sealed-input cleanup must not unmark it.
     CS.remove((f.constraints ??= {}), "sealedShort", gr.role)
     if (CS.add((f.constraints ??= {}), "providerShort", gr.role)) {
       log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role} is an unexpandable provider (${string.format("%.3g", gr.have)}/${string.format("%.3g", gr.need)}); keeping it and planning a parallel provider`)
     }
   }
-  if (rebuilding) return designNow(ctx, false)
   f.design = {
     stage: f.stage,
     nodes: d.nodes.length,
@@ -891,7 +866,7 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
     f.design.techs = d.techs
   }
   ;(d as Design & { goals?: GoalSpec[] }).goals = goals
-  designCache[ctx.faction.name] = { key: `${key}|${stockKey}`, design: d, dctx, target: { item: items[0].item, perSecond: items[0].perSecond, also: items.slice(1), mall, stock } }
+  designCache[ctx.faction.name] = { key: fullKey, design: d, dctx, target: { item: items[0].item, perSecond: items[0].perSecond, also: items.slice(1), mall, stock } }
   return d
 }
 
@@ -942,21 +917,10 @@ export interface FactoryGoalSelectionSnapshot {
  * wrong next goal, then paste it into a T1 fixture: replay does not need the save or any Factorio object.
  */
 function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], researched: Record<string, boolean>): FactoryGoalSelectionSnapshot {
-  const active: Partial<Record<GoalKind, boolean>> = {}
-  const stalled: Partial<Record<GoalKind, boolean>> = {}
-  const completed: Partial<Record<GoalKind, boolean>> = {}
-  // M7c: a stalled building goal still holds its kind's lock here. Released, it let the next blue cluster plan a second
-  // copy of the stalled chain (seed 11, two oil modules on one field). Its feeders pass by `feedsBuilding`; the
-  // growth waits (B52/B98, `startGrow`) skip it.
-  for (const kind of ["power", "labs", "production", "mall", "grow", "repair", "temp", "radar", "robots"] as GoalKind[]) {
-    active[kind] = f.goals.some((g) => g.kind === kind && (g.status === "planning" || g.status === "building"))
-    stalled[kind] = active[kind] && !f.goals.some((g) => g.kind === kind && (g.status === "planning" || g.status === "building") && !GH.goalStalled(game.tick, getConfig().stallTicks, g))
-    completed[kind] = built(f, kind)
-  }
-  const activeGrowth = activeGoal(f, "grow")
-  // B321: any stalled goal (labs, radar: their pole crafts waited for steel), not only production.
-  const feeds = GH.feedsBuildingAll(f, specs, f.goals.some((g) => GH.goalStalled(game.tick, getConfig().stallTicks, g)))
-  const forPower = GH.feedsStalledPower(f, specs, game.tick, getConfig().stallTicks, (e) => prototypeFacts.itemToPlace(e) ?? e)
+  const stalled = (g: FactoryGoal): boolean => GH.goalStalled(game.tick, getConfig().stallTicks, g)
+  // P137: a stalled build places nothing and holds nobody.
+  const busy: GoalSelectionState["busy"] = {}
+  for (const g of f.goals) if ((g.status === "planning" || g.status === "building") && !stalled(g)) busy[g.growBuild?.upgrade !== undefined && g.kind === "grow" ? "upgrade" : g.kind] = true
   const priority = GH.priorityGoals(f.graph, f.goals, specs)
   const restoring = GH.restoresSupplyAll(f, specs)
   const limits = getConfig().rankByLimit || getConfig().partsFollowRank ? GH.limitScores(f, specs) : undefined
@@ -965,7 +929,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
   // are built first, they also have the priority of the robots").
   // Nor for the growth of a module whose own build is stalled: that may wait for this very goal (B571 review).
   const growFails = (r: string): number => (GH.nodeGoalStalled(f, game.tick, getConfig().stallTicks, LG.nodeByRole(f.graph, r)?.id ?? "") ? ST.GROW_MAX_FAILS : CS.value(f.constraints, "growFails", r) ?? 0)
-  const first = GH.growthFirst(f, specs, growFails, ST.GROW_MAX_FAILS, limits, priority, specs.map((_s, i) => restoring[i] || feeds[i] || forPower[i]))
+  const first = GH.growthFirst(f, specs, growFails, ST.GROW_MAX_FAILS, limits, priority, restoring)
   return {
     version: 1,
     faction,
@@ -975,7 +939,6 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       cluster: spec.cluster,
       techs: spec.techs,
       roles: spec.nodes.length > 0 ? spec.nodes.slice(0, 4).map((n) => n.role) : undefined,
-      feedsBuilding: spec.kind === "production" ? feeds[i] || forPower[i] : undefined,
       // A growth such a goal waits for takes its turn; the goal itself keeps its own mark.
       restoresSupply: restoring[i] || (spec.kind === "grow" && first.restoring[i]) ? true : undefined,
       priority: first.priority[i] ? true : undefined,
@@ -990,23 +953,20 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
         power: NF.servesPower(f.graph.nodes[spec.growth.node], spec.growth.role),
         failed: CS.value(f.constraints, "growFails", spec.growth.role) ?? 0,
         upgrade: spec.growth.upgrade,
+        flatOut: (f.graph.nodes[spec.growth.node] !== undefined && GH.flatOut(f.graph.nodes[spec.growth.node])) || undefined,
       },
     })),
     state: {
-      active,
-      stalled,
-      built: completed,
+      busy,
       planning: planning(f) !== undefined,
-      powerNodeExists: LG.nodeByRole(f.graph, "power") !== undefined,
-      growingPower: activeGrowth?.growth !== undefined && NF.servesPower(f.graph.nodes[activeGrowth.growth.node], ""),
+      noPower: (LG.nodeByRole(f.graph, "power") === undefined && busy.power !== true && !built(f, "power")) || undefined,
+      firstPower: !LG.nodesOf(f.graph).some((n) => n.kind === "power" && n.lifecycle === "built") || undefined,
+      powerShort: GH.powerShort(f, getConfig().powerFirstShare),
+      growingPower: f.goals.some((g) => g.kind === "grow" && (g.status === "planning" || g.status === "building") && g.growth !== undefined && g.growBuild?.upgrade === undefined && NF.servesPower(f.graph.nodes[g.growth.node], "")),
       researched,
       growMaxFails: ST.GROW_MAX_FAILS,
-      holdsExpired: getConfig().factoryStageMaxMinutes > 0 && game.tick - (f.stageStartTick ?? 0) >= getConfig().factoryStageMaxMinutes * 3600,
-      growsStarved: GH.growsStarved(f.growWaitSince, game.tick, getConfig().stallTicks),
-      restoring: f.goals.some((g) => g.restores === true && (g.status === "planning" || g.status === "building")) || undefined,
+      restoring: f.goals.some((g) => g.restores === true && (g.status === "planning" || g.status === "building") && !stalled(g)) || undefined,
       rankByLimit: getConfig().rankByLimit || undefined,
-      powerToSpare: !GH.powerShort(f, getConfig().powerGrowsFirstShare) || undefined,
-      ...(getConfig().upgradeGoalsAtOnce > 0 ? GH.upgradeRoom(f, game.tick, getConfig().stallTicks, getConfig().upgradeGoalsAtOnce) : {}),
     },
   }
 }
@@ -1166,7 +1126,6 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   const snapshot = selectionSnapshot(ctx.faction.name, f, specs, researchedTechs(ctx.force))
   const selection = selectGoals(snapshot.specs, snapshot.state)
   for (const reason of selection.waiting) ctx.waiting.push(reason)
-  f.growWaitSince = GH.nextGrowWait(f.growWaitSince, selection.growPending === true, ctx.tick, ctx.config.stallTicks)
   f.idle = false
   // P116: a stage ends once its packs are automated; the small blue one (D93) once the robot technologies are researched too.
   const stages = ST.parseStages(ctx.config.factoryTargets)
@@ -1177,7 +1136,6 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   if (end.over) {
     f.stage++
     f.stageReadyTick = undefined
-    f.stageStartTick = ctx.tick
     CS.newStage(f.constraints)
     mark(ctx.faction, `stage-${f.stage + 1}`)
     log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${stages.length} (${waits === "robots" ? `robot technologies not researched ${ctx.config.factoryStageMaxMinutes} game-min after the packs were automated` : "the packs are automated"}; ${selection.pending} goals still pending)`)
@@ -1193,7 +1151,6 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     if (allBuilt && f.stage + 1 < stages.length) {
       f.stage++
       f.stageReadyTick = undefined
-      f.stageStartTick = ctx.tick
       CS.newStage(f.constraints)
       mark(ctx.faction, `stage-${f.stage + 1}`)
       log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${stages.length}`)
@@ -1219,7 +1176,6 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
       continue
     }
     if (spec.kind === "grow") {
-      f.growWaitSince = ctx.tick
       if (startGrow(ctx, spec) === true) {
         // B571: a growth that a robot build or a supply repair waits for has their priority, its jobs too.
         const g = f.goals[f.goals.length - 1]
@@ -1285,7 +1241,6 @@ function startGoal(ctx: Ctx, spec: GoalSpec, site?: FactoryGoal["site"], anchor?
   }
   f.goals.push(g)
   planGoal(ctx, g)
-  if (g.status === "failed") FU.failGoalRebuilds(ctx, g)
   return true
 }
 
@@ -1295,9 +1250,8 @@ function startGoal(ctx: Ctx, spec: GoalSpec, site?: FactoryGoal["site"], anchor?
  * When it can't grow (no room, at its cap), the shortfall stays visible as a waiting reason (D24: a new producer
  * cluster is the remedy, M5b/M6).
  */
-/** D82 a: whether the faction can make entity `name` now (the recipe of its item is enabled). */
 /**
- * What an in-place upgrade may use: a better entity whose recipe is unlocked and whose parts are in stock or being made.
+ * D82 a: what an in-place upgrade may use: a better entity whose recipe is unlocked and whose parts are in stock or being made.
  * B615: the unlocked recipe alone was enough. Steel furnaces were asked for before anything made steel: the upgrades waited
  * `stall-ticks`, held everything planned after them, and were rolled back.
  */
@@ -1469,7 +1423,13 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   const f = ctx.f
   const gr = spec.growth!
   const node = f.graph.nodes[gr.node]
-  if (gr.upgrade === true && node !== undefined && node.lifecycle === "built") return startUpgrade(ctx, gr)
+  if (gr.upgrade === true && node !== undefined && node.lifecycle === "built") {
+    // P137: an upgrade runs beside anything but a build of the same module.
+    const by = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build, true)[gr.node]
+    if (by === undefined) return startUpgrade(ctx, gr)
+    ctx.waiting.push(`${gr.role} upgrade waits for ${by} to finish building it (P137)`)
+    return "wait"
+  }
   if (gr.units < 1 || node === undefined || node.lifecycle !== "built") {
     ctx.waiting.push(`${gr.role} short (${string.format("%.3g", gr.have)}/${string.format("%.3g", gr.need)}): cannot expand`)
     return false
@@ -1495,7 +1455,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   if (blocker !== undefined) {
     // B479: or for a goal (a repair) placing belts it reroutes.
     const held = f.goals.find((x) => x.id === blocker)
-    if (held?.status === "building" && !GH.goalStalled(ctx.tick, ctx.config.stallTicks, held)) {
+    if (held !== undefined && GH.holdsPieces(ctx.tick, ctx.config.stallTicks, held, true)) {
       ctx.waiting.push(`${gr.role} growth waits for ${blocker} to finish placing belts it reroutes (B479)`)
       return "wait"
     }
@@ -1591,7 +1551,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   // the old trunk picked up, and iron was short for five game-hours. It waits as another repair would (B180).
   const changed: string[] = []
   for (const e of [...plan.remove, ...plan.add]) if (changed.indexOf(e.owner) < 0 && (f.layout.routes[e.owner] !== undefined || LO.findModule(f.layout, e.owner) !== undefined)) changed.push(e.owner)
-  const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
+  const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build, true)
   const busy = changed.find((o) => placing[o] !== undefined)
   if (busy !== undefined) {
     ctx.waiting.push(`${gr.role} growth waits for ${placing[busy]} to finish placing ${busy} (B479)`)
@@ -2124,11 +2084,9 @@ function maxUndergroundNow(ctx: Ctx): number | undefined {
 function updateGoals(ctx: Ctx): void {
   const f = ctx.f
   for (const g of f.goals) {
-    const active = g.status === "planning" || g.status === "building"
     if (g.status === "planning") updatePlanning(ctx, g)
     else if (g.status === "building" && g.growBuild !== undefined) updateGrowing(ctx, g)
     else if (g.status === "building") updateBuilding(ctx, g)
-    if (active && g.status === "failed" && g.deferred !== true) FU.failGoalRebuilds(ctx, g)
   }
 }
 
@@ -2241,19 +2199,6 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
       }
       g.reason = `waits for a route another goal is still building: ${why.join("; ")}`
       log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} ${g.reason} (B316)`)
-      return
-    }
-    if (FU.rebuildsForGoal(f, g).length > 0) {
-      if (contest !== undefined) why.push(contest)
-      g.reason = why.join("; ")
-      RT.removePlan(entry.id)
-      g.plan = undefined
-      log(`[rival-engineers] faction ${ctx.faction.name}: D103 goal ${g.id} attempt ${g.attempts} failed: ${g.reason}`)
-      if (g.attempts >= MAX_PLAN_ATTEMPTS) transitionGoal(g, "failed")
-      else {
-        if (contest === undefined) g.radius = math.floor(g.radius * 1.5)
-        planGoal(ctx, g)
-      }
       return
     }
     const learned = FR.learnFromFailure(failureFacts)
@@ -2918,7 +2863,8 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
     if (layout !== undefined) {
       for (const gn of g.nodes) {
         const node = f.graph.nodes[gn.id]
-        if (node === undefined || node.lifecycle === "built") continue
+        // A growth or upgrade that took the module over ends that itself.
+        if (node === undefined || node.lifecycle === "built" || GH.growingNode(f, gn.id)) continue
         const m = LO.findModule(layout, gn.id)
         if (m === undefined) continue
         const own: { x: number; y: number }[] = []
@@ -3055,7 +3001,7 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
   LG.markEdgesBuilt(f.graph, builtRoutes, ctx.tick, (rids) => LO.itemWay(f.layout, rids, beltSpeed))
   for (const n of g.nodes) {
     const node = f.graph.nodes[n.id]
-    if (node !== undefined) {
+    if (node !== undefined && !GH.growingNode(f, n.id)) {
       node.lifecycle = "built"
       node.builtTick = ctx.tick
     }
@@ -3484,6 +3430,12 @@ function measureAndReconcile(ctx: Ctx): void {
     // B125: built merge splitters get their filter and trunk-side priority (the crew sets them like a player would).
     const tuned = RT.tuneMergeSplitters(ctx.surface, ctx.faction.force, f.layout)
     if (tuned > 0) log(`[rival-engineers] faction ${ctx.faction.name}: ${tuned} merge splitter(s) set to their item, trunk side first (B125)`)
+    // P135: where a belt splits, the mall and the rows that make belts go first.
+    const beltRows: string[] = []
+    for (const t of RT.tiers()) for (const part of [t.belt, t.underground, t.splitter]) beltRows.push(`stock:${part}`)
+    const taps = GH.tapSplitters(f.layout, GH.uses(f.graph, beltRows))
+    const turned = RT.tuneTapSplitters(ctx.surface, ctx.faction.force, taps)
+    if (turned > 0) log(`[rival-engineers] faction ${ctx.faction.name}: ${turned} tap splitter(s) set, ${taps.filter((t) => t.first !== undefined).length} of ${taps.length} serve the mall first (P135)`)
     f.reconciler ??= newReconcileState()
     // D49: labs are hand-fed by the crew until a built producer belts their pack in. B329 (Codex review): so is a sink's
     // item that no built belt brings (a temp chest cell's crew-filled chest, the mall's internal intermediates).
@@ -3687,19 +3639,11 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
   grow: (ctx, r, say) => {
     const f = ctx.f
     // A plan in flight works on a copy of the layout and replaces it when adopted: grow after it.
-    const busyGrow = activeGoal(f, "grow")
-    if (planning(f) !== undefined || (busyGrow !== undefined && busyGrow.growth?.node === r.node)) return
+    if (planning(f) !== undefined || GH.growingNode(f, r.node)) return
     const n = f.graph.nodes[r.node!]
     const m = n !== undefined ? LO.findModule(f.layout, n.id) : undefined
     if (n === undefined || m === undefined || LO.growthDef(m).expand === undefined) {
       if (n !== undefined && f.retiring?.[n.role] !== undefined) return
-      if (n?.kind === "module" && n.item !== undefined && m !== undefined) {
-        const need = FU.outputDraw(f, n)
-        if (need > LG.rateIn(n.capacity.outputs, n.item) + 1e-6 && FU.rebuildLarger(ctx, n, designContext(ctx), n.item, need, [])) {
-          say("rebuilding larger (D103)")
-          return
-        }
-      }
       // B350: a flat-out module with no expansion is a fixed-capacity provider (B60): the design keeps it and plans a
       // parallel provider for the rest, as after failed growths.
       if (n !== undefined && m !== undefined && CS.add((f.constraints ??= {}), "providerShort", n.role)) say(`cannot grow: no expandable module; ${n.role} keeps its consumers and the rest go to a parallel provider`)
@@ -3712,8 +3656,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
   // a depleted outpost expands even while other goals plan or grow).
   deplete: (ctx, r, say) => {
     const f = ctx.f
-    const busyGrow = activeGoal(f, "grow")
-    if (busyGrow !== undefined && busyGrow.growth?.node === r.node) return
+    if (GH.growingNode(f, r.node)) return
     const n = f.graph.nodes[r.node!]
     const m = n !== undefined ? LO.findModule(f.layout, n.id) : undefined
     if (n === undefined || m === undefined) {
@@ -3759,7 +3702,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       if (t === undefined || routes.length === 0) return false
       const tree = LO.dependentRoutes(f.layout, routes)
       // B180: never reroute a route another goal is still placing; try again once it is built.
-      const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
+      const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build)
       const busy = tree.find((rid) => placing[rid] !== undefined)
       if (busy !== undefined) {
         say(`reroute waits for ${placing[busy]} to finish placing ${busy} (B180)`, true)
@@ -3870,7 +3813,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
       // B52: a belt facing the wrong way is picked up first, then placed as planned (a ghost on the live one never revives).
       // B56: so are the faction's own stale belt pieces standing where a missing route piece goes.
       // B180: pieces another goal is still placing are its own to place: re-placing them too raced it for the same tiles.
-      const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
+      const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build)
       const busy = [...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec), ...clogged.map((c) => c.spec)].find((x) => placing[x.owner] !== undefined)
       if (busy !== undefined) {
         say(`waits for ${placing[busy.owner]} to finish placing ${busy.owner} (B180)`, undefined, true)
@@ -3956,7 +3899,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
         const to = LG.connectModule(f.graph, rep.to, (id: string) => LO.findModule(f.layout, id) !== undefined) ?? rep.to
         const clog = cloggedBelts(ctx.surface, ctx.faction.force, f.layout, to, rep.toPort, routes)
         if (clog.length > 0) {
-          const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
+          const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build)
           const busy = clog.find((c) => placing[c.spec.owner] !== undefined)
           if (busy !== undefined) {
             say(`waits for ${placing[busy.spec.owner]} to finish placing ${busy.spec.owner} (B180)`, undefined, true)
@@ -4085,7 +4028,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
           // B547 (`c2randb` seed 8033112, 5.55 h): a plastic row's coal came over a line a reroute goal was still laying; the
           // edge had no route of its own, "0 routes dropped", and its new 8/s mine was never joined to the row again.
           if (own.length === 0) {
-            const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build?.parts)
+            const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build)
             const busy = GH.placingAtPort(f.layout.routes, placing, to, e.toPort, e.physical)
             if (busy !== undefined) {
               say(`waits for ${placing[busy]} to finish placing ${busy} (B180)`, undefined, true)

@@ -17,6 +17,7 @@ import { DEFAULT_PIPELINE_EXTENT } from "./fluids"
 import { FREE, isWet, OWN, TerrainView, tkey } from "./grid"
 import { bumpLayout, claimModuleGrowth, dependentRoutes, findModule, growthEnd, LayoutState, markModule, PlacedModule, portOutside, ripRoute, unmarkModule } from "./layout"
 import { cloneLayout, ConnectionRequest, fluidSegments, newRoutingJob, PlanJob, runJob } from "./plan"
+import { keepLines } from "./keep-lines"
 import { growthRouteBlockers, isMining, moduleFluidBlocker, tryExpand } from "./placement"
 import { LayoutPolicy } from "./policy"
 import { polesNow, unpoweredModules } from "./power"
@@ -58,7 +59,7 @@ function growthEnds(m: PlacedModule, reclaim: boolean): GrowEnd[] {
   return ["auto", growthEnd(m.canonical) === "head" ? "tail" : "head"]
 }
 
-/** Plans growth against the faction's built terrain, using the required ground of each candidate end. */
+/** Plans growth against the faction's built terrain, using the required ground of each candidate end. `keepRoutes` false: straight to the last resort, every line routed whole (tests of that path). */
 export function planGrowth(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole = "small-electric-pole", polePrefix = "poles:grow:", reclaim = false, keepRoutes = true, maxPickup = 0, riders: Rider[] = []): GrowthPlan {
   const m = findModule(base, id)
   if (m === undefined) return failedGrowth(base, `no module ${id}`)
@@ -86,11 +87,16 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
         // A wider rip or tap-group fallback can select the same routes. Search that layout only once.
         if (lastRoots !== undefined && lastRoots.length === roots.length && roots.every((rid, i) => rid === lastRoots![i])) continue
         lastRoots = roots
-        let plan = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, end, roots, riders)
+        const rip = (which: RouteId[]): GrowthPlan => {
+          // P138: lines go back where they stood; routed whole only when that finds no plan.
+          const back = keepRoutes ? growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, end, which, riders, true) : undefined
+          return back !== undefined && (back.ok || back.movedRoute !== undefined) ? back : growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, end, which, riders)
+        }
+        let plan = rip(roots)
         while (plan.movedRoute !== undefined && !moved[plan.movedRoute]) {
           moved[plan.movedRoute] = true
           lastRoots = growthRouteRoots(base, id, blockers, moved, full, legOnly)
-          plan = growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, end, lastRoots, riders)
+          plan = rip(lastRoots)
         }
         if (plan.ok) {
           plan.keptWhy = keep && !full ? `${keptWhy ?? "routes not kept"}; ripped only the routes in the way` : keptWhy
@@ -214,12 +220,12 @@ function keptPortTiles(layout: LayoutState, m: PlacedModule): Record<number, boo
 }
 
 /** Rips the selected route groups on a private layout, expands at this end, and reconnects every ripped connection. */
-function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole: string, polePrefix: string, reclaim: boolean, end: GrowEnd, roots: RouteId[], riders: Rider[]): GrowthPlan {
+function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole: string, polePrefix: string, reclaim: boolean, end: GrowEnd, roots: RouteId[], riders: Rider[], putBack = false): GrowthPlan {
   const layout = cloneLayout(base)
   const m = findModule(layout, id)!
   const before = partEntities(layout, { modules: [id], routes: [], poles: [] })
   const ripped: RouteId[] = []
-  const conns: ConnectionRequest[] = []
+  let conns: ConnectionRequest[] = []
   let taps = false
   const routeTiles: Record<number, boolean> = {}
   for (const root of roots) {
@@ -243,10 +249,6 @@ function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts,
     // B91: ripRoute takes the taps; the joins onto the group's belts go too.
     for (const gid of group) for (const removed of ripRoute(layout, gid)) ripped.push(removed)
   }
-  // B503: what rode on a ripped route is routed again too.
-  const rippedConns: Record<string, boolean> = {}
-  for (const c of conns) rippedConns[c.id] = true
-  for (const x of riders) if (rippedConns[x.on]) conns.push(x.conn)
   // Every other route stays put.
   for (const rid of layout.routeOrder) layout.routes[rid].fixed = true
   const rect = { ...m.rect }
@@ -277,6 +279,21 @@ function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts,
       return { ...failedGrowth(base, `port of kept route ${rid} moves`), movedRoute: rid }
     }
   }
+  // P138: what the new ground does not touch goes back where it stood.
+  const kept = putBack ? keepLines(base, layout, view, facts, policy, tier, id, ripped) : { kept: [], relaid: [], left: ripped }
+  if (kept === undefined) return failedGrowth(base, "a kept tunnel would be cut")
+  const relaid: string[] = []
+  if (putBack) {
+    const left: Record<string, boolean> = {}
+    for (const rid of kept.left) left[base.routes[rid].conn] = true
+    for (const rid of kept.relaid) relaid.push(base.routes[rid].conn)
+    for (const rid of kept.kept) layout.routes[rid].fixed = true
+    conns = conns.filter((c) => left[c.id])
+  }
+  // B503: what rode on a ripped route is routed again too.
+  const rippedConns: Record<string, boolean> = {}
+  for (const c of conns) rippedConns[c.id] = true
+  for (const x of riders) if (rippedConns[x.on]) conns.push(x.conn)
   // Reroute the ripped connections on the grown layout. The region must reach every module a rerouted connection
   // touches: a tap group's routes feed the modules far from the growth (seed 222: the coal taps feed the smelter
   // columns west of the grown steam block).
@@ -314,7 +331,8 @@ function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts,
     if (wanted[rr.conn] && !rr.fixed) routes.push(rid)
   }
   for (const rid of routes) job.layout.routes[rid].fixed = true
-  return finishGrowth(base, job.layout, view, facts, policy, id, before, routes, ripped, conns.map((c) => c.id), pole, polePrefix, job)
+  for (const rid of kept.kept) routes.push(rid)
+  return finishGrowth(base, job.layout, view, facts, policy, id, before, routes, ripped, [...relaid, ...conns.map((c) => c.id)], pole, polePrefix, job)
 }
 
 /**

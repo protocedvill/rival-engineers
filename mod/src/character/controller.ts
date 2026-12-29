@@ -548,6 +548,25 @@ function stepCraftAwait(character: LuaEntity, action: ActionRecord, spec: Extrac
   return "running"
 }
 
+/**
+ * B620 (`norepair` seed 1212121, 95 min): the game puts items that lie on the ground onto a belt built over them. A burner
+ * drill whose chest was picked up first had dropped a stone there, and it rode the new iron belt to red science. The
+ * member picks such items up before it builds the belt; what does not fit in its inventory stays.
+ */
+function pickUpUnder(character: LuaEntity, belt: string, at: MapPosition, direction: defines.direction): void {
+  const p = prototypes.entity[belt]
+  // A splitter lies on two tiles; which two depends on its direction.
+  const turned = direction === defines.direction.east || direction === defines.direction.west
+  const w = (turned ? p.tile_height : p.tile_width) / 2
+  const h = (turned ? p.tile_width : p.tile_height) / 2
+  for (const item of findEntities(character.surface, { type: "item-entity", area: { left_top: { x: at.x - w, y: at.y - h }, right_bottom: { x: at.x + w, y: at.y + h } } })) {
+    if (!item.valid || !item.stack.valid_for_read) continue
+    const got = character.insert(item.stack)
+    if (got >= item.stack.count) item.destroy()
+    else if (got > 0) item.stack.count -= got
+  }
+}
+
 function stepPlace(character: LuaEntity, action: ActionRecord, spec: Extract<ActionSpec, { kind: "place" }>, config: Config, tick: number): StepResult {
   const itemProto = prototypes.item[spec.item]
   const entityName = itemProto?.place_result?.name
@@ -572,6 +591,7 @@ function stepPlace(character: LuaEntity, action: ActionRecord, spec: Extract<Act
   const ghost = spec.ghost
   if (ghost && !ghost.valid) return fail("target-invalid", "ghost removed")
   character.remove_item({ name: spec.item, count: 1 })
+  if (isBelt(prototypes.entity[entityName].type)) pickUpUnder(character, entityName, spec.position, ghost?.direction ?? spec.direction ?? defines.direction.north)
   let entity: LuaEntity | undefined
   if (ghost) {
     // Like a player building over a ghost: the ghost becomes the entity and keeps its settings.

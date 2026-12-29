@@ -1,4 +1,4 @@
-import { dropHolds, goalJobs, feederGoals, hurryFeeders, growJobPriority, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, upgradeRoom, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, priorityGoals, growsStarved, heldBy, nextGrowWait, sealHeld, upgradeStalled, feedsBuildingAll, feedsStalledPower, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { dropHolds, goalJobs, feederGoals, hurryFeeders, growJobPriority, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, priorityGoals, heldBy, sealHeld, upgradeStalled, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { tkey } from "../src/planner/grid"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
@@ -80,11 +80,12 @@ test("B180 (m7-fresh6 seed 11, g111/g112): the parts building goals still place,
   const stalled = goal("building", { id: "g99", kind: "repair", plannedTick: 0, progressTick: 0, growBuild: { phase: "place", clearJobs: [], add: [spec("route:c")], ghosts: [], placeJobs: [] } } as never)
   const done = goal("done", { id: "g98", kind: "repair", growBuild: { phase: "done", clearJobs: [], add: [spec("route:d")], ghosts: [], placeJobs: [] } } as never)
   const f = { goals: [repair, plan, stalled, done] } as unknown as FactoryState
-  const owners = placingOwners(f, 3000, 2500, (id) => (id === "1:g120:1" ? { modules: ["n200"], routes: ["route:b"], poles: [] } : undefined) as never)
+  const owners = placingOwners(f, 3000, 2500, (id) => (id === "1:g120:1" ? { parts: { modules: ["n200"], routes: ["route:b"], poles: [] }, extraAdd: [spec("route:below")] } : undefined) as never)
   eq(owners["route:a"], "g111", "a repair's route")
   eq(owners["n63"], "g111", "a repair's module poles")
   eq(owners["route:b"], "g120", "a plan's route")
   eq(owners["n200"], "g120", "a plan's module")
+  eq(owners["route:below"], "g120", "a route the plan lays again to tunnel below it")
   eq(owners["route:c"], undefined, "a stalled goal holds nothing")
   eq(owners["route:d"], undefined, "a finished goal holds nothing")
 })
@@ -124,6 +125,9 @@ test("B535 (b532rand seed 8646103, g276): a stalled repair whose old line still 
   eq(owners["route:poles"], undefined, "poles only: a stalled goal holds nothing")
   eq(owners["route:lost"], undefined, "its old belts are gone: a stalled goal holds nothing")
   eq(owners["route:grow"], undefined, "a stalled growth holds nothing, as before")
+  const forGrowth = placingOwners(f, 3000, 2500, () => undefined, true)
+  eq(forGrowth["route:grow"], growth.id, "but another growth leaves its pieces alone (P137)")
+  eq(forGrowth["route:cut"], undefined, "a stalled repair is ended by the growth (B379)")
   eq(owners["route:cut"], undefined, "a repair that has cut its line holds nothing, as before")
 })
 
@@ -150,35 +154,6 @@ test("B196: a solar power goal waits for the research of a building whose recipe
   const locked = (item: string): boolean => item === "solar-panel" || item === "accumulator"
   eq(stockWaits(empty, [power], power, id, locked).join(","), "research:solar-panel,research:accumulator", "no stock row yet: the research")
   eq(stockWaits(empty, [power], power, id, () => false).length, 0, "all enabled, no rows planned: nothing to wait for")
-})
-
-test("B198: with a production goal stalled, a chain restoring a built module's unfed input may start, layer by layer", () => {
-  const g = newGraph()
-  addNode(g, { id: "n1", role: "steel", kind: "module", lifecycle: "built" } as never)
-  addNode(g, { id: "n2", role: "engines", kind: "module", lifecycle: "built" } as never)
-  const f = { graph: g, goals: [] } as unknown as FactoryState
-  const mine = { kind: "production", nodes: [{ role: "ore" }], edges: [], techs: [] } as unknown as GoalSpec
-  const smelter = { kind: "production", nodes: [{ role: "plates" }], edges: [{ from: "ore", to: "plates", toPort: "in" }, { from: "plates", to: "steel", toPort: "in-ore" }], techs: [] } as unknown as GoalSpec
-  const other = { kind: "production", nodes: [{ role: "gears" }], edges: [{ from: "gears", to: "engines", toPort: "in-gear" }], techs: [] } as unknown as GoalSpec
-  addEdge(g, { id: "e1", role: "x=>engines.in-gear", kind: "belt", item: "gear", to: "n2", toPort: "in-gear" } as never)
-  eq(feedsBuildingAll(f, [mine, smelter, other], true).join(","), "true,true,false", "the smelter restores steel's input; the mine feeds the smelter; engines are fed")
-  eq(feedsBuildingAll(f, [mine, smelter, other], false).join(","), "false,false,false", "no stalled production: built modules wait their turn")
-})
-
-
-test("B450 (uc27 seed 3333): the rows a stalled solar field's missing buildings come from may start, with their suppliers", () => {
-  const g = newGraph()
-  addNode(g, { id: "n77", role: "power#3", kind: "power", generator: "solar-field", goal: "g81", lifecycle: "building" } as never)
-  const field = goal("building", { id: "g81" as never, kind: "power", plannedTick: 0, progressTick: 500 })
-  const f = { graph: g, goals: [field], layout: { modules: [{ id: "n77", canonical: { entities: [{ name: "solar-panel" }, { name: "accumulator" }] } }] } } as unknown as FactoryState
-  const battery = { kind: "production", nodes: [{ role: "battery" }], edges: [], techs: [] } as unknown as GoalSpec
-  const row = { kind: "production", nodes: [{ role: "stock:accumulator" }], edges: [{ from: "battery", to: "stock:accumulator", toPort: "in" }], techs: [] } as unknown as GoalSpec
-  const gears = { kind: "production", nodes: [{ role: "gears" }], edges: [], techs: [] } as unknown as GoalSpec
-  const at = (tick: number) => feedsStalledPower(f, [battery, row, gears], tick, 54000, (e) => e).join(",")
-  eq(at(60000), "true,true,false", "the accumulator row and its batteries; not the gears")
-  eq(at(1000), "false,false,false", "a field still being placed holds production as before")
-  g.nodes["n77"].generator = "steam-block"
-  eq(at(60000), "false,false,false", "only solar fields have stock rows")
 })
 
 test("B330 / D92 (c4 seed 3333): a goal restoring a built input fed only by retiring providers, or by nothing, restores supply", () => {
@@ -230,16 +205,14 @@ test("B449 (sf25 seed 46464): a small live feed beside a retiring one does not h
   eq(mk(1, 0, 0.7), "false", "0.7/s and 0.38/s read at one port are not 1.08/s: 1/s covers it")
 })
 
-test("B424 (fx12 seed 8080808): the larger replacement of a working provider (D103) restores no lost supply", () => {
+test("a replacement for a worn-out provider restores a supply that is running out", () => {
   const g = newGraph()
   addNode(g, { id: "n1", role: "battery", kind: "module", lifecycle: "built" } as never)
   addNode(g, { id: "n2", role: "oil", kind: "module", lifecycle: "built" } as never)
   addEdge(g, { id: "e1", role: "oil=>battery.in", kind: "belt", item: "petroleum-gas", from: "n2", to: "n1", toPort: "in" } as never)
   const spec = { kind: "production", nodes: [{ role: "oil~2" }], edges: [{ from: "oil~2", to: "battery", toPort: "in" }], techs: [] } as unknown as GoalSpec
-  const larger = { graph: g, goals: [], retiring: { oil: { node: "n2", rebuild: { role: "oil~2" } } } } as unknown as FactoryState
-  eq(restoresSupplyAll(larger, [spec]).join(","), "false", "the old complex works until the larger one stands")
   const dry = { graph: g, goals: [], retiring: { oil: { node: "n2" } } } as unknown as FactoryState
-  eq(restoresSupplyAll(dry, [spec]).join(","), "true", "a worn-out provider is still a supply running out")
+  eq(restoresSupplyAll(dry, [spec]).join(","), "true")
 })
 
 test("B518: the goal a busy connection waits for is the one re-laying its route, also when that is a growth", () => {
@@ -385,16 +358,6 @@ test("B285: an upgrade with open swap jobs and no progress for stallTicks is stu
   eq(upgradeStalled(g, true, 100 + 1000, 1000), true, "no progress for stallTicks")
   eq(upgradeStalled({ ...g, progressTick: 900 }, true, 1100, 1000), false, "a finished swap is progress")
   eq(upgradeStalled(g, false, 5000, 1000), false, "jobs through: the round count decides (stuckRound)")
-})
-
-test("B288: growths starve after stallTicks; the hold starts over after stallTicks more", () => {
-  eq(nextGrowWait(undefined, false, 100, 1000), undefined, "no growth pending: no wait")
-  eq(nextGrowWait(undefined, true, 100, 1000), 100, "pending from now")
-  eq(nextGrowWait(100, true, 1099, 1000), 100, "still waiting")
-  eq(growsStarved(100, 1099, 1000), false, "not yet starved")
-  eq(growsStarved(100, 1100, 1000), true, "starved after stallTicks")
-  eq(nextGrowWait(100, true, 2100, 1000), 2100, "after a hold of stallTicks it starts over (production never waits for good)")
-  eq(nextGrowWait(100, false, 500, 1000), undefined, "a growth started or none pending: reset")
 })
 
 test("B465: the modules only a field with no ground can feed wait with it; the rest of the goals go on", () => {
@@ -573,17 +536,6 @@ test("P90: a hurried build's late swaps stay just below its new pieces", () => {
   eq(jobs[3].priority, 89, "a finished swap is left alone")
   hurryGoal(jobs, {}, 97, { placeJobs: [1], upgradeJobs: [2] })
   eq(jobs[2].priority, 97, "without the mark they rise with the rest")
-})
-
-test("P93: robot cells and stalled goals take no place; only an upgrade counts as moving nothing", () => {
-  const f = (goals: FactoryGoal[]): FactoryState => ({ goals }) as unknown as FactoryState
-  const up = goal("building", { kind: "grow", growBuild: { upgrade: { prev: {}, swaps: [] } } as never, progressTick: 900 })
-  const grow = goal("building", { kind: "grow", growBuild: {} as never, progressTick: 900 })
-  const room = upgradeRoom(f([goal("done"), goal("planning"), goal("building", { kind: "robots", progressTick: 900 }), goal("building", { progressTick: 0 }), up]), 1000, 500, 2)
-  eq(room.running, 2, "the plan and the upgrade")
-  eq(room.growMovesNothing, true)
-  eq(upgradeRoom(f([grow]), 1000, 500, 2).growMovesNothing, undefined)
-  eq(upgradeRoom(f([]), 1000, 500, 2).growMovesNothing, undefined)
 })
 
 test("B569: a goal's jobs include its replacement poles, what they wait for, tap swaps and a reroute's pick-ups", () => {

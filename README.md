@@ -56,7 +56,8 @@ The full design and its decisions are in [`docs/SPEC.md`](docs/SPEC.md).
 | M7 | Blue science: oil processing, the full mall, construction robots | in progress |
 
 M7 work is tracked in [`docs/reports/M7-report.md`](docs/reports/M7-report.md). Bugs found in long unattended runs
-are listed in [`docs/BUGS.md`](docs/BUGS.md).
+are listed in [`docs/BUGS.md`](docs/BUGS.md), the fixed ones in
+[`docs/archive/BUGS-fixed.md`](docs/archive/BUGS-fixed.md).
 
 ## Trying it
 

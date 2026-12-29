@@ -1,4 +1,3 @@
-import { rerootOutputs } from "../src/planner/orphans"
 import { ModuleDef, EAST, NORTH, Port, SOUTH } from "../src/modules/types"
 import { routeEntities } from "../src/planner/build-list"
 import { asciiTerrain, DX, DY, FREE, OWN, TerrainView, tkey } from "../src/planner/grid"
@@ -243,15 +242,9 @@ test("B149 (seed 11 g198): a second provider's line joins the line already feedi
   const directionalJoin = (kind: "pipe-ug-out" | "pump", length: number, dir: number) => ({
     ...r, steps: [{ kind, x: join.x - length, y: join.y, dir }],
   })
-  eq(fluidJoinIndex(trunk, directionalJoin("pipe-ug-out", 1, 1)), joinIndex, "D103 follows a pipe-to-ground exit")
-  eq(fluidJoinIndex(trunk, directionalJoin("pump", 2, 1)), joinIndex, "D103 follows a pump outlet")
+  eq(fluidJoinIndex(trunk, directionalJoin("pipe-ug-out", 1, 1)), joinIndex, "a pipe-to-ground exit")
+  eq(fluidJoinIndex(trunk, directionalJoin("pump", 2, 1)), joinIndex, "a pump outlet")
   eq(fluidJoinIndex(trunk, { ...trunk, steps: [join] }), -1, "a route never joins itself by proximity")
-  const kept = rerootOutputs(job.layout, "src-a", "src-b")
-  eq(kept["route:crude-a"], "route:crude-b", "D103 transfers the original tail")
-  eq(job.layout.routes["route:crude-a"], undefined)
-  eq(r.joins, undefined)
-  ok(routesLand(job.layout, [r.id], { module: "dst-join", port: "in" }), "the replacement now lands directly")
-  eq(checkLayout(job.layout, terrain, () => 10).problems.join("; "), "")
 })
 
 test("B159: a pump's pole may stand two tiles off, inside the pole's supply area", () => {
@@ -466,9 +459,9 @@ test("B270: a relocated consumer's fluid trunk keeps its taps: the tap takes ove
   const fmt = (es: { name: string; x: number; y: number; dir: number }[]) => es.map((e) => `${e.name}@${e.x},${e.y}/${e.dir}`).sort().join(" ")
   const before = routeEntities(state).filter((e) => !tail[tkey(math.floor(e.x), math.floor(e.y))] && !(e.name === "pump" && tail[tkey(math.floor(e.x - 0.5), math.floor(e.y - 0.5))]))
   const tapLength = tap.length
-  // B584: what a cutover of b hands on (D103's check and `relocate` both ask this) keeps the line of c, which taps b's.
+  // B584: what goes on when b goes (`relocate`): the line of c, which taps b's.
   const trial = cloneLayout(state)
-  const handed = handOver(trial, "b", "heir")
+  const handed = handOver(trial, "b")
   eq(handed.renamed["route:sb"], "route:sc", "the check sees the tap take over the line")
   ok(routesLand(trial, ["route:sc"], { module: "c", port: "in" }), "c keeps its supply when b goes")
   const out = rerootInputs(state, "b")
@@ -512,7 +505,7 @@ test("B146 (seed 11 g154): a port's run inside its module counts its own fluid's
   // The oil complex's water reaches its plants along the bottom row, the west column and the top manifold (19 + 25 + 19
   // tiles, plus risers); its gas, oil and lube manifolds and their pipe-to-ground risers are other segments. Counting
   // every pipe read 221 and left the water line 91 tiles of the extent.
-  const def = oilComplex(F, { refineries: 1, lubePlants: 1 })
+  const def = oilComplex(F, { units: 1 })
   const port = (id: string): Port => def.ports.find((q) => q.id === id)!
   const water = fluidExtent(defPortSegment(def, port("in-water")).bounds)
   ok(water >= 25 && water <= 30, `water extent ${water}`)
