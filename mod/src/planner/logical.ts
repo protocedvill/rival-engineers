@@ -102,6 +102,10 @@ export interface LogicalNode {
    * is that share of the module's rates). Absent when all of it was built. The next growth builds what is missing.
    */
   builtShare?: number
+  /** B610: what mining productivity multiplies a mine's output by, as its belt lets through; in `capacity` already. Absent: 1. */
+  gain?: number
+  /** B610: the same without the belt's limit: how fast its drills mine while they work. */
+  drillGain?: number
   /** Electric demand at full speed (W); generators: supply (W). */
   powerW: number
   lifecycle: NodeLifecycle
@@ -270,10 +274,37 @@ export function rateIn(list: Rate[], item: string): number {
  */
 export function setNodeDef(n: LogicalNode, def: { id: string; rates: { inputs: Rate[]; outputs: Rate[] } }): void {
   const share = n.builtShare ?? 1
-  const part = (rates: Rate[]): Rate[] => (share >= 1 ? rates : rates.map((r) => ({ ...r, perSecond: r.perSecond * share })))
-  n.capacity = { inputs: part(def.rates.inputs), outputs: part(def.rates.outputs) }
+  const part = (rates: Rate[], by: number): Rate[] => (by === 1 ? rates : rates.map((r) => ({ ...r, perSecond: r.perSecond * by })))
+  n.capacity = { inputs: part(def.rates.inputs, share), outputs: part(def.rates.outputs, share * (n.gain ?? 1)) }
   if (n.kind === "power") n.powerW = rateIn(n.capacity.outputs, "electricity")
   n.module = def.id
+}
+
+/**
+ * B610: a mine's capacity with the force's mining productivity `bonus`, up to what its belt out carries (`belt`, items/s).
+ * The module's rates leave the bonus out, so a mine at +20% read 17% below what it made: short of its plan at a 9%
+ * tolerance, and grown or doubled while it had ore to spare.
+ */
+export function setMineGain(n: LogicalNode, bonus: number, belt: number): void {
+  const old = n.gain ?? 1
+  const base = n.item !== undefined ? rateIn(n.capacity.outputs, n.item) / old : 0
+  if (base <= 0) return
+  n.drillGain = 1 + bonus
+  const gain = math.max(1, math.min(1 + bonus, belt / base))
+  if (math.abs(gain - old) < 1e-9) return
+  n.capacity = { inputs: n.capacity.inputs, outputs: withoutGain(n).outputs.map((r) => ({ ...r, perSecond: r.perSecond * gain })) }
+  n.gain = gain
+}
+
+/** B610: a node's capacity in its module's own rates, which hold no mining productivity. */
+export function withoutGain(n: LogicalNode): LogicalNode["capacity"] {
+  const gain = n.gain ?? 1
+  return gain === 1 ? n.capacity : { inputs: n.capacity.inputs, outputs: n.capacity.outputs.map((r) => ({ ...r, perSecond: r.perSecond / gain })) }
+}
+
+/** B610: the share of its capacity a node makes with its drills or labs working a share `working` of the time (a full belt idles drills). */
+export function outputShare(n: LogicalNode, working: number): number {
+  return math.min(1, (working * (n.drillGain ?? 1)) / (n.gain ?? 1))
 }
 
 /**
@@ -373,12 +404,16 @@ export function upstream(g: LogicalGraph, node: string): string[] {
  * can see must change the key. B77: edges count too. A goal that only adds connections (no node) left the key unchanged,
  * so the cached diff still listed its edges as missing once they were built, and the next goal planned them again
  * (vps-b76-r4410923 g20 after g19); its failure marked the working feed "not tapped" and the design asked for a second
- * provider into an already fed port.
+ * provider into an already fed port. B610: a mine's gain is measured after the research that raised it.
  */
 export function designGraphKey(g: LogicalGraph): string {
   let built = 0
-  for (const n of nodesOf(g)) if (n.lifecycle === "built") built++
-  return `${g.nodeOrder.length}|${built}|${g.edgeOrder.length}`
+  let gain = 0
+  for (const n of nodesOf(g)) {
+    if (n.lifecycle === "built") built++
+    gain += (n.gain ?? 1) - 1
+  }
+  return `${g.nodeOrder.length}|${built}|${g.edgeOrder.length}|${string.format("%.4g", gain)}`
 }
 
 /**
@@ -514,7 +549,7 @@ export function fedAsPlanned(g: LogicalGraph, n: LogicalNode, item: string, fres
     planned += e.plannedRate
     arrived += e.measuredRate ?? 0
   }
-  // A row raised after its belts were planned (`supplyPass`: the crew's draw) needs more than they are planned for.
+  // A row whose supplier cannot grow is planned to need more than its belts bring (B609): it is short.
   const needs = math.max(planned, rateIn(n.planned.inputs, item))
   return planned > 0 && madeEnough(arrived, needs, share, ticks)
 }

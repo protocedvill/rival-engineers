@@ -1,10 +1,11 @@
 import { BELT_PIECES, PIPE_PIECES } from "../world/line-pieces"
 import { LuaEntity, LuaForce, LuaSurface } from "factorio:runtime"
 import { takenFrom } from "../modules/buffers"
+import { laneCapacity } from "../modules/generators"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { Rate } from "../modules/types"
 import { findModule, findPort, LayoutState, portOutside, portTile } from "../planner/layout"
-import { LogicalEdge, LogicalGraph, LogicalNode, portShare, rateIn, StateShares } from "../planner/logical"
+import { LogicalEdge, LogicalGraph, LogicalNode, outputShare, portShare, rateIn, setMineGain, StateShares } from "../planner/logical"
 import * as PP from "./probe-pick"
 import * as FD from "./fluid-draw"
 import { wellRate } from "./oil"
@@ -437,7 +438,7 @@ function evaluate(n: LogicalNode, meter: NodeMeter): void {
   } else {
     // Drills and labs: the working share of full speed.
     estimated = true
-    outputs = scaled(n.capacity.outputs, states.working)
+    outputs = scaled(n.capacity.outputs, outputShare(n, states.working))
     inputs = scaled(n.capacity.inputs, states.working, n.planned.inputs)
   }
   const ins = cur.insSamples - old.insSamples
@@ -543,6 +544,7 @@ export function sampleNodes(meter: MeterState, graph: LogicalGraph, layout: Layo
       nm.drawOut = nm.cum.bufferOut ?? 0
     }
     fluidDrillCapacity(n, nm.machines)
+    mineCapacity(n, layout, nm.machines, force)
     nm.ring.push(copyCounters(nm.cum))
     while (nm.ring.length > windowSamples + 1) nm.ring.shift()
     if (nm.ring.length >= 2) evaluate(n, nm)
@@ -580,6 +582,22 @@ function fluidDrillCapacity(n: LogicalNode, machines: Machine[]): void {
   const old = n.capacity.outputs[0].perSecond
   if (old > 0 && math.abs(rate - old) < DRILL_CAPACITY_STEP * old) return
   n.capacity = { inputs: n.capacity.inputs, outputs: [{ item, perSecond: rate }] }
+}
+
+/** B610: an ore mine's capacity follows the force's mining productivity, up to both lanes of its belt out (one if it has drills on one side). */
+function mineCapacity(n: LogicalNode, layout: LayoutState, machines: Machine[], force: string): void {
+  if (machines.length === 0 || n.item === undefined || prototypes.fluid[n.item] !== undefined) return
+  for (const mc of machines) if (mc.kind !== "drill") return
+  const def = findModule(layout, n.id)?.canonical
+  if (def === undefined) return
+  const lanes = def.params?.sides === 1 ? 1 : 2
+  let belt = 0
+  for (const p of def.ports) {
+    if (p.kind !== "belt-out" || p.item !== n.item) continue
+    const e = def.entities.find((x) => math.floor(x.x) === math.floor(p.pos.x) && math.floor(x.y) === math.floor(p.pos.y) && prototypes.entity[x.name]?.belt_speed !== undefined)
+    if (e !== undefined) belt += lanes * laneCapacity(prototypeFacts, e.name)
+  }
+  if (belt > 0) setMineGain(n, game.forces[force]?.mining_drill_productivity_bonus ?? 0, belt)
 }
 
 function isFluidItem(this: void, item: string): boolean {

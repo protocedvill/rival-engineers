@@ -1,5 +1,5 @@
 import { findModule, newLayout } from "../src/planner/layout"
-import { addNode, LogicalNode, newGraph, setNodeDef, standingShare } from "../src/planner/logical"
+import { addNode, LogicalNode, newGraph, designGraphKey, outputShare, rateIn, setMineGain, setNodeDef, standingShare, withoutGain } from "../src/planner/logical"
 import { diffDesign } from "../src/strategy/design"
 import type { FactoryState } from "../src/strategy/factory"
 import { builtLabCounts, providerCaps } from "../src/strategy/stage"
@@ -59,6 +59,33 @@ test("B596: capacity and supplied power follow what counts; the design sees neit
   // A mine whose move was given up with no drill left: known to give nothing, not read as "not built yet".
   const gone = addNode(graph, node("mine", labs, { kind: "outpost", item: "iron-ore", capacity: { inputs: [], outputs: [{ item: "iron-ore", perSecond: 0 }] }, builtShare: 0 }))
   eq(providerCaps(f)[gone.role], 0, "a provider of nothing")
+})
+
+test("B610: a mine's capacity and measured output hold the force's mining productivity, up to what its belt carries", () => {
+  const def = generate(F, "mining-outpost", { resource: "iron-ore", rows: 4, sides: 2 }) as ModuleDef
+  const base = rateIn(def.rates.outputs, "iron-ore")
+  const g = newGraph()
+  const n = addNode(g, node("mine", def, { kind: "outpost", item: "iron-ore" }))
+  const made = (): number => rateIn(n.capacity.outputs, "iron-ore")
+  near(outputShare(n, 0.5), 0.5, 1e-9, "no research: the working share")
+  const key = designGraphKey(g)
+  setMineGain(n, 0.2, 15)
+  near(made(), base * 1.2, 1e-9, "+20%")
+  eq(designGraphKey(g) !== key, true, "the plan is made again")
+  setMineGain(n, 0.2, 15)
+  near(made(), base * 1.2, 1e-9, "not added twice")
+  setMineGain(n, 0.3, 15)
+  near(made(), base * 1.3, 1e-9, "the next level replaces the last")
+  near(outputShare(n, 0.5), 0.5, 1e-9, "its drills work half the time: half of that")
+  // Grown, or counted again after a build that was given up.
+  setNodeDef(n, def)
+  near(made(), base * 1.3, 1e-9, "a new module keeps the gain")
+  near(rateIn(withoutGain(n).outputs, "iron-ore"), base, 1e-9, "and the module's own rate is known")
+  // A belt that is full already: the drills stand idle part of the time, and it still carries all it can.
+  setMineGain(n, 0.3, base)
+  near(made(), base, 1e-9, "no more than the belt carries")
+  near(outputShare(n, 1 / 1.3), 1, 1e-9, "drills working 77%: a full belt")
+  near(outputShare(n, 1), 1, 1e-9, "never above what the belt carries")
 })
 
 run("give-up")

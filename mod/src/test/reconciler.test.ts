@@ -1237,6 +1237,38 @@ describe("M5b reconciler", () => {
     force.mining_drill_productivity_bonus = 0
   })
 
+  test("B610: an ore mine's capacity follows the force's mining productivity, and a full belt limits it", () => {
+    const lab = createLab(32)
+    const { faction, f } = testFaction(lab, 20, 20)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const layout = newLayout()
+    const small = placeDef(layout, "small", generatedModule("mining-outpost", { resource: "iron-ore", rows: 2, sides: 2 }), { x: ox - 20, y: oy - 10 })
+    // One side of drills fills one lane of its belt.
+    const lane = placeDef(layout, "lane", generatedModule("mining-outpost", { resource: "iron-ore", rows: 14, sides: 1 }), { x: ox, y: oy - 25 })
+    for (const m of [small, lane]) for (let x = m.rect.x; x < m.rect.x + m.rect.w; x++) for (let y = m.rect.y; y < m.rect.y + m.rect.h; y++) s.create_entity({ name: "iron-ore", position: { x: x + 0.5, y: y + 0.5 }, amount: 1000 })
+    const r = stampParts(s, faction.force, layout, { modules: [moduleId("small"), moduleId("lane")], routes: [], poles: [] }, false)
+    assert(r.failed.length === 0, r.failed.join("; "))
+    f.layout = layout
+    const nodes = [node(f.graph, small, "outpost", "iron-ore", 2, game.tick), node(f.graph, lane, "outpost", "iron-ore", 7, game.tick)]
+    const made = (i: number): number => nodes[i].capacity.outputs[0].perSecond
+    const plain = [made(0), made(1)]
+    const meter = newMeter()
+    const force = game.forces[faction.force]
+    const read = (bonus: number): void => {
+      force.mining_drill_productivity_bonus = bonus
+      sampleNodes(meter, f.graph, layout, s, faction.force, game.tick, 5)
+    }
+    read(0)
+    assert(made(0) === plain[0] && made(1) === plain[1], "no research: the modules' own rates")
+    read(0.2)
+    assert(math.abs(made(0) - plain[0] * 1.2) < 1e-6, `+20%: ${plain[0]} -> ${made(0)}`)
+    assert(math.abs(made(1) - 7.5) < 1e-6, `one lane of a yellow belt carries 7.5/s: ${plain[1]} -> ${made(1)}`)
+    read(0)
+    assert(math.abs(made(0) - plain[0]) < 1e-6, "and back")
+  })
+
   // B353 (b350r seed 3333): an oil complex whose petroleum could not leave read "starved, lacks heavy-oil" (its crackers
   // wait on its own refinery), and the reconciler stopped at "no producer of heavy-oil" instead of the output route.
   test("B353: an oil complex behind its full petroleum output reads backed up, not short of its own heavy and light oil", () => {

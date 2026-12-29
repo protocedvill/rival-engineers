@@ -1634,7 +1634,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   f.goals.push(g)
   const replacesRoutes = plan.remove.some((e) => f.layout.routes[e.owner] !== undefined)
   // B596 (review): what the whole module made, not what an earlier growth given up left of it: this one builds that too.
-  const before = LO.findModule(f.layout, gr.node)?.canonical.rates ?? node.capacity
+  const before = LO.findModule(f.layout, gr.node)?.canonical.rates ?? LG.withoutGain(node)
   f.layout = plan.layout
   // B37: the evicted poles are in `plan.remove`; the new lines join the power edges.
   EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, f.layout, RT.getPlannerEntry)
