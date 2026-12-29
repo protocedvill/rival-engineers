@@ -488,13 +488,13 @@ export function elasticNode(n: LogicalNode | undefined): boolean {
 }
 
 /**
- * B367 (`b366pair` seed 3333): whether an elastic consumer's belt feeds of `item` bring at least what they were planned
- * for (`share` of it), every feed freshly measured (`fresh`). Such a consumer still reads "starved" (labs take every
- * pack that arrives), but nothing upstream is short. Per-edge readings are each feed's share of its port (B186), so they
- * add up to the port's flow.
+ * Whether the belt feeds of `item` into consumer `n` bring at least what they are planned for (`share` of it), every feed
+ * freshly measured (`fresh`). Such a consumer may still read "starved" (it could use more), but nothing upstream is short:
+ * the plan says how much it needs. B367 (`b366pair` seed 3333) had this for labs only; plans were out of date for every
+ * other consumer then (see `applyPlan`). Per-edge readings are each feed's share of its port (B186), so they add up to
+ * the port's flow.
  */
-export function elasticFed(g: LogicalGraph, n: LogicalNode, item: string, fresh: (this: void, e: LogicalEdge) => boolean, share: number): boolean {
-  if (!elasticNode(n)) return false
+export function fedAsPlanned(g: LogicalGraph, n: LogicalNode, item: string, fresh: (this: void, e: LogicalEdge) => boolean, share: number): boolean {
   let planned = 0
   let arrived = 0
   for (const e of edgesInto(g, n.id)) {
@@ -504,6 +504,42 @@ export function elasticFed(g: LogicalGraph, n: LogicalNode, item: string, fresh:
     arrived += e.measuredRate ?? 0
   }
   return planned > 0 && arrived >= planned * share
+}
+
+/** What a plan asks of its rows and belts (`strategy/design.ts` `Design`, by role). */
+export interface PlanRates {
+  nodes: { role: string; item: string; need: number; inputs: { item: string; rate: number }[] }[]
+  edges: { role: string; rate: number; headroomRate: number }[]
+}
+
+/**
+ * P144 (user, in-session 2026-12-28: "the plan should always be accurate since everything else should be derived from the
+ * plan"): writes what the current plan asks onto the rows and belts that stand. Before, each kept the rate of the day it
+ * was laid: 142 of 39,787 hourly readings ever changed, while the modules they feed got more consumers. A belt the plan
+ * leaves out keeps its rate (it still carries items). Returns how many belts changed and how many the plan leaves out.
+ */
+export function applyPlan(g: LogicalGraph, plan: PlanRates): { changed: number; unplanned: number } {
+  for (const p of plan.nodes) {
+    const n = nodeByRole(g, p.role)
+    if (n === undefined) continue
+    const inputs: Rate[] = []
+    for (const x of p.inputs) inputs.push({ item: x.item, perSecond: x.rate })
+    const most = n.kind === "labs" ? p.need : math.min(p.need, rateIn(n.capacity.outputs, p.item))
+    n.planned = { inputs, outputs: [{ item: p.item, perSecond: most }] }
+  }
+  const covered: Record<string, boolean> = {}
+  let changed = 0
+  for (const p of plan.edges) {
+    const e = edgeByRole(g, p.role)
+    if (e === undefined) continue
+    covered[e.id] = true
+    if (math.abs(e.plannedRate - p.rate) > 1e-6) changed++
+    e.plannedRate = p.rate
+    e.headroomRate = p.headroomRate
+  }
+  let unplanned = 0
+  for (const id of g.edgeOrder) if (g.edges[id].kind === "belt" && covered[id] !== true) unplanned++
+  return { changed, unplanned }
 }
 
 /**

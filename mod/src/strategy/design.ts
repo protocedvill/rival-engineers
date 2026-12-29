@@ -202,11 +202,9 @@ export interface DesignContext {
    * of the item could not be placed (the first one takes them all and grows). B393: `fallbackRoom` (role → items/s it
    * can still take: spare full-speed output plus growth in place) caps what each takes; absent, no cap. `blocked` is an exact
    * `provider=>consumer.port` deny-list: the historical assignment stays visible, but the design must not preserve it.
-   * `draw` (M7c, user-approved 2026-11-01): `item@consumer role@port` → the rate a built consumer was measured taking;
-   * a demand counts at least that (consumers with room take what they can, not what was planned).
    * `at` (B552): where each placed module stands, by role, and `center` the base's: spare is taken from the nearest provider.
    */
-  sharing?: { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; draw?: Record<string, number>; at?: Record<string, { x: number; y: number }>; next?: Record<string, { role: string; rate: number; built: boolean }>; center?: { x: number; y: number } }
+  sharing?: { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; at?: Record<string, { x: number; y: number }>; next?: Record<string, { role: string; rate: number; built: boolean }>; center?: { x: number; y: number } }
   /**
    * M6: the largest share of the stage target production cluster 1 may take (0..1): some of its modules (the previous
    * stage's) can't grow far enough, so the other clusters make the rest. Absent: equal shares.
@@ -1920,16 +1918,6 @@ function expandOilComplex(w: Walk): void {
   for (const d of mine) {
     const kept = ctx.sharing?.keep[`${d.item}@${d.to}@${d.toPort}`] ?? ctx.sharing?.keep[`${d.item}@${d.to}`]
     if (kept !== undefined && isOilComplexRole(kept)) {
-      if (ctx.trackOilRebuilds === true) {
-        const key = `${d.item}@${d.to}@${d.toPort}`
-        const measured = ctx.sharing?.draw?.[key]
-        if (measured !== undefined) {
-          const seen = w.bookedRates[`draw:${key}`]
-          const total = (seen ?? 0) + d.rate
-          w.bookedRates[`draw:${key}`] = total
-          d.rate = math.max(total, measured) - (seen !== undefined ? math.max(seen, measured) : 0)
-        }
-      }
       // B336: its burner still counts what this complex feeds.
       w.oilKept = w.oilKept ?? {}
       const k = (w.oilKept[kept] = w.oilKept[kept] ?? {})
@@ -2264,19 +2252,7 @@ function expandItem(w: Walk, item: string): void {
   const rest: Demand[] = []
   for (const d of w.demands) {
     if (d.item !== item) rest.push(d)
-    else if (!coveredByRebuild(w.ctx, d)) {
-      const key = `${item}@${d.to}@${d.toPort}`
-      const measured = w.ctx.sharing?.draw?.[key]
-      if (measured === undefined) mine.push(d)
-      else {
-        // A consumer port can recur in a later walk. Allocate max(total planned, measured) just once.
-        const seen = w.bookedRates[`draw:${key}`]
-        const total = (seen ?? 0) + d.rate
-        w.bookedRates[`draw:${key}`] = total
-        const rate = math.max(total, measured) - (seen !== undefined ? math.max(seen, measured) : 0)
-        if (rate > EPS) mine.push({ ...d, rate })
-      }
-    }
+    else if (!coveredByRebuild(w.ctx, d)) mine.push(d)
   }
   w.demands = rest
   if (mine.length === 0) return

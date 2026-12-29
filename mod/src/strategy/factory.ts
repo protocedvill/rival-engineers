@@ -219,7 +219,7 @@ export interface FactoryState extends LatePoleState {
   growRoomNext?: number
   /** Last design (summary for telemetry and stall reports). */
   /** `short` (B470): roles the design wants to grow, i.e. it needs more of them than their capacity. */
-  design?: { cluster1Share?: number; short?: Record<string, boolean>; stage: number; nodes: number; edges: number; electricW: number; techs: string[]; errors: string[]; overflow: Record<string, string>; clusters: number; missing: number; grow: number }
+  design?: { unplanned?: number; cluster1Share?: number; short?: Record<string, boolean>; stage: number; nodes: number; edges: number; electricW: number; techs: string[]; errors: string[]; overflow: Record<string, string>; clusters: number; missing: number; grow: number }
   /** Why no goal is being worked on right now. */
   waiting: string[]
   jobKeys: Record<string, number>
@@ -799,6 +799,8 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
     // P136: a stock row of an older save is an ordinary producer now.
     if (gn !== undefined && gn.kind === "sink" && dn.crew !== undefined) gn.kind = dn.kind
   }
+  // P144: the rows and belts that stand carry what this plan asks of them (one with errors may lack consumers).
+  const applied = d.errors.length === 0 ? LG.applyPlan(f.graph, d) : undefined
   // P136: what each producer keeps for the crew; one the design no longer uses keeps nothing.
   for (const gn of LG.nodesOf(f.graph)) gn.crew = d.nodes.find((dn) => dn.role === gn.role)?.crew
   const canMake = canMakeEntity(ctx)
@@ -836,6 +838,7 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
     grow: diff.grow.length,
     cluster1Share: DS.clusterFraction(dctx, 1, d.clusters),
     short: {},
+    unplanned: applied?.unplanned,
   }
   for (const gr of diff.grow) f.design.short![gr.role] = true
   const researched = researchedTechs(ctx.force)

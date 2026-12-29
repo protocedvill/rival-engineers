@@ -4,7 +4,7 @@ import { Config } from "../config"
 import { FactionState } from "../jobs/types"
 import { curatedIds, curatedModule } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
-import { crewTakes, edgeDraw, edgesFrom, edgesInto, elasticConsumer, inputCapacity, labsStanding, nodeByRole, rateIn } from "../planner/logical"
+import { crewTakes, edgeDraw, edgesFrom, edgesInto, inputCapacity, labsStanding, nodeByRole, rateIn } from "../planner/logical"
 import type { LogicalGraph, LogicalNode } from "../planner/logical"
 import { findModule, growthDef } from "../planner/layout"
 import { tiers } from "../planner/runtime"
@@ -262,15 +262,13 @@ export function openSplits(f: Pick<FactoryState, "graph" | "constraints"> | unde
  * shared (design.ts `DesignContext.sharing`): consumers already fed keep their producer; a producer's spare capacity
  * (planned output minus what its edges carry) is offered to new consumers of its item.
  */
-export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryState | undefined, stage: number, force = false): { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; draw?: Record<string, number>; next?: Record<string, { role: string; rate: number; built: boolean }>; at?: Record<string, MapPosition>; center?: MapPosition } | undefined {
+export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryState | undefined, stage: number, force = false): { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; next?: Record<string, { role: string; rate: number; built: boolean }>; at?: Record<string, MapPosition>; center?: MapPosition } | undefined {
   const from = ctx.config.factorySharedProviders
   if (from <= 0 || stage + 1 < from || (!force && !splittersEnabled(ctx.force))) return undefined
   const keep: Record<string, string> = {}
   const spare: Record<string, Record<string, number>> = {}
-  const draw: Record<string, number> = {}
   if (f !== undefined) {
     const offers: Record<string, boolean> = {}
-    const totalDraw: Record<string, number> = {}
     for (const id of f.graph.edgeOrder) {
       const e = f.graph.edges[id]
       if (e.kind !== "belt" || e.from === undefined) continue
@@ -282,19 +280,13 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
       // Keep the older role-level key for callers that do not distinguish ports. `blocked` below is authoritative:
       // expandShared checks the exact provider→consumer feed after either exact or legacy lookup.
       keep[`${e.item}@${c.role}`] = p.role
-      // M7c (user-approved 2026-11-01): a consumer takes what it can, not what was planned: its draw counts at the
-      // measured rate when that is higher.
-      const used = edgeDraw(e, f.graph)
       offers[p.id] = true
-      totalDraw[key] = (totalDraw[key] ?? 0) + used
-      if (used > e.plannedRate) draw[key] = used
     }
     // P136: the crew's stock stays with the producer that has it.
     for (const id of f.graph.nodeOrder) {
       const n = f.graph.nodes[id]
       if (n.item !== undefined && (n.crew ?? 0) > 0) keep[`${n.item}@${CREW}@${CREW_PORT}`] = n.role
     }
-    for (const [key] of pairs(draw)) draw[key] = totalDraw[key]
     const booked = bookings(f)
     for (const id of f.graph.nodeOrder) {
       const p = f.graph.nodes[id]
@@ -315,7 +307,7 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
   const next: Record<string, { role: string; rate: number; built: boolean }> = {}
   if (f !== undefined) for (const x of nextFeeds(f)) next[x.key] = { role: x.role, rate: x.rate, built: x.built }
   const fallback = fallbackProducers(f)
-  return { keep, spare, fallback, fallbackRoom: fallbackRoom(f, fallback), split: openSplits(f), blocked: CS.flags(f?.constraints, "providerNoTap"), draw, next, at: f !== undefined ? placedAt(f) : undefined, center: f?.center }
+  return { keep, spare, fallback, fallbackRoom: fallbackRoom(f, fallback), split: openSplits(f), blocked: CS.flags(f?.constraints, "providerNoTap"), next, at: f !== undefined ? placedAt(f) : undefined, center: f?.center }
 }
 
 /**
@@ -481,19 +473,13 @@ function feedAskKey(f: FactoryState): string {
 }
 
 /**
- * M7c: the design cache key's part for this session's signals: mines about to run out (`oreRunsOut`, no new taps) and
- * consumers measured drawing more than planned (user-approved 2026-11-01), in quarter item/s steps so measurement noise
- * does not redesign every think.
+ * M7c: the design cache key's part for this session's signals: mines about to run out (`oreRunsOut`, no new taps), and
+ * what the crew takes from the chests, in quarter item/s steps so measurement noise does not redesign every think.
  */
 export function designSignals(f: FactoryState): string {
   const runningOut: string[] = []
   for (const [role] of pairs(f.oreLeft ?? {})) if (oreRunsOut(f, role as string)) runningOut.push(role as string)
   runningOut.sort()
-  const draws: string[] = []
-  for (const id of f.graph.edgeOrder) {
-    const e = f.graph.edges[id]
-    if (e.kind === "belt" && !elasticConsumer(f.graph, e) && (e.measuredRate ?? 0) > e.plannedRate) draws.push(`${id}:${math.floor((e.measuredRate! - e.plannedRate) * DRAW_KEY_STEPS)}`)
-  }
   // B337 (Codex review): the crew's depot draws (design.ts supplyPass), in the same steps.
   const depots: string[] = []
   for (const id of f.graph.nodeOrder) {
@@ -506,7 +492,7 @@ export function designSignals(f: FactoryState): string {
     const units = f.growRoom?.[id]?.units ?? 0
     if (units > 0 && (CS.value(f.constraints, "growFails", f.graph.nodes[id].role) ?? 0) === 0) rooms.push(`${id}:${units}`)
   }
-  return `${runningOut.join(";")}|${rooms.join(";")}|${draws.join(";")}|${depots.join(";")}|${feedAskKey(f)}`
+  return `${runningOut.join(";")}|${rooms.join(";")}|${depots.join(";")}|${feedAskKey(f)}`
 }
 
 /**

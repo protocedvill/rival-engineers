@@ -107,12 +107,14 @@ test("classify: on plan is ok; below plan the dominant state decides; no power m
   eq(classify(u, P).status, "unknown", "not measured")
 })
 
-test("B329 (D91): a sink starved for an input it is fed by belt grows the provider that runs flat out; a full sink is ok", () => {
+test("B329 (D91), P144: a sink that gets less than planned grows the provider that runs flat out; one fed as planned or full is ok", () => {
   const g = newGraph()
   node(g, "smelt", "module", "iron-plate", 1.54, st({ working: 1 }), 1.4)
   node(g, "mall", "sink", "mall", 0, st({ working: 0.05, starved: 0.6, blocked: 0.35 }), 0, { measured: { tick: TICK, window: 3600, inputs: [], outputs: [], machines: 20, states: st({ working: 0.05, starved: 0.6, blocked: 0.35 }), missing: { "iron-plate": 0.45, pipe: 0.05 } } })
-  belt(g, "plates", "smelt", "mall", "iron-plate", 1.54, { rate: 1.4, from: 0, to: 0 })
+  const plates = belt(g, "plates", "smelt", "mall", "iron-plate", 1.54, { rate: 1.4, from: 0, to: 0 })
   eq(classify(g.nodes[moduleId("mall")], P).status, "starved", "a starved sink")
+  eq(settle(g, 4).r.remedies.length, 0, "it gets what the plan gives it: filling its chests faster is no shortage")
+  plates.measuredRate = 1.1
   const { r } = settle(g, 4)
   eq(r.remedies.filter((x) => x.kind === "grow" && x.node === "smelt").length, 1, "grow the iron smelter")
   const full = node(g, "mall2", "sink", "mall", 0, st({ working: 0.05, starved: 0.2, blocked: 0.75 }), 0)
@@ -347,7 +349,7 @@ test("depleted outpost: the drills ran out of ore → expand in place over the r
   ok(grow[0] !== undefined && grow[0].key === "deplete:mine", "keyed by the depletion")
 })
 
-test("B339: a mine that meets its own stale plan but whose drills are mostly dry is the cause of a starved consumer", () => {
+test("B339: a mine whose drills are mostly dry is the cause of a starved consumer", () => {
   // b337f seed 44444, 6-13 h: n56 kept the 0.24/s it was built for while its smelter was asked for 4.2/s; at 1/s with 90%
   // of its drills dry it read "ok" and every trace stopped at it with no remedy.
   const mk = (dry: number): ReturnType<typeof reconcile> => {
@@ -358,9 +360,8 @@ test("B339: a mine that meets its own stale plan but whose drills are mostly dry
     node(g, "smelt", "module", "iron-plate", 4, st({ working: 0.25, starved: 0.75 }), 0, {
       measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-plate", perSecond: 1 }], machines: 8, states: st({ working: 0.25, starved: 0.75 }), missing: { "iron-ore": 0.75 } },
     })
-    belt(g, "ore", "mine", "smelt", "iron-ore", 0.25, { rate: 1, from: 0, to: 0 })
+    belt(g, "ore", "mine", "smelt", "iron-ore", 4, { rate: 1, from: 0, to: 0 })
     const { r } = settle(g)
-    eq(g.nodes.mine.status, "ok", "the mine meets its own plan")
     eq(g.nodes.smelt.status, "starved", "the smelter starves")
     return r
   }
@@ -396,7 +397,7 @@ test("B463: a mine with a few dry drills whose others never stop runs flat out a
     node(g, "smelt", "module", "iron-plate", 2.5, st({ working: 0.35, starved: 0.65 }), 0, {
       measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-plate", perSecond: 0.8 }], machines: 4, states: st({ working: 0.35, starved: 0.65 }), missing: { "iron-ore": 0.65 } },
     })
-    belt(g, "ore", "mine", "smelt", "iron-ore", 0.6, { rate: 1.5, from: 0, to: 0 })
+    belt(g, "ore", "mine", "smelt", "iron-ore", 2.5, { rate: 1.5, from: 0, to: 0 })
     return settle(g).r
   }
   const grows = (r: ReturnType<typeof reconcile>): number => r.remedies.filter((x) => x.kind === "grow" && x.node === "mine").length
@@ -418,7 +419,7 @@ test("B546: a row that makes its full size runs flat out though some of its mach
     node(g, "circuits", "module", "advanced-circuit", 0.5, st({ working: 0.3, starved: 0.7 }), 0, {
       measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "advanced-circuit", perSecond: 0.2 }], machines: 6, states: st({ working: 0.3, starved: 0.7 }), missing: { "plastic-bar": 0.7 }, estimated: false },
     })
-    belt(g, "bars", "plastic", "circuits", "plastic-bar", 0.55, { rate: makes, from: 0, to: 0 })
+    belt(g, "bars", "plastic", "circuits", "plastic-bar", 1.3, { rate: makes, from: 0, to: 0 })
     return settle(g).r.remedies.filter((x) => x.kind === "grow" && x.node === "plastic").length
   }
   eq(grows(0.9), 1, "all it can make: it grows")
@@ -517,7 +518,7 @@ test("B348: a producer partly short of an input is traced through that input (it
     measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-gear-wheel", perSecond: 0.5 }], machines: 4, states: st({ working: 0.3, starved: 0.7 }), missing: { "iron-plate": 0.7 } },
   })
   belt(g, "ore", "mine", "smelt", "iron-ore", 0.5, { rate: 1, from: 0, to: 0 })
-  belt(g, "plates", "smelt", "asm", "iron-plate", 0.5, { rate: 1, from: 0, to: 0 })
+  belt(g, "plates", "smelt", "asm", "iron-plate", 2, { rate: 1, from: 0, to: 0 })
   const { r } = settle(g)
   eq(g.nodes.asm.cause!.id, "mine", g.nodes.asm.cause!.why)
   eq(r.remedies.filter((x) => x.kind === "grow" && x.node === "mine").length, 1, "the flat-out mine grows")
@@ -1000,8 +1001,8 @@ test("B105: a passive verdict on one feed does not hide another feed of the same
   node(g, "smelt", "module", "iron-plate", 3.4, st({ working: 0.17, starved: 0.83 }), 0.63, {
     measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "iron-plate", perSecond: 0.63 }], machines: 12, states: st({ working: 0.17, starved: 0.83 }), missing: { "iron-ore": 0.83 } },
   })
-  belt(g, "a", "m1", "smelt", "iron-ore", 0.37, { rate: 0.6, from: 0, to: 0 })
-  belt(g, "b", "m2", "smelt", "iron-ore", 1, { rate: 0.6, from: 0, to: 0 })
+  belt(g, "a", "m1", "smelt", "iron-ore", 1.4, { rate: 0.6, from: 0, to: 0 })
+  belt(g, "b", "m2", "smelt", "iron-ore", 2, { rate: 0.6, from: 0, to: 0 })
   const { r } = settle(g, 2)
   eq(g.nodes.m2.status, "backed-up", "the second mine is backed up")
   ok(r.remedies.some((x) => x.kind === "repair"), `the shared port is repaired: ${g.nodes.smelt.cause?.why} | ${r.remedies.map((x) => `${x.kind}:${x.edge ?? x.node}`).join(",")}`)
@@ -1065,8 +1066,8 @@ test("B60 group remedy: a shared trunk at capacity asks for a parallel provider,
       measured: { tick: TICK, window: 3600, inputs: [], outputs: [{ item: "gears", perSecond: 0 }], machines: 4, states: st({ starved: 1 }), missing: { "iron-plate": 1 } },
     })
   }
-  belt(g, "pa", "p", "a", "iron-plate", 10, { rate: 14, from: 0, to: 0.1, cap: 15 })
-  belt(g, "pb", "p", "b", "iron-plate", 10, { rate: 10, from: 0, to: 0.1, cap: 15 })
+  belt(g, "pa", "p", "a", "iron-plate", 20, { rate: 14, from: 0, to: 0.1, cap: 15 })
+  belt(g, "pb", "p", "b", "iron-plate", 20, { rate: 10, from: 0, to: 0.1, cap: 15 })
   const { r } = settle(g, 3)
   eq(r.remedies.length, 1, "one remedy")
   eq(r.remedies[0].kind, "parallel", "a shared trunk gets a parallel provider")

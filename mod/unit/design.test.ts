@@ -3,7 +3,7 @@ import { ModuleDef, Port } from "../src/modules/types"
 import { rateOf } from "../src/modules/rates"
 import { moduleId } from "../src/shared/ids"
 import { beltTiers } from "../src/planner/capacity"
-import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, elasticFed, newGraph, sharersOf, spareCapacity } from "../src/planner/logical"
+import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, applyPlan, fedAsPlanned, newGraph, sharersOf, spareCapacity } from "../src/planner/logical"
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
 import { StockItem, solarBuildable, stockMakeable, shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor, finalTotals, isMaker } from "../src/strategy/design"
@@ -1260,27 +1260,42 @@ test("B367: labs fed what their feeds were planned for are not short, though the
   const fresh = (e: { measuredRate?: number }): boolean => e.measuredRate !== undefined
   const labs = g.nodes[moduleId("l")]
   g.edges["a"].measuredRate = 0.3
-  eq(elasticFed(g, labs, RED, fresh, 0.9), false, "an unmeasured feed: no verdict")
+  eq(fedAsPlanned(g, labs, RED, fresh, 0.9), false, "an unmeasured feed: no verdict")
   g.edges["b"].measuredRate = 0.24
-  eq(elasticFed(g, labs, RED, fresh, 0.9), true, "0.54 of 0.55 planned arrives: fed")
+  eq(fedAsPlanned(g, labs, RED, fresh, 0.9), true, "0.54 of 0.55 planned arrives: fed")
   g.edges["b"].measuredRate = 0.1
-  eq(elasticFed(g, labs, RED, fresh, 0.9), false, "0.4 of 0.55: really short")
+  eq(fedAsPlanned(g, labs, RED, fresh, 0.9), false, "0.4 of 0.55: really short")
   g.edges["b"].measuredRate = 0.24
-  eq(elasticFed(g, g.nodes[moduleId("m2")], RED, fresh, 0.9), false, "only elastic consumers (labs)")
+  labs.kind = "module"
+  eq(fedAsPlanned(g, labs, RED, fresh, 0.9), true, "P144: the same for any consumer")
+  eq(fedAsPlanned(g, g.nodes[moduleId("m2")], RED, fresh, 0.9), false, "no feed planned: no verdict")
 })
 
-test("M7c: a kept consumer measured drawing more than planned sizes its provider for that draw (seed 11 iron columns)", () => {
-  const s1 = design(greenCtx({ researchUnitTime: 15 }), { item: RED, perSecond: 10 / 60 })
-  const fuel = s1.edges.find((e) => e.item === "coal" && e.to === SMELT_FE)!
-  const keep = keepOf(s1)
-  const planned = design(greenCtx({ sharing: { keep, spare: {} } }), STAGE2)
-  const before = planned.edges.find((e) => e.item === "coal" && e.to === SMELT_FE)!
-  const drawn = design(greenCtx({ sharing: { keep, spare: {}, draw: { [`coal@${SMELT_FE}@${fuel.toPort}`]: before.rate * 3 } } }), STAGE2)
-  eq(drawn.errors.length, 0, drawn.errors.join("; "))
-  const after = drawn.edges.find((e) => e.item === "coal" && e.to === SMELT_FE)!
-  near(after.rate, before.rate * 3, 1e-9, "the demand counts the measured draw")
-  const provider = byRole(drawn.nodes, after.from)!
-  ok(provider.need + 1e-9 >= after.rate, `its provider ${after.from} is sized for it (${provider.need} >= ${after.rate})`)
+test("P144: the current plan's rates are written onto the rows and belts that stand", () => {
+  const g = newGraph()
+  const GEAR = "iron-gear-wheel"
+  const PLATE = "iron-plate"
+  addNode(g, { id: moduleId("s"), role: "plates", kind: "module", item: PLATE, capacity: { inputs: [], outputs: [{ item: PLATE, perSecond: 2 }] }, planned: { inputs: [], outputs: [{ item: PLATE, perSecond: 0.4 }] }, powerW: 0, lifecycle: "built", status: "ok" } as never)
+  addNode(g, { id: moduleId("r"), role: "gears", kind: "module", item: GEAR, capacity: { inputs: [{ item: PLATE, perSecond: 4 }], outputs: [{ item: GEAR, perSecond: 2 }] }, planned: { inputs: [], outputs: [{ item: GEAR, perSecond: 0.2 }] }, powerW: 0, lifecycle: "built", status: "ok" } as never)
+  addEdge(g, { id: "a", role: "plates=>gears.in", kind: "belt", item: PLATE, from: moduleId("s"), to: moduleId("r"), toPort: "in", plannedRate: 0.4, physical: [] })
+  addEdge(g, { id: "b", role: "plates=>old.in", kind: "belt", item: PLATE, from: moduleId("s"), to: moduleId("r"), toPort: "in2", plannedRate: 0.1, physical: [] })
+  // The gear row got two more consumers: 1.5/s of gears, 3/s of plates.
+  const plan = {
+    nodes: [{ role: "plates", item: PLATE, need: 3, inputs: [] }, { role: "gears", item: GEAR, need: 1.5, inputs: [{ item: PLATE, rate: 3 }] }, { role: "not built", item: GEAR, need: 1, inputs: [] }],
+    edges: [{ role: "plates=>gears.in", rate: 3, headroomRate: 4 }, { role: "not laid", rate: 1, headroomRate: 1 }],
+  }
+  const first = applyPlan(g, plan)
+  eq(first.changed, 1, "one belt changed")
+  eq(first.unplanned, 1, "one belt the plan leaves out")
+  near(g.edges["a"].plannedRate, 3, 1e-9)
+  near(g.edges["b"].plannedRate, 0.1, 1e-9, "a belt the plan leaves out keeps its rate")
+  near(g.nodes[moduleId("r")].planned.outputs[0].perSecond, 1.5, 1e-9)
+  near(g.nodes[moduleId("r")].planned.inputs[0].perSecond, 3, 1e-9)
+  near(g.nodes[moduleId("s")].planned.outputs[0].perSecond, 2, 1e-9, "never more than the row can make: the plan grows it")
+  eq(applyPlan(g, plan).changed, 0, "the same plan again changes nothing")
+  plan.edges[0].rate = 0.5
+  applyPlan(g, plan)
+  near(g.edges["a"].plannedRate, 0.5, 1e-9, "and a smaller plan lowers it")
 })
 
 test("B81: a retiring provider's replacement never shares the provider it replaces (newSite; vps-d68a 5480563 n18)", () => {
@@ -2098,10 +2113,9 @@ test("review fix: consumers kept by a parallel oil complex (oil-complex~2) are n
   const target = { item: "chemical-science-pack", perSecond: 10 / 60 }
   const role = "oil-complex~2"
   const small = generate(F, "oil-complex", { refineries: 1, lubePlants: 0 })
-  const have = small.rates.outputs.find((r) => r.item === pet)!.perSecond
-  const draw: Record<string, number> = {}
-  for (const key of Object.keys(keep)) if (string.sub(key, 1, pet.length) === pet) draw[key] = have
-  const live = { ...base, sharing: { keep, spare: {}, draw }, providerCaps: { [role]: have },
+  const asked = first.edges.reduce((sum, e) => (e.item === pet ? sum + e.rate : sum), 0)
+  const have = math.min(small.rates.outputs.find((r) => r.item === pet)!.perSecond, asked * 0.6)
+  const live = { ...base, sharing: { keep, spare: {} }, providerCaps: { [role]: have },
     oilCaps: { [role]: { [pet]: have } }, trackOilRebuilds: true }
   const wanted = design(ctx(live), target).oilRebuilds![role]
   const need = wanted.reduce((sum, d) => d.item === pet ? sum + d.rate : sum, 0)
@@ -2820,21 +2834,21 @@ test("a fuelled standby steam block covers load before the pool adds capacity", 
   ok(power.reduce((sum, n) => sum + n.capacity, 0) >= d.electricW, "cover the final electric load")
 })
 
-test("short capacity charges measured overdraw once and reserves draws outside the design", () => {
+test("short capacity charges a planned draw once and reserves draws outside the design", () => {
   const key = `iron-plate@${RED}>labs@in-iron-plate`
   const role = SMELT_FE
   const c = ctx({
     providerShort: { [role]: true }, providerCaps: { [role]: 2.75 },
-    sharing: { keep: { [key]: role }, spare: {}, draw: { [key]: 2.5 } },
+    sharing: { keep: { [key]: role }, spare: {} },
     providerOverdraw: { [role]: { [key]: 0.5 } },
   })
   const target = { item: RED, perSecond: 1 }
   const booked = design(c, target).edges.filter((e) => e.from === role)
-  near(booked.reduce((sum, e) => sum + e.rate, 0), 2.5, 1e-6, "represented draw is charged in full once")
+  near(booked.reduce((sum, e) => sum + e.rate, 0), 2, 1e-6, "represented draw is charged once")
   c.providerOverdraw![role]["iron-plate@another-consumer@in-iron-plate"] = 1
   const reserved = design(c, target)
   near(reserved.edges.filter((e) => e.from === role).reduce((sum, e) => sum + e.rate, 0), 1.75, 1e-6, "reserve for the consumer outside this design")
-  near(reserved.edges.filter((e) => e.item === "iron-plate" && e.to === `${RED}>labs`).reduce((sum, e) => sum + e.rate, 0), 2.5, 1e-6, "another provider supplies the residual")
+  near(reserved.edges.filter((e) => e.item === "iron-plate" && e.to === `${RED}>labs`).reduce((sum, e) => sum + e.rate, 0), 2, 1e-6, "another provider supplies the residual")
 })
 
 test("round 3: cross-walk mine flows fit their common trunk", () => {

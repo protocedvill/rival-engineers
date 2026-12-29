@@ -13,7 +13,7 @@
 // - a remedy acts on a root cause at most `maxRemedies` times, `cooldownTicks` apart; only confirmed statuses lead to
 //   remedies; edges are judged from a fresh flow probe (older than `probeMaxAge`: measure first, act later).
 
-import { crewTakes, edgesFrom, edgesInto, elasticFed, inputCapacity, LogicalEdge, LogicalGraph, LogicalNode, NodeStatus, rateIn, RootCause, StateShares } from "../planner/logical"
+import { crewTakes, edgesFrom, edgesInto, fedAsPlanned, inputCapacity, LogicalEdge, LogicalGraph, LogicalNode, NodeStatus, rateIn, RootCause, StateShares } from "../planner/logical"
 
 export interface ReconcileParams {
   /** Ticks after a node (and its direct feeders) was built before it is classified. */
@@ -360,6 +360,13 @@ function brokenFeed(t: TraceCtx, n: LogicalNode, item: string, e: LogicalEdge, p
   return { kind: "edge", id: e.id, what: "broken", why: `${e.role}: items pile up at the producer and don't arrive (${fmt(e.measuredRate)}/s)` }
 }
 
+/** What the plan asks of `prod`'s belts of `item` and crew chest, against what it can make (for the log). */
+function bookedOf(t: TraceCtx, prod: LogicalNode, item: string): string {
+  let booked = prod.item === item ? crewTakes(prod) : 0
+  for (const o of beltsFrom(t.g, prod)) if (o.item === item) booked += o.plannedRate
+  return `planned for ${fmt(booked)} of the ${fmt(rateIn(prod.capacity.outputs, item))}/s it can make`
+}
+
 /** B470: a built producer that runs flat out while the current design wants more of it than its capacity. */
 function undersized(t: TraceCtx, prod: LogicalNode): boolean {
   return prod.lifecycle === "built" && flatOut(prod, t.input.params.busyShare, t.input.params.badShare) && t.input.designShort?.(prod) === true && t.input.retiring?.(prod) !== true
@@ -390,8 +397,11 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
     // parallel rows to 2-3x the stage target. Fed what its feeds were planned for, an elastic consumer is not short.
     // B470: unless a feed runs flat out below what the current design wants of it: then the old plan is the smaller one.
     const outgrown = edges.some((e) => e.from !== undefined && t.g.nodes[e.from] !== undefined && undersized(t, physicalNode(t.g, t.g.nodes[e.from])))
-    if (!outgrown && elasticFed(t.g, n, item, (e) => edgeVerdict(e, t.input.tick, p) !== "stale", 1 - p.shortfall)) {
-      passive ??= { kind: "node", id: n.id, what: "fed", why: `${label(n)} gets the ${item} its feeds were planned for (it takes whatever arrives)` }
+    // P144: the same for every consumer, now that a belt's plan is the current one. Only the node the trace starts from: a
+    // supplier reached from a consumer that really is short is searched whatever its own feeds were planned for. Not for
+    // fuel a machine ran out of: its small rate says nothing about where on the belt the coal ends up.
+    if (!outgrown && t.origin === n.id && n.status !== "unfuelled" && fedAsPlanned(t.g, n, item, (e) => edgeVerdict(e, t.input.tick, p) !== "stale", 1 - p.shortfall)) {
+      passive ??= { kind: "node", id: n.id, what: "fed", why: `${label(n)} gets the ${item} its feeds were planned for (it could use more)` }
       continue
     }
     if (edges.length === 0) {
@@ -512,8 +522,13 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
       // B346: a producer starved because its ore ran out is the fallback cause (see below): another feed may say more.
       // B541 (`c1rand117` seed 3891760, 9.2-12.7 h): below `badShare` too when dry drills are what it lacks most. Retiring
       // mine n49 had 33-40% dry drills; the trace ended at it and never reached the 1/s mine beside it, flat out for 16/s.
-      if (prod.status === "starved" && ((prod.measured?.missing?.depleted ?? 0) >= p.badShare || missingItems(t, prod)[0] === "depleted")) {
-        const dep = depleted(t, prod)
+      // P144: with current plans a mine short of a few drills reads starved too. Its other drills flat out, it is undersized
+      // (`partlyDry` below), not worked out.
+      const dry = prod.measured?.missing?.depleted ?? 0
+      const fewDry = prod.status === "starved" && dry < p.badShare && missingItems(t, prod)[0] === "depleted" && t.input.retiring?.(prod) !== true
+      const grows = fewDry && flatOut(prod, p.busyShare, p.badShare)
+      if (!grows && prod.status === "starved" && (dry >= p.badShare || missingItems(t, prod)[0] === "depleted")) {
+        const dep = fewDry ? partlyDepleted(prod) : depleted(t, prod)
         if (passive === undefined || passive.what !== "depleted") passive = dep
         continue
       }
@@ -521,7 +536,7 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
         const spiral = powerSpiral(t, item, prod)
         if (spiral !== undefined) return spiral
       }
-      if (prod.status === "starved" || prod.status === "unfuelled" || prod.status === "unpowered") return trace(t, prod, depth + 1)
+      if (!grows && (prod.status === "starved" || prod.status === "unfuelled" || prod.status === "unpowered")) return trace(t, prod, depth + 1)
       // B348 (b346r seed 3333, 11-13 h): a producer neither flat out nor starved enough to be called starved, but whose
       // machines spend part of the time short of an input, is held back by that input. The blue chain's circuit block
       // (77% working, 23% short of iron plate) and its smelter (likewise) read "below plan" with no remedy for 2 game-h
@@ -540,7 +555,7 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
         // Unless one of this producer's belts is already full: then the group remedy below covers it, and growing the
         // producer would not widen a belt that is at capacity.
         // B349: a pipe is never "full" at a belt's capacity (a pipe carries ~1000/s): only belts can be the group's limit.
-        if (t.input.isFluid?.(item) === true || !anyFull(t.g, prod, item, t.input.tick, p)) remedy(t, { key: `grow:${prod.id}`, kind: "grow", node: prod.id, why: `${label(prod)} runs flat out (${fmt(rateIn(prod.measured?.outputs ?? [], prod.item ?? ""))}/s) and ${label(n)} still lacks ${item}` })
+        if (t.input.isFluid?.(item) === true || !anyFull(t.g, prod, item, t.input.tick, p)) remedy(t, { key: `grow:${prod.id}`, kind: "grow", node: prod.id, why: `${label(prod)} runs flat out (${fmt(rateIn(prod.measured?.outputs ?? [], prod.item ?? ""))}/s) and ${label(n)} still lacks ${item}; ${bookedOf(t, prod, item)}` })
       }
       // B445 (`mr23` seed 8646103, 9.8 h to the end): steel smelter n57 ran flat out at 1/s with belts planned for 2.09/s;
       // its other consumers took it all, the engine row at the end of the line got 0-0.2/s, and the trace called that a
@@ -696,6 +711,11 @@ function depleted(t: TraceCtx, n: LogicalNode): RootCause {
   return { kind: "node", id: n.id, what: "depleted", why: `${label(n)}: the ore under its drills is used up (D52/D55: expand or move within the patch, else relocate)` }
 }
 
+/** P144: a mine with less than `badShare` of its drills dry is not worked out: no remedy of its own (its consumer's trace grows it). */
+function partlyDepleted(n: LogicalNode): RootCause {
+  return { kind: "node", id: n.id, what: "below plan", why: `${label(n)}: a few of its drills are over worked-out ore` }
+}
+
 /** The root cause of node `n`'s (confirmed) status. */
 function trace(t: TraceCtx, n: LogicalNode, depth: number): RootCause {
   if (depth > MAX_DEPTH || t.seen[n.id]) return { kind: "node", id: n.id, what: n.status, why: `${label(n)}: ${n.status} (cycle or depth limit)` }
@@ -703,7 +723,7 @@ function trace(t: TraceCtx, n: LogicalNode, depth: number): RootCause {
   const p = t.input.params
   if (n.status === "starved") {
     const items = missingItems(t, n)
-    if (items[0] === "depleted") return depleted(t, n)
+    if (items[0] === "depleted") return (n.measured?.missing?.depleted ?? 0) >= p.badShare ? depleted(t, n) : partlyDepleted(n)
     // B390 (fx7 seed 11, 11-13 h): only boilers with their own offshore pump lack water with no edge to trace. Three oil
     // complexes and the sulfur and acid plants starved of water piped from n78 for hours, and every trace stopped here
     // ("boilers without water") with no remedy. A module fed by a water edge traces that edge like any other input.
