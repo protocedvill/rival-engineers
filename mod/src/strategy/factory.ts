@@ -34,6 +34,7 @@ import type { RemedyKind } from "./reconcile"
 import * as WK from "../work"
 import { evictSites, isSitePart, resyncReserved } from "./evict"
 import * as FU from "./fuel"
+import * as HELD from "../jobs/held"
 import type { RetireRecord } from "./retire"
 import * as CS from "./constraints"
 import * as FR from "./failure-rules"
@@ -3590,9 +3591,11 @@ function relocateSealed(ctx: Ctx, g: FactoryGoal, evidence: PlanEvidence[]): str
   // a 32-tile lane-escape check) disagreed in all three and vetoed the only cheap remedy. A flood that hit the window
   // edge (`edge`) is not enclosure: the wider-window replan above answers that first.
   // B577 (user, in-session 2026-12-27): inputs and outputs by one rule.
+  const held = HELD.heldPorts(ctx.faction)
   for (const s of LO.sealedPorts(f.layout, evidence)) {
     const n = f.graph.nodes[s.port.module]
-    if (n === undefined) continue
+    // B613: the old mine still feeds it (B591): it works until that is let go.
+    if (n === undefined || held[`${s.port.module}.${s.port.port}`] === true) continue
     let busy: string | undefined
     for (const o of f.goals) {
       if (o === g || (o.status !== "building" && o.status !== "planning")) continue

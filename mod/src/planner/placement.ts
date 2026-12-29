@@ -865,6 +865,14 @@ export function portLaneEnd(m: PlacedModule, p: Port): LaneEnd {
 }
 
 /**
+ * B85: a module's margin ring is own ground once built (reserved by the faction): not a way out. B613: except for a belt
+ * where the view opens the rings to belts (`TerrainView.belt`, B439), as the router reads them.
+ */
+export function ringCloses(terrain: TerrainView, pipe: boolean): boolean {
+  return pipe || terrain.belt === undefined
+}
+
+/**
  * B51 / B57: the ground a lane of port `tag` may lead out over in a layout (not a module, route, mine claim or another
  * port's reservation; trees and rocks pass), and what its undergrounds may go under (anything but a module).
  */
@@ -879,9 +887,8 @@ export function layoutLaneGround(state: LayoutState, terrain: TerrainView, tag: 
     if (laneClaimConflict(state, k, tag, protectedLane) !== undefined) return false
     const r = state.reserved[k]
     if (r === tag || r === protectedLane) return true
-    // B85: a module's margin ring is own ground once built (reserved by the faction): not a way out.
-    if (margins[k]) return false
-    const b = terrain.block(x, y)
+    if (ringCloses(terrain, pipe !== undefined) && margins[k]) return false
+    const b = (pipe === undefined ? terrain.belt?.(x, y) : undefined) ?? terrain.block(x, y)
     return b === FREE || b === TREE || b === ROCK
   }
   const under = (x: number, y: number): boolean => {
