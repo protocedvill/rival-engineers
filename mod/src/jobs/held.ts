@@ -11,7 +11,7 @@ import { LuaEntity } from "factorio:runtime"
 import { getJob } from "./board"
 import { isLine } from "../world/line-pieces"
 import { hasNetwork, orderRemoval, sweepOrders } from "./robot-orders"
-import type { FactionState } from "./types"
+import type { FactionState, JobPayload } from "./types"
 
 /**
  * B614 (user, in-session 2026-12-29): the priority of the last pieces of a rebuilt line once the old one is cut: ahead of all
@@ -39,15 +39,21 @@ export interface Handover {
   jobs: JobId[]
 }
 
+/** What a job takes away: the target of a pick-up, or the splitter a belt is swapped in over (B519, B623). */
+export function removes(p: JobPayload | undefined): LuaEntity | undefined {
+  const target = p !== undefined && (p.kind === "clear" || (p.kind === "upgrade" && p.at !== undefined)) ? p.target : undefined
+  return target !== undefined && target.valid ? target : undefined
+}
+
 /** Holds the pick-up `jobs` of the old provider `role` that still feeds `ports`. */
 export function hold(faction: FactionState, role: string, ports: string[], jobs: JobId[]): void {
   const held: JobId[] = []
   for (const id of jobs) {
     const j = getJob(faction.board, id)
-    if (j === undefined || j.status !== "open" || j.payload.kind !== "clear" || !j.payload.target.valid) continue
+    if (j === undefined || j.status !== "open" || removes(j.payload) === undefined) continue
     j.held = true
     // An entity marked for deconstruction stops working at once (B347).
-    if (j.payload.robotOrdered === true) {
+    if (j.payload.kind === "clear" && j.payload.robotOrdered === true) {
       j.payload.robotOrdered = undefined
       if (j.payload.target.to_be_deconstructed()) j.payload.target.cancel_deconstruction(faction.force)
     }
@@ -67,9 +73,9 @@ export function release(faction: FactionState, h: Handover, why: string): void {
     const j = getJob(faction.board, id)
     if (j === undefined || j.held !== true) continue
     j.held = undefined
-    if (j.status !== "open" || j.payload.kind !== "clear" || !j.payload.target.valid) continue
+    if (j.status !== "open" || removes(j.payload) === undefined) continue
     n++
-    if (hasNetwork(faction, j.payload.target.surface.name)) orderRemoval(faction, id, j.payload)
+    if (j.payload.kind === "clear" && hasNetwork(faction, j.payload.target.surface.name)) orderRemoval(faction, id, j.payload)
   }
   faction.handovers = (faction.handovers ?? []).filter((x) => x !== h)
   if (faction.handovers.length === 0) faction.handovers = undefined
@@ -80,6 +86,15 @@ export function release(faction: FactionState, h: Handover, why: string): void {
 /** The old providers that still feed one of `ports`. */
 export function feeding(faction: FactionState, ports: Record<string, boolean>): Handover[] {
   return (faction.handovers ?? []).filter((h) => h.ports.some((p) => ports[p] === true))
+}
+
+/** Whether `e` is a piece of an old provider that is still held. */
+export function holds(faction: FactionState, e: LuaEntity): boolean {
+  for (const h of faction.handovers ?? []) for (const id of h.jobs) {
+    const j = getJob(faction.board, id)
+    if (j?.held === true && removes(j.payload) === e) return true
+  }
+  return false
 }
 
 /** Every port a held provider still feeds. */

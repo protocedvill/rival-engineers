@@ -982,11 +982,6 @@ function under(t: LuaEntity, e: EntitySpec): boolean {
 }
 
 /**
- * Gives up some parts of a layout (a module location something foreign took): their own ghosts are removed, their
- * built entities get clear jobs (the crew deconstructs them and keeps the items), and they leave the layout, with the
- * routes to and from removed modules and the pole lines of removed poles. Returns the tiles freed and the clear jobs.
- */
-/**
  * B102: kept route pieces a dropped splitter stood on, ghosted once that splitter's clear job is over (`jobs/crew.ts`).
  * B519 (`ej14fix` seed 3333, 9.7-10.4 h): picked up first, the splitter left a hole in a running line until the belt's own
  * job came up; a smelter's coal stood still for over half an hour and set off a repair of 3,225 pieces. The belt is
@@ -1016,6 +1011,24 @@ function restoreUnderSplitters(faction: FactionState, specs: EntitySpec[], clear
   }
 }
 
+/**
+ * The belts `restore` that a removed splitter's line gets back under it; `clearJobs` has the splitters' pick-ups. Whoever
+ * takes routes off a layout passes what the kept ones gain here (B102; B623: `relocate` did not).
+ */
+export function giveBackBelts(surface: LuaSurface, faction: FactionState, restore: EntitySpec[], clearJobs: JobId[], priority?: number): void {
+  // B415: a belt whose splitter was never swapped in still stands: a ghost over it could never be revived.
+  const lost = restore.filter((e) => {
+    const at = findEntities(surface, { name: e.name, position: { x: e.x, y: e.y }, force: faction.force, limit: 1 })[0]
+    return at === undefined || at.direction !== e.dir || clearJobFor(faction, at) !== undefined
+  })
+  if (lost.length > 0) restoreUnderSplitters(faction, lost, clearJobs, priority)
+}
+
+/**
+ * Gives up some parts of a layout (a module location something foreign took): their own ghosts are removed, their
+ * built entities get clear jobs (the crew deconstructs them and keeps the items), and they leave the layout, with the
+ * routes to and from removed modules and the pole lines of removed poles. Returns the tiles freed and the clear jobs.
+ */
 export function abandonParts(surface: LuaSurface, faction: FactionState, layout: LayoutState, parts: BuildParts, priority?: number): { tiles: number[]; clearJobs: JobId[]; routes: RouteId[]; keptPoles: number } {
   const mods: Record<string, boolean> = {}
   for (const id of parts.modules) mods[id] = true
@@ -1068,12 +1081,7 @@ export function abandonParts(surface: LuaSurface, faction: FactionState, layout:
   const keptBefore = routeEntities(layout).filter((e) => !dropped[e.owner])
   for (const rid of routes) ripRoute(layout, rid)
   const restore = entityDiff(keptBefore, routeEntities(layout)).add
-  // B415: a belt whose splitter was never swapped in still stands: a ghost over it could never be revived.
-  const lost = restore.filter((e) => {
-    const at = findEntities(surface, { name: e.name, position: { x: e.x, y: e.y }, force: faction.force, limit: 1 })[0]
-    return at === undefined || at.direction !== e.dir || clearJobFor(faction, at) !== undefined
-  })
-  if (lost.length > 0) restoreUnderSplitters(faction, lost, clearJobs, priority)
+  giveBackBelts(surface, faction, restore, clearJobs, priority)
   for (const id of parts.modules) removeModule(layout, id, prototypeFacts)
   removePoleLines(layout, bridge.dropLines)
   removePoles(layout, bridge.unbuilt)

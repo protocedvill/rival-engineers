@@ -17,8 +17,9 @@ import { beltTiers } from "../planner/capacity"
 import { entityDiff, partEntities } from "../planner/build-list"
 import { portSnapshot } from "../planner/conflicts"
 import { FREE, OWN, tkey, Vec } from "../planner/grid"
-import { commitModule, findModule, findPort, LayoutState, newLayout, PlacedModule, portTile } from "../planner/layout"
+import { commitModule, commitRoute, findModule, findPort, LayoutState, newLayout, PlacedModule, portTile } from "../planner/layout"
 import { addEdge, addNode, LogicalGraph, LogicalNode, NodeKind, rateIn } from "../planner/logical"
+import type { Route, RouteStep } from "../planner/layout"
 import { newRoutingJob, runJob } from "../planner/plan"
 import { tryExpand } from "../planner/placement"
 import { prepareWholePatchPlacement } from "../planner/whole-patch"
@@ -28,7 +29,7 @@ import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/te
 import { startBootstrap } from "../strategy/bootstrap"
 import { unbuiltPoles } from "../strategy/built-poles"
 import { add as setConstraint } from "../strategy/constraints"
-import { beginRetire, checkMineOre, powerFuelled, serviceRetiring } from "../strategy/fuel"
+import { beginRetire, checkMineOre, powerFuelled, relocate, serviceRetiring } from "../strategy/fuel"
 import { FactoryGoal, FactoryState, getFactory, growNow, reconcileNow, refuelBoilers, remedyNow, replanGhostsNow, startFactory } from "../strategy/factory"
 import { describeMachines, newMeter, sampleNodes } from "../strategy/measure"
 import { reservePoints, selfFuelled, updateFuelReserve } from "../strategy/fuel-reserve"
@@ -661,6 +662,66 @@ describe("M5b reconciler", () => {
     serviceRetiring(ctx)
     assert(faction.handovers === undefined && jobs().every((j) => j.held === undefined), "it brings nothing any more: it is let go")
   })
+
+  // `norepair` seed 7718665, 506-513 min: the belts the old mine handed on left a splitter over in the mall's ore line; it was
+  // picked up and nothing went back in its place.
+  for (const kept of [false, true]) {
+    test(`B623: a belt goes back where a retired mine's leftover splitter stood in another line${kept ? ", once the mine is let go" : ""}`, () => {
+      const lab = createLab(48)
+      const { faction, f } = testFaction(lab, 4, 4)
+      const s = lab.surface
+      const ox = math.floor(lab.origin.x)
+      const oy = math.floor(lab.origin.y)
+      const layout = newLayout()
+      const old = placeDef(layout, "old", generatedModule("mining-outpost", { resource: "iron-ore", rows: 2, sides: 2 }), { x: ox - 40, y: oy + 24 })
+      const lay = (id: string, from: string, to: string, steps: RouteStep[], extra: Partial<Route> = {}): void => commitRoute(layout, {
+        id: routeId(`route:${id}`), conn: connectionId(id), item: "iron-ore", from: { module: moduleId(from), port: "out" }, to: { module: moduleId(to), port: "in-ore" },
+        steps, tiles: steps.map((st) => st.kind === "splitter" ? tkey(st.x2!, st.y2!) : tkey(st.x, st.y)), spans: [], belt: "transport-belt", underground: "underground-belt", splitter: "splitter",
+        length: steps.length, undergrounds: 0, cost: steps.length, ripped: 0, fixed: true, ...extra,
+      } as unknown as Route)
+      const east = (x1: number, x2: number, y: number): RouteStep[] => {
+        const out: RouteStep[] = []
+        for (let x = x1; x <= x2; x++) out.push({ kind: "belt", x: ox + x, y: oy + y, dir: 1 } as RouteStep)
+        return out
+      }
+      const fork = (x: number, y: number, y2: number) => ({ x: ox + x, y: oy + y, dir: 1, x2: ox + x, y2: oy + y2 })
+      // The mall's line. The old mine's line two tiles below has a tap that joins it; a new mine joins the old one's line past that tap.
+      lay("mall", "other", "mall", east(-2, 12, 0))
+      lay("old", "old", "smelt", east(-6, 12, 2))
+      const join = fork(4, 0, 1)
+      lay("tap", "old", "mall", [{ kind: "splitter", ...fork(0, 2, 1) } as RouteStep, ...east(1, 3, 1), { kind: "splitter", ...join } as RouteStep], { tapOf: routeId("route:old"), mergeSplitter: join } as Partial<Route>)
+      const take = fork(8, 2, 3)
+      lay("new", "new", "smelt", [...east(2, 7, 3), { kind: "splitter", ...take } as RouteStep], { mergeSplitter: take } as Partial<Route>)
+      const st = stampParts(s, faction.force, layout, { modules: [moduleId("old")], routes: [...layout.routeOrder], poles: [] }, false)
+      assert(st.failed.length === 0, st.failed.join("; "))
+      f.layout = layout
+      const tick = game.tick
+      const n = node(f.graph, old, "outpost", "iron-ore", 2, tick)
+      const spot = { x: ox + 4.5, y: oy + 0.5 }
+      const found = (name: string): LuaEntity | undefined => s.find_entities_filtered({ name, position: spot, force: faction.force })[0]
+      assert(found("splitter") !== undefined && found("transport-belt") === undefined, "the splitter stands in the mall's line")
+      const chest = s.create_entity({ name: "iron-chest", position: at(lab, 6.5, 6.5), force: faction.force })!
+      chest.insert({ name: "transport-belt", count: 10 })
+      addStockpile(faction, chest)
+      relocate({ faction, f, config: getConfig(), surface: s, tick }, n, "test", "goes", 0, kept ? ["smelt.in-ore"] : [])
+      assert(f.layout.routes[routeId("route:mall")] !== undefined && f.layout.routes[routeId("route:tap")] === undefined, "the mall's line stays, the tap goes")
+      const swaps = faction.board.active.map((id) => faction.board.jobs[id]).filter((j) => j.payload.kind === "upgrade")
+      assert(swaps.length === 1 && swaps[0].payload.kind === "upgrade" && swaps[0].payload.target === found("splitter"), `one swap, over that splitter (${swaps.length})`)
+      if (kept) {
+        assert(!isReady(faction.board, swaps[0], game.tick), "the old mine still sends ore through the splitter: it stays for now")
+        assert(heldOutputs(faction, s.name)[tkey(ox + 5, oy + 1)] === true, "no other plan lays a belt at its open output")
+        release(faction, faction.handovers![0], "test")
+      }
+      async(60 * 60 * 5)
+      on_tick(() => {
+        assert(found("splitter") !== undefined || found("transport-belt") !== undefined, "the mall's line is never cut")
+        if (found("splitter") !== undefined) return
+        assert(found("transport-belt")!.direction === EAST, "the belt runs on")
+        done()
+        return false
+      })
+    })
+  }
 
   test("B591: a build lays what touches nothing standing first; then the old line goes and the rest follows", () => {
     const lab = createLab(24)
