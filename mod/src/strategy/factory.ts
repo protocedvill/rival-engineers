@@ -1168,24 +1168,25 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   for (const reason of selection.waiting) ctx.waiting.push(reason)
   f.growWaitSince = GH.nextGrowWait(f.growWaitSince, selection.growPending === true, ctx.tick, ctx.config.stallTicks)
   f.idle = false
-  // B272: a stage whose packs are all automated ends after `factory-stage-max-minutes`, pending upkeep or not.
-  const due = ST.stageOverdue(ST.parseStages(ctx.config.factoryTargets), f.stage, LF.packsAutomated(f), f.stageReadyTick, ctx.tick, ctx.config.factoryStageMaxMinutes, ctx.config.factoryRobots && LF.robotTechs(ctx).length === 0)
-  if (!due.ready) f.stageReadyTick = undefined
+  // P116: a stage ends once its packs are automated; the small blue one (D93) once the robot technologies are researched too.
+  const stages = ST.parseStages(ctx.config.factoryTargets)
+  const waits = LF.robotTechsWithin(ctx, (stages[f.stage] ?? []).map((t) => t.item)) ? "robots" : "none"
+  const end = ST.stageOver(stages, f.stage, LF.packsAutomated(f), f.stageReadyTick, ctx.tick, ctx.config.factoryStageMaxMinutes, waits)
+  if (!end.ready) f.stageReadyTick = undefined
   else f.stageReadyTick ??= ctx.tick
-  if (due.overdue && selection.pending > 0) {
+  if (end.over && selection.pending > 0) {
     f.stage++
     f.stageReadyTick = undefined
     f.stageStartTick = ctx.tick
     CS.newStage(f.constraints)
     mark(ctx.faction, `stage-${f.stage + 1}`)
-    log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${ST.parseStages(ctx.config.factoryTargets).length} (${due.robots === true ? "D93: the robot technologies are researched" : `B272: the last stage's packs were automated ${ctx.config.factoryStageMaxMinutes} game-min ago`}; ${selection.pending} goals still pending)`)
+    log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${stages.length} (${waits === "robots" ? `robot technologies not researched ${ctx.config.factoryStageMaxMinutes} game-min after the packs were automated` : "the packs are automated"}; ${selection.pending} goals still pending)`)
     return
   }
   if (selection.pending === 0) {
     // The stage is fully planned: once everything is built, move to the next stage.
     let allBuilt = true
     for (const n of LG.nodesOf(f.graph)) if (n.lifecycle !== "built") allBuilt = false
-    const stages = ST.parseStages(ctx.config.factoryTargets)
     // B64: with the debug/soak infinite sink on, research is never finished: the labs still want packs, so the
     // factory must keep growing and repairing to sustain them (otherwise it idles and the sink only drains stockpiles).
     if (allBuilt && f.stage + 1 >= stages.length && activeGoal(f, "grow") === undefined && activeGoal(f, "repair") === undefined) f.idle = ST.researchDone(ctx.force) && !ctx.config.debugInfiniteResearch

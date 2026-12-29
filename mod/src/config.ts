@@ -281,8 +281,8 @@ export interface Config {
   factoryExploreAheadMinutes: number
   factorySiteRetryMinutes: number
   /**
-   * B272: game minutes a production stage may run once its packs are all automated before the factory moves to the next
-   * stage although goals are still pending (upkeep never empties the queue on a large base). 0 = only when all is built.
+   * B272, D93: game minutes the small blue stage waits for the robot technologies once its packs are automated (0 = no limit).
+   * Every other stage ends as soon as its packs are automated (P116).
    */
   factoryStageMaxMinutes: number
   /** B54: Job Board priority of electric-pole place jobs in factory builds (above every other job: power first). */

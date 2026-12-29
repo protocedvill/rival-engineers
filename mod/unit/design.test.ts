@@ -7,7 +7,7 @@ import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, elasticF
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
 import { StockItem, solarBuildable, stockMakeable, shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor, finalTotals, isMaker } from "../src/strategy/design"
-import { freeOutput, horizon, openSplits, fallbackProducers, parseStages, providerCaps, providerFeeds, providerOverdraw, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
+import { freeOutput, horizon, openSplits, fallbackProducers, parseStages, providerCaps, providerFeeds, providerOverdraw, sharing, spareForNode, stageOver } from "../src/strategy/stage"
 import { add as markConstraint } from "../src/strategy/constraints"
 import type { FactoryState } from "../src/strategy/factory"
 import { nodeServes, rolePower as isPowerRole } from "../src/strategy/node-facts"
@@ -2616,25 +2616,24 @@ test("bench15 seed 44444: a provider asked for more than its remaining units gro
 })
 
 
-test("B272 (acc2): a stage whose packs are all automated ends after factory-stage-max-minutes, pending goals or not", () => {
+test("P116 (user, 2026-12-28): a stage ends as soon as its packs are automated, pending goals or not", () => {
   const stages = parseStages("a=10;a=30,b=30;a=30,b=30,c=10;a=30,b=30,c=30")
-  eq(stageOverdue(stages, 2, { a: true, b: true }, undefined, 0, 120).ready, false, "blue not automated yet")
-  const ready = stageOverdue(stages, 2, { a: true, b: true, c: true }, undefined, 1000, 120)
-  eq(ready.ready && !ready.overdue, true, "automated: the clock starts")
-  eq(stageOverdue(stages, 2, { a: true, b: true, c: true }, 1000, 1000 + 120 * 3600 - 1, 120).overdue, false, "not yet")
-  eq(stageOverdue(stages, 2, { a: true, b: true, c: true }, 1000, 1000 + 120 * 3600, 120).overdue, true, "after 120 game-min")
-  eq(stageOverdue(stages, 3, { a: true, b: true, c: true }, 0, 1e9, 120).overdue, false, "the last stage never ends")
-  eq(stageOverdue(stages, 2, { a: true, b: true, c: true }, 0, 1e9, 0).overdue, false, "0 turns it off")
+  eq(stageOver(stages, 1, { a: true }, undefined, 0, 120, "none").over, false, "green not automated yet")
+  eq(stageOver(stages, 1, { a: true, b: true }, undefined, 0, 120, "none").over, true, "automated: at once")
+  eq(stageOver(stages, 1, { a: true, b: true }, undefined, 0, 0, "none").over, true, "with the limit off too")
+  eq(stageOver(stages, 3, { a: true, b: true, c: true }, 0, 1e9, 120, "none").over, false, "the last stage never ends")
 })
 
 test("D93 (user, 2026-12-05): the small blue stage ends once the robot technologies are researched", () => {
   const stages = parseStages("a=10;a=30,b=30;a=30,b=30,c=10;a=30,b=30,c=30")
-  const done = stageOverdue(stages, 2, { a: true, b: true, c: true }, 1000, 1001, 120, true)
-  eq(done.overdue && done.robots === true, true, "packs automated and robots researched: ends at once")
-  eq(stageOverdue(stages, 2, { a: true, b: true }, undefined, 0, 120, true).overdue, false, "not before its own packs are automated")
-  eq(stageOverdue(stages, 2, { a: true, b: true, c: true }, 1000, 1001, 0, true).overdue, true, "with the timer off too")
-  eq(stageOverdue(stages, 3, { a: true, b: true, c: true }, 0, 1e9, 120, true).overdue, false, "the last stage never ends")
-  eq(stageOverdue(stages, 2, { a: true, b: true, c: true }, 1000, 1001, 120, false).overdue, false, "robots not researched: the timer rule")
+  const all = { a: true, b: true, c: true }
+  eq(stageOver(stages, 2, { a: true, b: true }, undefined, 0, 120, "robots").ready, false, "blue not automated yet")
+  const ready = stageOver(stages, 2, all, undefined, 1000, 120, "robots")
+  eq(ready.ready && !ready.over, true, "automated: the clock starts")
+  eq(stageOver(stages, 2, all, 1000, 1000 + 120 * 3600 - 1, 120, "robots").over, false, "not yet")
+  eq(stageOver(stages, 2, all, 1000, 1000 + 120 * 3600, 120, "robots").over, true, "at the latest after 120 game-min")
+  eq(stageOver(stages, 2, all, 0, 1e9, 0, "robots").over, false, "0: no limit")
+  eq(stageOver(stages, 2, all, 1000, 1001, 120, "none").over, true, "robots researched: at once")
 })
 
 

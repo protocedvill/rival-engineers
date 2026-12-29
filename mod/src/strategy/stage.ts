@@ -821,22 +821,22 @@ export function researchDone(force: LuaForce): boolean {
   return true
 }
 
+/** What a stage whose packs are all automated still waits for: nothing, or the robot technologies its packs can research (D93). */
+export type StageWait = "none" | "robots"
+
 /**
- * B272 (`acc2`, both seeds): whether the factory moves on from stage `stage` although goals are still pending. On a
- * large base at crew speed, replacements of worked-out mines, repairs and growths never all finish, so the "everything
- * planned and built" rule held both seeds in stage 3 (10 blue/min) for 10+ game-hours and the design never planned the
- * 30 blue of stage 4. Once every pack of the stage is automated (`readyTick`, `packsAutomated`), the stage ends after
- * `maxMinutes` (setting `factory-stage-max-minutes`; 0 = never).
+ * Whether the factory moves on from stage `stage`. P116 (user, in-session 2026-12-28): as soon as every pack of the stage is
+ * automated, whatever is still pending: replacements, repairs and growths never all finish (B272), and each finished build
+ * asks for the next; in 47 games the blue stage waited 82 game-min in the median for a moment with nothing pending. What is
+ * left of the stage stays in the design of the next. D93 (user, 2026-12-05): the small blue stage (P46) is there so that the
+ * robot technologies get researched before the base grows, so a stage whose packs can research them (`waits`) goes on until
+ * they are, at most `maxMinutes` (setting `factory-stage-max-minutes`; 0 = no limit).
  */
-export function stageOverdue(stages: { item: string; perMinute: number }[][], stage: number, automated: Record<string, boolean>, readyTick: number | undefined, tick: number, maxMinutes: number, robotsDone = false): { ready: boolean; overdue: boolean; robots?: boolean } {
-  if (stage + 1 >= stages.length) return { ready: false, overdue: false }
-  for (const t of stages[stage] ?? []) if (automated[t.item] !== true) return { ready: false, overdue: false }
-  // D93 (user decision in-session 2026-12-05): the small blue stage (P46) is there so the robot technologies get
-  // researched before the base grows; once they are, the stage ends and the last stage's rates are planned. Earlier
-  // stages never see it: the robot technologies need blue. The timer stays as the fallback (0 = off).
-  if (robotsDone) return { ready: true, overdue: true, robots: true }
-  if (maxMinutes <= 0) return { ready: false, overdue: false }
-  return { ready: true, overdue: readyTick !== undefined && tick - readyTick >= maxMinutes * 3600 }
+export function stageOver(stages: { item: string; perMinute: number }[][], stage: number, automated: Record<string, boolean>, readyTick: number | undefined, tick: number, maxMinutes: number, waits: StageWait): { ready: boolean; over: boolean } {
+  if (stage + 1 >= stages.length) return { ready: false, over: false }
+  for (const t of stages[stage] ?? []) if (automated[t.item] !== true) return { ready: false, over: false }
+  if (waits === "none") return { ready: true, over: true }
+  return { ready: true, over: maxMinutes > 0 && readyTick !== undefined && tick - readyTick >= maxMinutes * 3600 }
 }
 
 /**
