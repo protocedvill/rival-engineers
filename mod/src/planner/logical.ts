@@ -489,11 +489,13 @@ export function elasticNode(n: LogicalNode | undefined): boolean {
 
 /**
  * B608: whether a reading of `rate` over `ticks` shows at least `share` of `planned`. Counted in whole items: a steady
- * flow of 0.55/s brings 5 or 6 items in 10 s, so what is asked is rounded down, but never to none.
+ * flow of 0.55/s brings 5 or 6 items in 10 s, so what is asked is rounded down. Asked for less than one item, the rate
+ * itself decides: nothing is never enough, and a row at its planned rate is (review).
  */
 export function madeEnough(rate: number, planned: number, share: number, ticks: number): boolean {
-  const asked = math.max(1, math.floor((planned * share * ticks) / 60 + 1e-6))
-  return (rate * ticks) / 60 + 1e-6 >= asked
+  if (rate >= planned * share) return true
+  const asked = math.floor((planned * share * ticks) / 60 + 1e-6)
+  return asked >= 1 && (rate * ticks) / 60 + 1e-6 >= asked
 }
 
 /**

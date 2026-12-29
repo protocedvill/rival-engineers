@@ -216,7 +216,7 @@ export function classify(n: LogicalNode, p: ReconcileParams, beltPlan = 0): { st
   if (s.unfuelled >= p.badShare) return { status: "unfuelled", why: `no fuel ${pct(s.unfuelled)}` }
   // Machines starved behind their own inserters without power or fuel: the inserters are the cause.
   const ins = m.inserters
-  if (ins !== undefined && s.working < 1 - p.shortfall) {
+  if (ins !== undefined && s.working < p.busyShare) {
     if (ins.unpowered >= p.badShare) return { status: "unpowered", why: `inserters without power ${pct(ins.unpowered)}` }
     if (ins.unfuelled >= p.badShare) return { status: "unfuelled", why: `inserters without fuel ${pct(ins.unfuelled)}` }
   }
@@ -363,6 +363,11 @@ function brokenFeed(t: TraceCtx, n: LogicalNode, item: string, e: LogicalEdge, p
   return { kind: "edge", id: e.id, what: "broken", why: `${e.role}: items pile up at the producer and don't arrive (${fmt(e.measuredRate)}/s)` }
 }
 
+/** Whether only its feeds say what `n` needs: labs, a sink (the mall), or a row that fills the crew's chest and no belt. */
+function fedByPlan(t: TraceCtx, n: LogicalNode): boolean {
+  return n.kind === "labs" || n.kind === "sink" || ((n.crew ?? 0) > 0 && !beltsFrom(t.g, n).some((e) => e.kind === "belt" && e.item === n.item))
+}
+
 /** What the plan asks of `prod`'s belts of `item` and crew chest, against what it can make (for the log). */
 function bookedOf(t: TraceCtx, prod: LogicalNode, item: string): string {
   let booked = prod.item === item ? crewTakes(prod) : 0
@@ -400,10 +405,9 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
     // parallel rows to 2-3x the stage target. Fed what its feeds were planned for, an elastic consumer is not short.
     // B470: unless a feed runs flat out below what the current design wants of it: then the old plan is the smaller one.
     const outgrown = edges.some((e) => e.from !== undefined && t.g.nodes[e.from] !== undefined && undersized(t, physicalNode(t.g, t.g.nodes[e.from])))
-    // P144: the same for every consumer, now that a belt's plan is the current one. Only the node the trace starts from: a
-    // supplier reached from a consumer that really is short is searched whatever its own feeds were planned for. Not for
-    // fuel a machine ran out of: its small rate says nothing about where on the belt the coal ends up.
-    if (!outgrown && t.origin === n.id && n.status !== "unfuelled" && fedAsPlanned(t.g, n, item, (e) => edgeVerdict(e, t.input.tick, p) !== "stale", 1 - p.shortfall, p.probeTicks)) {
+    // P144: the same for every consumer that no planned output judges (`fedByPlan`), now that a belt's plan is the current
+    // one. B608 review: not for a row below its own plan, which is short of something whatever a 10 s belt reading says.
+    if (!outgrown && t.origin === n.id && fedByPlan(t, n) && fedAsPlanned(t.g, n, item, (e) => edgeVerdict(e, t.input.tick, p) !== "stale", 1 - p.shortfall, p.probeTicks)) {
       passive ??= { kind: "node", id: n.id, what: "fed", why: `${label(n)} gets the ${item} its feeds were planned for (it could use more)` }
       continue
     }
@@ -455,10 +459,13 @@ function traceInputs(t: TraceCtx, n: LogicalNode, items: string[], depth: number
           }
           if (edgeVerdict(e, t.input.tick, p) === "intake") intake = true
           planned += e.plannedRate
-          measured = math.max(measured, e.measuredRate ?? 0)
+          // B608 review: each reading is the feed's share of the port's flow since B186 (`portShare`): they add up. The
+          // largest was compared with the plan of all: up to 27 of 248 such reroutes (25 games) were of a port fed in full.
+          measured += e.measuredRate ?? 0
           if (prod.status === "backed-up") backed = true
         }
-        if (!stale && !intake && backed && planned > 0 && measured < planned * (1 - p.shortfall)) {
+        const enough = t.input.isFluid?.(item) === true ? measured >= planned * (1 - p.shortfall) : madeEnough(measured, planned, 1 - p.shortfall, p.probeTicks)
+        if (!stale && !intake && backed && planned > 0 && !enough) {
           remedy(t, { key: `shared:${n.id}:${item}`, kind: "repair", edge: group[0].id, why: `${label(n)}'s ${item} port has ${group.length} feeds: ${fmt(measured)}/s arrives of ${fmt(planned)}/s planned while a producer is backed up` })
           return { kind: "edge", id: group[0].id, what: "shared-port", why: `${label(n)}'s ${item} port is fed by ${group.length} merged belts and receives ${fmt(measured)}/s of ${fmt(planned)}/s planned` }
         }

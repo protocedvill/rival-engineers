@@ -132,6 +132,7 @@ test("B608: a row that makes less than the plan's margin allows is short, in who
   eq(row(4 / 60, 5 / 60), "ok", "4.5 items are asked: 4 or 5 in a minute")
   eq(row(3 / 60, 5 / 60), "starved", "not 3")
   eq(row(0, 1 / 60), "starved", "nothing at all is never fine")
+  eq(row(0.005, 0.005), "ok", "review: a row planned for less than one item a window, at its plan")
   const g = newGraph()
   node(g, "blue", "module", "chemical-science-pack", 0.55, st({ working: 1 }), 0.45)
   const labs = node(g, "labs", "labs", "research-unit", 0.55, st({ working: 0.7, starved: 0.3 }), 0.45)
@@ -294,6 +295,10 @@ test("B140: several feeds into one starved port get one group repair", () => {
   eq(g.nodes.smelt.cause!.what, "shared-port", g.nodes.smelt.cause!.why)
   eq(r.remedies.filter((x) => x.key === "shared:smelt:iron-ore" && x.kind === "repair").length, 1, "one group repair")
   eq(r.remedies.filter((x) => x.kind === "repair" && (x.edge === "ea" || x.edge === "eb")).length, 1, "not one repair per feed")
+  // B608 review: the feeds' readings are shares of the port's flow (B186), so together they bring all that is planned.
+  g.edges["ea"].measuredRate = 1
+  g.edges["eb"].measuredRate = 0.95
+  eq(settle(g).r.remedies.filter((x) => x.key === "shared:smelt:iron-ore").length, 0, "no reroute of a port fed as planned")
 })
 
 test("B361: merged feeds whose consumer end is full are not rerouted (the consumer is the limit)", () => {
