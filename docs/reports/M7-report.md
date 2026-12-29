@@ -2079,6 +2079,7 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 
 | Name | Where | Value | Why | Setting? |
 |---|---|---|---|---|
+| Priority of the pieces that close a cut line (B614) | `jobs/held.ts` `SWITCH_JOB_PRIORITY` | 99 | ahead of all other building (90-95), just below power (100). The user approved the order in-session 2026-12-29; the number is proposed | no |
 | Packs a minute that pass (B612) | setting `rival-engineers-factory-pass-rate` | 30 | D75's number, confirmed by the user in-session 2026-12-29; the check used the 33/min the last stage is built for | yes |
 | How full a belt may be planned (D25, B559) | setting `rival-engineers-belt-utilization` | 1 (was 0.99) | 0.99 made every line at exactly 15/s fast: 66 of 5,497 lines in 52 saved designs. Rates already hold the 1.1 design margin. One limit for every item, and the number 1, confirmed by the user in-session 2026-12-27 | yes |
 | Minutes until a build nobody works on gets a turn (P131) | setting `rival-engineers-crew-neglected-build-minutes` | 30 | also how long the turn may go on making parts before it leaves with what there is. Most builds are up in 5-17 min (median by distance), so 30 min without one finished job is far outside the usual. Agent value, approved by the user in-session 2026-12-27 | yes |
