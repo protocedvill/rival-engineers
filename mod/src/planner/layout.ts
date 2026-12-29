@@ -1735,6 +1735,31 @@ export function routesLand(layout: LayoutState, rids: string[], to: PortRef): bo
   return false
 }
 
+/**
+ * B614: the routes the items of `rids` go along, the belts they merge into included, and how many ticks the way takes at
+ * `speed` tiles/tick. Pipes take no time.
+ */
+export function itemWay(layout: LayoutState, rids: string[], speed: (this: void, belt: string) => number): { routes: string[]; ticks: number } {
+  const routes: string[] = []
+  const seen: Record<string, boolean> = {}
+  let ticks = 0
+  for (const rid of rids) {
+    let r: Route | undefined = layout.routes[rid as RouteId]
+    while (r !== undefined && seen[r.id] !== true) {
+      seen[r.id] = true
+      routes.push(r.id)
+      if (r.fluid !== undefined) break
+      let tiles = 1
+      for (let i = 1; i < r.steps.length; i++) tiles += math.abs(r.steps[i].x - r.steps[i - 1].x) + math.abs(r.steps[i].y - r.steps[i - 1].y)
+      ticks += math.ceil(tiles / speed(r.belt))
+      const join: { x: number; y: number } | undefined = r.merge ?? r.mergeSplitter
+      const owner: RouteId | undefined = join !== undefined ? layout.routeOcc[tkey(join.x, join.y)] : undefined
+      r = owner !== undefined ? layout.routes[owner] : undefined
+    }
+  }
+  return { routes, ticks }
+}
+
 function endsAt(r: Route, to: PortRef, goal: { x: number; y: number }, inner: { x: number; y: number }): boolean {
   const last = r.steps[r.steps.length - 1]
   if (r.to.module !== to.module || r.to.port !== to.port || last === undefined) return false

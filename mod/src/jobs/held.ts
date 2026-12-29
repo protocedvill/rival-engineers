@@ -9,8 +9,24 @@
 import type { JobId } from "../shared/ids"
 import { LuaEntity } from "factorio:runtime"
 import { getJob } from "./board"
+import { isLine } from "../world/line-pieces"
 import { hasNetwork, orderRemoval, sweepOrders } from "./robot-orders"
 import type { FactionState } from "./types"
+
+/**
+ * B614 (user, in-session 2026-12-29): the priority of the last pieces of a rebuilt line once the old one is cut: ahead of all
+ * other building, just below power (`goal-holds.ts` `POWER_JOB_PRIORITY`).
+ */
+export const SWITCH_JOB_PRIORITY = 99
+
+/** B614: raises the open place jobs `ids` of belts and pipes to `SWITCH_JOB_PRIORITY`. */
+export function hurryLines(faction: FactionState, ids: JobId[]): void {
+  for (const id of ids) {
+    const j = getJob(faction.board, id)
+    if (j === undefined || j.payload.kind !== "place" || !j.payload.ghost.valid || !isLine(j.payload.ghost.ghost_type)) continue
+    j.priority = math.max(j.priority, SWITCH_JOB_PRIORITY)
+  }
+}
 
 /** An old provider that keeps producing until its consumers' new line stands. */
 export interface Handover {

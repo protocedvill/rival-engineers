@@ -174,6 +174,8 @@ export interface LogicalEdge {
   measuredFrom?: number
   /** B375: when a goal last finished building (or rebuilding) this edge's physical routes. */
   builtTick?: number
+  /** B614: when what its producer put on the belt then can have reached the consumer, the whole way along. */
+  arrivesTick?: number
   /**
    * M5b: share of probe samples where the belt tile at the producer's port (`from`) and at the consumer's port (`to`)
    * was full: items piling up there.
@@ -499,12 +501,21 @@ export function installedRouteDraw(g: LogicalGraph): Record<string, number> {
 }
 
 /**
+ * B375, B614: whether an edge's reading says nothing about its belt as it stands: its window began before the routes were last
+ * built, or before items could have come all the way along them since. `power613` seed 7718665: a repair closed a gap in a
+ * 926-tile ore belt; the next reading, 23 s later, caught the gap going by, and the whole belt was laid again for its 0/s.
+ */
+export function readTooEarly(e: LogicalEdge): boolean {
+  return (e.measuredFrom ?? e.measuredTick ?? 0) < math.max(e.builtTick ?? 0, e.arrivesTick ?? 0)
+}
+
+/**
  * B375 / Codex review: an edge's reading, or 0 when its window began before the edge's routes were last built (it
  * measured the old belts). The reconciler's `edgeVerdict` rejects such readings as stale; the design must too.
  */
 function currentReading(e: LogicalEdge): number {
   if (e.measuredRate === undefined) return 0
-  if (e.builtTick !== undefined && (e.measuredFrom ?? e.measuredTick ?? 0) < e.builtTick) return 0
+  if (readTooEarly(e)) return 0
   return e.measuredRate
 }
 
@@ -628,13 +639,17 @@ export function spareCapacity(g: LogicalGraph, id: string): number {
 
 /**
  * B375: stamps `builtTick` on every belt edge whose physical routes include one of `routes`: a reading whose probe
- * window began before then measured the old belts (or none) and is stale (`edgeVerdict`).
+ * window began before then measured the old belts (or none) and is stale (`readTooEarly`). B614: `way` gives every route an
+ * edge's items go along, those it merges into included, and how long they take.
  */
-export function markEdgesBuilt(g: LogicalGraph, routes: Record<string, boolean>, tick: number): void {
+export function markEdgesBuilt(g: LogicalGraph, routes: Record<string, boolean>, tick: number, way?: (this: void, physical: string[]) => { routes: string[]; ticks: number }): void {
   for (const id of g.edgeOrder) {
     const e = g.edges[id]
     if (e === undefined) continue
-    if (e.physical.some((rid) => routes[rid] === true)) e.builtTick = tick
+    const w = way?.(e.physical)
+    if (!(w?.routes ?? e.physical).some((rid) => routes[rid] === true)) continue
+    e.builtTick = tick
+    e.arrivesTick = tick + (w?.ticks ?? 0)
   }
 }
 

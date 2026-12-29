@@ -22,7 +22,7 @@ import { newRoutingJob, runJob } from "../planner/plan"
 import { tryExpand } from "../planner/placement"
 import { prepareWholePatchPlacement } from "../planner/whole-patch"
 import { selectPolicy } from "../planner/policy"
-import { beforeBreak, leavingPieces, placeBeforeBreak, stampParts } from "../planner/runtime"
+import { beforeBreak, inTheWay, leavingPieces, placeBeforeBreak, stampParts } from "../planner/runtime"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { startBootstrap } from "../strategy/bootstrap"
 import { unbuiltPoles } from "../strategy/built-poles"
@@ -436,6 +436,22 @@ describe("M5b reconciler", () => {
     assert(add.some((e) => e.name === "transport-belt" && math.floor(e.x) === step.x && math.floor(e.y) === step.y), `the lost belt at ${step.x},${step.y} is rebuilt: ${serpent.line(add.map((e) => `${e.name}@${e.x},${e.y}`))} (${serpent.line(said)})`)
   })
 
+  test("B614: a shared port's belts that stand as planned and still deliver are not laid again", () => {
+    // power613 seed 7718665 (9.5 h): 835 pieces of the copper smelter's only, whole ore belt were laid again.
+    const c = chainLab()
+    const ore = c.f.graph.edges.ore
+    ore.measuredRate = 1
+    const said = remedyNow(c.faction, c.f, { key: "shared:ore", kind: "repair", edge: "ore", why: "B614 test" })
+    assert(c.f.goals.filter((x) => x.kind === "repair").length === 0 && said.some((x) => string.find(x, "B614")[0] !== undefined), `they stay: ${serpent.line(said)}`)
+    // The layout sends the belt to a port that is not the smelter's: that is a fault.
+    const route = c.f.layout.routes["route:ore"]
+    const to = route.to
+    route.to = { module: to.module, port: "in-fuel" }
+    const again = remedyNow(c.faction, c.f, { key: "shared:ore", kind: "repair", edge: "ore", why: "B614 test" })
+    assert(!again.some((x) => string.find(x, "B614")[0] !== undefined), `a belt that lands elsewhere does not stay: ${serpent.line(again)}`)
+    route.to = to
+  })
+
   test("B385: a shared port's repair picks up an underground standing inside the merge tree's underground span", () => {
     // `fx5` seed 11 (6.8-8.2 h): old underground ends a tier rework had swapped fast stood inside n60's ore trunk's spans
     // and took their pairing. The shared-port remedy only rerouted in place (0 entities placed) and never looked.
@@ -658,6 +674,26 @@ describe("M5b reconciler", () => {
     assert(old.every((e) => e.valid && !e.to_be_deconstructed()) && ids.every((id) => !isReady(faction.board, faction.board.jobs[id], game.tick)), "the old line works on")
     release(faction, faction.handovers![0], "test")
     assert(faction.handovers === undefined && ids.every((id) => isReady(faction.board, faction.board.jobs[id], game.tick)), "then it goes")
+  })
+
+  test("B614: of a long old line only the pieces in the way of the last new ones go before them", () => {
+    const lab = createLab(24)
+    const { faction } = testFaction(lab, 0, 0)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const old: LuaEntity[] = []
+    for (let x = -15; x <= 15; x++) old.push(s.create_entity({ name: "transport-belt", position: { x: ox + x + 0.5, y: oy + 0.5 }, direction: EAST, force: faction.force })!)
+    // The new line runs north across it: its far ends stand, the crossing and the two belts beside it are still to come.
+    for (const y of [3, 2, -2]) s.create_entity({ name: "transport-belt", position: { x: ox + 0.5, y: oy + y + 0.5 }, direction: NORTH, force: faction.force })
+    const belts = [3, 2, 1, 0, -1, -2].map((y) => ({ name: "transport-belt", x: ox + 0.5, y: oy + y + 0.5, dir: NORTH, owner: "route:x" })) as unknown as Parameters<typeof inTheWay>[2]
+    const xs = (es: LuaEntity[]): string => es.map((e) => `${math.floor(e.position.x) - ox}`).join(",")
+    assert(xs(inTheWay(s, faction, belts, old)) === "-1,0,1", `the belt on the crossing and its neighbours (${xs(inTheWay(s, faction, belts, old))})`)
+    // An old underground a new one could pair with is in the way too, though it is tiles away.
+    const far = s.create_entity({ name: "underground-belt", position: { x: ox + 8.5, y: oy - 5.5 }, direction: NORTH, type: "input", force: faction.force } as never) as unknown as LuaEntity
+    const ug = [{ name: "underground-belt", x: ox + 8.5, y: oy - 8.5, dir: NORTH, ioType: "output", owner: "route:x" }] as unknown as Parameters<typeof inTheWay>[2]
+    const got = inTheWay(s, faction, ug, [...old, far])
+    assert(got.length === 1 && got[0] === far, `the underground only (${got.length})`)
   })
 
   test("D67, D76: a science chain's mine with less than factory-mine-lead-minutes of ore left retires; 0 turns it off", () => {
