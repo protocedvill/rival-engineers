@@ -113,8 +113,8 @@ function bookings(f: FactoryState): Record<string, number> {
   return out
 }
 
-/** B576: what the belts and pipes out of each oil complex are booked for, by role, fluid and consumer port; not its surplus burner (B336), which takes what is left. */
-export function oilBooked(f: FactoryState | undefined): Record<string, Record<string, Record<string, number>>> {
+/** B576: what the belts and pipes out of each oil complex are booked for (`plannedOnly`: planned for, P144), by role, fluid and consumer port; not its surplus burner (B336), which takes what is left. */
+export function oilBooked(f: FactoryState | undefined, plannedOnly = false): Record<string, Record<string, Record<string, number>>> {
   const out: Record<string, Record<string, Record<string, number>>> = {}
   if (f === undefined) return out
   for (const id of f.graph.edgeOrder) {
@@ -124,7 +124,7 @@ export function oilBooked(f: FactoryState | undefined): Record<string, Record<st
     if (from?.generator !== "oil-complex" || to === undefined || e.kind !== "belt" || string.sub(to.role, -7) === ">burner") continue
     const m = ((out[from.role] ??= {})[e.item] ??= {})
     const port = `${to.role}.${e.toPort ?? ""}`
-    m[port] = (m[port] ?? 0) + edgeDraw(e, f.graph)
+    m[port] = (m[port] ?? 0) + (plannedOnly ? e.plannedRate : edgeDraw(e, f.graph))
   }
   return out
 }

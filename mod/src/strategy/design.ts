@@ -153,6 +153,8 @@ export interface DesignContext {
   oilGrows?: Record<string, number>
   /** B576: what is booked of each oil complex, by fluid and consumer port (its surplus burner aside: it takes what is left). */
   oilBooked?: Record<string, Record<string, Record<string, number>>>
+  /** P144: the same, planned rates only: a complex is sized for these. What a consumer is measured taking only uses up room (`oilBooked`). */
+  oilPlanned?: Record<string, Record<string, Record<string, number>>>
   /**
    * B337 (user, in-session 2026-12-06: "more production", "size for crew draws"): per built module role, the items a
    * second the crew takes from its buffer chests (measured `depotDraw`), counted as one more consumer of its product.
@@ -930,7 +932,7 @@ export function finalTotals(ctx: DesignContext, target: DesignTarget, recipes: R
   // Tables spread in Lua keep a key set to undefined: copy, then clear what the map and the built factory add.
   const c: DesignContext = { ...ctx, enabled: recipes, sharing: ctx.sharing !== undefined ? { keep: {}, spare: {} } : undefined }
   for (const k of ["horizon", "providerShort", "untappable", "retiring", "runningOut", "providerCaps", "providerOverdraw", "labCounts", "labPacks", "installedSteam",
-    "providerFeeds", "noMerge", "ownSite", "oilGrows", "oilBooked", "depotDraw", "builtGenerators", "cluster1Max", "inlandPower", "solarPower",
+    "providerFeeds", "noMerge", "ownSite", "oilGrows", "oilBooked", "oilPlanned", "depotDraw", "builtGenerators", "cluster1Max", "inlandPower", "solarPower",
     "coalDistance", "feedAsks", "noFeed", "chests"]) (c as unknown as Record<string, undefined>)[k] = undefined
   const d = design(c, target)
   if (d.errors.length > 0) return undefined
@@ -1966,7 +1968,12 @@ function oilShare(ctx: DesignContext): Record<string, number> | undefined {
 /** P143: the petroleum complex `role` must be sized for so that it makes all that is asked of it, of either fluid. */
 function oilNeed(ctx: DesignContext, share: Record<string, number>, bookedRates: Record<string, number>, role: string): number {
   let need = 0
-  for (const [item, per] of pairs(share)) if (per > EPS) need = math.max(need, oilUsed(ctx, bookedRates, role, item as string) / per)
+  for (const [item, per] of pairs(share)) {
+    if (per <= EPS) continue
+    let asked = bookedRates[`oil-plan:${role}:${item}`] ?? 0
+    for (const [, rate] of pairs(ctx.oilPlanned?.[role]?.[item as string] ?? {})) asked += rate
+    need = math.max(need, asked / per)
+  }
   return need
 }
 
@@ -1979,7 +1986,12 @@ function oilAsked(w: Walk, role: string, d: Demand): number {
 function takeOil(w: Walk, role: string, d: Demand, rate: number): void {
   const before = oilAsked(w, role, d)
   const key = `oil-port:${role}:${d.item}:${d.to}.${d.toPort}`
-  w.bookedRates[key] = (w.bookedRates[key] ?? 0) + rate
+  const asked = w.bookedRates[key] ?? 0
+  w.bookedRates[key] = asked + rate
+  // P144: what is planned for it, apart from what it is measured giving.
+  const plan = w.ctx.oilPlanned?.[role]?.[d.item]?.[`${d.to}.${d.toPort}`] ?? 0
+  const planned = `oil-plan:${role}:${d.item}`
+  w.bookedRates[planned] = (w.bookedRates[planned] ?? 0) + math.max(plan, asked + rate) - math.max(plan, asked)
   const total = `oil:${role}:${d.item}`
   w.bookedRates[total] = (w.bookedRates[total] ?? 0) + oilAsked(w, role, d) - before
 }
@@ -2396,7 +2408,7 @@ function supplyPass(ctx: DesignContext, all: DesignNode[], allEdges: DesignEdge[
     if (n.kind === "sink") continue
     const out = rateIn(n.def.rates.outputs, n.item)
     // B609: what the plan leaves out of a row's feeds as it stands stays out: a consumer a built complex keeps has no edge
-    // for that part (D103), one at a port that takes no merge was cut (B71). Only what the row is raised by is new.
+    // for that part (B60), one at a port that takes no merge was cut (B71). Only what the row is raised by is new.
     const elsewhere: Record<string, number> = {}
     for (const p of n.inputs) elsewhere[p.item] = (elsewhere[p.item] ?? 0) + p.rate
     for (const [item, rate] of pairs(elsewhere)) elsewhere[item as string] = math.max(0, (rate as number) - (brought[n.role]?.[item as string] ?? 0))

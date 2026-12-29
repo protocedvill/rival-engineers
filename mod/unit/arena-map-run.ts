@@ -9,8 +9,7 @@ import { cloneLayout, ConnectionRequest, ModuleRequest, newPlanJob, PlanJob, run
 import { PlanDelta, preparePlanDelta } from "../src/planner/plan-delta"
 import { removePoleLines } from "../src/planner/power"
 import { connectionId, moduleId } from "../src/shared/ids"
-import { buildMaterials, design, Design, DesignContext, DesignEdge, DesignNode, DesignTarget, diffDesign, GoalSpec, goalsFrom, mineFallbackParams, robotStock } from "../src/strategy/design"
-import { unexpandableProvider } from "../src/strategy/failure-rules"
+import { buildMaterials, design, DesignContext, DesignEdge, DesignNode, DesignTarget, diffDesign, GoalSpec, goalsFrom, mineFallbackParams, robotStock } from "../src/strategy/design"
 import { ArenaMap, DEFAULT_SEED, MAP_CENTER, MAP_REGION, newArenaMap } from "./arena-map"
 import { DEFAULT_PLAN, parseStages, SIM_BASES, STOCK_FROM_STAGE, STAGES_FROM_TOML } from "./arena-sim"
 import { freshContext, loadCapture } from "./design-capture"
@@ -341,28 +340,6 @@ function runGoal(spec: GoalSpec, ctx: DesignContext, step: number, index: number
   return result
 }
 
-/** D103: transactionally try a regenerated module with all of its installed and designed feeds. */
-function rebuild(dev: Design, node: graph.LogicalNode, ctx: DesignContext, step: number, index: number): GoalResult | undefined {
-  const desired = dev.nodes.find((n) => n.role === node.role)
-  const current = placed(node)
-  if (desired === undefined || current === undefined || node.alias !== undefined || node.kind === "outpost") return undefined
-  if (desired.def.entities.length <= current.canonical.entities.length) return undefined
-  const edges = dev.edges.filter((e) => e.from === node.role || e.to === node.role)
-  const touching = layout.routeOrder.filter((rid) => layout.routes[rid].from?.module === node.id || layout.routes[rid].to.module === node.id)
-  const ripped = new Set(dependentRoutes(layout, touching).map((rid) => layout.routes[rid].conn as string))
-  for (const id of built.edgeOrder) {
-    const e = built.edges[id]
-    if (e.kind !== "belt" || e.from === undefined || edges.some((d) => d.role === e.role)) continue
-    if (e.from !== node.id && e.to !== node.id && !ripped.has(e.role)) continue
-    edges.push({
-      role: e.role, from: built.nodes[e.from].role, fromPort: e.fromPort ?? "", to: built.nodes[e.to].role,
-      toPort: e.toPort ?? "", item: e.item, rate: e.plannedRate, headroomRate: e.headroomRate ?? e.plannedRate,
-      belt: e.belt ?? ctx.tiers[0].belt, decision: { action: "none" },
-    })
-  }
-  return runGoal({ kind: "grow", key: `rebuild ${node.role}`, nodes: [desired], edges, techs: [] }, ctx, step, index, node)
-}
-
 function dumpLayout(current: LayoutState) {
   const modules = current.modules.map((m) => {
     const n = built.nodes[m.id]
@@ -440,17 +417,6 @@ function runStep(step: number) {
       if (growth === undefined || goal.status !== "failed") continue
       const node = built.nodes[growth.node]
       if (node === undefined || short[node.role] || blockedSteam[node.role] !== undefined) continue
-      if (unexpandableProvider(node.kind, growth)) {
-        const rebuilt = rebuild(d, node, ctx, step, goals.length + 1)
-        if (rebuilt !== undefined) {
-          goals.push(rebuilt)
-          if (rebuilt.status === "success") {
-            goal.recovery = "rebuilt larger"
-            recover = true
-            continue
-          }
-        }
-      }
       if (node.kind === "power") blockedSteam[node.role] = graph.rateIn(node.capacity.outputs, "electricity")
       else short[node.role] = true
       goal.recovery = "parallel provider after blocked growth"
@@ -476,4 +442,4 @@ print("Step Stage   OK Fail Wait Modules   New Routes RouteTiles   UG Poles Even
 for (const row of summary) {
   print(string.format("%4d %5d %4d %4d %4d %7d %5d %6d %10d %4d %5d %s", row.step, row.stage, row.success, row.failed, row.blocked, row.modules, row.added, row.routes, row.routeTiles, row.undergrounds, row.poles, row.event))
 }
-writeJson("summary.json", { seed, capture: captureName, recovery: "D103", steps: summary })
+writeJson("summary.json", { seed, capture: captureName, recovery: "parallel", steps: summary })

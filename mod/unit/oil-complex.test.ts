@@ -1,5 +1,5 @@
 import { assemblerRow, chemRow, oilComplex, OIL_MAX_UNITS } from "../src/modules/generators"
-import { expandModule, expandMoves } from "../src/modules/build"
+import { expandHeadModule, expandModule, expandMoves } from "../src/modules/build"
 import { portOutsideTile, transformModule } from "../src/modules/geometry"
 import { powerCheck } from "../src/modules/poles"
 import { rateOf } from "../src/modules/rates"
@@ -230,6 +230,10 @@ test("P143: a grown oil plant is the plant built that size at once, and nothing 
     // Grown twice adds up as well.
     if (k > 1) near(rateOf(expandModule(expandModule(base, 1, F), k - 1, F).rates.outputs, "petroleum-gas"), rateOf(whole.rates.outputs, "petroleum-gas"), 1e-6, `${from}+1+${k - 1}`)
   }
+})
+
+test("P143: an oil plant never grows at its head, where its ports are", () => {
+  eq(expandHeadModule(oilComplex(F, { units: 1 }), 1, F), undefined)
 })
 
 test("oil complex: the network check catches a cut manifold and a pipe joining two fluids", () => {

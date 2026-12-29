@@ -664,6 +664,7 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     labCounts: ST.builtLabCounts(getFactory(ctx.faction.name), ctx.entities.lab ?? "lab"),
     oilGrows: ST.oilGrows(factory),
     oilBooked: ST.oilBooked(factory),
+    oilPlanned: ST.oilBooked(factory, true),
     depotDraw,
     builtGenerators: ST.builtGenerators(getFactory(ctx.faction.name)),
     providerFeeds: ST.providerFeeds(getFactory(ctx.faction.name)),

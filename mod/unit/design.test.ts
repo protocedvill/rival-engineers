@@ -2078,6 +2078,11 @@ test("review fix: consumers kept by a parallel oil complex (oil-complex~2) are n
   const grown = design(ctx(live), target).nodes.filter((n) => n.generator === "oil-complex")
   eq(grown.map((n) => n.role).join(","), role, "no second complex")
   near(grown[0].need, asked, 1e-6, "sized for all the plan asks of it")
+  // Review of the merge: a pipe measured carrying more than planned uses up room, but the plant stays the size of its plan.
+  const booked = { [role]: { [pet]: { "elsewhere.in": 60 } } }
+  const planned = { [role]: { [pet]: { "elsewhere.in": 5 } } }
+  const measured = design(ctx({ ...live, oilBooked: booked, oilPlanned: planned }), target).nodes.filter((n) => n.role === role)
+  near(measured[0].need, asked + 5, 1e-6, "planned rates only")
   const fallback = design(ctx({ ...live, providerShort: { [role]: true } }), target)
   const topUps = fallback.edges.filter((e) => e.from !== role && e.item === pet)
   near(topUps.reduce((sum, e) => sum + e.rate, 0), asked - have, 1e-6, "B60 parallel supplies only residual oil demand")
@@ -2107,7 +2112,7 @@ test("M7d.4: electric engines and plastic: one oil complex makes the lubricant a
   for (const e of lube) eq(`${e.from}.${e.fromPort}`, "oil-complex.out-lubricant", e.role)
   let need = 0
   for (const e of lube) need += e.rate
-  ok(rateOf(complexes[0].def.rates.outputs, "lubricant") + 1e-9 >= need, `lubricant ${need}/s covered (${complexes[0].params.lubePlants} plants)`)
+  ok(rateOf(complexes[0].def.rates.outputs, "lubricant") + 1e-9 >= need, `lubricant ${need}/s covered`)
   const engines = d.nodes.find((n) => n.item === "electric-engine-unit" && n.generator === "assembler-row")
   ok(engines !== undefined, "an electric engine row")
 })
