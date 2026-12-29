@@ -67,6 +67,11 @@ export function robotTechs(ctx: Ctx): string[] {
   return out
 }
 
+/** D93: whether some robot technology still to be researched takes only `packs`. */
+export function robotTechsWithin(ctx: Ctx, packs: string[]): boolean {
+  return robotTechs(ctx).some((t) => ctx.force.technologies[t].research_unit_ingredients.every((i) => packs.indexOf(i.name) >= 0))
+}
+
 /** Packs that some built lab holds now. */
 function packsInLabs(ctx: Ctx): Record<string, boolean> {
   const out: Record<string, boolean> = {}

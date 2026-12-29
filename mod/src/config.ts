@@ -164,8 +164,6 @@ export interface Config {
   reconcileWarmupTicks: number
   /** M5b reconciler: evaluations a new status must hold before a node's status changes. */
   reconcileConfirm: number
-  /** M5b reconciler: output below planned x (1 - this) is a deficit. */
-  reconcileShortfall: number
   /** M5b reconciler: ticks between two remedies for the same root cause, and remedies per root cause. */
   reconcileCooldownTicks: number
   reconcileMaxRemedies: number
@@ -271,8 +269,8 @@ export interface Config {
   factoryExploreAheadMinutes: number
   factorySiteRetryMinutes: number
   /**
-   * B272: game minutes a production stage may run once its packs are all automated before the factory moves to the next
-   * stage although goals are still pending (upkeep never empties the queue on a large base). 0 = only when all is built.
+   * B272, D93: game minutes the small blue stage waits for the robot technologies once its packs are automated (0 = no limit).
+   * Every other stage ends as soon as its packs are automated (P116).
    */
   factoryStageMaxMinutes: number
   /** B54: Job Board priority of electric-pole place jobs in factory builds (above every other job: power first). */

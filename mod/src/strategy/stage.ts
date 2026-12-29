@@ -262,15 +262,13 @@ export function openSplits(f: Pick<FactoryState, "graph" | "constraints"> | unde
  * shared (design.ts `DesignContext.sharing`): consumers already fed keep their producer; a producer's spare capacity
  * (planned output minus what its edges carry) is offered to new consumers of its item.
  */
-export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryState | undefined, stage: number, force = false): { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; draw?: Record<string, number>; next?: Record<string, { role: string; rate: number; built: boolean }>; at?: Record<string, MapPosition>; center?: MapPosition } | undefined {
+export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryState | undefined, stage: number, force = false): { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; next?: Record<string, { role: string; rate: number; built: boolean }>; at?: Record<string, MapPosition>; center?: MapPosition } | undefined {
   const from = ctx.config.factorySharedProviders
   if (from <= 0 || stage + 1 < from || (!force && !splittersEnabled(ctx.force))) return undefined
   const keep: Record<string, string> = {}
   const spare: Record<string, Record<string, number>> = {}
-  const draw: Record<string, number> = {}
   if (f !== undefined) {
     const offers: Record<string, boolean> = {}
-    const totalDraw: Record<string, number> = {}
     for (const id of f.graph.edgeOrder) {
       const e = f.graph.edges[id]
       if (e.kind !== "belt" || e.from === undefined) continue
@@ -282,19 +280,13 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
       // Keep the older role-level key for callers that do not distinguish ports. `blocked` below is authoritative:
       // expandShared checks the exact provider→consumer feed after either exact or legacy lookup.
       keep[`${e.item}@${c.role}`] = p.role
-      // M7c (user-approved 2026-11-01): a consumer takes what it can, not what was planned: its draw counts at the
-      // measured rate when that is higher.
-      const used = edgeDraw(e, f.graph)
       offers[p.id] = true
-      totalDraw[key] = (totalDraw[key] ?? 0) + used
-      if (used > e.plannedRate) draw[key] = used
     }
     // P136: the crew's stock stays with the producer that has it.
     for (const id of f.graph.nodeOrder) {
       const n = f.graph.nodes[id]
       if (n.item !== undefined && (n.crew ?? 0) > 0) keep[`${n.item}@${CREW}@${CREW_PORT}`] = n.role
     }
-    for (const [key] of pairs(draw)) draw[key] = totalDraw[key]
     const booked = bookings(f)
     for (const id of f.graph.nodeOrder) {
       const p = f.graph.nodes[id]
@@ -315,7 +307,7 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
   const next: Record<string, { role: string; rate: number; built: boolean }> = {}
   if (f !== undefined) for (const x of nextFeeds(f)) next[x.key] = { role: x.role, rate: x.rate, built: x.built }
   const fallback = fallbackProducers(f)
-  return { keep, spare, fallback, fallbackRoom: fallbackRoom(f, fallback), split: openSplits(f), blocked: CS.flags(f?.constraints, "providerNoTap"), draw, next, at: f !== undefined ? placedAt(f) : undefined, center: f?.center }
+  return { keep, spare, fallback, fallbackRoom: fallbackRoom(f, fallback), split: openSplits(f), blocked: CS.flags(f?.constraints, "providerNoTap"), next, at: f !== undefined ? placedAt(f) : undefined, center: f?.center }
 }
 
 /**
@@ -481,9 +473,9 @@ function feedAskKey(f: FactoryState): string {
 }
 
 /**
- * M7c: the design cache key's part for this session's signals: mines about to run out (`oreRunsOut`, no new taps) and
- * consumers measured drawing more than planned (user-approved 2026-11-01), in quarter item/s steps so measurement noise
- * does not redesign every think.
+ * M7c: the design cache key's part for this session's signals: mines about to run out (`oreRunsOut`, no new taps), and
+ * what consumers take beyond their plan (it counts against what a provider can still offer) and the crew from the chests,
+ * in quarter item/s steps so measurement noise does not redesign every think.
  */
 export function designSignals(f: FactoryState): string {
   const runningOut: string[] = []
@@ -821,22 +813,22 @@ export function researchDone(force: LuaForce): boolean {
   return true
 }
 
+/** What a stage whose packs are all automated still waits for: nothing, or the robot technologies its packs can research (D93). */
+export type StageWait = "none" | "robots"
+
 /**
- * B272 (`acc2`, both seeds): whether the factory moves on from stage `stage` although goals are still pending. On a
- * large base at crew speed, replacements of worked-out mines, repairs and growths never all finish, so the "everything
- * planned and built" rule held both seeds in stage 3 (10 blue/min) for 10+ game-hours and the design never planned the
- * 30 blue of stage 4. Once every pack of the stage is automated (`readyTick`, `packsAutomated`), the stage ends after
- * `maxMinutes` (setting `factory-stage-max-minutes`; 0 = never).
+ * Whether the factory moves on from stage `stage`. P116 (user, in-session 2026-12-28): as soon as every pack of the stage is
+ * automated, whatever is still pending: replacements, repairs and growths never all finish (B272), and each finished build
+ * asks for the next; in 47 games the blue stage waited 82 game-min in the median for a moment with nothing pending. What is
+ * left of the stage stays in the design of the next. D93 (user, 2026-12-05): the small blue stage (P46) is there so that the
+ * robot technologies get researched before the base grows, so a stage whose packs can research them (`waits`) goes on until
+ * they are, at most `maxMinutes` (setting `factory-stage-max-minutes`; 0 = no limit).
  */
-export function stageOverdue(stages: { item: string; perMinute: number }[][], stage: number, automated: Record<string, boolean>, readyTick: number | undefined, tick: number, maxMinutes: number, robotsDone = false): { ready: boolean; overdue: boolean; robots?: boolean } {
-  if (stage + 1 >= stages.length) return { ready: false, overdue: false }
-  for (const t of stages[stage] ?? []) if (automated[t.item] !== true) return { ready: false, overdue: false }
-  // D93 (user decision in-session 2026-12-05): the small blue stage (P46) is there so the robot technologies get
-  // researched before the base grows; once they are, the stage ends and the last stage's rates are planned. Earlier
-  // stages never see it: the robot technologies need blue. The timer stays as the fallback (0 = off).
-  if (robotsDone) return { ready: true, overdue: true, robots: true }
-  if (maxMinutes <= 0) return { ready: false, overdue: false }
-  return { ready: true, overdue: readyTick !== undefined && tick - readyTick >= maxMinutes * 3600 }
+export function stageOver(stages: { item: string; perMinute: number }[][], stage: number, automated: Record<string, boolean>, readyTick: number | undefined, tick: number, maxMinutes: number, waits: StageWait): { ready: boolean; over: boolean } {
+  if (stage + 1 >= stages.length) return { ready: false, over: false }
+  for (const t of stages[stage] ?? []) if (automated[t.item] !== true) return { ready: false, over: false }
+  if (waits === "none") return { ready: true, over: true }
+  return { ready: true, over: maxMinutes > 0 && readyTick !== undefined && tick - readyTick >= maxMinutes * 3600 }
 }
 
 /**

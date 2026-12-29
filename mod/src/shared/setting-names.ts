@@ -77,7 +77,6 @@ export const Settings = {
   reconcileRemedies: "rival-engineers-reconcile-remedies",
   reconcileWarmupTicks: "rival-engineers-reconcile-warmup-ticks",
   reconcileConfirm: "rival-engineers-reconcile-confirm",
-  reconcileShortfall: "rival-engineers-reconcile-shortfall",
   reconcileCooldownTicks: "rival-engineers-reconcile-cooldown-ticks",
   reconcileMaxRemedies: "rival-engineers-reconcile-max-remedies",
   reconcileForgetTicks: "rival-engineers-reconcile-forget-ticks",

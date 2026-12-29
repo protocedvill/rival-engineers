@@ -220,7 +220,7 @@ export interface FactoryState extends LatePoleState {
   growRoomNext?: number
   /** Last design (summary for telemetry and stall reports). */
   /** `short` (B470): roles the design wants to grow, i.e. it needs more of them than their capacity. */
-  design?: { cluster1Share?: number; short?: Record<string, boolean>; stage: number; nodes: number; edges: number; electricW: number; techs: string[]; errors: string[]; overflow: Record<string, string>; clusters: number; missing: number; grow: number }
+  design?: { unplanned?: number; cluster1Share?: number; short?: Record<string, boolean>; stage: number; nodes: number; edges: number; electricW: number; techs: string[]; errors: string[]; overflow: Record<string, string>; clusters: number; missing: number; grow: number }
   /** Why no goal is being worked on right now. */
   waiting: string[]
   jobKeys: Record<string, number>
@@ -795,6 +795,8 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
     // P136: a stock row of an older save is an ordinary producer now.
     if (gn !== undefined && gn.kind === "sink" && dn.crew !== undefined) gn.kind = dn.kind
   }
+  // P144: the rows and belts that stand carry what this plan asks of them (one with errors may lack consumers).
+  const applied = d.errors.length === 0 ? LG.applyPlan(f.graph, d) : undefined
   // P136: what each producer keeps for the crew; one the design no longer uses keeps nothing.
   for (const gn of LG.nodesOf(f.graph)) gn.crew = d.nodes.find((dn) => dn.role === gn.role)?.crew
   const canMake = canMakeEntity(ctx)
@@ -832,6 +834,7 @@ function designNow(ctx: Ctx, checkRebuilds = true): Design | undefined {
     grow: diff.grow.length,
     cluster1Share: DS.clusterFraction(dctx, 1, d.clusters),
     short: {},
+    unplanned: applied?.unplanned,
   }
   for (const gr of diff.grow) f.design.short![gr.role] = true
   const researched = researchedTechs(ctx.force)
@@ -1164,24 +1167,25 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   for (const reason of selection.waiting) ctx.waiting.push(reason)
   f.growWaitSince = GH.nextGrowWait(f.growWaitSince, selection.growPending === true, ctx.tick, ctx.config.stallTicks)
   f.idle = false
-  // B272: a stage whose packs are all automated ends after `factory-stage-max-minutes`, pending upkeep or not.
-  const due = ST.stageOverdue(ST.parseStages(ctx.config.factoryTargets), f.stage, LF.packsAutomated(f), f.stageReadyTick, ctx.tick, ctx.config.factoryStageMaxMinutes, ctx.config.factoryRobots && LF.robotTechs(ctx).length === 0)
-  if (!due.ready) f.stageReadyTick = undefined
+  // P116: a stage ends once its packs are automated; the small blue one (D93) once the robot technologies are researched too.
+  const stages = ST.parseStages(ctx.config.factoryTargets)
+  const waits = LF.robotTechsWithin(ctx, (stages[f.stage] ?? []).map((t) => t.item)) ? "robots" : "none"
+  const end = ST.stageOver(stages, f.stage, LF.packsAutomated(f), f.stageReadyTick, ctx.tick, ctx.config.factoryStageMaxMinutes, waits)
+  if (!end.ready) f.stageReadyTick = undefined
   else f.stageReadyTick ??= ctx.tick
-  if (due.overdue && selection.pending > 0) {
+  if (end.over) {
     f.stage++
     f.stageReadyTick = undefined
     f.stageStartTick = ctx.tick
     CS.newStage(f.constraints)
     mark(ctx.faction, `stage-${f.stage + 1}`)
-    log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${ST.parseStages(ctx.config.factoryTargets).length} (${due.robots === true ? "D93: the robot technologies are researched" : `B272: the last stage's packs were automated ${ctx.config.factoryStageMaxMinutes} game-min ago`}; ${selection.pending} goals still pending)`)
+    log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${stages.length} (${waits === "robots" ? `robot technologies not researched ${ctx.config.factoryStageMaxMinutes} game-min after the packs were automated` : "the packs are automated"}; ${selection.pending} goals still pending)`)
     return
   }
   if (selection.pending === 0) {
     // The stage is fully planned: once everything is built, move to the next stage.
     let allBuilt = true
     for (const n of LG.nodesOf(f.graph)) if (n.lifecycle !== "built") allBuilt = false
-    const stages = ST.parseStages(ctx.config.factoryTargets)
     // B64: with the debug/soak infinite sink on, research is never finished: the labs still want packs, so the
     // factory must keep growing and repairing to sustain them (otherwise it idles and the sink only drains stockpiles).
     if (allBuilt && f.stage + 1 >= stages.length && activeGoal(f, "grow") === undefined && activeGoal(f, "repair") === undefined) f.idle = ST.researchDone(ctx.force) && !ctx.config.debugInfiniteResearch
@@ -1343,6 +1347,8 @@ function startUpgrade(ctx: Ctx, gr: NonNullable<GoalSpec["growth"]>): boolean {
   f.goals.push(g)
   f.layout = plan.layout
   const m = LO.findModule(f.layout, gr.node)!
+  // B610: a faster belt out lets more of a mine's productivity through, before it is measured again too.
+  node.outlet = DS.outletAfter(RT.tiers(), node, plan.prev, m.canonical)
   LG.setNodeDef(node, m.canonical)
   node.lifecycle = "building"
   node.goal = g.id
@@ -1410,8 +1416,10 @@ export function upgradeUnfinished(ctx: Ctx, g: FactoryGoal, stalled = false): bo
       return true
     }
     const node = ctx.f.graph.nodes[g.growth?.node ?? ""]
+    const upgradedDef = LO.findModule(ctx.f.layout, g.growth?.node ?? "")?.canonical
     GROW.setModuleDef(ctx.f.layout, g.growth?.node ?? "", up.prev, prototypeFacts, policyFor(ctx.config).corridor.preferred)
     if (node !== undefined) {
+      node.outlet = DS.outletAfter(RT.tiers(), node, upgradedDef, up.prev)
       LG.setNodeDef(node, up.prev)
       CS.setValue((ctx.f.constraints ??= {}), "noUpgrade", node.id, 1)
     }
@@ -1626,7 +1634,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   f.goals.push(g)
   const replacesRoutes = plan.remove.some((e) => f.layout.routes[e.owner] !== undefined)
   // B596 (review): what the whole module made, not what an earlier growth given up left of it: this one builds that too.
-  const before = LO.findModule(f.layout, gr.node)?.canonical.rates ?? node.capacity
+  const before = LO.findModule(f.layout, gr.node)?.canonical.rates ?? LG.withoutGain(node)
   f.layout = plan.layout
   // B37: the evicted poles are in `plan.remove`; the new lines join the power edges.
   EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, f.layout, RT.getPlannerEntry)
@@ -3427,7 +3435,9 @@ export function reconcileParams(config: Config): ReconcileParams {
   return {
     warmupTicks: config.reconcileWarmupTicks,
     confirm: config.reconcileConfirm,
-    shortfall: config.reconcileShortfall,
+    // B608 (user, in-session 2026-12-28: "Yeah go ahead"; to compare, not merged): the plan is the goal times this margin, so
+    // a row further below its plan than that misses the goal.
+    shortfall: 1 - 1 / math.max(1, config.factoryDesignMargin),
     badShare: BAD_SHARE,
     minActive: MIN_ACTIVE,
     busyShare: BUSY_SHARE,

@@ -15,6 +15,10 @@ export interface SupplyNode {
    * recipe mix makes per unit of each.
    */
   alongside?: Record<string, number>
+  /** B609: the most it is ever asked for (a built provider that cannot grow); absent: it grows to what is asked. */
+  limit?: number
+  /** B609: input per second no edge of the plan brings on purpose (a built module outside it does, or it was dropped). */
+  elsewhere?: Record<string, number>
 }
 
 export interface SupplyEdge {
@@ -25,6 +29,23 @@ export interface SupplyEdge {
 }
 
 const EPS = 1e-6
+
+/** B609: takes back, in proportion, what the raised belts out of `n` ask beyond `limit`; what they were laid for stays. */
+function holdToLimit(n: SupplyNode, limit: number, edges: SupplyEdge[], laid: number[], out: number[]): void {
+  const before: Record<string, number> = {}
+  const raised: Record<string, number> = {}
+  for (const i of out) {
+    before[edges[i].item] = (before[edges[i].item] ?? 0) + laid[i]
+    raised[edges[i].item] = (raised[edges[i].item] ?? 0) + edges[i].rate - laid[i]
+  }
+  for (const i of out) {
+    const item = edges[i].item
+    if (raised[item] <= EPS) continue
+    const most = item === n.item ? limit : limit / (n.alongside?.[item] ?? 1)
+    const share = math.min(1, math.max(0, most - before[item]) / raised[item])
+    edges[i].rate = laid[i] + (edges[i].rate - laid[i]) * share
+  }
+}
 
 /**
  * Every node's required output once its consumers' demand is propagated up its inputs.
@@ -37,8 +58,17 @@ const EPS = 1e-6
  * of petroleum and 1.67/s of lubricant, asked for 17.67/s and 1.58/s, read as 19.25/s of petroleum: short of its need,
  * so it was marked `providerShort`, no consumer was given to it, and the next design planned another one: 41 were built.
  * Products made together are met together: the requirement is the largest one, in terms of the main product.
+ *
+ * B609: a node with a `limit` is asked for no more: the belts raised out of it share what it has left, and its own feeds
+ * are raised for that much only.
  */
 export function requiredRates(nodes: SupplyNode[], edges: SupplyEdge[]): Record<string, number> {
+  const laid: number[] = []
+  const outgoing: Record<string, number[]> = {}
+  for (let i = 0; i < edges.length; i++) {
+    laid.push(edges[i].rate)
+    ;(outgoing[edges[i].from] ??= []).push(i)
+  }
   const rate: Record<string, number> = {}
   // What is asked of each node, per product, in terms of its main product.
   const asked: Record<string, Record<string, number>> = {}
@@ -70,6 +100,11 @@ export function requiredRates(nodes: SupplyNode[], edges: SupplyEdge[]): Record<
   for (let i = order.length - 1; i >= 0; i--) {
     const role = order[i]
     const n = byRole[role]
+    // B609: every consumer of it is final here. What it cannot give is asked neither of its belts nor of its own feeds.
+    if (n?.limit !== undefined && (rate[role] ?? 0) > n.limit) {
+      rate[role] = n.limit
+      holdToLimit(n, n.limit, edges, laid, outgoing[role] ?? [])
+    }
     const out = rate[role] ?? 0
     if (n === undefined || out <= EPS) continue
     const list = incoming[role]
@@ -83,7 +118,8 @@ export function requiredRates(nodes: SupplyNode[], edges: SupplyEdge[]): Record<
       for (const inp of n.inputs) if (inp.item === e.item) per += inp.perOutput
       if (per <= EPS) continue
       const total = fed[e.item]
-      const want = total > EPS ? (out * per * e.rate) / total : out * per
+      const need = math.max(0, out * per - (n.elsewhere?.[e.item] ?? 0))
+      const want = total > EPS ? (need * e.rate) / total : need
       if (want <= e.rate + EPS) continue
       ask(e.from, e.item, want - e.rate)
       e.rate = want

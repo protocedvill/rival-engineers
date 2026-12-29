@@ -65,6 +65,40 @@ test("B464: products made together are not added up", () => {
   ok(over["oil"] > 56 / 3, `too much lubricant alone is still short: ${over["oil"]}`)
 })
 
+test("B609: a supplier that cannot grow is asked for no more than it makes, on its belts and up its feeds", () => {
+  const nodes = (limit?: number): SupplyNode[] => [
+    { role: "mine", item: "iron-ore", inputs: [] },
+    { role: "smelter", item: "iron-plate", inputs: [{ item: "iron-ore", perOutput: 1 }], limit },
+    { role: "gears", item: "iron-gear-wheel", inputs: [{ item: "iron-plate", perOutput: 2 }] },
+  ]
+  const edges = (): SupplyEdge[] => [
+    { from: "mine", to: "smelter", item: "iron-ore", rate: 5 },
+    { from: "smelter", to: "gears", item: "iron-plate", rate: 2 },
+    { from: "smelter", to: "labs", item: "iron-plate", rate: 3 },
+    { from: "gears", to: "<crew>", item: "iron-gear-wheel", rate: 3 },
+  ]
+  const free = edges()
+  eq(requiredRates(nodes(), free)["mine"], 9, "one that can grow is asked for all of it, its mine too")
+  eq(free[1].rate, 6, "and the belt carries what the row needs")
+  const held = edges()
+  const req = requiredRates(nodes(6), held)
+  eq(req["smelter"], 6, "no more than it makes")
+  eq(req["mine"], 6, "nor its mine")
+  ok(math.abs(held[1].rate - 3) < 1e-9, `the raised belt gets what is left: ${held[1].rate}`)
+  eq(held[2].rate, 3, "the other keeps what it was laid for")
+})
+
+test("B609: what the plan leaves out of a feed on purpose is not asked for when the row rises", () => {
+  // A row needs 2/s; a built complex outside the plan brings half of it.
+  const nodes: SupplyNode[] = [
+    { role: "gas", item: "petroleum-gas", inputs: [] },
+    { role: "plastic", item: "plastic-bar", inputs: [{ item: "petroleum-gas", perOutput: 1 }], elsewhere: { "petroleum-gas": 1 } },
+  ]
+  const at = (rate: number): number => requiredRates(nodes, [{ from: "gas", to: "plastic", item: "petroleum-gas", rate: 1 }, { from: "plastic", to: "labs", item: "plastic-bar", rate }])["gas"]
+  eq(at(2), 1, "as planned: nothing more")
+  eq(at(3), 2, "raised by 1: 1 more")
+})
+
 test("deepest first, ore before plates before packs", () => {
   const { nodes, edges } = chain()
   const order = depthOrder(nodes, edges)

@@ -102,6 +102,12 @@ export interface LogicalNode {
    * is that share of the module's rates). Absent when all of it was built. The next growth builds what is missing.
    */
   builtShare?: number
+  /** B610: what mining productivity multiplies a mine's output by, as its belt lets through; in `capacity` already. Absent: 1. */
+  gain?: number
+  /** B610: the same without the belt's limit: how fast its drills mine while they work. */
+  drillGain?: number
+  /** B610: what its belt out carries (items/s): more drills add nothing beyond it. */
+  outlet?: number
   /** Electric demand at full speed (W); generators: supply (W). */
   powerW: number
   lifecycle: NodeLifecycle
@@ -272,10 +278,44 @@ export function rateIn(list: Rate[], item: string): number {
  */
 export function setNodeDef(n: LogicalNode, def: { id: string; rates: { inputs: Rate[]; outputs: Rate[] } }): void {
   const share = n.builtShare ?? 1
-  const part = (rates: Rate[]): Rate[] => (share >= 1 ? rates : rates.map((r) => ({ ...r, perSecond: r.perSecond * share })))
-  n.capacity = { inputs: part(def.rates.inputs), outputs: part(def.rates.outputs) }
+  const part = (rates: Rate[], by: number): Rate[] => (by === 1 ? rates : rates.map((r) => ({ ...r, perSecond: r.perSecond * by })))
+  if (n.drillGain !== undefined && n.item !== undefined) n.gain = mineGain(rateIn(def.rates.outputs, n.item) * share, n.drillGain, n.outlet)
+  n.capacity = { inputs: part(def.rates.inputs, share), outputs: part(def.rates.outputs, share * (n.gain ?? 1)) }
   if (n.kind === "power") n.powerW = rateIn(n.capacity.outputs, "electricity")
   n.module = def.id
+}
+
+/** B610: what mining productivity (`drills`) multiplies a mine's own rate `base` by, up to what its belt out carries. */
+export function mineGain(base: number, drills = 1, outlet = math.huge): number {
+  return base > 0 ? math.max(1, math.min(drills, outlet / base)) : 1
+}
+
+/**
+ * B610: a mine's capacity with the force's mining productivity `bonus`, up to what its belt out carries (`belt`, items/s).
+ * The module's rates leave the bonus out, so a mine at +20% read 17% below what it made: short of its plan at a 9%
+ * tolerance, and grown or doubled while it had ore to spare.
+ */
+export function setMineGain(n: LogicalNode, bonus: number, belt: number): void {
+  const old = n.gain ?? 1
+  const base = n.item !== undefined ? rateIn(n.capacity.outputs, n.item) / old : 0
+  if (base <= 0) return
+  n.drillGain = 1 + bonus
+  n.outlet = belt
+  const gain = mineGain(base, n.drillGain, belt)
+  if (math.abs(gain - old) < 1e-9) return
+  n.capacity = { inputs: n.capacity.inputs, outputs: withoutGain(n).outputs.map((r) => ({ ...r, perSecond: r.perSecond * gain })) }
+  n.gain = gain
+}
+
+/** B610: a node's capacity in its module's own rates, which hold no mining productivity. */
+export function withoutGain(n: LogicalNode): LogicalNode["capacity"] {
+  const gain = n.gain ?? 1
+  return gain === 1 ? n.capacity : { inputs: n.capacity.inputs, outputs: n.capacity.outputs.map((r) => ({ ...r, perSecond: r.perSecond / gain })) }
+}
+
+/** B610: the share of its capacity a node makes with its drills or labs working a share `working` of the time (a full belt idles drills). */
+export function outputShare(n: LogicalNode, working: number): number {
+  return math.min(1, (working * (n.drillGain ?? 1)) / (n.gain ?? 1))
 }
 
 /**
@@ -375,12 +415,16 @@ export function upstream(g: LogicalGraph, node: string): string[] {
  * can see must change the key. B77: edges count too. A goal that only adds connections (no node) left the key unchanged,
  * so the cached diff still listed its edges as missing once they were built, and the next goal planned them again
  * (vps-b76-r4410923 g20 after g19); its failure marked the working feed "not tapped" and the design asked for a second
- * provider into an already fed port.
+ * provider into an already fed port. B610: a mine's gain is measured after the research that raised it.
  */
 export function designGraphKey(g: LogicalGraph): string {
   let built = 0
-  for (const n of nodesOf(g)) if (n.lifecycle === "built") built++
-  return `${g.nodeOrder.length}|${built}|${g.edgeOrder.length}`
+  let gain = 0
+  for (const n of nodesOf(g)) {
+    if (n.lifecycle === "built") built++
+    gain += (n.gain ?? 1) - 1
+  }
+  return `${g.nodeOrder.length}|${built}|${g.edgeOrder.length}|${string.format("%.4g", gain)}`
 }
 
 /**
@@ -499,13 +543,24 @@ export function elasticNode(n: LogicalNode | undefined): boolean {
 }
 
 /**
- * B367 (`b366pair` seed 3333): whether an elastic consumer's belt feeds of `item` bring at least what they were planned
- * for (`share` of it), every feed freshly measured (`fresh`). Such a consumer still reads "starved" (labs take every
- * pack that arrives), but nothing upstream is short. Per-edge readings are each feed's share of its port (B186), so they
- * add up to the port's flow.
+ * B608: whether a reading of `rate` over `ticks` shows at least `share` of `planned`. Counted in whole items: a steady
+ * flow of 0.55/s brings 5 or 6 items in 10 s, so what is asked is rounded down. Asked for less than one item, the rate
+ * itself decides: nothing is never enough, and a row at its planned rate is (review).
  */
-export function elasticFed(g: LogicalGraph, n: LogicalNode, item: string, fresh: (this: void, e: LogicalEdge) => boolean, share: number): boolean {
-  if (!elasticNode(n)) return false
+export function madeEnough(rate: number, planned: number, share: number, ticks: number): boolean {
+  if (rate >= planned * share) return true
+  const asked = math.floor((planned * share * ticks) / 60 + 1e-6)
+  return asked >= 1 && (rate * ticks) / 60 + 1e-6 >= asked
+}
+
+/**
+ * Whether the belt feeds of `item` into consumer `n` bring at least what they are planned for (`share` of it), every feed
+ * freshly measured (`fresh`). Such a consumer may still read "starved" (it could use more), but nothing upstream is short:
+ * the plan says how much it needs. B367 (`b366pair` seed 3333) had this for labs only; plans were out of date for every
+ * other consumer then (see `applyPlan`). Per-edge readings are each feed's share of its port (B186), so they add up to
+ * the port's flow. `ticks`: a reading's window (`madeEnough`).
+ */
+export function fedAsPlanned(g: LogicalGraph, n: LogicalNode, item: string, fresh: (this: void, e: LogicalEdge) => boolean, share: number, ticks: number): boolean {
   let planned = 0
   let arrived = 0
   for (const e of edgesInto(g, n.id)) {
@@ -514,7 +569,46 @@ export function elasticFed(g: LogicalGraph, n: LogicalNode, item: string, fresh:
     planned += e.plannedRate
     arrived += e.measuredRate ?? 0
   }
-  return planned > 0 && arrived >= planned * share
+  // A row whose supplier cannot grow is planned to need more than its belts bring (B609): it is short.
+  const needs = math.max(planned, rateIn(n.planned.inputs, item))
+  return planned > 0 && madeEnough(arrived, needs, share, ticks)
+}
+
+/** What a plan asks of its rows and belts (`strategy/design.ts` `Design`, by role). */
+export interface PlanRates {
+  nodes: { role: string; item: string; need: number; inputs: { item: string; rate: number }[] }[]
+  edges: { role: string; rate: number; headroomRate: number }[]
+}
+
+/**
+ * P144 (user, in-session 2026-12-28: "the plan should always be accurate since everything else should be derived from the
+ * plan"): writes what the current plan asks onto the rows and belts that stand. Before, each kept the rate of the day it
+ * was laid: 142 of 39,787 hourly readings ever changed, while the modules they feed got more consumers. A belt the plan
+ * leaves out keeps its rate (it still carries items). Returns how many belts changed and how many the plan leaves out.
+ */
+export function applyPlan(g: LogicalGraph, plan: PlanRates): { changed: number; unplanned: number } {
+  for (const p of plan.nodes) {
+    const n = nodeByRole(g, p.role)
+    if (n === undefined) continue
+    const inputs: Rate[] = []
+    for (const x of p.inputs) inputs.push({ item: x.item, perSecond: x.rate })
+    // Labs are planned in research units, a sink (the mall) at a share of its full speed: no rate of `item` to cap.
+    const most = n.kind === "labs" || n.kind === "sink" ? p.need : math.min(p.need, rateIn(n.capacity.outputs, p.item))
+    n.planned = { inputs, outputs: [{ item: p.item, perSecond: most }] }
+  }
+  const covered: Record<string, boolean> = {}
+  let changed = 0
+  for (const p of plan.edges) {
+    const e = edgeByRole(g, p.role)
+    if (e === undefined) continue
+    covered[e.id] = true
+    if (math.abs(e.plannedRate - p.rate) > 1e-6) changed++
+    e.plannedRate = p.rate
+    e.headroomRate = p.headroomRate
+  }
+  let unplanned = 0
+  for (const id of g.edgeOrder) if (g.edges[id].kind === "belt" && covered[id] !== true) unplanned++
+  return { changed, unplanned }
 }
 
 /**

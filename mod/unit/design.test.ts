@@ -3,11 +3,11 @@ import { ModuleDef, Port } from "../src/modules/types"
 import { rateOf } from "../src/modules/rates"
 import { moduleId } from "../src/shared/ids"
 import { beltTiers } from "../src/planner/capacity"
-import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, elasticFed, newGraph, sharersOf, spareCapacity } from "../src/planner/logical"
+import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, applyPlan, fedAsPlanned, newGraph, sharersOf, spareCapacity } from "../src/planner/logical"
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
 import { StockItem, solarBuildable, stockMakeable, shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor, finalTotals, isMaker } from "../src/strategy/design"
-import { freeOutput, horizon, openSplits, passRate, fallbackProducers, parseStages, providerCaps, providerFeeds, providerOverdraw, sharing, spareForNode, stageOverdue } from "../src/strategy/stage"
+import { freeOutput, horizon, openSplits, passRate, fallbackProducers, parseStages, providerCaps, providerFeeds, providerOverdraw, sharing, spareForNode, stageOver } from "../src/strategy/stage"
 import { add as markConstraint } from "../src/strategy/constraints"
 import type { FactoryState } from "../src/strategy/factory"
 import { nodeServes, rolePower as isPowerRole } from "../src/strategy/node-facts"
@@ -1245,27 +1245,47 @@ test("B367: labs fed what their feeds were planned for are not short, though the
   const fresh = (e: { measuredRate?: number }): boolean => e.measuredRate !== undefined
   const labs = g.nodes[moduleId("l")]
   g.edges["a"].measuredRate = 0.3
-  eq(elasticFed(g, labs, RED, fresh, 0.9), false, "an unmeasured feed: no verdict")
+  eq(fedAsPlanned(g, labs, RED, fresh, 0.9, 6000), false, "an unmeasured feed: no verdict")
   g.edges["b"].measuredRate = 0.24
-  eq(elasticFed(g, labs, RED, fresh, 0.9), true, "0.54 of 0.55 planned arrives: fed")
+  eq(fedAsPlanned(g, labs, RED, fresh, 0.9, 6000), true, "0.54 of 0.55 planned arrives: fed")
   g.edges["b"].measuredRate = 0.1
-  eq(elasticFed(g, labs, RED, fresh, 0.9), false, "0.4 of 0.55: really short")
+  eq(fedAsPlanned(g, labs, RED, fresh, 0.9, 6000), false, "0.4 of 0.55: really short")
   g.edges["b"].measuredRate = 0.24
-  eq(elasticFed(g, g.nodes[moduleId("m2")], RED, fresh, 0.9), false, "only elastic consumers (labs)")
+  labs.kind = "module"
+  eq(fedAsPlanned(g, labs, RED, fresh, 0.9, 6000), true, "P144: the same for any consumer")
+  labs.planned.inputs = [{ item: RED, perSecond: 0.7 }]
+  eq(fedAsPlanned(g, labs, RED, fresh, 0.9, 6000), false, "P144 review: it needs more than its belts were planned for")
+  eq(fedAsPlanned(g, g.nodes[moduleId("m2")], RED, fresh, 0.9, 6000), false, "no feed planned: no verdict")
 })
 
-test("M7c: a kept consumer measured drawing more than planned sizes its provider for that draw (seed 11 iron columns)", () => {
-  const s1 = design(greenCtx({ researchUnitTime: 15 }), { item: RED, perSecond: 10 / 60 })
-  const fuel = s1.edges.find((e) => e.item === "coal" && e.to === SMELT_FE)!
-  const keep = keepOf(s1)
-  const planned = design(greenCtx({ sharing: { keep, spare: {} } }), STAGE2)
-  const before = planned.edges.find((e) => e.item === "coal" && e.to === SMELT_FE)!
-  const drawn = design(greenCtx({ sharing: { keep, spare: {}, draw: { [`coal@${SMELT_FE}@${fuel.toPort}`]: before.rate * 3 } } }), STAGE2)
-  eq(drawn.errors.length, 0, drawn.errors.join("; "))
-  const after = drawn.edges.find((e) => e.item === "coal" && e.to === SMELT_FE)!
-  near(after.rate, before.rate * 3, 1e-9, "the demand counts the measured draw")
-  const provider = byRole(drawn.nodes, after.from)!
-  ok(provider.need + 1e-9 >= after.rate, `its provider ${after.from} is sized for it (${provider.need} >= ${after.rate})`)
+test("P144: the current plan's rates are written onto the rows and belts that stand", () => {
+  const g = newGraph()
+  const GEAR = "iron-gear-wheel"
+  const PLATE = "iron-plate"
+  addNode(g, { id: moduleId("s"), role: "plates", kind: "module", item: PLATE, capacity: { inputs: [], outputs: [{ item: PLATE, perSecond: 2 }] }, planned: { inputs: [], outputs: [{ item: PLATE, perSecond: 0.4 }] }, powerW: 0, lifecycle: "built", status: "ok" } as never)
+  addNode(g, { id: moduleId("r"), role: "gears", kind: "module", item: GEAR, capacity: { inputs: [{ item: PLATE, perSecond: 4 }], outputs: [{ item: GEAR, perSecond: 2 }] }, planned: { inputs: [], outputs: [{ item: GEAR, perSecond: 0.2 }] }, powerW: 0, lifecycle: "built", status: "ok" } as never)
+  addEdge(g, { id: "a", role: "plates=>gears.in", kind: "belt", item: PLATE, from: moduleId("s"), to: moduleId("r"), toPort: "in", plannedRate: 0.4, physical: [] })
+  addEdge(g, { id: "b", role: "plates=>old.in", kind: "belt", item: PLATE, from: moduleId("s"), to: moduleId("r"), toPort: "in2", plannedRate: 0.1, physical: [] })
+  // The gear row got two more consumers: 1.5/s of gears, 3/s of plates.
+  const plan = {
+    nodes: [{ role: "plates", item: PLATE, need: 3, inputs: [] }, { role: "gears", item: GEAR, need: 1.5, inputs: [{ item: PLATE, rate: 3 }] }, { role: "not built", item: GEAR, need: 1, inputs: [] }],
+    edges: [{ role: "plates=>gears.in", rate: 3, headroomRate: 4 }, { role: "not laid", rate: 1, headroomRate: 1 }],
+  }
+  const first = applyPlan(g, plan)
+  eq(first.changed, 1, "one belt changed")
+  eq(first.unplanned, 1, "one belt the plan leaves out")
+  near(g.edges["a"].plannedRate, 3, 1e-9)
+  near(g.edges["b"].plannedRate, 0.1, 1e-9, "a belt the plan leaves out keeps its rate")
+  near(g.nodes[moduleId("r")].planned.outputs[0].perSecond, 1.5, 1e-9)
+  near(g.nodes[moduleId("r")].planned.inputs[0].perSecond, 3, 1e-9)
+  near(g.nodes[moduleId("s")].planned.outputs[0].perSecond, 2, 1e-9, "never more than the row can make: the plan grows it")
+  eq(applyPlan(g, plan).changed, 0, "the same plan again changes nothing")
+  const mall = addNode(g, { id: moduleId("mall"), role: "mall", kind: "sink", item: "mall", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "ok" } as never)
+  applyPlan(g, { nodes: [{ role: "mall", item: "mall", need: 0.25, inputs: [] }], edges: [] })
+  near(mall.planned.outputs[0].perSecond, 0.25, 1e-9, "a sink's plan is a share of its full speed (review)")
+  plan.edges[0].rate = 0.5
+  applyPlan(g, plan)
+  near(g.edges["a"].plannedRate, 0.5, 1e-9, "and a smaller plan lowers it")
 })
 
 test("B81: a retiring provider's replacement never shares the provider it replaces (newSite; vps-d68a 5480563 n18)", () => {
@@ -2083,10 +2103,9 @@ test("review fix: consumers kept by a parallel oil complex (oil-complex~2) are n
   const target = { item: "chemical-science-pack", perSecond: 10 / 60 }
   const role = "oil-complex~2"
   const small = generate(F, "oil-complex", { refineries: 1, lubePlants: 0 })
-  const have = small.rates.outputs.find((r) => r.item === pet)!.perSecond
-  const draw: Record<string, number> = {}
-  for (const key of Object.keys(keep)) if (string.sub(key, 1, pet.length) === pet) draw[key] = have
-  const live = { ...base, sharing: { keep, spare: {}, draw }, providerCaps: { [role]: have },
+  const asked = first.edges.reduce((sum, e) => (e.item === pet ? sum + e.rate : sum), 0)
+  const have = math.min(small.rates.outputs.find((r) => r.item === pet)!.perSecond, asked * 0.6)
+  const live = { ...base, sharing: { keep, spare: {} }, providerCaps: { [role]: have },
     oilCaps: { [role]: { [pet]: have } }, trackOilRebuilds: true }
   const wanted = design(ctx(live), target).oilRebuilds![role]
   const need = wanted.reduce((sum, d) => d.item === pet ? sum + d.rate : sum, 0)
@@ -2599,25 +2618,24 @@ test("bench15 seed 44444: a provider asked for more than its remaining units gro
 })
 
 
-test("B272 (acc2): a stage whose packs are all automated ends after factory-stage-max-minutes, pending goals or not", () => {
+test("P116 (user, 2026-12-28): a stage ends as soon as its packs are automated, pending goals or not", () => {
   const stages = parseStages("a=10;a=30,b=30;a=30,b=30,c=10;a=30,b=30,c=30")
-  eq(stageOverdue(stages, 2, { a: true, b: true }, undefined, 0, 120).ready, false, "blue not automated yet")
-  const ready = stageOverdue(stages, 2, { a: true, b: true, c: true }, undefined, 1000, 120)
-  eq(ready.ready && !ready.overdue, true, "automated: the clock starts")
-  eq(stageOverdue(stages, 2, { a: true, b: true, c: true }, 1000, 1000 + 120 * 3600 - 1, 120).overdue, false, "not yet")
-  eq(stageOverdue(stages, 2, { a: true, b: true, c: true }, 1000, 1000 + 120 * 3600, 120).overdue, true, "after 120 game-min")
-  eq(stageOverdue(stages, 3, { a: true, b: true, c: true }, 0, 1e9, 120).overdue, false, "the last stage never ends")
-  eq(stageOverdue(stages, 2, { a: true, b: true, c: true }, 0, 1e9, 0).overdue, false, "0 turns it off")
+  eq(stageOver(stages, 1, { a: true }, undefined, 0, 120, "none").over, false, "green not automated yet")
+  eq(stageOver(stages, 1, { a: true, b: true }, undefined, 0, 120, "none").over, true, "automated: at once")
+  eq(stageOver(stages, 1, { a: true, b: true }, undefined, 0, 0, "none").over, true, "with the limit off too")
+  eq(stageOver(stages, 3, { a: true, b: true, c: true }, 0, 1e9, 120, "none").over, false, "the last stage never ends")
 })
 
 test("D93 (user, 2026-12-05): the small blue stage ends once the robot technologies are researched", () => {
   const stages = parseStages("a=10;a=30,b=30;a=30,b=30,c=10;a=30,b=30,c=30")
-  const done = stageOverdue(stages, 2, { a: true, b: true, c: true }, 1000, 1001, 120, true)
-  eq(done.overdue && done.robots === true, true, "packs automated and robots researched: ends at once")
-  eq(stageOverdue(stages, 2, { a: true, b: true }, undefined, 0, 120, true).overdue, false, "not before its own packs are automated")
-  eq(stageOverdue(stages, 2, { a: true, b: true, c: true }, 1000, 1001, 0, true).overdue, true, "with the timer off too")
-  eq(stageOverdue(stages, 3, { a: true, b: true, c: true }, 0, 1e9, 120, true).overdue, false, "the last stage never ends")
-  eq(stageOverdue(stages, 2, { a: true, b: true, c: true }, 1000, 1001, 120, false).overdue, false, "robots not researched: the timer rule")
+  const all = { a: true, b: true, c: true }
+  eq(stageOver(stages, 2, { a: true, b: true }, undefined, 0, 120, "robots").ready, false, "blue not automated yet")
+  const ready = stageOver(stages, 2, all, undefined, 1000, 120, "robots")
+  eq(ready.ready && !ready.over, true, "automated: the clock starts")
+  eq(stageOver(stages, 2, all, 1000, 1000 + 120 * 3600 - 1, 120, "robots").over, false, "not yet")
+  eq(stageOver(stages, 2, all, 1000, 1000 + 120 * 3600, 120, "robots").over, true, "at the latest after 120 game-min")
+  eq(stageOver(stages, 2, all, 0, 1e9, 0, "robots").over, false, "0: no limit")
+  eq(stageOver(stages, 2, all, 1000, 1001, 120, "none").over, true, "robots researched: at once")
 })
 
 
@@ -2787,21 +2805,21 @@ test("a fuelled standby steam block covers load before the pool adds capacity", 
   ok(power.reduce((sum, n) => sum + n.capacity, 0) >= d.electricW, "cover the final electric load")
 })
 
-test("short capacity charges measured overdraw once and reserves draws outside the design", () => {
+test("short capacity charges a planned draw once and reserves draws outside the design", () => {
   const key = `iron-plate@${RED}>labs@in-iron-plate`
   const role = SMELT_FE
   const c = ctx({
     providerShort: { [role]: true }, providerCaps: { [role]: 2.75 },
-    sharing: { keep: { [key]: role }, spare: {}, draw: { [key]: 2.5 } },
+    sharing: { keep: { [key]: role }, spare: {} },
     providerOverdraw: { [role]: { [key]: 0.5 } },
   })
   const target = { item: RED, perSecond: 1 }
   const booked = design(c, target).edges.filter((e) => e.from === role)
-  near(booked.reduce((sum, e) => sum + e.rate, 0), 2.5, 1e-6, "represented draw is charged in full once")
+  near(booked.reduce((sum, e) => sum + e.rate, 0), 2, 1e-6, "represented draw is charged once")
   c.providerOverdraw![role]["iron-plate@another-consumer@in-iron-plate"] = 1
   const reserved = design(c, target)
   near(reserved.edges.filter((e) => e.from === role).reduce((sum, e) => sum + e.rate, 0), 1.75, 1e-6, "reserve for the consumer outside this design")
-  near(reserved.edges.filter((e) => e.item === "iron-plate" && e.to === `${RED}>labs`).reduce((sum, e) => sum + e.rate, 0), 2.5, 1e-6, "another provider supplies the residual")
+  near(reserved.edges.filter((e) => e.item === "iron-plate" && e.to === `${RED}>labs`).reduce((sum, e) => sum + e.rate, 0), 2, 1e-6, "another provider supplies the residual")
 })
 
 test("round 3: cross-walk mine flows fit their common trunk", () => {
