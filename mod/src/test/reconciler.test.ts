@@ -15,14 +15,14 @@ import { worldPos } from "../modules/stamp"
 import { EAST, ModuleDef, NORTH, SOUTH } from "../modules/types"
 import { beltTiers } from "../planner/capacity"
 import { portSnapshot } from "../planner/conflicts"
-import { tkey, Vec } from "../planner/grid"
+import { FREE, OWN, tkey, Vec } from "../planner/grid"
 import { commitModule, findModule, findPort, LayoutState, newLayout, PlacedModule, portTile } from "../planner/layout"
 import { addEdge, addNode, LogicalGraph, LogicalNode, NodeKind } from "../planner/logical"
 import { newRoutingJob, runJob } from "../planner/plan"
 import { tryExpand } from "../planner/placement"
 import { prepareWholePatchPlacement } from "../planner/whole-patch"
 import { selectPolicy } from "../planner/policy"
-import { beforeBreak, inTheWay, leavingPieces, placeBeforeBreak, stampParts } from "../planner/runtime"
+import { beforeBreak, claimView, heldOutputs, inTheWay, leavingPieces, placeBeforeBreak, stampParts } from "../planner/runtime"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { startBootstrap } from "../strategy/bootstrap"
 import { unbuiltPoles } from "../strategy/built-poles"
@@ -680,6 +680,34 @@ describe("M5b reconciler", () => {
     assert(old.every((e) => e.valid && !e.to_be_deconstructed()) && ids.every((id) => !isReady(faction.board, faction.board.jobs[id], game.tick)), "the old line works on")
     release(faction, faction.handovers![0], "test")
     assert(faction.handovers === undefined && ids.every((id) => isReady(faction.board, faction.board.jobs[id], game.tick)), "then it goes")
+  })
+
+  test("B618: no other plan lays a belt where an old mine that still produces puts its ore", () => {
+    const lab = createLab(24)
+    const { faction } = testFaction(lab, 0, 0)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const put = (name: string, x: number, y: number, direction: defines.direction): LuaEntity => s.create_entity({ name, position: { x: ox + x, y: oy + y }, direction, force: faction.force })!
+    // A splitter going west (two tiles tall), a belt going north and a burner drill dropping north.
+    const splitter = put("splitter", 0.5, 1, defines.direction.west)
+    const belt = put("transport-belt", 6.5, 0.5, NORTH)
+    const drill = put("burner-mining-drill", -6, 6, NORTH)
+    hold(faction, "old", ["smelt.in"], [splitter, belt, drill].map((e) => addClearJob(faction, e)))
+    const drop = drill.drop_position
+    const outs = [{ x: ox - 1, y: oy }, { x: ox - 1, y: oy + 1 }, { x: ox + 6, y: oy - 1 }, { x: math.floor(drop.x), y: math.floor(drop.y) }]
+    const found = heldOutputs(faction, s.name)
+    for (const o of outs) assert(found[tkey(o.x, o.y)] === true, `the old mine feeds ${o.x - ox},${o.y - oy}`)
+    assert(found[tkey(ox + 1, oy)] === undefined && found[tkey(ox + 6, oy + 1)] === undefined, "not what is behind it")
+    const ground = { block: () => FREE, ore: () => undefined } as unknown as Parameters<typeof claimView>[2]
+    const other = claimView(faction.name, s.name, ground, false)
+    const heir = claimView(faction.name, s.name, ground, true, true, { "smelt.in": true })
+    for (const o of outs) {
+      assert(other.block(o.x, o.y) === OWN, `closed to other plans: ${o.x - ox},${o.y - oy}`)
+      assert(heir.block(o.x, o.y) === FREE, `open to the plan that takes its place: ${o.x - ox},${o.y - oy}`)
+    }
+    release(faction, faction.handovers![0], "test")
+    assert(heldOutputs(faction, s.name)[tkey(ox - 1, oy)] === undefined, "nothing is kept once it goes")
   })
 
   test("B614: of a long old line only the pieces in the way of the last new ones go before them", () => {
