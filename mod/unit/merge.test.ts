@@ -193,6 +193,9 @@ test("B614: items of a merging belt go along the trunk too, and take the whole w
   const way = itemWay(s, [stub.id], () => 0.5)
   eq(way.routes.join(","), `${stub.id},${t.id}`, "the stub, then the trunk")
   eq(way.ticks, 44, "2 + 20 tiles at half a tile a tick")
+  // A tap's items come along its trunk first.
+  const tap: Route = { ...trunk(1), id: routeId("r:tap2"), tapOf: t.id }
+  eq(itemWay(layoutOf([t, tap]), [tap.id], () => 0.5).ticks, 42, "20 + 1 tiles")
   // An underground pair counts the ground it crosses.
   const u: Route = { ...trunk(1), id: routeId("r:ug"), steps: [{ kind: "ug-in", x: 0, y: 0, dir: 1 } as RouteStep, { kind: "ug-out", x: 5, y: 0, dir: 1 } as RouteStep], tiles: [] }
   eq(itemWay(layoutOf([u]), [u.id], () => 1).ticks, 6, "6 tiles")

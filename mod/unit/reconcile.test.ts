@@ -169,6 +169,8 @@ test("edge verdict B614: a reading from before items could come along the rebuil
   eq(edgeVerdict(e, TICK, P), "stale", "they cannot have arrived yet")
   e.measuredFrom = TICK - 50
   eq(edgeVerdict(e, TICK, P), "broken", "now a 0/s counts")
+  markEdgesBuilt(g, { b: true }, TICK - 20)
+  eq(edgeVerdict(e, TICK, P), "stale", "a belt inside the consumer was put back since")
 })
 
 test("B124: a starved consumer whose port is full while nothing goes in is a stopped lane: repair, not intake-limited", () => {

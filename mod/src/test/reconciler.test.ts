@@ -430,7 +430,7 @@ describe("M5b reconciler", () => {
     assert(goal !== undefined, `a repair goal: ${serpent.line(said)}`)
     const add = goal.growBuild?.add ?? []
     // B501 (xx95fix seed 555555): a repair of a cut line goes ahead of plain builds (90), as a goal that restores a supply.
-    assert((goal.growBuild?.priority ?? 0) > getConfig().factoryBuildPriority, `the repair goes ahead of other builds (${goal.growBuild?.priority})`)
+    assert((goal.growBuild?.priority ?? 0) > getConfig().factoryBuildPriority && goal.growBuild?.cut === true, `the repair goes ahead of other builds (${goal.growBuild?.priority})`)
     const clears = (goal.growBuild?.clearJobs ?? []).map((id) => getJob(c.faction.board, id)?.priority)
     assert(clears.every((p) => p === goal.growBuild?.priority), `so do its pick-ups, trees and landfill (${clears.join(", ")})`)
     assert(add.some((e) => e.name === "transport-belt" && math.floor(e.x) === step.x && math.floor(e.y) === step.y), `the lost belt at ${step.x},${step.y} is rebuilt: ${serpent.line(add.map((e) => `${e.name}@${e.x},${e.y}`))} (${serpent.line(said)})`)
@@ -443,6 +443,12 @@ describe("M5b reconciler", () => {
     ore.measuredRate = 1
     const said = remedyNow(c.faction, c.f, { key: "shared:ore", kind: "repair", edge: "ore", why: "B614 test" })
     assert(c.f.goals.filter((x) => x.kind === "repair").length === 0 && said.some((x) => string.find(x, "B614")[0] !== undefined), `they stay: ${serpent.line(said)}`)
+    // A reading from before the belts were last rebuilt does not keep them.
+    ore.measuredFrom = game.tick
+    ore.arrivesTick = game.tick + 1000
+    const early = remedyNow(c.faction, c.f, { key: "shared:ore", kind: "repair", edge: "ore", why: "B614 test" })
+    assert(early.some((x) => string.find(x, "nothing arrives")[0] !== undefined || string.find(x, "could not reroute")[0] !== undefined), `an early reading does not count: ${serpent.line(early)}`)
+    ore.arrivesTick = undefined
     // The layout sends the belt to a port that is not the smelter's: that is a fault.
     const route = c.f.layout.routes["route:ore"]
     const to = route.to

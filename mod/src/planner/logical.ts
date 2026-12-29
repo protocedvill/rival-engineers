@@ -553,7 +553,8 @@ export function markEdgesBuilt(g: LogicalGraph, routes: Record<string, boolean>,
     const e = g.edges[id]
     if (e === undefined) continue
     const w = way?.(e.physical)
-    if (!(w?.routes ?? e.physical).some((rid) => routes[rid] === true)) continue
+    // A piece inside the consumer: g90 of `switch614` seed 7718665 lifted one belt behind a smelter's port for half an hour.
+    if (routes[e.to] !== true && !(w?.routes ?? e.physical).some((rid) => routes[rid] === true)) continue
     e.builtTick = tick
     e.arrivesTick = tick + (w?.ticks ?? 0)
   }
