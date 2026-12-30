@@ -17,9 +17,10 @@ import { buildCatalog, depotChests, expandRecipe, handRecipe, productAmount } fr
 import * as TR from "../jobs/take-rank"
 import * as FRP from "./factory-report"
 import { pickTreeItem } from "./tree-products"
-import { bufferChests, bufferFeedsProduction } from "../modules/buffers"
+import * as BUF from "../modules/buffers"
 import { goalJobs } from "./goal-holds"
 import type { SupplyKind, SupplyPoint } from "../jobs/supply"
+import * as CP from "../jobs/cut-parts"
 import * as SUP from "../jobs/supply"
 import { BrainState, Catalog, DepotBlock, Goal, Site, SiteKind, SitePart } from "./types"
 import { NO_SOURCE } from "./design"
@@ -1171,6 +1172,9 @@ function isOreFeed(ctx: Ctx, p: JobPayload): boolean {
 function scanJobs(ctx: Ctx): void {
   const board = ctx.faction.board
   const late: CrewJob[] = []
+  const goals = storage.factories?.[ctx.faction.name]?.goals ?? []
+  const forCuts = CP.partsAsked(ctx.faction, (id) => goals.some((g) => g.status === "building" && (g.id === id || g.plan === id)), ctx.stock)
+  for (const m of forCuts) addDemand(ctx, m.item, m.count)
   for (const id of board.active) {
     const job = board.jobs[id]
     const p = job.payload
@@ -1203,6 +1207,7 @@ function scanJobs(ctx: Ctx): void {
   }
   for (const job of late) for (const m of job.materials) if (ctx.demand[m.item] === undefined) ctx.lateItems[m.item] = true
   for (const job of late) for (const m of job.materials) addDemand(ctx, m.item, m.count)
+  for (const m of forCuts) ctx.itemRank[m.item] = CP.PARTS_RANK
   if (ctx.config.partsFollowRank) rankItems(ctx)
 }
 
@@ -1398,7 +1403,7 @@ function registerSupplies(ctx: Ctx): void {
   // B36: buffers of modules the planner stamped were never registered; register any built one that is missing.
   FRP.repairBuffers(ctx.faction.name)
   // D98 (user, in-session 2026-12-07): a production module's buffer is the crew's last resort for its item.
-  for (const chest of bufferChests(ctx.faction.force)) add(chest, defines.inventory.chest, bufferFeedsProduction(chest) ? "buffer-prod" : "buffer")
+  for (const chest of BUF.bufferChests(ctx.faction.force)) add(chest, defines.inventory.chest, BUF.bufferFeedsProduction(chest) ? "buffer-prod" : "buffer")
   const fuel = ctx.brain.catalog.fuel
   for (const site of ctx.brain.sites) {
     if (site.status === "failed" || site.status === "retired") continue

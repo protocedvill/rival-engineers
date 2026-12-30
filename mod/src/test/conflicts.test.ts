@@ -415,6 +415,9 @@ describe("faction conflicts", () => {
     }
     const look = (): void => updateGrowing({ faction: a, f, force: game.forces[a.force], config: getConfig(), surface: lab.surface, tick: game.tick, entities: {}, waiting: [] } as never, f.goals[0])
     look()
+    assert(b.phase === "poles" && clearJobFor(a, old[0]) === undefined, "B624: not before the last new pieces are in stock")
+    for (const id in a.cutParts) a.cutParts![id].ready = true
+    look()
     assert(b.phase === "clear" && b.cut === true, `the switch (${b.phase})`)
     const waits: Record<number, boolean> = {}
     for (const id of b.clearJobs) waits[id] = true

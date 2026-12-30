@@ -1720,7 +1720,10 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     // B614: only the old pieces in the way of the last new ones go before them, and both ahead of other building: the line
     // is cut meanwhile. What else is left of the old line is picked up as ordinary work, and nothing waits for it.
     const old = (b.breakAfter ?? []).filter((e) => e.valid)
-    if (old.some((e) => RT.isLine(e.type))) b.cut = true
+    if (old.some((e) => RT.isLine(e.type))) {
+      if (!RT.partsReady(ctx.faction, g.id, RT.notStanding(ctx.surface, ctx.faction, b.add))) return
+      b.cut = true
+    }
     const first: Record<number, boolean> = {}
     for (const e of RT.inTheWay(ctx.surface, ctx.faction, b.add, old)) {
       first[e.unit_number ?? 0] = true
@@ -1765,6 +1768,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     const d = applyDiff(ctx.surface, ctx.faction, [], b.add, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority ?? ctx.config.factoryBuildPriority }, ctx.f.layout, planned)
     for (const gh of d.ghosts) b.ghosts.push(gh)
     for (const id of d.placeJobs) b.placeJobs.push(id)
+    RT.partsPlaced(ctx.faction, g.id)
     if (b.cut === true) HELD.hurryLines(ctx.faction, b.placeJobs)
     // B99: say so (a clear job that failed leaves its entity standing, and the goal ends with nothing placed).
     // B138 (random seed 1212121): two route belts could not be ghosted, but the growth still reported "grew" because
@@ -3160,6 +3164,7 @@ function relocateGoal(ctx: Ctx, g: FactoryGoal, entry: Entry, what: string, caus
   const b = entry.build!
   const r = abandonParts(ctx.surface, ctx.faction, f.layout, b.parts!, b.priority)
   RT.finishLines(ctx.surface, ctx.faction, b)
+  RT.partsPlaced(ctx.faction, entry.id)
   // D55/P36: its roles' replacement goals wait for the same clear jobs (the old footprint is still `OWN`).
   if (r.clearJobs.length > 0) {
     f.relocation ??= {}

@@ -5,9 +5,11 @@
 // The Factory Graph of a plan is exported to JSON for tools/render (D29).
 
 import * as HELD from "../jobs/held"
+import { partsPlaced, partsReady } from "../jobs/cut-parts"
 import * as LP from "../world/line-pieces"
 /** Re-exported for factory.ts, whose main chunk is at the local limit. */
 export { isLine, LINE_PIECES } from "../world/line-pieces"
+export { partsPlaced, partsReady } from "../jobs/cut-parts"
 import { isPassing } from "../world/passing"
 import * as PF from "../profiling"
 import { evictableTiles } from "../strategy/evict"
@@ -1693,6 +1695,23 @@ export function takenPolesPending(surface: LuaSurface, faction: FactionState, b:
   return false
 }
 
+/** B624: of `specs`, the line pieces and poles that do not stand yet: what a cut line waits for. */
+export function notStanding(surface: LuaSurface, faction: FactionState, specs: EntitySpec[]): EntitySpec[] {
+  return specs.filter((s) => {
+    const type = prototypes.entity[s.name]?.type
+    return (LP.isLine(type) || type === "electric-pole") &&
+      findEntities(surface, { name: s.name, position: { x: s.x, y: s.y }, force: faction.force, limit: 1 }).length === 0
+  })
+}
+
+/** B624: what closes the lines `b` is about to cut: `closes`, and of `specs` the poles on the tile of one it takes down. */
+function closing(surface: LuaSurface, faction: FactionState, b: BuildState, specs: EntitySpec[]): EntitySpec[] {
+  const poles: Record<number, boolean> = {}
+  for (const e of b.clearLast ?? []) if (e.valid && e.type === "electric-pole") poles[tkey(math.floor(e.position.x), math.floor(e.position.y))] = true
+  const over = specs.filter((s) => prototypes.entity[s.name]?.type === "electric-pole" && specTiles(s).some((k) => poles[k] === true))
+  return notStanding(surface, faction, [...(b.closes ?? []), ...over])
+}
+
 /**
  * B624: queues the pick-up of `clearLast`, ahead of other building, once `specs` can go up right after. An old pole that is
  * not in their way is ordinary work nothing waits for (as in B614). True if the stamp has to wait.
@@ -1778,7 +1797,10 @@ export function stepBuild(entry: PlannerEntry): void {
       b.retryAt = game.tick + 1800
       return
     }
-    if (cutLines(surface, faction, b, [...partEntities(layout, built), ...(b.extraAdd ?? [])])) return
+    if ((b.clearLast ?? []).length > 0) {
+      const specs = [...partEntities(layout, built), ...(b.extraAdd ?? [])]
+      if (!partsReady(faction, entry.id, closing(surface, faction, b, specs)) || cutLines(surface, faction, b, specs)) return
+    }
     // B144: an own belt/splitter the plan does not want on a tile is picked up first (a different-type own ghost was
     // swept above); the retry then stamps the planned piece instead of failing ten rounds and relocating.
     // B308 (b306r seed 44444, 11.2 h): the faction's layout may have tapped this plan's routes since it was planned. The
@@ -1858,6 +1880,7 @@ export function stepBuild(entry: PlannerEntry): void {
       const id = addPlaceJob(faction, g, { fuel: b.fuel, priority: b.priority })
       if (id !== undefined) b.placeJobs.push(id)
     }
+    partsPlaced(faction, entry.id)
     if (b.cut === true) {
       const closes: Record<string, boolean> = {}
       for (const s of b.closes ?? []) closes[`${s.name}@${s.x},${s.y}`] = true

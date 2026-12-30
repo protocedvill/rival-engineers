@@ -1,3 +1,4 @@
+import { partsAsked } from "../jobs/cut-parts"
 import { LuaEntity, LuaSurface } from "factorio:runtime"
 import { clearConfigOverrides } from "../config"
 import { moduleId, connectionId, poleId, poleLineId, layoutClaimTag, routeId } from "../shared/ids"
@@ -690,6 +691,38 @@ describe("M5a power and growth", () => {
       const name = j.payload.kind === "place" ? j.payload.ghost.ghost_name : ""
       assert(j.priority === (name === "underground-belt" ? SWITCH_JOB_PRIORITY : 90), `${name}: priority ${j.priority}`)
     }
+    destroyFaction(f.name)
+  })
+
+  test("B624: a line is not cut before the pieces that close it are in stock", () => {
+    // `cuts2` seed 1376111, 59 min: three feeds stood cut for 15 min, and no underground belt had been made.
+    const lab = createLab(16)
+    const f = createFaction(`b624-parts-${game.tick}`, { position: at(lab, 0, 0), crew: 0 })
+    f.brain = {} as never
+    const s = lab.surface
+    const x = math.floor(lab.origin.x) + 0.5
+    const y = math.floor(lab.origin.y) + 0.5
+    const dir = defines.direction.east
+    const belts = [0, 1, 2].map((dx) => s.create_entity({ name: "transport-belt", position: { x: x + dx, y }, direction: dir, force: f.force })!)
+    const pair = [{ name: "underground-belt", x, y, dir, ioType: "input" as const, owner: "route:x" }, { name: "underground-belt", x: x + 2, y, dir, ioType: "output" as const, owner: "route:x" }]
+    const entry = { id: "b624-parts", surface: s.name, force: f.force, faction: f.name, terrain: "", phase: "done", request: {}, belt: "transport-belt", job: { layout: newLayout() }, startTick: 0, scanTicks: 0, planTicks: 0 } as never as PlannerEntry
+    const b = startBuild(entry, { parts: { modules: [], routes: [], poles: [] }, clear: [], priority: 90 })
+    b.extraAdd = pair
+    b.closes = pair
+    pickUpLast(f, b, belts, game.tick)
+    const uncut = (): boolean => belts.every((e) => clearJobFor(f, e) === undefined)
+    stepBuild(entry)
+    assert(uncut(), "nothing in stock is known yet: the line runs")
+    const asked = partsAsked(f, () => true, { "underground-belt": 1 })
+    assert(asked.length === 1 && asked[0].item === "underground-belt" && asked[0].count === 2, "the crew is asked for both ends")
+    stepBuild(entry)
+    assert(uncut(), "one end is not enough")
+    partsAsked(f, () => true, { "underground-belt": 2 })
+    stepBuild(entry)
+    assert(!uncut(), "with both in stock the line is cut")
+    partsAsked(f, () => false, {})
+    assert(f.cutParts!["b624-parts"] === undefined, "a build that ended asks for nothing")
+    f.brain = undefined
     destroyFaction(f.name)
   })
 
