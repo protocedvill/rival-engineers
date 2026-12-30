@@ -161,7 +161,10 @@ Decided (user, in-session 2026-12-30: "yes you can close out that group"):
 
 Open:
 
-- From the spec's status table, "proposed; implemented": P9, P22, P26, P27, P28, P30-P35, P40.
+- P34 (B20, B22): a stuck build gives up its location (9 times in 7 of the 26 games, up to 1,851 built pieces taken down), and a boxed-in crew member picks up a piece to get out (266 times in the 26 games, 111 of them pipes). What causes both is being looked into.
+
+Approved as they are (user, in-session 2026-12-30: "the old rules can count as approved"): P9, P22, P26, P27, P28, P30, P31, P32, P33, P35, P40.
+
 - **Spec to correct:** the P111 heading says "not approved", but its text records your approval of the revised form on 2026-12-24 ("sure").
 
 ## 4. Checked and considered justified

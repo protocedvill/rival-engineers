@@ -735,25 +735,25 @@ entries carry their status in their own heading):
 
 | Proposal | Current status |
 |---|---|
-| P9 crafting triggers | proposed; crew emulation implemented |
+| P9 crafting triggers | approved (user, in-session 2026-12-30); crew emulation implemented |
 | P12 goal build order | proposed; the M5/M6 design follows it |
 | P13 material supply | proposed; superseded in practice by B32 direct sourcing |
 | P14 M5 acceptance wording | historical; replaced by P31's measurement |
 | P15 port approach tiles | proposed; B45/B57 implement stronger lane/seal checks |
-| P22 edge flow probes | proposed; implemented (`strategy/measure.ts`) |
-| P26 temporary factories | proposed; implemented (D38/B18) |
-| P27 opportunistic crafting | proposed; implemented (D38) |
-| P28 soft claims and partners | proposed; implemented (D50/B12) |
-| P30 30 + 30 stage | proposed; implemented (M6) |
-| P31 sustained-throughput measure | proposed; implemented (M6) |
-| P32 shared providers | proposed; implemented (B19) |
-| P33 module that cannot grow | proposed; implemented (`power#2`, parallel roles) |
+| P22 edge flow probes | approved (user, in-session 2026-12-30); implemented (`strategy/measure.ts`) |
+| P26 temporary factories | approved (user, in-session 2026-12-30); implemented (D38/B18) |
+| P27 opportunistic crafting | approved (user, in-session 2026-12-30); implemented (D38) |
+| P28 soft claims and partners | approved (user, in-session 2026-12-30); implemented (D50/B12) |
+| P30 30 + 30 stage | approved (user, in-session 2026-12-30); implemented (M6) |
+| P31 sustained-throughput measure | approved (user, in-session 2026-12-30); implemented (M6) |
+| P32 shared providers | approved (user, in-session 2026-12-30); implemented (B19) |
+| P33 module that cannot grow | approved (user, in-session 2026-12-30); implemented (`power#2`, parallel roles) |
 | P34 stuck builds and boxed-in crews | proposed; implemented (B20/B22) |
-| P35 bootstrap eviction | proposed; implemented (B15) |
+| P35 bootstrap eviction | approved (user, in-session 2026-12-30); implemented (B15) |
 | P36 coal running out | superseded by D54/D55/D64 and the provider-group work |
 | P37 no mine-site credit for head growth | proposed; **not implemented** |
 | P38 growth bands at placement | mechanism implemented (B26); values decided → D86 (2026-11-16) |
-| P40 part of a patch a mine claims | proposed; implemented (B33) |
+| P40 part of a patch a mine claims | approved (user, in-session 2026-12-30); implemented (B33) |
 
 M7a triage (2026-10-30, agent): every entry below still marked "proposed" is listed with its status in the code and a
 recommendation in `docs/reports/M7-report.md` M7a.6. None of them is approved until the user says so.
@@ -761,7 +761,7 @@ recommendation in `docs/reports/M7-report.md` M7a.6. None of them is approved un
 The proposal entries below are the original text and evidence. M5a proposals (P9, P12–P15; P10, P11, P16 decided
 2026-10-15; details and evidence in `docs/reports/M5-report.md`):
 
-- **P9, crafting triggers for the crew (proposed):** the engine does not fire `craft-item` research triggers for a
+- **P9, crafting triggers for the crew (approved: user, in-session 2026-12-30; proposed):** the engine does not fire `craft-item` research triggers for a
   player-less character's hand-crafting (pinned by a T2 engine test), so `automation-science-pack` (craft a lab) never
   completes. The controller emulates the trigger for crew crafts, as it already emulates the build action (§5.1).
 - **P10, research before automated science (resolved → D38, changed):** until a pack is automated, the crew hand-craft it and put it
@@ -826,7 +826,7 @@ M5b proposals (2026-10-15, **proposed**; evidence in `docs/reports/M5-report.md`
   the user): a root cause whose remedies are used up gets them back `reconcile-forget-ticks` (1 game-hour) after its last
   remedy while its node has not recovered. Re-placing missing route pieces
   touches D28 (no rebuilding destroyed modules in v1): it is limited to belts and poles, never machines.
-- **P22, edge flow probes (proposed, extends D26):** a belt edge's measured rate is the flow arriving at the consumer's
+- **P22, edge flow probes (approved: user, in-session 2026-12-30; proposed, extends D26):** a belt edge's measured rate is the flow arriving at the consumer's
   port, counted from belt items' unique ids on that tile (one edge probed at a time per faction, 10 s each), not derived
   from machine counters; node rates come from `products_finished` (crafting machines) or the working share (drills, labs).
 
@@ -840,17 +840,17 @@ M5d proposals (2026-10-16, **proposed**; evidence in `docs/reports/M5-report.md`
   to chests), not the steam block or labs. The buffer competes with the column's consumer until it is full (at 1 slot a
   few minutes of half the west row's output). Later: fill it only from surplus with a priority splitter once `logistics`
   is researched.
-- **P26, temporary factories (proposed, D38):** a "chest cell" (chest → inserter → assembler → inserter → chest, two
+- **P26, temporary factories (approved: user, in-session 2026-12-30; proposed, D38):** a "chest cell" (chest → inserter → assembler → inserter → chest, two
   small poles, 7×3) per product of `bootstrap-factories` (gears, belts, red packs), planned as a goal of its own once the
   steam block is built and assemblers are enabled, joined to the power network by the pole planner. The crew fills the
   input chest and empties the output chest through the bootstrap economy: collect first, then feed the cell (it waits
   for at most `bootstrap-factory-wait-seconds` of the cell's output), then hand-craft the rest. A cell is deconstructed
   (its small poles stay, as later pole lines may run through them) once the mall's chest makes its product, or for packs
   once the pack is automated; it is never rebuilt.
-- **P27, opportunistic crafting (proposed, D38):** a crew member that hauls materials at the depot for a batch also
+- **P27, opportunistic crafting (approved: user, in-session 2026-12-30; proposed, D38):** a crew member that hauls materials at the depot for a batch also
   claims up to `crew-background-crafts` open craft jobs, queues them, does the batch and only then waits for the queue
   (usually empty by then) and delivers the products; a craft job picked first takes the next other work along.
-- **P28, soft claims and partners (proposed, D50):** at placement, a module ignores the soft claims of the modules it
+- **P28, soft claims and partners (approved: user, in-session 2026-12-30; proposed, D50):** at placement, a module ignores the soft claims of the modules it
   connects to (their ports sit at their growing end, and growth reroutes the connection anyway). With it, 0.5 plans both
   replays that failed in M5c.
 - **P29, D36 per attempt (approved → D51, 2026-10-16):** a production or mall plan that fails to route without undergrounds routes the same
@@ -877,7 +877,7 @@ M5c proposals (2026-10-16, **proposed**; evidence in `docs/reports/M5-report.md`
 
 M6a proposals (2026-10-16/17, all **proposed**; evidence in `docs/reports/M6-report.md` "M6a"):
 
-- **P30, the 30 + 30 stage (proposed, D37):** default `factory-targets` = `automation-science-pack=10;automation-science-pack=30,logistic-science-pack=30`,
+- **P30, the 30 + 30 stage (approved: user, in-session 2026-12-30; proposed, D37):** default `factory-targets` = `automation-science-pack=10;automation-science-pack=30,logistic-science-pack=30`,
   every stage designed at `factory-design-margin` (1.1) × its target so the measured rate reaches it. Green science
   comes from the curated green line (an inserter has three ingredients, no generator makes it); one line makes 0.28/s, so
   the stage splits into two **production clusters** (D24). Cluster 1 keeps the stage-1 roles (its modules grow in place:
@@ -885,24 +885,24 @@ M6a proposals (2026-10-16/17, all **proposed**; evidence in `docs/reports/M6-rep
   `factory-lab-sizing` (`mean;max`: stage 1 the mean unit time as D37 says, stage 2 the slowest, 30 s, so the labs never
   cap the 30 + 30 rate). Cluster 1's goals come first (power growth, its green chain, its grows), then cluster 2's labs and
   production.
-- **P31, how "30 + 30 sustained" is measured (proposed, §3):** packs **consumed by the labs** (force item statistics),
+- **P31, how "30 + 30 sustained" is measured (approved: user, in-session 2026-12-30; proposed, §3):** packs **consumed by the labs** (force item statistics),
   sampled every game-minute; the bar holds once every pack of the last stage averaged at least `factory-pass-rate` (30,
   D75; its own target when that is lower, B612) over
   `factory-sustain-minutes` (30) consecutive minutes (`science-sustained`). With `research-goal-done` that is `v1-done`.
   The scorecard recomputes it from the samples.
-- **P32, shared providers (proposed, B19):** from stage `factory-shared-providers` (1) on and once splitters can be built,
+- **P32, shared providers (approved: user, in-session 2026-12-30; proposed, B19):** from stage `factory-shared-providers` (1) on and once splitters can be built,
   a new consumer of an item first taps a built producer of it that has spare capacity (its planned output minus what its
   edges carry; the steam block's coal outpost included), else the new consumers of a cluster share one new producer; a
   tap on a built route has the crew pick up the belt under the splitter first. Splitters are researched before production
   when sharing saves at least `logistics-share-min-modules` (1) modules (like D36). No distance check yet: a tap may run a
   long belt.
-- **P33, when the factory can't grow a module (proposed):** a growth whose expansion fails 3 times no longer holds its
+- **P33, when the factory can't grow a module (approved: user, in-session 2026-12-30; proposed):** a growth whose expansion fails 3 times no longer holds its
   stage; a steam block that can't grow gets a second one (`power#2`) for the excess, labs a second array (`labs+`).
 - **P34, stuck builds and boxed-in crews (proposed, B20):** a build whose leftover ghosts placed nothing for
   `build-stuck-rounds` (10, 30 s apart) gives up its location (a growth is abandoned with what stands); a crew member that
   finds no path 3 times in a row picks up the nearest small entity around it and leaves a ghost for it (a player walled in
   by their own build does the same).
-- **P35, bootstrap eviction (proposed, B15, implements D51 (3)):** plans see the faction's bootstrap mining sites as
+- **P35, bootstrap eviction (approved: user, in-session 2026-12-30; proposed, B15, implements D51 (3)):** plans see the faction's bootstrap mining sites as
   clearable ground (like trees); a plan or growth that takes their tiles evicts them: built sites are retired and picked
   up before the build, planned ones dropped, and the bootstrap gets a replacement goal elsewhere. M6a.2 (seed 222):
   the depot is evicted too (an extra depot built over a factory port's approach tiles read as unevictable OWN ground and
@@ -942,7 +942,7 @@ M6a proposals (2026-10-16/17, all **proposed**; evidence in `docs/reports/M6-rep
   question for the user: turn it on, or rather raise `module-buffer-slots` (2)?
   **Replaced (user, in-session 2026-12-27: "20 Sounds good", B579):** the output of any module's machine is the crew's last resort, when no chest
   or other normal source has the item. The setting is removed.
-- **P40, the part of a patch a mine claims (proposed, B33; M6 report M6b.9):** D52 whole-patch plans now apply in every
+- **P40, the part of a patch a mine claims (approved: user, in-session 2026-12-30; proposed, B33; M6 report M6b.9):** D52 whole-patch plans now apply in every
   plan topology (before, only splitter-tap plans got them, so point-to-point mines stayed strips whose growth claim ran
   off the patch). "The part it claims" (D52 (1)) is: (a) a **shared** (splitter-tap) mine: as many drills of the
   whole-patch grid as its one output belt carries (both lanes; 30 electric drills on iron with yellow belts; a starting
