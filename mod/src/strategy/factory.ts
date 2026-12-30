@@ -927,9 +927,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
   const sealHeld = GH.sealHeld(f, game.tick, getConfig().stallTicks)
   // P122, no exceptions (user, in-session 2026-12-27: robot builds and supply repairs wait too; "Their upstream requirements
   // are built first, they also have the priority of the robots").
-  // Nor for the growth of a module whose own build is stalled: that may wait for this very goal (B571 review).
-  const growFails = (r: string): number => (GH.nodeGoalStalled(f, game.tick, getConfig().stallTicks, LG.nodeByRole(f.graph, r)?.id ?? "") ? ST.GROW_MAX_FAILS : CS.value(f.constraints, "growFails", r) ?? 0)
-  const first = GH.growthFirst(f, specs, growFails, ST.GROW_MAX_FAILS, limits, priority, restoring)
+  const first = GH.growthFirst(f, specs, GH.growFails(f, game.tick, getConfig().stallTicks, ST.GROW_MAX_FAILS), ST.GROW_MAX_FAILS, limits, priority, restoring)
   return {
     version: 1,
     faction,
@@ -977,7 +975,7 @@ export function factoryGoalSelectionSnapshot(name: string): FactoryGoalSelection
   const f = storage.factories?.[name]
   const design = designCache[name]?.design as (Design & { goals?: GoalSpec[] }) | undefined
   if (faction === undefined || f === undefined || design === undefined) return undefined
-  return selectionSnapshot(name, f, design.goals ?? [], researchedTechs(JF.factionForce(faction)))
+  return selectionSnapshot(name, f, GH.startable(f, GH.trimUnsourced(f, design.goals ?? []).specs, game.tick, getConfig().stallTicks, ST.GROW_MAX_FAILS), researchedTechs(JF.factionForce(faction)))
 }
 
 /**
@@ -1121,7 +1119,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     if (f.explore!.unsourced !== held) log(`[rival-engineers] faction ${ctx.faction.name}: ${held}`)
     f.explore!.unsourced = held
   } else if (f.explore !== undefined) f.explore.unsourced = undefined
-  const specs = GH.trimHeld(sourced.specs, GH.sealHeld(f, ctx.tick, ctx.config.stallTicks))
+  const specs = GH.startable(f, sourced.specs, ctx.tick, ctx.config.stallTicks, ST.GROW_MAX_FAILS)
   if (d.errors.length > 0) ctx.waiting.push(`design: ${d.errors.join("; ")}`)
   const snapshot = selectionSnapshot(ctx.faction.name, f, specs, researchedTechs(ctx.force))
   const selection = selectGoals(snapshot.specs, snapshot.state)
