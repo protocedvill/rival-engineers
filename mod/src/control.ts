@@ -12,6 +12,7 @@ import { onPostEntityDied } from "./jobs/rebuild"
 import { registerRemoteInterface } from "./remote"
 import { registerReview } from "./review/index"
 import { initStorage } from "./storage-init"
+import { notePlacedEntity } from "./strategy/factory-report"
 import { onResearchFinished } from "./strategy/bootstrap"
 import { onSectorScanned } from "./strategy/explore"
 import { onTick } from "./tick"
@@ -52,7 +53,11 @@ for (const ev of [
     onEntityChanged(entity)
     // D42: a buffer chest built from its ghost gets its slot limit.
     // M7d.5: construction robots build buffer chests too.
-    if (ev === defines.events.script_raised_revive || ev === defines.events.script_raised_built || ev === defines.events.on_built_entity || ev === defines.events.on_robot_built_entity) onBufferBuilt(entity)
+    if (ev === defines.events.script_raised_revive || ev === defines.events.script_raised_built || ev === defines.events.on_built_entity || ev === defines.events.on_robot_built_entity) {
+      onBufferBuilt(entity)
+      // P87: what is placed sizes its stock row.
+      notePlacedEntity(entity)
+    }
   })
 }
 // fx8: damage to faction buildings (diagnostic, death-log.ts).

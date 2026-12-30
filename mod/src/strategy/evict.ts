@@ -97,7 +97,8 @@ export function evictSites(faction: FactionState, surface: LuaSurface, keys: Rec
       open = true
     }
     // A depleting site already has its replacement goal (D43).
-    if (!open && site.depleting !== true) {
+    // P88: nor one the factory has taken over from.
+    if (!open && site.depleting !== true && brain.selfSupply?.[`${site.kind}:${site.resource}`]?.on !== true) {
       let first = 0
       while (first < brain.goals.length && brain.goals[first].done) first++
       brain.goals.splice(first, 0, { kind: "site", site: site.kind, resource: site.resource })

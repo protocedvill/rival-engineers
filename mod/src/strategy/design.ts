@@ -168,6 +168,10 @@ export interface DesignContext {
   builtGenerators?: Record<string, string>
   /** B326 (D91): recipes the crew keeps hand-crafting, with their hand-craft rate (`FactoryState.handMade`). */
   handMade?: Record<string, number>
+  /** P87: items a second placed of each building (`placed.ts`); it sizes the building's stock row. */
+  placed?: Record<string, number>
+  /** P87: buildings a wanted in-place upgrade needs: each gets a stock row at once. */
+  upgradeParts?: Record<string, boolean>
   /** Science packs the labs take (one belt port each). */
   packs: string[]
   /** Seconds per research unit the lab count is sized for. */
@@ -254,6 +258,8 @@ export interface StockItem {
   item: string
   perSecond: number
   generated?: boolean
+  /** P87: what is placed of it a second: its row makes at least that. */
+  placed?: number
 }
 
 /** M7d.5 (P49, approved "about 50"): construction robots stocked, and the time the stock line is sized to make them in. */
@@ -360,7 +366,7 @@ export function buildStock(ctx: DesignContext, d: Design, target: DesignTarget, 
   for (const [, gen] of pairs(ctx.builtGenerators ?? {})) if (gen === "robot-cell" || gen === "roboport") robots = true
   // B326 (D91): before robots, only the buildings the crew keeps hand-crafting (B205 waited for robots because the rows
   // joined the robot chain's cluster; since B211 each row plans as its own goal, after the production layers).
-  if (!robots && ctx.handMade === undefined) return []
+  if (!robots && ctx.handMade === undefined && ctx.upgradeParts === undefined) return []
   const made: Record<string, boolean> = { ...have }
   const [ok, mall] = pcall(ctx.make, "curated", { id: target.mall.id })
   if (ok) for (const p of (mall as ModuleDef).ports) if (p.kind === "chest-out" && p.item !== undefined) made[p.item] = true
@@ -398,6 +404,10 @@ export function buildStock(ctx: DesignContext, d: Design, target: DesignTarget, 
       next = ctx.facts.entity(next)?.nextUpgrade
     }
   }
+  for (const [item] of pairs(ctx.upgradeParts ?? {})) if (count[item] === undefined) {
+    items.push(item)
+    count[item] = 1
+  }
   items.sort()
   const out: StockItem[] = []
   for (const item of items) {
@@ -405,14 +415,15 @@ export function buildStock(ctx: DesignContext, d: Design, target: DesignTarget, 
     const recipe = ctx.facts.recipeForItem(item)
     if (recipe === undefined || ctx.enabled[recipe] !== true) continue
     const crafts = ctx.handMade?.[recipe]
-    if (!robots && crafts === undefined) continue
+    if (!robots && crafts === undefined && ctx.upgradeParts?.[item] !== true) continue
     // `handMade` counts crafts: the row's rate is in items.
     let per = 0
     for (const p of ctx.facts.recipe(recipe)?.products ?? []) if (p.name === item) per += p.amount
     const hand = crafts !== undefined ? crafts * math.max(1, per) : undefined
     if (!makeable(ctx, item, false)) continue
     // B326: at least the rate the crew hand-crafted it at, so the row takes over that work.
-    out.push({ item, perSecond: math.max(BUILD_STOCK / STOCK_FILL_SECONDS, hand ?? 0), generated: true })
+    const placed = ctx.placed?.[item]
+    out.push({ item, perSecond: math.max(BUILD_STOCK / STOCK_FILL_SECONDS, placed ?? hand ?? 0), generated: true, placed })
   }
   return out
 }
@@ -1002,12 +1013,13 @@ function addStock(ctx: DesignContext, w: Walk, st: StockItem, cluster: number): 
   const buffer = ctx.buffer !== undefined && ctx.buffer !== "" ? ctx.buffer : "iron-chest"
   const machine = machineFor(ctx, r.category)
   const gen = producerFor(ctx, st.item) ?? (machine !== undefined ? "assembler-row" : undefined)
-  // P136: a producer's chest holds it. The least that is asked: what fills the chest (B396), up to the smallest row's rate.
+  // P136: a producer's chest holds it. The least that is asked: what fills the chest (B396), up to the smallest row's rate,
+  // or what is placed of it (P87), however many machines that takes.
   if (!cell && builtStock !== "buffer-sink" && gen !== undefined && CHESTED[gen] === true) {
     const least = sizeModule(ctx, gen, st.item, EPS, { buffer })
     if (least !== undefined && least.capacity > EPS) {
       const fill = stockFillRate(least.def, st.item, ctx.stockSlots === undefined ? undefined : stockChestSlots(st.item, ctx.stockSlots), ctx.facts.stackSize?.(st.item))
-      w.demands.push({ item: st.item, rate: math.min(least.capacity, math.max(st.perSecond, fill)), to: CREW, toPort: CREW_PORT })
+      w.demands.push({ item: st.item, rate: math.max(st.placed ?? 0, math.min(least.capacity, math.max(st.perSecond, fill))), to: CREW, toPort: CREW_PORT })
       return
     }
   }

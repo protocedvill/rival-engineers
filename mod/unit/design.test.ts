@@ -2349,6 +2349,15 @@ test("B326 (D91): before robots, a building the crew keeps hand-crafting gets a 
   ok(buildStock(c, smelt, target, {}).some((x) => x.item === "steel-furnace"), "a row for the upgrade the crew makes by hand")
   c.handMade = { "stone-furnace": 0.02 }
   eq(buildStock(c, smelt, target, {}).some((x) => x.item === "steel-furnace"), false, "none for an upgrade nobody makes")
+  // P87 (user, in-session 2026-12-30): one for an upgrade that waits for its parts, at once, and sized for what is placed.
+  c.upgradeParts = { "steel-furnace": true }
+  c.placed = { "steel-furnace": 0.25 }
+  eq(buildStock(c, smelt, target, {}).find((x) => x.item === "steel-furnace")?.perSecond, 0.25, "a row at the placement rate")
+  const sized = design(c, target)
+  const row = sized.nodes.find((n) => n.item === "steel-furnace")
+  ok(row !== undefined && (row.crew ?? 0) >= 0.25 - 1e-9, `as many machines as that takes, not the smallest row: ${row?.crew ?? "none"}`)
+  c.upgradeParts = undefined
+  c.placed = undefined
   c.rowInputs = 2
   eq(buildStock(c, first, target, {}).some((x) => x.item === "splitter"), false, "a splitter takes three ingredients: no row where rows take two")
 })

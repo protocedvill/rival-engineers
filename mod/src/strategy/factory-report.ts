@@ -11,6 +11,8 @@ import { findEntities } from "../work"
 import { wireModule } from "../modules/circuits"
 import { bufferAt, bufferSlotsFor, registerBuffer, setBufferProduction, setBufferSlots } from "../modules/buffers"
 import { servesMall } from "../jobs/take-rank"
+import * as UP from "./upgrade-parts"
+import { notePlaced } from "./placed"
 import { mallSlots, notePeaks, stockChestSlots } from "./mall-stock"
 import type { FactoryState } from "./factory"
 import * as CS from "./constraints"
@@ -116,6 +118,30 @@ export function supplyChests(factionName: string): { entity: LuaEntity; temp: bo
     }
   }
   return out
+}
+
+/** P88: whether a built module makes `item` and runs, or stands full: not one that lacks something. */
+export function makesNow(factionName: string, item: string): boolean {
+  const f = getFactory(factionName)
+  return f !== undefined && nodesOf(f.graph).some((n) => n.item === item && n.lifecycle === "built" && !isTempRole(n.role) && (n.status === "ok" || n.status === "backed-up"))
+}
+
+/** P87: counts what is placed of each building, by crew and robots (`control.ts`, on every built entity). */
+export function notePlacedEntity(e: LuaEntity | undefined): void {
+  if (e === undefined || !e.valid || e.force.name === "player") return
+  const item = prototypes.entity[e.name]?.items_to_place_this?.[0]?.name
+  if (item === undefined) return
+  for (const name of Object.keys(storage.factions ?? {}).sort()) {
+    if (storage.factions[name].force !== e.force.name) continue
+    const f = getFactory(name)
+    if (f !== undefined) notePlaced((f.placed ??= {}), item, game.tick)
+  }
+}
+
+/** P87: the parts in-place upgrades wait for: item → how many. */
+export function upgradeParts(factionName: string): Record<string, number> {
+  const f = getFactory(factionName)
+  return f !== undefined ? UP.partsAsked(f, game.tick, getConfig().stallTicks) : {}
 }
 
 /** P112: follows what the open jobs ask for (`demand`), which sizes the mall's chests. */

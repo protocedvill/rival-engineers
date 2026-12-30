@@ -1,3 +1,4 @@
+import type { SelfSupply } from "./starter-sites"
 import { LuaEntity, MapPosition } from "factorio:runtime"
 import { Patch } from "../world/resources"
 import type { JobId, WorldClaimTag } from "../shared/ids"
@@ -102,6 +103,8 @@ export interface BrainState {
   base: MapPosition
   /** B15: bootstrap sites evicted by the factory's plans so far. */
   evicted?: number
+  /** P88: per starter product (`<site kind>:<resource>`), how well the factory supplies it (`starter-sites.ts`). */
+  selfSupply?: Record<string, SelfSupply>
   /** Hub the depot sits at (between the chosen patches). */
   hub?: MapPosition
   catalog: Catalog

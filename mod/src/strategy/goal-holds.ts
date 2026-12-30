@@ -13,11 +13,12 @@ import type { GoalSpec } from "./design"
 import type { FactoryGoal, FactoryState } from "./factory"
 import { servesPower } from "./node-facts"
 import * as CS from "./constraints"
+import { partWanted } from "./upgrade-parts"
 import { PRIORITY_MAX_FAILS, priorityRoles } from "./priority-builds"
 import { flatOut, MIN_ACTIVE } from "./reconcile"
 
 export { tapSplitters, uses } from "./mall-first"
-export { priorityGoals } from "./priority-builds"
+export { priorityGoals, priorityRoles } from "./priority-builds"
 export { trackNeglected } from "../jobs/neglected"
 export { byLimit, limitOf, limitPriority, limitScores, trackLimits } from "./bottleneck"
 export { flatOut } from "./reconcile"
@@ -488,7 +489,7 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: v
   const growing: Record<string, boolean> = {}
   for (const g of f.goals) if (g.growth !== undefined && (g.status === "planning" || g.status === "building")) growing[g.growth.node] = true
   const why: (string | undefined)[] = []
-  const roles = priorityRoles(f.graph, specs)
+  const roles = priorityRoles(f.graph, specs, (item) => partWanted(f, item))
   const after: number[][] = []
   for (let i = 0; i < specs.length; i++) {
     const spec = specs[i]
