@@ -228,6 +228,25 @@ test("release with a delay (transient failure): no attempt spent, counted as a d
   ok(!isReady(b, b.jobs[j], 39) && isReady(b, b.jobs[j], 40), "claimable after the delay")
 })
 
+test("B630: a spot the pieces to be placed leave open is preferred; without one the batch is planned as before", () => {
+  const b = newBoard()
+  const a = place(b, 0.5, 0.5)
+  const from = { x: 0.5, y: 5 }
+  const plain = planBatch(b, b.jobs[a], from, 0, { reach: 8, maxJobs: 1 }).spot!
+  const open = planBatch(b, b.jobs[a], from, 0, { reach: 8, maxJobs: 1, isOpen: (p) => p.x > 0.5 }).spot!
+  ok(open.x > 0.5 && !(plain.x > 0.5), `moved out (${open.x} against ${plain.x})`)
+  // Spots known to be in the same pocket cost no check: 12 checks alone would not get past them.
+  let checks = 0
+  const isOpen = (p: { x: number; y: number }): boolean => {
+    checks++
+    return p.x > 5
+  }
+  const far = planBatch(b, b.jobs[a], from, 0, { reach: 8, maxJobs: 1, isOpen, isShut: (p) => p.x <= 5 }).spot!
+  ok(far.x > 5 && checks === 1, `one check (${checks})`)
+  const none = planBatch(b, b.jobs[a], from, 0, { reach: 8, maxJobs: 1, isOpen: () => false }).spot!
+  eq(`${none.x},${none.y}`, `${plain.x},${plain.y}`, "none: as before")
+})
+
 test("planBatch: extraAvoid keeps the spot away from other crew members", () => {
   const b = newBoard()
   const a = place(b, 0.5, 0.5)
