@@ -116,13 +116,20 @@ export function syncWorldClaims(table: WorldClaimTable, sites: ClaimSite[], layo
  */
 export function checkWorldClaimOwners(table: WorldClaimTable, live: Record<string, boolean>): string[] {
   const problems: string[] = []
+  const kinds: Record<string, boolean> = {}
   for (const [key, tag] of pairs(table.reservedBy ?? {})) {
     const k = key as number
+    const t = tag as string
     if (table.reserved[k] !== true) {
       problems.push(`owner ${tag as string} at ${keyX(k)},${keyY(k)} has no reservation`)
       continue
     }
-    if (claimKind(tag as string) === undefined) {
+    let valid = kinds[t]
+    if (valid === undefined) {
+      valid = claimKind(t) !== undefined
+      kinds[t] = valid
+    }
+    if (!valid) {
       problems.push(`reservation ${keyX(k)},${keyY(k)} has an unknown owner tag ${tag as string}`)
       continue
     }

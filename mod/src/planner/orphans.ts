@@ -126,10 +126,19 @@ export function handOver(layout: LayoutState, mid: string, tooSmall?: (this: voi
   const before: Record<string, boolean> = {}
   for (const id of layout.routeOrder) if (routeDangles(layout, id)) before[id] = true
   const { renamed } = rerootInputs(layout, mid)
-  const out = rerootOutputs(layout, mid, tooSmall)
-  // A line the first half renamed may be renamed again by the second: follow it to the name it has now.
-  for (const [from, to] of pairs(renamed)) renamed[from as string] = out[to] ?? to
-  for (const [from, to] of pairs(out)) renamed[from as string] = to
+  // B637 (`lanes9` seed 1212121, min 455): a belt of `mid` that only another of its belts joins is nobody's to take until that
+  // one is handed over. Left over, it went as `mid`'s with all that hung on it: 18 lines, 13 of them of nine other mines.
+  // So go on until a pass hands over nothing; each belt handed over is no longer `mid`'s, which ends it.
+  for (let more = true; more; ) {
+    more = false
+    const out = rerootOutputs(layout, mid, tooSmall)
+    // A line renamed earlier may be renamed again: follow it to the name it has now.
+    for (const [from, to] of pairs(renamed)) renamed[from as string] = out[to] ?? to
+    for (const [from, to] of pairs(out)) {
+      renamed[from as string] = to
+      more = true
+    }
+  }
   // Whichever half cut the line a merge joined, the merge brings nothing any more.
   const dangling = layout.routeOrder.filter((id) => before[id] !== true && routeDangles(layout, id))
   return { renamed, dangling }

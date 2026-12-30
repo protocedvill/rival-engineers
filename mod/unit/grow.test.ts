@@ -1081,4 +1081,21 @@ test("review2 saved plan adoption restores legacy growth after the current layou
   eq(prepared.delta.candidateRevision, layoutRevision(candidate) + 1, "recovery advances the candidate revision")
 })
 
+test("confirmUnits: repeated checks reuse growth geometry per module origin and transform, and follow a layout revision", () => {
+  const view = free(120, 80)
+  const l = newLayout()
+  const def = smelterColumn(F, { recipe: "iron-plate", furnaces: 4, headFed: false })
+  const a = place(l, "a", def, 20, 20)
+  const b = place(l, "b", def, 70, 20)
+  const units = (m: typeof a): number => confirmUnits(l, view, F, POLICY, m, groundUnits(l, view, F, POLICY, m))
+  const fa = units(a)
+  ok(fa >= 1, `first module can grow: ${fa}`)
+  const fb = units(b)
+  eq(fb, fa, "second module of the same canonical def gets the same room")
+  eq(units(a), fa, "cached geometry returns the same room")
+  // A layout mutation advances the revision and clears the cache; the answer is unchanged.
+  place(l, "c", smelterColumn(F, { recipe: "iron-plate", furnaces: 4, headFed: false }), 20, 55)
+  eq(units(a), fa, "after a layout revision bump the room is unchanged")
+})
+
 run("grow")
