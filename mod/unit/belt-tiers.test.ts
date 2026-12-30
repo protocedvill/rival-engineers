@@ -1,27 +1,31 @@
-import { connectionId, moduleId, routeId } from "../src/shared/ids"
+import { connectionId, moduleId, RouteId, routeId } from "../src/shared/ids"
 import { present } from "../src/shared/present"
 import { EAST, ModuleDef, Port, SOUTH } from "../src/modules/types"
 import { IDENTITY } from "../src/modules/geometry"
-import { beltTiers, tierByBelt } from "../src/planner/capacity"
+import { beltTiers, BeltTier, tierByBelt } from "../src/planner/capacity"
 import { EntitySpec, routeEntities } from "../src/planner/build-list"
 import { asciiTerrain, tkey } from "../src/planner/grid"
-import { checkLayout, commitModule, LayoutState, newLayout, rerootMerge, rerootTap, Route } from "../src/planner/layout"
+import { checkLayout, commitModule, LayoutState, lineLinks, newLayout, rerootMerge, rerootTap, Route } from "../src/planner/layout"
 import { cloneLayout, ConnectionRequest, newPlanJob, PlanJob, PlanRequest, runJob } from "../src/planner/plan"
+import { preparePlanDelta } from "../src/planner/plan-delta"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
+import { tunnelRoute } from "../src/planner/tunnel"
 import { eq, ok, run, test } from "./harness"
 import { vanillaFacts as F } from "./vanilla-facts"
 
-// T1: belt lines joined by splitters. What is built must read back from the layout piece by piece after one line takes
-// over part of another, and an upgrade must reach every line of the network.
+// T1: P101, lines of different belt tiers joined by splitters. What is built must read back from the layout piece by piece
+// after one line takes over part of another, and an upgrade must reach every slower piece and joint splitter.
 
 const TIERS = beltTiers(F)
-const [YELLOW, FAST] = TIERS
+const [YELLOW, FAST, EXPRESS] = TIERS
 const terrain = asciiTerrain(Array.from({ length: 50 }, () => ".".repeat(50)))
 const TRUNK = routeId("route:trunk")
 const TAP = routeId("route:tap")
 const JOIN = routeId("route:join")
 
-const POLICY: LayoutPolicy = { ...selectPolicy("early-compact", {}), topology: "splitter-tap" }
+function policy(): LayoutPolicy {
+  return { ...selectPolicy("early-compact", {}), topology: "splitter-tap" }
+}
 
 function box(id: string, port: Port): ModuleDef {
   return {
@@ -42,7 +46,7 @@ function conn(id: string, from: string, to: string): ConnectionRequest {
 function plan(base: LayoutState, connections: ConnectionRequest[]): PlanJob {
   const request: PlanRequest = { modules: [], connections, center: { x: 25, y: 25 }, region: { x: 0, y: 0, w: 50, h: 50 } }
   const job = newPlanJob(request, YELLOW, base, TIERS)
-  runJob(job, terrain, F, POLICY)
+  runJob(job, terrain, F, policy())
   const why: string[] = []
   for (const [id, f] of pairs(job.failures)) why.push(`${id}: ${f}`)
   eq(job.phase, "done", why.join("; "))
@@ -60,6 +64,12 @@ function network(join = true): LayoutState {
   return !join ? first : plan(first, [{ ...conn("join", "branch", "sink"), merge: true, rate: 2 }]).layout
 }
 
+function tiered(state: LayoutState, tiers: [RouteId, BeltTier][]): LayoutState {
+  const out = cloneLayout(state)
+  for (const [id, t] of tiers) out.routes[id] = { ...out.routes[id], belt: t.belt, underground: t.underground, splitter: t.splitter }
+  return out
+}
+
 function at(es: EntitySpec[]): Record<string, string> {
   const out: Record<string, string> = {}
   for (const e of es) out[`${e.x},${e.y}/${e.dir}`] = e.name
@@ -68,6 +78,12 @@ function at(es: EntitySpec[]): Record<string, string> {
 
 function maxUg(this: void, name: string): number {
   return tierByBelt(TIERS, name.replace("underground-belt", "transport-belt"))?.maxUnderground ?? 5
+}
+
+function names(es: EntitySpec[], owner: RouteId, splitters: boolean): string {
+  const seen: Record<string, boolean> = {}
+  for (const e of es) if (e.owner === owner && (string.find(e.name, "splitter", 1, true)[0] !== undefined) === splitters) seen[e.name] = true
+  return Object.keys(seen).sort().join(",")
 }
 
 /** Every entity `after` still has is the one that stood there `before`. */
@@ -84,25 +100,91 @@ function unchanged(before: LayoutState, after: LayoutState, what: string): void 
   eq(problems.length, 0, `${what}: ${problems.join("; ")}`)
 }
 
-test("a tap that takes over its trunk's first part leaves every built piece as it is", () => {
-  const n = network(false)
-  eq(n.routes[TAP].tapOf, TRUNK, "a tap")
-  const after = cloneLayout(n)
-  ok(rerootTap(after, TRUNK, TAP, true) !== undefined, "re-rooted")
-  unchanged(n, after, "tap")
-})
+const MIXES: [string, BeltTier, BeltTier][] = [
+  ["yellow on yellow", YELLOW, YELLOW], ["yellow on fast", YELLOW, FAST], ["fast on yellow", FAST, YELLOW], ["fast on express", FAST, EXPRESS],
+]
 
-test("a join that takes over its trunk's last part leaves every built piece as it is", () => {
+test("P101: the network under test has a splitter tap and a join; the hanging lines are branches", () => {
   const n = network()
+  eq(n.routes[TAP].tapOf, TRUNK, "a tap")
   ok(n.routes[JOIN].merge !== undefined || n.routes[JOIN].mergeSplitter !== undefined, "a join")
-  const after = cloneLayout(n)
-  ok(rerootMerge(after, TRUNK, JOIN) !== undefined, "re-rooted")
-  unchanged(n, after, "join")
+  const links = lineLinks(n)
+  ok(links.trunk.tapOf === undefined && links.trunk.joins === undefined, "the trunk hangs on nothing")
+  eq(links.tap.tapOf, "trunk")
+  eq(links.join.joins, "trunk")
+  eq(links.join.side, n.routes[JOIN].merge !== undefined, "from the side, or by a splitter")
 })
 
-test("an upgrade of one line raises every line it is joined to", () => {
-  const all = plan(network(), [{ ...conn("trunk", "source", "sink"), belt: FAST.belt, upgrade: true }]).layout
-  for (const id of all.routeOrder) eq(`${all.routes[id].belt} ${all.routes[id].splitter}`, `${FAST.belt} ${FAST.splitter}`, id)
+test("P101: a joint splitter is as fast as the faster of its lines", () => {
+  for (const [what, tap, trunk] of MIXES) {
+    const n = tiered(network(), [[TRUNK, trunk], [TAP, tap]])
+    const faster = tap.laneCapacity > trunk.laneCapacity ? tap : trunk
+    eq(names(routeEntities(n), TAP, true), faster.splitter, what)
+    eq(names(routeEntities(n), TAP, false).indexOf(tap.belt) >= 0, true, `${what}: its belts are its own`)
+  }
+})
+
+test("P101: a tap that takes over its trunk's first part leaves every built piece as it is", () => {
+  for (const [what, tap, trunk] of MIXES) {
+    const n = tiered(network(false), [[TRUNK, trunk], [TAP, tap]])
+    const after = cloneLayout(n)
+    ok(rerootTap(after, TRUNK, TAP, true) !== undefined, `${what}: re-rooted`)
+    unchanged(n, after, what)
+  }
+})
+
+test("P101: a join that takes over its trunk's last part leaves every built piece as it is", () => {
+  for (const [what, join, trunk] of MIXES) {
+    const n = tiered(network(), [[TRUNK, trunk], [TAP, trunk], [JOIN, join]])
+    const after = cloneLayout(n)
+    ok(rerootMerge(after, TRUNK, JOIN) !== undefined, `${what}: re-rooted`)
+    unchanged(n, after, what)
+  }
+})
+
+test("P101: upgrading a trunk swaps its own pieces and its joint splitters, not the lines on it", () => {
+  const n = network()
+  const job = plan(n, [{ ...conn("trunk", "source", "sink"), belt: FAST.belt, upgrade: true }])
+  const now = routeEntities(job.layout)
+  eq(names(now, TRUNK, false).indexOf("transport-belt"), names(now, TRUNK, false).indexOf("fast-transport-belt") + 5, "no yellow belt left on the trunk")
+  eq(job.layout.routes[TAP].belt, YELLOW.belt, "the tap keeps its tier")
+  eq(names(now, TAP, true), FAST.splitter, "its splitter is the trunk's")
+  const prepared = preparePlanDelta(job, n)
+  if (prepared.status !== "ready") error(prepared.detail)
+  const tap = prepared.delta.reworked.find((r) => r.route === TAP)
+  eq(tap?.add.map((e) => e.name).join(","), FAST.splitter, "the tap's build is one splitter")
+  eq(tap?.remove.map((e) => e.name).join(","), YELLOW.splitter, "in place of the old one")
+})
+
+test("P101: an upgrade of a mixed line reaches its slower pieces and leaves the faster ones", () => {
+  const n = tiered(network(), [[TRUNK, EXPRESS]])
+  ok(rerootTap(n, TRUNK, TAP, true) !== undefined)
+  eq(n.routes[TAP].belt, YELLOW.belt, "named by its slower part")
+  const to = (t: BeltTier): Route => plan(n, [{ ...conn("tap", "source", "tapped"), belt: t.belt, upgrade: true }]).layout.routes[TAP]
+  const tiers = (r: Route): string => {
+    const seen: Record<string, boolean> = {}
+    for (const s of r.steps) seen[s.tier ?? "own"] = true
+    return Object.keys(seen).sort().join(",")
+  }
+  eq(tiers(n.routes[TAP]), `${EXPRESS.belt},own`)
+  eq(tiers(to(FAST)), `${EXPRESS.belt},own`, "fast: the express part stays")
+  eq(tiers(to(EXPRESS)), "own", "express: one tier again")
+})
+
+test("P101: a tunnel dug under a mixed line is one tier at both ends, that of the faster piece", () => {
+  const n = tiered(network(), [[TRUNK, FAST]])
+  ok(rerootTap(n, TRUNK, TAP, true) !== undefined)
+  const r = n.routes[TAP]
+  let dug = false
+  for (let i = 2; i < r.steps.length && !dug; i++) {
+    const s = r.steps[i]
+    if (s.tier !== FAST.belt || s.kind !== "belt" || s.dir !== 1) continue
+    dug = tunnelRoute(n, s.x, s.y, 0, "route:x") !== undefined
+  }
+  ok(dug, "a tunnel fits the fast part")
+  const ends = n.routes[TAP].steps.filter((s) => s.kind === "ug-in" || s.kind === "ug-out")
+  eq(ends.length, 2)
+  for (const e of ends) eq(e.tier, FAST.belt, e.kind)
 })
 
 test("B560: a pair with an empty first entry still yields the second", () => {

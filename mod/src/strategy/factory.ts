@@ -647,6 +647,7 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     researchUnitTime: ST.labUnitTime(ctx.config, stage),
     tiers: RT.tiers(),
     policy: policyFor(ctx.config),
+    lines: factory !== undefined ? LO.lineLinks(factory.layout) : undefined,
     curated: ST.curatedProducers(),
     sharing: ST.sharing(ctx, getFactory(ctx.faction.name), stage, forceSharing),
     retiring: ST.retiringRoles(factory),
@@ -682,8 +683,11 @@ function policyFor(config: Config) {
   return RT.entryPolicy({ request: { modules: [], connections: [], center: { x: 0, y: 0 }, region: { x: 0, y: 0, w: 0, h: 0 } }, policy: config.layoutPolicy } as never)
 }
 
-/** The design of the current stage: the labs consume every pack of the stage target (times the design margin). */
-function designNow(ctx: Ctx): Design | undefined {
+/**
+ * The design of the current stage: the labs consume every pack of the stage target (times the design margin).
+ * `found`: the providers this call already found unable to grow (B631).
+ */
+function designNow(ctx: Ctx, found: Record<string, boolean> = {}): Design | undefined {
   const f = ctx.f
   const stages = ST.parseStages(ctx.config.factoryTargets)
   const stageIndex = math.min(f.stage, stages.length - 1)
@@ -785,6 +789,7 @@ function designNow(ctx: Ctx): Design | undefined {
   for (const e of DS.newDangling(ctx.faction.name, diff)) log(`[rival-engineers] faction ${ctx.faction.name}: DANGLING DESIGN EDGE (B422): ${e.role} (${e.from} -> ${e.to}): an end is neither built nor designed; left out`)
   // B60: remember built providers with no expansion unit. The next design keeps their capacity and plans the
   // residual as a parallel provider; it never relocates this one.
+  let again = false
   for (const gr of diff.grow) {
     if (gr.node === undefined) continue
     const node = f.graph.nodes[gr.node]
@@ -793,8 +798,13 @@ function designNow(ctx: Ctx): Design | undefined {
     CS.remove((f.constraints ??= {}), "sealedShort", gr.role)
     if (CS.add((f.constraints ??= {}), "providerShort", gr.role)) {
       log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role} is an unexpandable provider (${string.format("%.3g", gr.have)}/${string.format("%.3g", gr.need)}); keeping it and planning a parallel provider`)
+      if (found[gr.role] !== true) again = true
+      found[gr.role] = true
     }
   }
+  // B631 (`split627` seed 8080808, 334 min): this design books such a provider for more than it can make. Goals were planned
+  // from it all the same: 2,930 belt swaps for 22.5/s from a mine of 15/s. Nothing is planned before the design is right.
+  if (again) return designNow(ctx, found)
   f.design = {
     stage: f.stage,
     nodes: d.nodes.length,
