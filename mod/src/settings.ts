@@ -725,7 +725,7 @@ data.extend([
     type: "double-setting",
     name: Settings.plannerRouterSoftClaim,
     setting_type: "runtime-global",
-    // D97 (user-approved in-session 2026-12-06: raise it): 16, an agent value (was 8, the user's D86 value).
+    // D97 (user-approved in-session 2026-12-06: raise it): 16 (was 8, D86). 16 is the user's own decision (confirmed in-session 2026-12-30).
     default_value: 16,
     minimum_value: 0,
     maximum_value: 100,
@@ -883,22 +883,6 @@ data.extend([
     default_value: "iron-chest",
     allow_blank: true,
     order: "m-a",
-  },
-  {
-    // P85 (user, 2026-12-22): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.mineMovesCapped,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-ke",
-  },
-  {
-    // P90 (user, 2026-12-23): off while it is compared with the present behaviour.
-    type: "bool-setting",
-    name: Settings.newPiecesFirst,
-    setting_type: "runtime-global",
-    default_value: false,
-    order: "l-kg",
   },
   {
     // P105: on for good, no off value (user, in-session 2026-12-27).

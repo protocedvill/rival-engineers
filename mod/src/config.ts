@@ -219,10 +219,6 @@ export interface Config {
   moduleBufferSlots: number
   /** D51 (user, 2026-11-26): a buffer chest holds at most this many minutes of its module's planned output (whole stacks, at least one). */
   moduleBufferMinutes: number
-  /** P85: a worn-out mine's move to the next part of its patch obeys `factoryGrowMaxPickup`; over it, a new mine replaces it. */
-  mineMovesCapped: boolean
-  /** P90: a goal's belt swaps rank just below its new pieces, and the parts for new pieces are crafted first. */
-  newPiecesFirst: boolean
   /** P105: power builds go before all others only while at least this share of the built power is in use (0: always). */
   powerFirstShare: number
   /** D38: temporary chest-fed assembler cells per product (item=count, empty = none). */

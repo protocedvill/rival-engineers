@@ -30,11 +30,17 @@ were good to go or not, in little batches." Nothing below is built before the us
 | 28 | fixed as B596 (approved: user, in-session 2026-12-28); the rolled-back upgrade had a fourth copy |
 | 24 | fixed as B597 (approved: user, in-session 2026-12-28); nine more places of the same kind converted |
 | 10 | fixed as B598 (approved: user, in-session 2026-12-28); to be compared in full games |
-| 7 | built as P137 on `proto/goal-order`, being compared (user, in-session 2026-12-28: "Yeah the goal order looks good") |
-| 13 | the 400-piece limit on mine moves is being played (user, in-session 2026-12-28: "Try testing 400") |
+| 7 | merged as P137 (user, in-session 2026-12-28: "Yeah the goal order looks good") |
+| 13 | mine moves keep their lines (P138, merged); the 400-piece limit on them (P85) was tried and deleted with its setting (user, in-session 2026-12-30) |
+| 25 | closed without a change (user, in-session 2026-12-30: "close 25"): the oil rebuild is gone (P143), and B481 already stops plans that keep failing |
+| 27 | done (e4dce78b) |
+| 29 | done: the hand-written list is gone (P135) |
+| 31 | done: landfill has the same check |
+| 33 | closed: 16 is the user's own decision, already made earlier (user, in-session 2026-12-30: "i already made that decision to set to 16"). Not to be asked again |
 | 21, 23, 26, 30, 32 | closed without a change (user, in-session 2026-12-28: "Yeah go ahead"): swaps 0.08% of the crew's busy time (walking not counted); failed growths tried again failed again in the saves tried; other waits 14 min in the median; 0-5 lasting holes in factories of 167-318 modules; never seen in 589 designs |
 | section 6 | `providers.ts` and the unused half of `growth-plan.ts` deleted (user, in-session 2026-12-28: "Yeah go ahead"); `OUTPOST_FAR_RADIUS` not looked at |
-| the rest | see the entries' own notes |
+| section 3 | open: brought to the user three at a time |
+| section 5 | the trial settings are gone but for `planForFinal` (P110), being played again (user, in-session 2026-12-30: "test plan for final again") |
 
 **Entry 3, measured** (`out/checks/spare/`; 1,081 hourly graphs of 141 `c*` games, from 4 h). Correction to the audit: P96's approved text says the
 last-resort list (D68) is unchanged and pumpjack fields are exempt, so those two were written down when the user approved it. The fallback was used
@@ -141,12 +147,17 @@ Ranked by my judgement of how likely each is to cause bugs and how much code a g
 
 These may be fine. They are listed because the spec text still says "proposed" or "Not approved".
 
-- P58: a dying mine behind a sealed port is removed first (B259).
-- P61: medium poles only once steel flows (B275). Close to your 2026-11-17 choice, but the 20-steel number is the agent's.
-- P62: growths and later labs wait less (B276, B277).
-- P63: a limit on one plan's work (B279).
-- P64: a turn for waiting growths (B288).
-- P59 (B272) and the 400-piece growth limit (B242).
+Checked again 2026-12-30 against the spec and the 26 newest long games. Already decided or gone, not to be asked again:
+
+- P58 (B259): replaced by one rule for every mine (user, in-session 2026-12-27; B574, B575).
+- P62 (B276, B277) and P64 (B288): replaced by P137, the one goal order (user, in-session 2026-12-28).
+- The 400-piece growth limit (B242, B342): the user kept it as a safety net (D97 (4), 2026-12-06).
+
+Open:
+
+- P59 (B272): the 120-minute limit on waiting for the robot technologies, all that is left of the timer (D93, P116). It ended a stage in 0 of the 26 games.
+- P61 (B275): medium poles start once the crew can take 20 steel. "Medium once steel flows" is the user's (B228); the 20 is the agent's.
+- P63 (B279): a plan is given up at 50 million work units. Once in the 26 games (`approved-rand` 7718665, g186).
 - From the spec's status table, "proposed; implemented": P9, P22, P26, P27, P28, P30-P35, P40.
 - **Spec to correct:** the P111 heading says "not approved", but its text records your approval of the revised form on 2026-12-24 ("sure").
 

@@ -527,15 +527,12 @@ test("B598: growing a module by units or by an upgrade has one priority: P78's, 
   eq(at("coal>power", 1, 24, 0), 100, "power's fuel keeps power's own")
 })
 
-test("P90: a hurried build's late swaps stay just below its new pieces", () => {
-  const jobs: Record<number, { status: string; priority: number }> = { 1: { status: "open", priority: 90 }, 2: { status: "open", priority: 89 }, 3: { status: "done", priority: 89 } }
-  const n = hurryGoal(jobs, {}, 95, { priority: 90, placeJobs: [1], upgradeJobs: [2, 3], swapsLast: true })
-  eq(n, 2)
+test("P80: a hurried build raises its open jobs, belt swaps too; finished ones are left alone", () => {
+  const jobs: Record<number, { status: string; priority: number }> = { 1: { status: "open", priority: 90 }, 2: { status: "open", priority: 90 }, 3: { status: "done", priority: 90 } }
+  eq(hurryGoal(jobs, {}, 95, { priority: 90, placeJobs: [1], upgradeJobs: [2, 3] }), 2)
   eq(jobs[1].priority, 95)
-  eq(jobs[2].priority, 94)
-  eq(jobs[3].priority, 89, "a finished swap is left alone")
-  hurryGoal(jobs, {}, 97, { placeJobs: [1], upgradeJobs: [2] })
-  eq(jobs[2].priority, 97, "without the mark they rise with the rest")
+  eq(jobs[2].priority, 95)
+  eq(jobs[3].priority, 90)
 })
 
 test("B569: a goal's jobs include its replacement poles, what they wait for, tap swaps and a reroute's pick-ups", () => {

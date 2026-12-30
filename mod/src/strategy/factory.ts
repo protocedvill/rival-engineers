@@ -1565,16 +1565,9 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   // B342 (user, 2026-12-06, in-session): the cap counts what the growth interrupts for others (shared trunks, other
   // modules' routes, pole lines), not the module's own entities and routes: those stop only the module being rebuilt.
   const maxPickup = ctx.config.factoryGrowMaxPickup
-  const capped = maxPickup > 0 && (gr.reclaim !== true || ctx.config.mineMovesCapped)
+  // A worn-out mine moving to the next part of its patch (D55) has no cap: P138 keeps its lines but for the stretch in the way.
+  const capped = maxPickup > 0 && gr.reclaim !== true
   const interrupts = capped ? GROW.interruptingPickups(f.layout, gr.node, plan.remove).length : 0
-  // P85 (user, in-session 2026-12-22: approved for testing; B455, `vf28` seed 98765): a worn-out coal mine's move to the
-  // next part of its patch picked up 3,530 pieces, the power plants' coal lines among them. Over the cap it is replaced
-  // instead (`relocateDepleted`): it keeps producing until the new mine is connected.
-  if (gr.reclaim === true && interrupts > maxPickup && capped) {
-    ctx.waiting.push(`its move would pick up ${plan.remove.length} entities, ${interrupts} of other flows (cap ${maxPickup}, P85)`)
-    log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role} (${gr.node}) does not move to the next part of its patch: ${plan.remove.length} entities to pick up, ${interrupts} of other flows (cap ${maxPickup}); a new mine replaces it (P85)`)
-    return false
-  }
   if (interrupts > maxPickup && capped) {
     const c = (f.constraints ??= {})
     CS.setValue(c, "growFails", gr.role, ST.GROW_MAX_FAILS)
@@ -2763,9 +2756,6 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     }
     RT.pickUpLast(ctx.faction, b, removed, ctx.tick, layout)
     RT.pickUpLinesLast(ctx.faction, b, ctx.tick, layout)
-    // P90 (user, in-session 2026-12-23; B480, B451): the swaps rank just below the goal's new pieces. Not when pick-ups
-    // wait for the swaps: then the new pieces wait for them too.
-    if (ctx.config.newPiecesFirst && b.upgradeJobs !== undefined && (b.clearLast ?? []).length === 0 && parts.modules.length + parts.routes.length > 0) JF.swapsLast(ctx.faction, b, jobPriority)
   }
   transitionGoal(g, "building")
   f.adoptions = (f.adoptions ?? 0) + 1

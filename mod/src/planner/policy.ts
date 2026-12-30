@@ -335,7 +335,7 @@ export const EARLY_COMPACT: LayoutPolicy = {
     tunnel: 12,
     moveFixed: 50,
     bundleFactor: 0.9,
-    // D97: raised from the D86 value 8 (agent value; the setting overrides it).
+    // D97: raised from the D86 value 8; 16 is the user's decision (the setting overrides it).
     softClaim: 16,
     softClaimDecay: 0.5,
     sealCheck: 2000,

@@ -282,17 +282,6 @@ export function pairSwap(faction: FactionState, id: JobId, e: LuaEntity, swaps: 
   return other
 }
 
-/** P90: puts a build's unfinished swaps just below its other jobs (`priority`), and marks them so their parts are crafted last. */
-export function swapsLast(faction: FactionState, b: { upgradeJobs?: JobId[]; swapsLast?: boolean }, priority: number): void {
-  b.swapsLast = true
-  for (const id of b.upgradeJobs ?? []) {
-    const j = faction.board.jobs[id]
-    if (j === undefined || j.status === "done" || j.status === "failed" || j.payload.kind !== "upgrade") continue
-    j.priority = priority - 1
-    j.payload.late = true
-  }
-}
-
 /**
  * B345: a clear job for `e` at `priority` or above: an existing one (a retired bootstrap site's low-priority retire job)
  * is raised to it, so the build that needs the tile waits on that job instead of a duplicate; else a new one.
