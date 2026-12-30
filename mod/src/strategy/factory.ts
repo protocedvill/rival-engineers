@@ -545,7 +545,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
         if (entry?.build === undefined) continue
         const waits = [...(entry.build.placeJobs ?? []), ...(entry.build.poleJobs ?? [])].some((id) => {
           const j = getJob(ctx.faction.board, id)
-          return j?.status === "open" && j.payload.kind === "place" && j.payload.ghost.valid && j.payload.ghost.ghost_name === latePole
+          return j?.status === "open" && (j.payload.kind === "place" ? j.payload.ghost.valid && j.payload.ghost.ghost_name === latePole : j.payload.kind === "upgrade" && j.payload.target.valid && j.payload.name === latePole)
         })
         if (waits) relocateGoal(ctx, g, entry, `B325: its ${latePole} jobs wait for materials the crew can no longer take`, "late-pole")
       }
@@ -2633,8 +2633,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   const queued: Record<number, boolean> = {}
   for (const e of evicted) if (e.valid && e.unit_number !== undefined) queued[e.unit_number] = true
   // D71 (b): built evicted poles are picked up once the plan's new poles stand (make before break, `RT.startBuild`).
-  // B207: one on the tile of a new pole of another kind (a medium pole replacing a small one) goes before the ghosts: its
-  // replacement can't stand while it does (b205-222: 10 rounds, then the goal gave up its location). B624: last of all.
+  // One on the tile of a new pole of another kind is swapped (`swapPole`, B207, B633).
   const breakAfter: LuaEntity[] = []
   for (const p of layout.evictedPoles ?? []) {
     if (relaid[`${p.name}@${p.x},${p.y}`]) continue
