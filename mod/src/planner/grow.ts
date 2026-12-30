@@ -69,7 +69,7 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
   // B432: a growth that closes an unused port's lane is taken only when no other way to grow is found.
   let closing: GrowthPlan | undefined
   const fits = (plan: GrowthPlan): boolean => {
-    if (closedLanes(base, plan.layout, terrain, policy, true).length === 0) return true
+    if (!base.modules.some((was) => closedLanes(base, plan.layout, terrain, policy, was).length > 0)) return true
     closing ??= plan
     return false
   }

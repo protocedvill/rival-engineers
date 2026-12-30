@@ -5,7 +5,7 @@ import { isLaneReservation, portTag } from "./claim-tags"
 import { claimLane, dropLanes } from "./claims"
 import { fluidConflicts, fluidRouteMap } from "./fluids"
 import { TerrainView, tkey } from "./grid"
-import { findModule, isSciencePort, LayoutState, PlacedModule, portOutside } from "./layout"
+import { findModule, isSciencePort, LayoutState, PlacedModule, portOutside, routesFrom } from "./layout"
 import type { Port } from "../modules/types"
 import { LANE_HOP, laneLeadsOut, pipeLaneGround, portLaneEnd } from "./placement"
 import type { LayoutPolicy } from "./policy"
@@ -29,24 +29,39 @@ export function openBeltPorts(layout: LayoutState, m: PlacedModule): Port[] {
 }
 
 /**
- * B57, B432: the unused belt ports of `base` a belt could reach there and no longer can in `layout`, with their way out
- * before (`first`: only the first found). The base is searched only for ports closed now.
+ * The ports of `m` a plan must leave a way to: the unused ones, and the outputs of a maker with room (B634) whose belts
+ * are shorter than `need` in all (longer ones are taken to pass open ground).
  */
-export function closedLanes(base: LayoutState, layout: LayoutState, terrain: TerrainView, policy: LayoutPolicy, first = false): ClosedLane[] {
+function guardedPorts(layout: LayoutState, m: PlacedModule, need: number, roomy: boolean): Port[] {
+  const open = openBeltPorts(layout, m)
+  if (!roomy) return open
+  return m.def.ports.filter((p) => {
+    if (p.kind !== "belt-out" || open.indexOf(p) >= 0) return open.indexOf(p) >= 0
+    let long = 0
+    const belts = routesFrom(layout, m.id, p.id)
+    for (const id of belts) long += layout.routes[id].length
+    return belts.length > 0 && long < need
+  })
+}
+
+/**
+ * B57, B432: the unused belt ports of module `was` of `base` a belt could reach there and no longer can in `layout`, with
+ * their way out before. The base is searched only for ports closed now.
+ *
+ * B634 (user, in-session 2026-12-30: "yes build the walled-in fix"): with `roomy`, the outputs of a maker with room for
+ * more count too, as far as a new consumer's belt can leave theirs: in nine games 56 consumers found no path from a maker
+ * that could have fed them, and got one of their own.
+ */
+export function closedLanes(base: LayoutState, layout: LayoutState, terrain: TerrainView, policy: LayoutPolicy, was: PlacedModule, roomy = false): ClosedLane[] {
   const need = policy.router.laneEscape ?? 0
+  const m = need > 0 ? findModule(layout, was.id) : undefined
   const out: ClosedLane[] = []
-  if (need <= 0) return out
-  for (const was of base.modules) {
-    const m = findModule(layout, was.id)
-    if (m === undefined) continue
-    for (const p of openBeltPorts(layout, m)) {
-      if (portWayOut(layout, terrain, policy, m, p, LANE_HOP, need) !== undefined) continue
-      const before = was.def.ports.find((q) => q.id === p.id)
-      const way = before !== undefined ? portWayOut(base, terrain, policy, was, before, LANE_HOP, need) : undefined
-      if (way === undefined) continue
-      out.push({ tag: portTag(m.id, p.id), way })
-      if (first) return out
-    }
+  if (m === undefined) return out
+  for (const p of guardedPorts(layout, m, need, roomy)) {
+    if (portWayOut(layout, terrain, policy, m, p, LANE_HOP, need) !== undefined) continue
+    const before = was.def.ports.find((q) => q.id === p.id)
+    const way = before !== undefined ? portWayOut(base, terrain, policy, was, before, LANE_HOP, need) : undefined
+    if (way !== undefined) out.push({ tag: portTag(m.id, p.id), way })
   }
   return out
 }

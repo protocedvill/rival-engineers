@@ -113,8 +113,8 @@ test("B432: a lane counts as closed only when the layout before had a way out", 
       place(layout, { ...dam, id: `dam${n++}` } as ModuleDef, x, y)
     }
   }
-  eq(closedLanes(base, layout, terrain, POLICY).map((l) => l.tag).join(","), "p:labs.red,p:labs.blue")
-  eq(closedLanes(layout, layout, terrain, POLICY).length, 0, "closed before: not this plan's doing")
+  eq(base.modules.flatMap((m) => closedLanes(base, layout, terrain, POLICY, m)).map((l) => l.tag).join(","), "p:labs.red,p:labs.blue")
+  eq(layout.modules.flatMap((m) => closedLanes(layout, layout, terrain, POLICY, m)).length, 0, "closed before: not this plan's doing")
 })
 
 test("P147: a belt boxed in with its own undergrounds goes in with the longest the force can build", () => {
@@ -132,5 +132,27 @@ test("P147: a belt boxed in with its own undergrounds goes in with the longest t
   const r = fast.layout.routes[fast.layout.routeOrder[0]]
   eq(`${r.belt} ${r.underground}`, "transport-belt fast-underground-belt", "the belt itself stays yellow")
   eq(checkLayout(fast.layout, terrain, (ug) => (ug === "fast-underground-belt" ? 7 : 5)).problems.join("; "), "", "a valid layout")
+})
+test("B634 (user, 2026-12-30): a plan keeps a way out from the belt of a maker with room", () => {
+  // The maker feeds the labs beside it; the water leaves one gap, in the south, that a belt passing by would take.
+  const wet = (x: number, y: number): boolean => x >= 8 && x <= 44 && y >= 20 && y <= 40 && !(x >= 14 && x <= 38 && y >= 26 && y <= 34) && !(x === 25 && y > 34)
+  const terrain = ground(wet)
+  const base = newLayout()
+  const SHORT: LayoutPolicy = { ...POLICY, router: { ...POLICY.router, laneEscape: 30 } }
+  const src = { ...box("src", 3, 3, [{ id: "out", kind: "belt-out", pos: { x: 2.5, y: 1.5 }, dir: EAST as 0, item: "red-science-pack" }]), id: "src" }
+  place(base, src, 15, 29)
+  place(base, LABS, 34, 29)
+  const red = { id: connectionId("red"), from: { module: moduleId("src"), port: "out" }, to: { module: moduleId("labs"), port: "red" } }
+  const fed = runJob(newRoutingJob({ modules: [], connections: [red], center: { x: 30, y: 30 }, region: { x: 0, y: 0, w: 60, h: 60 } }, TIERS[0], base), terrain, F, POLICY, 100000)
+  eq(fed.phase, "done")
+  const m = findModule(fed.layout, "src")!
+  const way = portWayOut(fed.layout, terrain, SHORT, m, m.def.ports[0], 5, 30)
+  ok(way !== undefined, "out by a splitter on its belt and through the gap")
+  const shut = cloneLayout(fed.layout)
+  place(shut, { ...box("plug", 1, 1, []), entities: [{ name: "underground-belt", x: 0.5, y: 0.5 }] } as unknown as ModuleDef, 25, 36)
+  eq(closedLanes(fed.layout, shut, terrain, SHORT, m).length, 0, "a maker with no room needs none")
+  fed.layout.roomy = { src: true }
+  eq(cloneLayout(fed.layout).roomy?.src, true, "a plan's copy knows it")
+  eq(closedLanes(fed.layout, shut, terrain, SHORT, m, true).length, 1, "one with room does")
 })
 run("lanes")

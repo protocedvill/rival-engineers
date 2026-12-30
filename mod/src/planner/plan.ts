@@ -16,12 +16,12 @@ import { mergeGoals } from "./merge"
 import * as TU from "./tunnel"
 import type { MergeGoal } from "./merge"
 import * as MV from "./move"
-import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, routesLand, RouteStep, tapTree, unmarkModule, raiseLine } from "./layout"
+import { bumpLayout, commitRoute, dependentRoutes, fillSoftUnits, findModule, findPort, LayoutState, layoutRevision, newLayout, portOutside, PortRef, portTag, portTile, pipeLine, pumpPoleLine, rerootTap, tapJoinIndex, ripRoute, Route, landsDownstream, pointFeeds, routeDangles, routesLand, RouteStep, tapTree, unmarkModule, raiseLine, routesFrom } from "./layout"
 import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch"
 import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, LANE_HOP, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
 import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicFront, organicPolicy } from "./policy"
 import { BuiltPole, newPoleJob, PoleJob, stepPlanPoles } from "./power"
-import { exposeTap, minTileCost, newSearch, portWayOut, PortWay, proveBeltClosed, retargetSearch, RouteRequest, Search, searchResult, stepSearch, tileCost, underPassable } from "./router"
+import { exposeTap, minTileCost, newSearch, portWayOut, PortWay, proveBeltClosed, retargetSearch, RouteRequest, Search, searchResult, stepSearch, tileCost, underPassable, wayOutWork } from "./router"
 import { newPipeSearch, pipeFailureNotes, provePipeSeal, proveStartEnclosed, stepPipeSearch, unknownFrontier } from "./pipe-router"
 import type { PipeCallbacks, PipeSearch, PipeStep } from "./pipe-router"
 import type { RouteFailure } from "./route-failure"
@@ -320,6 +320,8 @@ export interface PlanJob {
    * port is planned again keeping both.
    */
   laneKept?: Record<string, PortWay>
+  /** B634: how far the check of the base's lanes is (`guardLanes`): the next module, and the lanes found closed. */
+  laneCheck?: { at: number; sealed: LN.ClosedLane[] }
   /**
    * B432: the last complete plan, one that closes a port's lane. When the plan keeping the lanes fails, this one is taken
    * (`laneGiven`): a closed lane may be in nobody's way, a failed plan always is.
@@ -439,6 +441,7 @@ export function cloneLayout(l: LayoutState): LayoutState {
     mine: l.mine !== undefined ? copy(l.mine) : undefined,
     spans,
     laneSpans,
+    roomy: l.roomy,
     routes,
     routeOrder: [...l.routeOrder],
     poles: l.poles !== undefined ? l.poles.map((p) => ({ ...p })) : undefined,
@@ -612,19 +615,12 @@ function connection(job: PlanJob, id: string): ConnectionRequest {
 /** Routes already serving the same producer port (splitter taps branch off them). B23: compared against the
  * alias-resolved source — a request aliased onto a whole-patch base mine feeds from the base route's port. */
 function sameSource(job: PlanJob, from: PortRef, conn: string): string[] {
-  const out: string[] = []
   // B88: never the connection's own route (in the base when it is planned again) or what taps it: committing the new
   // route replaces that route in place and rips its taps, so a tap of them would be left tapping nothing.
   const own: Record<string, boolean> = {}
   for (const id of tapTree(job.layout, [routeId(`route:${conn}`)])) own[id] = true
-  for (const id of job.layout.routeOrder) {
-    if (own[id]) continue
-    // Routes of the base layout belong to earlier requests: compare the route's own source.
-    const r = job.layout.routes[id]
-    const src = r.tapOf === undefined ? r.from : job.layout.routes[r.tapOf]?.from
-    if (src !== undefined && src.module === from.module && src.port === from.port) out.push(id)
-  }
-  return out
+  // Routes of the base layout belong to earlier requests: compare the route's own source.
+  return routesFrom(job.layout, from.module, from.port).filter((id) => own[id] !== true)
 }
 
 /**
@@ -1789,13 +1785,23 @@ function placeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy
  * path"). Placement checks its modules (B45), but routes are only known now. When the routed plan seals such a lane,
  * it is planned again from the base with each sealed lane's way out reserved (`lane:<port>`: only routes to that port may
  * use it; undergrounds pass under it). B432: it was planned again only once, and in 13 of 30 lab inputs built over the
- * second plan closed one; now again for every port not kept yet. Returns true when it restarts.
+ * second plan closed one; now again for every port not kept yet. One module of the base a call (B634: with the makers with
+ * room, all at once took up to 2 s). Returns the work done, 0 once nothing is closed.
  */
-function guardLanes(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy): boolean {
-  if (job.laneBase === undefined || job.laneGiven === true) return false
+function guardLanes(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy): number {
+  if (job.laneBase === undefined || job.laneGiven === true) return 0
   const kept = job.laneKept ?? {}
-  const sealed = LN.closedLanes(job.laneBase, job.layout, terrain, policy).filter((l) => kept[l.tag] === undefined)
-  if (sealed.length === 0) return false
+  const check = (job.laneCheck ??= { at: 0, sealed: [] })
+  const was = job.laneBase.modules[check.at]
+  if (was !== undefined) {
+    const before = wayOutWork.units
+    for (const l of LN.closedLanes(job.laneBase, job.layout, terrain, policy, was, job.laneBase.roomy?.[was.id] === true)) if (kept[l.tag] === undefined) check.sealed.push(l)
+    check.at++
+    return 1 + wayOutWork.units - before
+  }
+  job.laneCheck = undefined
+  const sealed = check.sealed
+  if (sealed.length === 0) return 0
   job.unguarded = undefined
   job.unguarded = { ...job, laneKept: { ...kept } }
   for (const lane of sealed) kept[lane.tag] = lane.way
@@ -1843,7 +1849,7 @@ function guardLanes(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy): b
   job.newLaneTried = undefined
   job.evidence ??= []
   job.evidence.push({ kind: "route", subject: sealed.map((l) => l.tag).join(","), reason: "B57: walled in an open port lane; planned again keeping it clear", rip: false, windowScale: 1, expansions: 0 })
-  return true
+  return 1
 }
 
 /**
@@ -2083,14 +2089,20 @@ function endRouting(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy): n
     job.deferred[id as string] = n + 1
     job.queue.push(id as string)
   }
-  if (job.queue.length > 0) return 1
+  if (job.queue.length > 0) {
+    job.laneCheck = undefined
+    return 1
+  }
   let failed = false
   for (const [k] of pairs(job.failures)) if (k !== undefined) failed = true
   // D36: a plan that can't route without undergrounds still tries the same placement with them (the infinite case).
   if (failed) job.phase = job.request.compare?.undergrounds !== undefined && job.routingFailed === undefined ? "compare" : "failed"
-  else if (guardLanes(job, terrain, policy)) return 1
-  else if (guardNewLanes(job, terrain, policy)) return 1
-  else job.phase = job.request.compare !== undefined ? "compare" : job.request.poles !== undefined ? "poles" : "done"
+  else {
+    const guarded = guardLanes(job, terrain, policy)
+    if (guarded > 0) return guarded
+    if (guardNewLanes(job, terrain, policy)) return 1
+    job.phase = job.request.compare !== undefined ? "compare" : job.request.poles !== undefined ? "poles" : "done"
+  }
   if (failed) job.routingFailed = true
   return 0
 }

@@ -190,6 +190,11 @@ export interface LayoutState {
   spans: Record<string, UgSpan[]>
   /** P147: the underground stretches of the lanes kept for unused ports (`lane:<port>` in `reserved`), per line, by port tag. */
   laneSpans?: Record<string, { a: number; b: number; port: string }[]>
+  /**
+   * B634: the makers that can still take a consumer, by module id (`stage.ts` `roomyMakers`; set before a plan starts):
+   * a plan keeps a way out from the belts they have (`closedLanes`).
+   */
+  roomy?: Record<string, boolean>
   routes: Record<string, Route>
   routeOrder: RouteId[]
   /** Poles between modules (power.ts), occupying `occ` tiles tagged "x:<line>". */
@@ -720,6 +725,15 @@ export function lineKey(x: number, y: number, dir: number): string {
     V_LINES[x] = k
   }
   return k
+}
+
+/** The belts out of port `port` of module `module`, those that tap one of them included. */
+export function routesFrom(state: LayoutState, module: string, port: string): RouteId[] {
+  return state.routeOrder.filter((id) => {
+    const r = state.routes[id]
+    const src = r.tapOf === undefined ? r.from : state.routes[r.tapOf]?.from
+    return src !== undefined && src.module === module && src.port === port
+  })
 }
 
 /** P147: the lanes of other ports `route` takes ground of go: `settleLanes` finds each another way out. */

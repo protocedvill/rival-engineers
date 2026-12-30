@@ -19,7 +19,7 @@ import { BeltTier } from "./capacity"
 import { isLaneReservation, laneTag, portTag } from "./claim-tags"
 import { claimRouteTile, routeClaimConflict } from "./claims"
 import { ccw, cw, dirIndex, DX, DY, FREE, keyX, keyY, OWN, ROCK, TerrainView, tkey, TREE, UNKNOWN, WATER } from "./grid"
-import { bumpLayout, evictPoleLines, findModule, isPoleTag, layoutMargins, LayoutState, lineKey, PlacedModule, PortRef, portTile, Route, RouteStep, spanConflicts } from "./layout"
+import { bumpLayout, evictPoleLines, findModule, isPoleTag, layoutMargins, LayoutState, lineKey, PlacedModule, PortRef, portTile, Route, RouteStep, routesFrom, spanConflicts } from "./layout"
 import type { ModuleDef, Port } from "../modules/types"
 import { LayoutPolicy } from "./policy"
 import { joinTiles, tunnelSite } from "./tunnel"
@@ -113,7 +113,7 @@ export interface RouteRequest {
   keep?: Record<string, boolean>
   /** P147: lanes of unused ports a rip pass may not push aside: all (`true`), or those of these ports (tags). */
   holdLanes?: true | Record<string, unknown>
-  /** B432: no goal to reach: the search ends on the first tile this many steps (Manhattan) from its start (`portWayOut`). */
+  /** B432: no goal to reach: the search ends on the first tile this many steps (Manhattan) from its start, or from the box round the belts it may leave (`taps`) (`portWayOut`). */
   out?: number
 }
 
@@ -1385,6 +1385,13 @@ function markHeld(s: Search, st: number): number {
   return heldStamp
 }
 
+/** B432, B634: steps from (x, y) to where a way-out search starts: its port, or the box round the belts it may leave. */
+function stepsOff(s: Search, x: number, y: number): number {
+  const b = s.req.start === undefined ? s.sb : undefined
+  if (b === undefined) return math.abs(x - s.req.goal.x) + math.abs(y - s.req.goal.y)
+  return math.max(0, b.x1 - x, x - b.x2) + math.max(0, b.y1 - y, y - b.y2)
+}
+
 export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, budget: number): number {
   const req = s.req
   const w = policy.router
@@ -1424,7 +1431,7 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
     s.g[st] = g
     s.par[st] = parent
     s.mv[st] = mv
-    const from = math.abs(x - gx) + math.abs(y - gy)
+    const from = out !== undefined ? stepsOff(s, x, y) : math.abs(x - gx) + math.abs(y - gy)
     heapPush(s, st, g + (s.hw ?? 1) * s.hMin * (out !== undefined ? math.max(0, out - from) : from))
   }
   while (s.status === "running" && used < budget) {
@@ -1472,7 +1479,7 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
     if (x === gx && y === gy) continue
     const c = cost(x, y)
     if (out !== undefined) {
-      const from = math.abs(x - gx) + math.abs(y - gy)
+      const from = stepsOff(s, x, y)
       // Ground not explored yet is out, too: nothing is known to close it.
       if (c >= 0 ? from >= out : terrain.block(x, y) === UNKNOWN) {
         s.status = "found"
@@ -1593,12 +1600,16 @@ const WAY_OUT_ROOM = 10000
 /** Heuristic weight of a way-out search: whether there is one matters, not that it is the cheapest. */
 const WAY_OUT_WEIGHT = 3
 
+/** The work of all way-out searches so far, in planner units: a caller that spreads them over ticks reads the difference. */
+export const wayOutWork = { units: 0 }
+
 /**
  * B432 (user, 2026-12-30: "having the guard and the actual router use the same router"): the way a belt can take between
  * port `p` of module `m` and ground `need` steps off (or unexplored, or the far end of a large area), or undefined when the port is walled in. This is the router's own
  * search (its tiles, its undergrounds of `reach`, its rule that a route may not cross itself), run from the port
  * outwards: every move of a belt route is one backwards too, so an input's lane is judged the same way. `rip`: over
- * routes not built yet; `cross`: with tunnel crossings under others' belts too.
+ * routes not built yet; `cross`: with tunnel crossings under others' belts too. B634: an output that feeds a belt already
+ * leaves by a splitter on one of its belts, as a new consumer's belt does.
  */
 export function portWayOut(state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, m: PlacedModule, p: Port, reach: number, need: number, rip = false, cross = false): PortWay | undefined {
   const at = portTile(m, p)
@@ -1607,8 +1618,9 @@ export function portWayOut(state: LayoutState, terrain: TerrainView, policy: Lay
   const start = { x: at.x + DX[dir], y: at.y + DY[dir], dir }
   const tag = portTag(m.id, p.id)
   const ref = { module: m.id, port: p.id }
+  const trunks = p.kind === "belt-out" ? routesFrom(state, m.id, p.id) : []
   const req: RouteRequest = {
-    id: `way:${tag}`, conn: "", item: p.item ?? "", from: ref, to: ref, start, goal: { x: at.x, y: at.y, dir: into },
+    id: `way:${tag}`, conn: "", item: p.item ?? "", from: ref, to: ref, start: trunks.length === 0 ? start : undefined, taps: trunks.length > 0 ? trunks : undefined, goal: { x: at.x, y: at.y, dir: into },
     tier: { belt: "", underground: "", splitter: "", laneCapacity: 0, maxUnderground: reach },
     own: { [tag]: true, [laneTag(tag)]: true },
     tunnel: cross && reach >= 2 && (policy.router.tunnel ?? 0) > 0 ? { cost: policy.router.tunnel! } : undefined, out: need, holdLanes: true,
@@ -1624,7 +1636,7 @@ export function portWayOut(state: LayoutState, terrain: TerrainView, policy: Lay
   }
   const s = newSearch(state, terrain, policy, req, rip)
   s.hw = WAY_OUT_WEIGHT
-  while (s.status === "running") stepSearch(s, state, terrain, policy, 100000)
+  while (s.status === "running") wayOutWork.units += stepSearch(s, state, terrain, policy, 100000)
   if (s.status !== "found") {
     if (s.expansions < WAY_OUT_ROOM || s.far === undefined) return undefined
     s.found = s.far
