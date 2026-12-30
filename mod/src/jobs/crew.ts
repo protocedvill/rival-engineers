@@ -12,7 +12,6 @@ import {
   depsDone,
   distance,
   failJob,
-  getJob,
   fitMaterials,
   ItemCount,
   Job,
@@ -30,7 +29,7 @@ import {
   Board,
   activeOfKind,
 } from "./board"
-import { addClearJob, addPlaceJob, clearJobFor, factionSurface, spawnCrew } from "./faction"
+import { addPlaceJob, clearJobFor, factionSurface, spawnCrew } from "./faction"
 import { Holding, reserveAt, reserveKind, takeable, unreserveAt } from "./supply"
 import { recordCrewPlan, recordCrewSupply } from "./crew-diagnostics"
 
@@ -44,6 +43,7 @@ import { CrewMember, FactionState, JobPayload } from "./types"
 import { badSpotRects, recordBadSpot } from "./bad-spots"
 import { crewInsertable, orderRemoval, sweepOrders } from "./robot-orders"
 import { countEntities, countWork, findEntities } from "../work"
+import { placePendingGhosts } from "./pending-ghosts"
 import { tkey } from "../planner/grid"
 import { learnIsland, noteNoShore } from "../planner/terrain"
 import { nodeKey } from "./pockets"
@@ -763,64 +763,6 @@ export function placeUnboxGhosts(tick: number): void {
     addPlaceJob(faction, ghost, { priority: piecePriority(storage.factories?.[g.faction], pos.x, pos.y, config.powerFirstShare, POWER_JOB_PRIORITY, config.factoryBuildPriority) })
   }
   storage.unboxGhosts = keep
-}
-
-/** B102: each faction's `pendingGhosts` whose clear jobs are over get their ghost and place job. */
-export function placePendingGhosts(): void {
-  for (const name of storage.factionOrder) {
-    const faction = storage.factions[name]
-    const list = faction.pendingGhosts
-    if (list === undefined || list.length === 0) continue
-    const f = storage.factories?.[name]
-    const left: typeof list = []
-    for (const p of list) {
-      let waiting = false
-      for (const id of p.after) {
-        const j = getJob(faction.board, id)
-        if (j !== undefined && j.status !== "done" && j.status !== "failed") waiting = true
-      }
-      if (p.swap !== undefined) {
-        // B519: the belt is swapped in over the splitter. The line was dropped meanwhile, or the swap ended without its
-        // belt: the splitter is picked up as before.
-        const dropped = p.owner !== undefined && f !== undefined && f.layout.routes[p.owner as never] === undefined
-        if (waiting && !dropped) {
-          left.push(p)
-          continue
-        }
-        const surface = factionSurface(faction)
-        const stands = findEntities(surface, { name: p.name, position: { x: p.x, y: p.y }, force: faction.force, limit: 1 })[0]
-        if (!waiting && stands !== undefined && stands.direction === p.dir) continue
-        if (waiting) for (const id of p.after) failJob(faction.board, id, "its line was dropped", game.tick)
-        const old = p.swap
-        p.swap = undefined
-        if (old.valid) {
-          p.after = [(clearJobFor(faction, old) as typeof p.after[0] | undefined) ?? addClearJob(faction, old, p.priority)]
-          left.push(p)
-          continue
-        }
-        waiting = false
-      }
-      if (waiting) {
-        left.push(p)
-        continue
-      }
-      // B158: a piece held for a kept route must not come back if that route was dropped or rerouted away from the
-      // tile in the meantime; it would be an unplanned ghost with a job.
-      if (p.owner !== undefined && f !== undefined && f.layout.routes[p.owner as never] === undefined) {
-        // B158: the kept route was dropped; a piece held for it must not come back as an unplanned ghost. (Do not require
-        // the tile in `route.tiles`: while the splitter is cleared, the head tile is owned by the tap, not the trunk —
-        // the B102 splitter-hole case.)
-        log(`[rival-engineers] faction ${faction.name}: dropping the pending ${p.name} at ${p.x},${p.y}: ${p.owner} is gone`)
-        continue
-      }
-      const params: Record<string, unknown> = { name: "entity-ghost", inner_name: p.name, position: { x: p.x, y: p.y }, direction: p.dir, force: faction.force }
-      if (p.ioType !== undefined) params.type = p.ioType
-      const ghost = factionSurface(faction).create_entity(params as never)
-      log(`[rival-engineers] faction ${faction.name}: B102 puts ${p.name} back at ${p.x},${p.y} under a picked-up splitter${ghost === undefined ? ": ghost failed" : ""}`)
-      if (ghost !== undefined) addPlaceJob(faction, ghost, { priority: p.priority })
-    }
-    faction.pendingGhosts = left
-  }
 }
 
 function finishJob(faction: FactionState, member: CrewMember, job: CrewJob, action: ActionRecord | undefined, tick: number): void {

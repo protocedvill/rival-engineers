@@ -13,7 +13,7 @@ import { commitModule, findModule, newLayout, PlacedModule, portTile } from "../
 import { FactoryGoal, getFactory, rework, startFactory } from "../strategy/factory"
 import { dropEvictedPoleGhosts, dropPlannedPoles, dropPolesFromBuilding } from "../strategy/ghost-adopt"
 import { liftGhost, restoreGhost, restoreLifted } from "../strategy/lifted"
-import { placePendingGhosts } from "../jobs/crew"
+import { placePendingGhosts } from "../jobs/pending-ghosts"
 import { getConfig } from "../config"
 import { adoptPlannedPoles } from "../strategy/ghost-adopt"
 import { startBootstrap } from "../strategy/bootstrap"
@@ -27,7 +27,7 @@ import { polesNow, unpoweredModules } from "../planner/power"
 import { selectPolicy } from "../planner/policy"
 import { claimView, finishLines, layoutEntityKeys, PlannerEntry, pickUpLast, placeReplacementPoles, polesPending, PoleWait, stagedPolesPending, stampParts, startBuild, stepBuild, strayUnder } from "../planner/runtime"
 import { claim, complete, failJob, getJob } from "../jobs/board"
-import { addFillJob, clearJobFor } from "../jobs/faction"
+import { addFillJob, addUpgradeJob, clearJobFor } from "../jobs/faction"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { dumpEntities } from "../telemetry"
 import { stockRowWaits } from "../strategy/factory-report"
@@ -921,6 +921,45 @@ describe("M5a power and growth", () => {
     faction.pendingGhosts = [{ name: "transport-belt", x, y, dir: 0, after: [], priority: 90 }]
     placePendingGhosts()
     assert(s.find_entities_filtered({ ghost_name: "transport-belt", position: { x, y }, force: faction.force }).length === 1, "the legacy entry is restored")
+    destroyFaction(faction.name)
+  })
+
+  test("B635: a pending belt whose line is gone goes to the line that has the tile now", () => {
+    const lab = createLab(16)
+    const faction = createFaction(`b635-${game.tick}`, { position: at(lab, 0, 0), crew: 1, starterItems: {} })
+    const s = lab.surface
+    const x = math.floor(lab.origin.x)
+    const y = math.floor(lab.origin.y)
+    const pos = { x: x + 0.5, y: y + 0.5 }
+    const layout = newLayout()
+    const id = routeId("route:new")
+    layout.routes[id] = { id, conn: "new", item: "coal", to: { module: "m", port: "in" }, steps: [{ kind: "belt", x, y, dir: 1 }], tiles: [], spans: [], belt: "transport-belt", underground: "underground-belt", splitter: "splitter", length: 1 } as never
+    layout.routeOrder.push(id)
+    storage.factories ??= {}
+    storage.factories[faction.name] = { layout } as never
+    const ghosts = (): LuaEntity[] => s.find_entities_filtered({ ghost_name: "transport-belt", position: pos, force: faction.force })
+    const held = { name: "transport-belt", ...pos, dir: defines.direction.east, after: [], priority: 90, owner: "route:old" }
+    faction.pendingGhosts = [{ ...held }]
+    placePendingGhosts()
+    assert(ghosts().length === 1 && ghosts()[0].direction === defines.direction.east, "the new line's belt is asked for")
+    const jobs = Object.keys(faction.ghostJobs).length
+    faction.pendingGhosts = [{ ...held }]
+    placePendingGhosts()
+    assert(ghosts().length === 1 && Object.keys(faction.ghostJobs).length === jobs, "once")
+    // B519: a swap to the same belt is not stopped by the change of name.
+    ghosts()[0].destroy()
+    const splitter = s.create_entity({ name: "splitter", position: { x: x + 0.5, y: y + 1 }, direction: defines.direction.east, force: faction.force })!
+    const swap = addUpgradeJob(faction, splitter, "transport-belt", 90, pos)!
+    faction.pendingGhosts = [{ ...held, after: [swap], swap: splitter }]
+    placePendingGhosts()
+    assert(getJob(faction.board, swap)!.status === "open" && faction.pendingGhosts!.length === 1 && faction.pendingGhosts![0].owner === "route:new", "the swap goes on for the new line")
+    // Another piece than the swap's, and the splitter gone: the new line still gets its own.
+    splitter.destroy()
+    layout.routes[id].steps[0].dir = 2
+    faction.pendingGhosts = [{ ...held, after: [swap], swap: splitter }]
+    placePendingGhosts()
+    assert(ghosts().length === 1 && ghosts()[0].direction === defines.direction.south, "the new line's piece follows the ended swap")
+    delete storage.factories[faction.name]
     destroyFaction(faction.name)
   })
 
