@@ -106,7 +106,14 @@ export function boardDiagnostics(board: Board<unknown>, crew: Record<number, Dia
     delete visiting[id]
     visited[id] = true
   }
-  for (const id of board.active) walk(id)
+  for (const id of board.active) {
+    const job = board.jobs[id]
+    if (job !== undefined && job.deps.length === 0) {
+      visited[id] = true
+      continue
+    }
+    walk(id)
+  }
   return { invariants, jobs }
 }
 

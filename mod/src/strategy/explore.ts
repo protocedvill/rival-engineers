@@ -9,6 +9,7 @@ import { groundBetween, GroundAnswer, nearestTile } from "../planner/ground"
 import { freeOrePatches, freePatchRate } from "../planner/placement"
 import type { LayoutPolicy } from "../planner/policy"
 import * as RT from "../planner/runtime"
+import { fillReachTiles } from "../character/cliffs"
 import { landCutOff, requestArea, scanChunk, terrainView } from "../planner/terrain"
 import { BuildParts, partEntities } from "../planner/build-list"
 import { findModule, LayoutState } from "../planner/layout"
@@ -881,5 +882,5 @@ export function planCutOff(faction: FactionState, f: FactoryState, layout: Layou
     const c = storage.crew[id]?.character
     if (c !== undefined && c.valid) reach.push(c.position as { x: number; y: number })
   }
-  return landCutOff(t, partEntities(layout, parts), reach)
+  return landCutOff(t, partEntities(layout, parts), reach, fillReachTiles())
 }

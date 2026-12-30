@@ -237,6 +237,32 @@ test("B430: taps of taps on a handed-over tail become the replacement's too, und
   eq(checkLayoutIndexes(layout).problems.join("; "), "", "the layout's indexes agree")
 })
 
+test("B637: a trunk that only the old mine's own second belt joins is handed over once that belt is", () => {
+  // `lanes9` seed 1212121 (min 455): one pass left the trunk to the old mine's removal, and all that joined it went too.
+  const layout = newLayout()
+  const trunk: RouteStep[] = []
+  for (let x = 0; x < 10; x++) trunk.push({ kind: "belt", x, y: 0, dir: 1 })
+  commitRoute(layout, laid("route:old=>c.in", "old", "c", trunk, { conn: "old=>c.in" as ConnectionId }))
+  // The old mine's second belt splits off at x = 2 and joins the trunk again at x = 6; the new mine side-loads into it at x = 4.
+  const back = { x: 6, y: 0, dir: 1, x2: 6, y2: -1 }
+  const second: RouteStep[] = [{ kind: "splitter", x: 2, y: 0, x2: 2, y2: -1, dir: 1 }]
+  for (let x = 3; x < 6; x++) second.push({ kind: "belt", x, y: -1, dir: 1 })
+  second.push({ kind: "splitter", ...back })
+  commitRoute(layout, laid("route:old+2=>c.in", "old", "c", second, { conn: "old+2=>c.in" as ConnectionId, tapOf: "route:old=>c.in" as RouteId, mergeSplitter: back }))
+  const merge: RouteStep[] = []
+  for (let y = -5; y < -1; y++) merge.push({ kind: "belt", x: 4, y, dir: 2 })
+  commitRoute(layout, laid("route:new=>c.in", "new", "c", merge, { conn: "new=>c.in" as ConnectionId, merge: { x: 4, y: -1, dir: 1, side: "left" } }))
+  const handed = handOver(layout, "old")
+  eq(layout.routeOrder.some((id) => layout.routes[id].from?.module === "old"), false, "nothing is left for the old mine's removal to take")
+  eq(handed.dangling.length, 0, "and no line joins nothing")
+  const now = handed.renamed["route:old=>c.in"]
+  eq(layout.routes[now]?.from?.module ?? "-", "new", "the trunk's name leads to the new mine's line")
+  eq(handed.renamed["route:old+2=>c.in"] ?? "-", now, "so does the second belt's")
+  eq(layout.routeOcc[tkey(9, 0)] ?? "-", now, "the belt to the consumer stays")
+  eq(layout.routeOcc[tkey(1, 0)] ?? "-", "-", "the trunk's first part goes")
+  eq(checkLayoutIndexes(layout).problems.join("; "), "", "the layout's indexes agree")
+})
+
 test("B507: a removed producer's connections go to the producer that took its belts over", () => {
   const { layout } = joinedForTap(5)
   const g = newGraph()

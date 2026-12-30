@@ -1587,12 +1587,22 @@ function enqueueTrip(faction: FactionState, member: CrewMember, jobs: CrewJob[])
  */
 function coveredItems(board: FactionState["board"], held: Record<string, number>, tick: number, member: number): Record<string, boolean> {
   const keep: Record<string, boolean> = {}
+  // Perf: with no held items no job's materials can be covered; skip the active scan (most plans after a deposit).
+  let any = false
+  for (const item in held) if (held[item] > 0) { any = true; break }
+  if (!any) return keep
   for (const id of board.active) {
     const job = board.jobs[id]
-    if (job.materials.length === 0 || isSelfJob(job) || !isReady(board, job, tick) || !hasMaterials(job, held)) continue
+    const mats = job.materials
+    if (mats.length === 0 || isSelfJob(job)) continue
+    // Check the pocket's materials first: most open jobs need items the member does not carry, and then isReady
+    // (dependency walk) is not needed.
+    let covered = true
+    for (const m of mats) if ((held[m.item] ?? 0) < m.count) { covered = false; break }
+    if (!covered || !isReady(board, job, tick)) continue
     // Review fix (D82 b): another member's equip job is not this member's to keep items for: they go to the depot.
     if (job.payload.kind === "equip" && job.payload.member !== member) continue
-    for (const m of job.materials) keep[m.item] = true
+    for (const m of mats) keep[m.item] = true
   }
   return keep
 }

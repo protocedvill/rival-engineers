@@ -417,41 +417,69 @@ export function learnIsland(t: TerrainState, at: Vec, reach: Vec[], tick: number
   return tiles
 }
 
-/** B448: later plans read the land `found` as water. */
-function rememberIsland(t: TerrainState, found: Ground): void {
-  const isle = (t.isle ??= {})
-  delete groundMemos[t.id]
-  for (const [k, c] of pairs(found)) {
-    const old = isle[k as number]
-    if (old === undefined || c === true) isle[k as number] = c
+/** Adds the tiles of `more` to `ground`. */
+function addGround(ground: Ground, more: Ground): void {
+  for (const [k, c] of pairs(more)) {
+    const old = ground[k as number]
+    if (old === undefined || c === true) ground[k as number] = c
     else if (old !== true) for (const [j] of pairs(c as Record<number, boolean>)) old[j as number] = true
   }
 }
 
+/** B448: later plans read the land `found` as water. */
+function rememberIsland(t: TerrainState, found: Ground): void {
+  delete groundMemos[t.id]
+  addGround((t.isle ??= {}), found)
+}
+
+/** Whether the tile is scanned and neither water nor off the map. */
+function landTile(t: TerrainState, x: number, y: number): boolean {
+  const cx = math.floor(x / 32)
+  const cy = math.floor(y / 32)
+  const c = t.chunks[tkey(cx, cy)]
+  if (c === undefined) return false
+  const b = c.block[(y - cy * 32) * 32 + (x - cx * 32)]
+  return b !== WATER && b !== UNKNOWN
+}
+
 /**
- * B629: the first of `points` on land nobody can walk to: known to be an island, or found to be one now, as after a
- * failed walk (`learnIsland`) but at once. Land at unscanned ground is not judged. Ground found to be no island is not
- * looked at again for the next points. Water under a point is filled by the build (D83), so it carries the crew across.
+ * B629: the first of `points` on land nobody can walk to, known to be an island or found to be one now, as after a failed
+ * walk (`learnIsland`) but at once. Land at unscanned ground is not judged. Water under a point is filled by the build
+ * (D83), so it carries the crew across; whether it can be filled is the planner's to say.
+ *
+ * B636 (user, in-session 2026-12-30: "build the islet fix first"): a piece within `build` tiles of ground the crew can
+ * walk to is built from there. And water to be filled is no land: seed 5387208's plans were refused 3,000 times for an
+ * "island" of the 3-4 tiles of water they were to fill, which was then remembered and could not be filled any more.
  */
-export function landCutOff(t: TerrainState, points: Vec[], reach: Vec[]): { x: number; y: number; tiles: number } | undefined {
+export function landCutOff(t: TerrainState, points: Vec[], reach: Vec[], build: number): { x: number; y: number; tiles: number } | undefined {
   const main: Ground = {}
   const fill: Record<number, boolean> = {}
   for (const p of points) fill[tkey(math.floor(p.x), math.floor(p.y))] = true
+  /** The tiles of the island around a land tile (0: a known one), undefined when the crew can walk there. */
+  const island = (x: number, y: number): number | undefined => {
+    if (onIsle(t, x, y)) return 0
+    if (inGround(main, x, y)) return undefined
+    const { found, tiles, unknown, open } = floodLand(t, x, y, main, fill)
+    if (!open && unknown.length === 0 && tiles > 0 && !reach.some((r) => inGround(found, math.floor(r.x), math.floor(r.y)))) return tiles
+    addGround(main, found)
+    return undefined
+  }
   for (const p of points) {
     const x = math.floor(p.x)
     const y = math.floor(p.y)
-    if (onIsle(t, x, y)) return { x, y, tiles: 0 }
-    if (inGround(main, x, y)) continue
-    const { found, tiles, unknown, open } = floodLand(t, x, y, main, fill)
-    if (!open && unknown.length === 0 && tiles > 0 && !reach.some((r) => inGround(found, math.floor(r.x), math.floor(r.y)))) {
-      rememberIsland(t, found)
-      return { x, y, tiles }
+    if (!landTile(t, x, y)) continue
+    const tiles = island(x, y)
+    if (tiles === undefined) continue
+    let near = false
+    for (let dy = -build; dy <= build && !near; dy++) {
+      for (let dx = -build; dx <= build && !near; dx++) {
+        if (dx * dx + dy * dy <= build * build && landTile(t, x + dx, y + dy) && island(x + dx, y + dy) === undefined) near = true
+      }
     }
-    for (const [k, c] of pairs(found)) {
-      const old = main[k as number]
-      if (old === undefined || c === true) main[k as number] = c
-      else if (old !== true) for (const [j] of pairs(c as Record<number, boolean>)) old[j as number] = true
-    }
+    if (near) continue
+    // Without the water to be filled.
+    if (tiles > 0) rememberIsland(t, floodLand(t, x, y).found)
+    return { x, y, tiles }
   }
   return undefined
 }
