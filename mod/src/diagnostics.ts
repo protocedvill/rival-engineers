@@ -32,10 +32,6 @@ export interface FactionDiagnostics {
   churn: ChurnFinding[]
 }
 
-function addUnique(into: number[], ids: number[]): void {
-  for (const id of ids) if (into.indexOf(id) < 0) into.push(id)
-}
-
 function goals(name: string): DiagnosticGoal[] {
   const out: DiagnosticGoal[] = []
   const factory = storage.factories?.[name]
@@ -44,14 +40,22 @@ function goals(name: string): DiagnosticGoal[] {
     if (goal.status === "done" || goal.status === "failed") continue
     const entry = goal.plan !== undefined ? storage.planner?.entries[goal.plan] : undefined
     const jobs: number[] = []
+    // Perf: plans can reference thousands of jobs; dedupe with a set instead of indexOf per id.
+    const seen: Record<number, boolean> = {}
+    const add = (ids: number[]): void => {
+      for (const id of ids) if (seen[id] !== true) {
+        seen[id] = true
+        jobs.push(id)
+      }
+    }
     if (entry?.build !== undefined) {
-      addUnique(jobs, entry.build.clearJobs)
-      addUnique(jobs, entry.build.placeJobs)
-      addUnique(jobs, entry.build.upgradeJobs ?? [])
+      add(entry.build.clearJobs)
+      add(entry.build.placeJobs)
+      add(entry.build.upgradeJobs ?? [])
     }
     if (goal.growBuild !== undefined) {
-      addUnique(jobs, goal.growBuild.clearJobs)
-      addUnique(jobs, goal.growBuild.placeJobs)
+      add(goal.growBuild.clearJobs)
+      add(goal.growBuild.placeJobs)
     }
     out.push({ id: goal.id, status: goal.status, plan: goal.plan, plannerPhase: entry?.phase, buildPhase: entry?.build?.phase ?? goal.growBuild?.phase, jobs, failures: entry?.job?.failures, evidence: entry?.job?.evidence, stats: entry?.job?.stats })
   }
@@ -101,8 +105,19 @@ export function factionDiagnostics(name: string, maxJobs = 64): FactionDiagnosti
       const entry = goal.plan !== undefined ? storage.planner?.entries[goal.plan] : undefined
       if ((goal.status === "planning" || (goal.status === "building" && goal.growBuild === undefined)) && goal.plan !== undefined && entry === undefined) diagnosed.invariants.push({ code: "goal-plan-missing", detail: `goal ${goal.id} references absent plan ${goal.plan}` })
       if (entry?.faction !== undefined && entry.faction !== name) diagnosed.invariants.push({ code: "goal-plan-faction", detail: `goal ${goal.id} plan ${entry.id} belongs to ${entry.faction}` })
-      const jobs: number[] = [...(entry?.build?.clearJobs ?? []), ...(entry?.build?.placeJobs ?? []), ...(entry?.build?.upgradeJobs ?? []), ...(goal.growBuild?.clearJobs ?? []), ...(goal.growBuild?.placeJobs ?? [])]
-      for (const v of goalJobInvariants([{ id: goal.id, status: goal.status, jobs }], (id) => faction.board.jobs[id as JobId] !== undefined)) diagnosed.invariants.push(v)
+      // The invariants only look at active goals; build their job list directly without spreading every array.
+      if (goal.status === "planning" || goal.status === "building") {
+        const jobs: number[] = []
+        const addJobs = (ids: number[] | undefined): void => { if (ids !== undefined) for (const id of ids) jobs.push(id) }
+        addJobs(entry?.build?.clearJobs)
+        addJobs(entry?.build?.placeJobs)
+        addJobs(entry?.build?.upgradeJobs)
+        if (goal.growBuild !== undefined) {
+          addJobs(goal.growBuild.clearJobs)
+          addJobs(goal.growBuild.placeJobs)
+        }
+        for (const v of goalJobInvariants([{ id: goal.id, status: goal.status, jobs }], (id) => faction.board.jobs[id as JobId] !== undefined)) diagnosed.invariants.push(v)
+      }
     }
     for (const [, node] of pairs(factory.graph.nodes)) if ((node.lifecycle === "building" || node.lifecycle === "built") && node.module !== undefined && findModule(factory.layout, node.id) === undefined && (node.alias === undefined || findModule(factory.layout, node.alias) === undefined)) diagnosed.invariants.push({ code: "logical-module-missing", detail: `node ${node.id} (${node.role}) is ${node.lifecycle} without layout module` })
   }
