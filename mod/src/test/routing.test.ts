@@ -739,14 +739,19 @@ describe("M4b routing", () => {
     assert(learnIsland(t, mid, [hub], T - 1 + ISLAND_LOOK_TICKS - 1) === undefined && t.isle === undefined, "one look a second")
     // B629: a finished plan asks at once, before anything is placed.
     const far = { x: o.x + 52, y: o.y }
-    assert(landCutOff(t, [hub, far], [hub]) === undefined && t.isle === undefined, "ground round the moat is one land")
-    assert(landCutOff(t, [hub, mid], [mid]) === undefined, "a member on it: reachable")
+    assert(landCutOff(t, [hub, far], [hub], 7) === undefined && t.isle === undefined, "ground round the moat is one land")
+    assert(landCutOff(t, [hub, mid], [mid], 7) === undefined, "a member on it: reachable")
     const bridge = []
     for (let x = -51; x <= -40; x++) bridge.push({ x: o.x + x + 0.5, y: o.y + 0.5 })
-    assert(landCutOff(t, [...bridge, mid], [hub]) === undefined && t.isle === undefined, "a line that fills the water leads there")
-    const cut = landCutOff(t, [hub, far, { x: shore.x + 0.5, y: shore.y + 0.5 }, mid], [hub])
-    assert(cut?.tiles === 90 * 90 && cut.x === shore.x && cut.y === shore.y, `the first piece on the island: ${cut?.x},${cut?.y} ${cut?.tiles}`)
-    assert(landCutOff(t, [mid], [hub])?.tiles === 0, "remembered")
+    assert(landCutOff(t, [...bridge, mid], [hub], 7) === undefined && t.isle === undefined, "a line that fills the water leads there")
+    // B636: from the other bank a piece on the shore is in build reach; water to be filled is no island.
+    const wet = { x: o.x + 46.5, y: o.y + 0.5 }
+    assert(landCutOff(t, [hub, { x: shore.x + 0.5, y: shore.y + 0.5 }], [hub], 7) === undefined && t.isle === undefined, "a piece within reach of the mainland is built from there")
+    assert(landCutOff(t, [wet, { x: wet.x + 1, y: wet.y }], [hub], 7) === undefined && t.isle === undefined, "water to be filled is not judged as land")
+    const cut = landCutOff(t, [hub, far, wet, { x: o.x + 45.5, y: o.y + 0.5 }, mid], [hub], 7)
+    assert(t.isle !== undefined && !terrainView(t).isle!(o.x + 45, o.y), "water beside the island can still be filled")
+    assert(cut?.tiles !== undefined && cut.tiles >= 90 * 90 && cut.x === mid.x && cut.y === mid.y, `the first piece on the island: ${cut?.x},${cut?.y} ${cut?.tiles}`)
+    assert(landCutOff(t, [mid], [hub], 7)?.tiles === 0, "remembered")
     t.isle = undefined
     const n = learnIsland(t, mid, [hub], T - 1 + ISLAND_LOOK_TICKS)
     assert(n === 90 * 90, `the island's tiles: ${n}`)

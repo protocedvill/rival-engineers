@@ -112,7 +112,9 @@ export const CLAIM_LOG_KEPT = 512
  * session-only cache key: a load starts a new Lua state, so the caches below are rebuilt from storage.
  */
 let activeEpoch = 0
-const kindLists = registerCache("board.kindLists", new Map<Board<unknown>, { epoch: number; kind: string; ids: number[] }>())
+// Perf: per-board active ids by job kind, maintained incrementally on add/remove (a late base has thousands of
+// open place jobs and the crew asks for the fuel list every tick).
+const kindLists = registerCache("board.kindLists", new Map<Board<unknown>, Record<string, number[]>>())
 
 export function newBoard<P>(): Board<P> {
   return {
@@ -147,6 +149,15 @@ export function addJob<P>(board: Board<P>, spec: JobSpec<P>, tick: number): Job<
   }
   board.jobs[id] = job
   board.active.push(id)
+  const km = kindLists.get(board)
+  if (km !== undefined) {
+    let list = km[job.kind]
+    if (list === undefined) {
+      list = []
+      km[job.kind] = list
+    }
+    list.push(id)
+  }
   activeEpoch++
   board.counters.added++
   return job
@@ -246,6 +257,15 @@ export function activeChanges(): number {
 function removeActive(board: Board<unknown>, id: number): void {
   const index = board.active.indexOf(id)
   if (index >= 0) board.active.splice(index, 1)
+  const km = kindLists.get(board)
+  if (km !== undefined) {
+    const job = board.jobs[id]
+    const list = job !== undefined ? km[job.kind] : undefined
+    if (list !== undefined) {
+      const at = list.indexOf(id)
+      if (at >= 0) list.splice(at, 1)
+    }
+  }
   activeEpoch++
 }
 
@@ -254,12 +274,25 @@ function removeActive(board: Board<unknown>, id: number): void {
  * the refuels every tick; scanning the whole active list (~900 clear jobs on a late base) cost ~0.4 ms a tick in game.
  */
 export function activeOfKind(board: Board<unknown>, kind: string): number[] {
-  const c = kindLists.get(board)
-  if (c !== undefined && c.epoch === activeEpoch && c.kind === kind) return c.ids
-  const ids: number[] = []
-  for (const id of board.active) if (board.jobs[id].kind === kind) ids.push(id)
-  kindLists.set(board, { epoch: activeEpoch, kind, ids })
-  return ids
+  let km = kindLists.get(board)
+  if (km === undefined) {
+    km = {}
+    for (const id of board.active) {
+      const k = board.jobs[id].kind
+      let list = km[k]
+      if (list === undefined) {
+        list = []
+        km[k] = list
+      }
+      list.push(id)
+    }
+    kindLists.set(board, km)
+  }
+  const ids = km[kind]
+  if (ids !== undefined) return ids
+  const empty: number[] = []
+  km[kind] = empty
+  return empty
 }
 
 /** Marks a claimed job done by its claimant. Returns false if `member` does not hold the claim. */
