@@ -26,7 +26,7 @@ import { supplyStock, takeable } from "../jobs/supply"
 import { claimOreField } from "../world/claims"
 import { at, createLab, Lab } from "./lab"
 import { followRoute } from "./route-lab"
-import { deferUntilSwapped, getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBelts } from "../planner/runtime"
+import { pickUpLast, getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBelts } from "../planner/runtime"
 import { FactoryGoal, growNode, growNow, reroute, startFactory, updateGrowing, upgradeUnfinished } from "../strategy/factory"
 import { getConfig } from "../config"
 import { openJobStocked } from "../strategy/upgrade-wait"
@@ -414,6 +414,9 @@ describe("faction conflicts", () => {
       failJob(a.board, id, "test", game.tick)
     }
     const look = (): void => updateGrowing({ faction: a, f, force: game.forces[a.force], config: getConfig(), surface: lab.surface, tick: game.tick, entities: {}, waiting: [] } as never, f.goals[0])
+    look()
+    assert(b.phase === "poles" && clearJobFor(a, old[0]) === undefined, "B624: not before the last new pieces are in stock")
+    for (const id in a.cutParts) a.cutParts![id].ready = true
     look()
     assert(b.phase === "clear" && b.cut === true, `the switch (${b.phase})`)
     const waits: Record<number, boolean> = {}
@@ -1945,7 +1948,7 @@ function tapRoute(id: string, unbuilt: boolean, abandon = false, abandonTrunk = 
         }
         assert(tierSwaps.length > 0, "the trunk has tier swaps")
         build.upgradeJobs = [...tierSwaps]
-        deferUntilSwapped(f, build, [belts[0]], game.tick, job.layout)
+        pickUpLast(f, build, [belts[0]], game.tick, job.layout)
       }
       building = true
       return

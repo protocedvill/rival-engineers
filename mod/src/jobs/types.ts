@@ -58,6 +58,8 @@ export interface FactionState {
   deconOrders?: { job: JobId; target: LuaEntity }[]
   /** B591: old mines that keep producing until their consumers' new line stands. */
   handovers?: import("./held").Handover[]
+  /** B624: what closes a line a build is about to cut, by plan or goal id (`cut-parts.ts`). */
+  cutParts?: Record<string, import("./cut-parts").CutParts>
   name: string
   /** Where the crew spawned; dead members respawn here (crew respawn, user in-session 2026-12-17). */
   spawn?: MapPosition
