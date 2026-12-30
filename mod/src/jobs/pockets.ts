@@ -23,8 +23,16 @@ export const POCKET_ESCAPE = 6
 const STEP = 0.5
 const EPS = 1e-6
 
-/** Whether the walkable ground around `spot` is a pocket the pathfinder cannot enter (or the spot is not walkable). */
-export function inPocket(spot: Pos, blockers: Rect[], clearance = POCKET_CLEARANCE, escape = POCKET_ESCAPE): boolean {
+/** B630: the key of a half-tile grid node. */
+export function nodeKey(p: Pos): string {
+  return `${Math.floor(p.x / STEP + 0.5)},${Math.floor(p.y / STEP + 0.5)}`
+}
+
+/**
+ * Whether the walkable ground around `spot` is a pocket the pathfinder cannot enter (or the spot is not walkable). `shut`
+ * gets the pocket's nodes (`nodeKey`): every spot among them is in the same pocket.
+ */
+export function inPocket(spot: Pos, blockers: Rect[], clearance = POCKET_CLEARANCE, escape = POCKET_ESCAPE, shut?: Record<string, boolean>): boolean {
   // Index blockers by the tiles they touch, so each node checks only its neighbourhood.
   const byTile: Record<string, Rect[]> = {}
   for (const r of blockers) {
@@ -73,6 +81,10 @@ export function inPocket(spot: Pos, blockers: Rect[], clearance = POCKET_CLEARAN
       seen[k] = true
       if (walkable(spot.x + ni * STEP, spot.y + nj * STEP)) queue.push([ni, nj])
     }
+  }
+  if (shut !== undefined) {
+    shut[nodeKey(spot)] = true
+    for (const [i, j] of queue) shut[nodeKey({ x: spot.x + i * STEP, y: spot.y + j * STEP })] = true
   }
   return true
 }

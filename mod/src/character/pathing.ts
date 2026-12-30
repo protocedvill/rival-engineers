@@ -45,9 +45,10 @@ export function onPathRequestFinished(event: OnScriptPathRequestFinishedEvent): 
 
 /**
  * B176: whether a standing spot is in a pocket the pathfinder cannot enter (`jobs/pockets.ts`): what a character
- * collides with around it (entities other than characters, water), within the flood's reach.
+ * collides with around it (entities other than characters, water), within the flood's reach. B630: `planned` pieces
+ * count as standing; `shut` gets the pocket's nodes.
  */
-export function spotInPocket(surface: LuaSurface, p: MapPosition): boolean {
+export function spotInPocket(surface: LuaSurface, p: MapPosition, planned: Rect[] = [], shut?: Record<string, boolean>): boolean {
   const r = POCKET_ESCAPE + 1
   const area: [[number, number], [number, number]] = [[p.x - r, p.y - r], [p.x + r, p.y + r]]
   const rects: Rect[] = []
@@ -57,6 +58,7 @@ export function spotInPocket(surface: LuaSurface, p: MapPosition): boolean {
     rects.push({ x1: b.left_top.x, y1: b.left_top.y, x2: b.right_bottom.x, y2: b.right_bottom.y })
   }
   for (const t of surface.find_tiles_filtered({ area, collision_mask: ["player", "water_tile"] })) rects.push({ x1: t.position.x, y1: t.position.y, x2: t.position.x + 1, y2: t.position.y + 1 })
-  return inPocket(p, rects)
+  for (const b of planned) if (b.x1 < p.x + r && b.x2 > p.x - r && b.y1 < p.y + r && b.y2 > p.y - r) rects.push(b)
+  return inPocket(p, rects, undefined, undefined, shut)
 }
 

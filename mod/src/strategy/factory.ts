@@ -1672,11 +1672,6 @@ function clearObstacles(ctx: Ctx, w: { clearJobs: IDS.JobId[]; add: EntitySpec[]
   return queued
 }
 
-/** Tiles per tick. */
-function beltSpeed(belt: string): number {
-  return prototypeFacts.entity(belt)?.beltSpeed ?? 0.03125
-}
-
 /** B354: the `routes` (and those hanging off them) that break the layout's own connection rules, and what the first two break. */
 function brokenRoutes(layout: LayoutState, routes: IDS.RouteId[]): { broken: IDS.RouteId[]; first: string[] } {
   const mine: Record<string, boolean> = {}
@@ -1848,7 +1843,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
   // B375: edges whose routes this build placed are measured again before any remedy judges them.
   const rebuilt: Record<string, boolean> = {}
   for (const s of b.add) rebuilt[s.owner] = true
-  LG.markEdgesBuilt(ctx.f.graph, rebuilt, ctx.tick, (rids) => LO.itemWay(ctx.f.layout, rids, beltSpeed))
+  LG.markEdgesBuilt(ctx.f.graph, rebuilt, ctx.tick, (rids) => LO.itemWay(ctx.f.layout, rids, RT.beltSpeed))
   if (g.growth !== undefined) rebuilt[g.growth.node] = true
   EX.recountBuilt(ctx, rebuilt)
   if (g.growth === undefined) {
@@ -2476,6 +2471,17 @@ function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
     planGoal(ctx, g)
     return
   }
+  // B629: on land nobody can walk to? Asked before anything is placed.
+  const cut = EX.planCutOff(ctx.faction, f, prepared.delta.layout, prepared.delta.add)
+  if (cut !== undefined) {
+    log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} discards plan ${entry.id}: the land at ${math.floor(cut.x)},${math.floor(cut.y)} is an island of ${cut.tiles} tiles nobody can walk to (B629)`)
+    RT.removePlan(entry.id)
+    g.plan = undefined
+    g.reason = `on an island at ${math.floor(cut.x)},${math.floor(cut.y)}`
+    if (g.attempts >= MAX_PLAN_ATTEMPTS) transitionGoal(g, "failed")
+    else planGoal(ctx, g)
+    return
+  }
   adoptPlan(ctx, g, prepared.delta)
 }
 
@@ -2965,7 +2971,15 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
       const j = getJob(ctx.faction.board, id)
       return j?.status === "failed" && j.failure === "no-path"
     })))
-    const again = (stuckRound(ctx, g, left.length) || cutOff) && (g.repairs ?? 0) < ctx.config.conflictMaxRepairs
+    const stuck = stuckRound(ctx, g, left.length)
+    // B628 (user-approved in-session 2026-12-30): all that is missing is poles: what stands stays, and the goal is built.
+    // The upkeep keeps placing the poles (B219), and the reconciler re-places a power line that lacks one (B282).
+    if (stuck && !cutOff && !left.some((gh) => gh.ghost_type !== "electric-pole")) {
+      log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} (${g.kind}) lacks only ${left.length} pole(s): what it built stays, the upkeep goes on with them (B628)`)
+      finishGoal(ctx, g, entry)
+      return
+    }
+    const again = (stuck || cutOff) && (g.repairs ?? 0) < ctx.config.conflictMaxRepairs
     // B545: a try that meets a plan in progress is made at the next round, not `build-stuck-rounds` rounds later.
     if (again && planning(ctx.f) !== undefined) g.stuck = ctx.config.buildStuckRounds
     if (GH.rebuildTurn(ctx.f, g.id, again, planning(ctx.f) !== undefined, ctx.tick)) {
@@ -2994,6 +3008,13 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
     replanGhosts(ctx, g, b, left, entry.job?.layout ?? ctx.f.layout)
     return
   }
+  finishGoal(ctx, g, entry)
+}
+
+/** A goal's build stands: its nodes and edges are built, and its plan is done with. */
+function finishGoal(ctx: Ctx, g: FactoryGoal, entry: NonNullable<ReturnType<typeof RT.getPlannerEntry>>): void {
+  const f = ctx.f
+  const b = entry.build!
   GH.rebuildTurn(ctx.f, g.id, false, false, ctx.tick)
   transitionGoal(g, "done")
   g.builtTick = ctx.tick
@@ -3001,7 +3022,7 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
   // before its belts stood judged them, and a 1037-piece reroute started three minutes after they were built.
   const builtRoutes: Record<string, boolean> = {}
   for (const rid of b.parts?.routes ?? entry.job?.layout.routeOrder ?? []) builtRoutes[rid] = true
-  LG.markEdgesBuilt(f.graph, builtRoutes, ctx.tick, (rids) => LO.itemWay(f.layout, rids, beltSpeed))
+  LG.markEdgesBuilt(f.graph, builtRoutes, ctx.tick, (rids) => LO.itemWay(f.layout, rids, RT.beltSpeed))
   for (const n of g.nodes) {
     const node = f.graph.nodes[n.id]
     if (node !== undefined && !GH.growingNode(f, n.id)) {

@@ -112,7 +112,9 @@ export const CLAIM_LOG_KEPT = 512
  * session-only cache key: a load starts a new Lua state, so the caches below are rebuilt from storage.
  */
 let activeEpoch = 0
-const kindLists = registerCache("board.kindLists", new Map<Board<unknown>, { epoch: number; kind: string; ids: number[] }>())
+// Perf: per-board active ids by job kind, maintained incrementally on add/remove (a late base has thousands of
+// open place jobs and the crew asks for the fuel list every tick).
+const kindLists = registerCache("board.kindLists", new Map<Board<unknown>, Record<string, number[]>>())
 
 export function newBoard<P>(): Board<P> {
   return {
@@ -147,6 +149,15 @@ export function addJob<P>(board: Board<P>, spec: JobSpec<P>, tick: number): Job<
   }
   board.jobs[id] = job
   board.active.push(id)
+  const km = kindLists.get(board)
+  if (km !== undefined) {
+    let list = km[job.kind]
+    if (list === undefined) {
+      list = []
+      km[job.kind] = list
+    }
+    list.push(id)
+  }
   activeEpoch++
   board.counters.added++
   return job
@@ -246,6 +257,15 @@ export function activeChanges(): number {
 function removeActive(board: Board<unknown>, id: number): void {
   const index = board.active.indexOf(id)
   if (index >= 0) board.active.splice(index, 1)
+  const km = kindLists.get(board)
+  if (km !== undefined) {
+    const job = board.jobs[id]
+    const list = job !== undefined ? km[job.kind] : undefined
+    if (list !== undefined) {
+      const at = list.indexOf(id)
+      if (at >= 0) list.splice(at, 1)
+    }
+  }
   activeEpoch++
 }
 
@@ -254,12 +274,25 @@ function removeActive(board: Board<unknown>, id: number): void {
  * the refuels every tick; scanning the whole active list (~900 clear jobs on a late base) cost ~0.4 ms a tick in game.
  */
 export function activeOfKind(board: Board<unknown>, kind: string): number[] {
-  const c = kindLists.get(board)
-  if (c !== undefined && c.epoch === activeEpoch && c.kind === kind) return c.ids
-  const ids: number[] = []
-  for (const id of board.active) if (board.jobs[id].kind === kind) ids.push(id)
-  kindLists.set(board, { epoch: activeEpoch, kind, ids })
-  return ids
+  let km = kindLists.get(board)
+  if (km === undefined) {
+    km = {}
+    for (const id of board.active) {
+      const k = board.jobs[id].kind
+      let list = km[k]
+      if (list === undefined) {
+        list = []
+        km[k] = list
+      }
+      list.push(id)
+    }
+    kindLists.set(board, km)
+  }
+  const ids = km[kind]
+  if (ids !== undefined) return ids
+  const empty: number[] = []
+  km[kind] = empty
+  return empty
 }
 
 /** Marks a claimed job done by its claimant. Returns false if `member` does not hold the claim. */
@@ -380,7 +413,8 @@ function overlaps(p: Pos, r: Rect): boolean {
  * The standing spot nearest to `from` from which every target is within `reach` (centre distance)
  * and that is outside every `avoid` rect. Candidates lie on a half-tile grid (tile centres and edges).
  * `isFree` is the runtime's collision check against real entities; it is called in order of preference
- * and at most `maxFreeChecks` times. Returns undefined if no candidate works.
+ * and at most `maxFreeChecks` times; spots `skip` names are passed over without a check. Returns undefined if no
+ * candidate works.
  */
 export function chooseStandingSpot(
   targets: Pos[],
@@ -389,6 +423,7 @@ export function chooseStandingSpot(
   reach: number,
   isFree?: (this: void, p: Pos) => boolean,
   maxFreeChecks = 12,
+  skip?: (this: void, p: Pos) => boolean,
 ): Pos | undefined {
   if (targets.length === 0) return undefined
   let minX = targets[0].x
@@ -439,6 +474,7 @@ export function chooseStandingSpot(
   })
   let checks = 0
   for (const c of candidates) {
+    if (skip !== undefined && skip(c.p)) continue
     if (!isFree) return c.p
     if (checks++ >= maxFreeChecks) break
     if (isFree(c.p)) return c.p
@@ -454,6 +490,10 @@ export interface BatchOptions<P> {
   isFree?: (this: void, p: Pos) => boolean
   /** More places not to stand, e.g. where other crew members stand or are heading. */
   extraAvoid?: Rect[]
+  /** B630: like `isFree`, with every piece still to be placed standing already; spots it takes are preferred. */
+  isOpen?: (this: void, p: Pos) => boolean
+  /** B630: spots `isOpen` is known to refuse (in a pocket it found): passed over without a check. */
+  isShut?: (this: void, p: Pos) => boolean
 }
 
 export interface Batch {
@@ -488,7 +528,9 @@ export function planBatch<P>(board: Board<P>, anchor: Job<P>, from: Pos, tick: n
   while (members.length > 0) {
     const targets: Pos[] = []
     for (const m of members) targets.push(m.pos)
-    const spot = chooseStandingSpot(targets, avoid, from, options.reach, options.isFree)
+    // B630: rather a spot the pieces still to be placed leave a way out of.
+    const open = options.isOpen !== undefined ? chooseStandingSpot(targets, avoid, from, options.reach, options.isOpen, undefined, options.isShut) : undefined
+    const spot = open ?? chooseStandingSpot(targets, avoid, from, options.reach, options.isFree)
     if (spot) {
       const ids: number[] = []
       for (const m of members) ids.push(m.id)

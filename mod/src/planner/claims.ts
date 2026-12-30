@@ -271,16 +271,6 @@ export function releaseSoftClaims(state: LayoutState, owner: string): number {
   return n
 }
 
-function hasModule(state: LayoutState, id: ModuleId): boolean {
-  for (const m of state.modules) if (m.id === id) return true
-  return false
-}
-
-function hasPoleLine(state: LayoutState, id: string): boolean {
-  for (const line of state.poleLines ?? []) if (line.id === id) return true
-  return false
-}
-
 /** Resolves `p:<module>.<port>` without assuming module ids contain no dots. */
 function reservationModule(state: LayoutState, tag: string): ModuleId | undefined {
   const raw = isLaneReservation(tag) ? string.sub(tag, 6) : tag
@@ -292,27 +282,44 @@ function reservationModule(state: LayoutState, tag: string): ModuleId | undefine
 /** Ownership-side invariants that complement layout.ts's canonical-to-index checks. */
 export function checkClaimOwners(state: LayoutState): string[] {
   const problems: string[] = []
+  // Perf: the tables hold many tiles; look owners up once instead of scanning the module/pole lists per tile.
+  const mods: Record<string, boolean> = {}
+  for (const m of state.modules) mods[m.id] = true
+  const poleLines: Record<string, boolean> = {}
+  for (const l of state.poleLines ?? []) poleLines[l.id] = true
+  const claims: Record<string, ReturnType<typeof occupancyClaim>> = {}
   for (const [key, tag] of pairs(state.occ)) {
     const k = key as number
-    const claim = occupancyClaim(tag as string)
-    if (claim.kind === "module" && !hasModule(state, moduleId(claim.owner))) problems.push(`occ ${keyX(k)},${keyY(k)} names missing module ${claim.owner}`)
-    else if (claim.kind === "interaction" && !hasModule(state, moduleId(claim.owner))) problems.push(`occ ${keyX(k)},${keyY(k)} names missing interaction owner ${claim.owner}`)
-    else if (claim.kind === "pole-line" && !hasPoleLine(state, claim.owner)) problems.push(`occ ${keyX(k)},${keyY(k)} names missing pole line ${claim.owner}`)
+    const t = tag as string
+    let claim = claims[t]
+    if (claim === undefined) {
+      claim = occupancyClaim(t)
+      claims[t] = claim
+    }
+    if (claim.kind === "module" && mods[moduleId(claim.owner)] !== true) problems.push(`occ ${keyX(k)},${keyY(k)} names missing module ${claim.owner}`)
+    else if (claim.kind === "interaction" && mods[moduleId(claim.owner)] !== true) problems.push(`occ ${keyX(k)},${keyY(k)} names missing interaction owner ${claim.owner}`)
+    else if (claim.kind === "pole-line" && poleLines[claim.owner] !== true) problems.push(`occ ${keyX(k)},${keyY(k)} names missing pole line ${claim.owner}`)
   }
+  const owners: Record<string, boolean> = {}
   for (const [key, tag] of pairs(state.reserved)) {
     const raw = tag as string
     if (string.sub(raw, 1, 2) !== "p:" && string.sub(raw, 1, 7) !== "lane:p:") continue
-    if (reservationModule(state, raw) === undefined) problems.push(`reservation ${keyX(key as number)},${keyY(key as number)} names missing port owner ${raw}`)
+    let ok = owners[raw]
+    if (ok === undefined) {
+      ok = reservationModule(state, raw) !== undefined
+      owners[raw] = ok
+    }
+    if (!ok) problems.push(`reservation ${keyX(key as number)},${keyY(key as number)} names missing port owner ${raw}`)
   }
   for (const [key, owner] of pairs(state.mine ?? {})) {
-    if (!hasModule(state, moduleId(owner as string))) problems.push(`mine claim ${keyX(key as number)},${keyY(key as number)} names missing module ${owner as string}`)
+    if (mods[owner as string] !== true) problems.push(`mine claim ${keyX(key as number)},${keyY(key as number)} names missing module ${owner as string}`)
     // A mine claims its ground both hard (`mine`) and for its own growth (`soft`). Another module's soft claim left on
     // a mine tile is stale: growth cannot use it (the hard claim refuses) but it makes the tile look free to soft
     // queries, so report the disagreement instead of letting it accumulate.
     const soft = state.soft?.[key as number]
     if (soft !== undefined && soft !== owner) problems.push(`mine claim ${keyX(key as number)},${keyY(key as number)} owned by ${owner as string} is soft-claimed by ${soft as string}`)
   }
-  for (const [key, owner] of pairs(state.soft ?? {})) if (!hasModule(state, moduleId(owner as string))) problems.push(`soft claim ${keyX(key as number)},${keyY(key as number)} names missing module ${owner as string}`)
+  for (const [key, owner] of pairs(state.soft ?? {})) if (mods[owner as string] !== true) problems.push(`soft claim ${keyX(key as number)},${keyY(key as number)} names missing module ${owner as string}`)
   for (const [key] of pairs(state.softUnit ?? {})) if (state.soft?.[key as number] === undefined) problems.push(`soft unit ${keyX(key as number)},${keyY(key as number)} has no soft claim`)
   return problems
 }

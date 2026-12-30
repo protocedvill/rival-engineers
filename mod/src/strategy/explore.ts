@@ -9,10 +9,13 @@ import { groundBetween, GroundAnswer, nearestTile } from "../planner/ground"
 import { freeOrePatches, freePatchRate } from "../planner/placement"
 import type { LayoutPolicy } from "../planner/policy"
 import * as RT from "../planner/runtime"
-import { requestArea, scanChunk, terrainView } from "../planner/terrain"
-import { findModule } from "../planner/layout"
+import { fillReachTiles } from "../character/cliffs"
+import { landCutOff, requestArea, scanChunk, terrainView } from "../planner/terrain"
+import { BuildParts, partEntities } from "../planner/build-list"
+import { findModule, LayoutState } from "../planner/layout"
 import * as LG from "../planner/logical"
 import * as Arms from "./arms"
+import type { FactionState } from "../jobs/types"
 import type { FactoryGoal, FactoryState } from "./factory"
 
 // The knowledge-failure classifier lives in `shared/` (pure, T1-tested); re-exported here so the factory keeps using
@@ -865,4 +868,20 @@ export function exploreStep(ctx: ExploreCtx, hooks: ExploreHooks): void {
   ex.outposts++
   log(`[rival-engineers] faction ${ctx.faction.name}: EXPLORING (D62): radar outpost ${role} at ${target.x},${target.y} (arm ${Arms.ARM_NAMES[arm]}, outpost ${step + 1}) for ${ex.resource}`)
   ex.goal = goal
+}
+
+/**
+ * B629 (`cuts3` seed 1376111: 721 pieces built, then taken down): the first of `parts` on land that only water bounds
+ * and that holds neither the hub nor a crew member; undefined when there is none. Such land is remembered as an island
+ * (B448), so the goal's next plan keeps off it. Until now it was found out by the first failed walk there.
+ */
+export function planCutOff(faction: FactionState, f: FactoryState, layout: LayoutState, parts: BuildParts): { x: number; y: number; tiles: number } | undefined {
+  const t = storage.terrains?.[f.terrain]
+  if (t === undefined) return undefined
+  const reach: { x: number; y: number }[] = [f.center]
+  for (const id of faction.crew) {
+    const c = storage.crew[id]?.character
+    if (c !== undefined && c.valid) reach.push(c.position as { x: number; y: number })
+  }
+  return landCutOff(t, partEntities(layout, parts), reach, fillReachTiles())
 }
