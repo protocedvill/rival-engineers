@@ -1,0 +1,46 @@
+# How `factory.ts` would be split (proposed 2026-12-30, not approved; no code moved)
+
+`mod/src/strategy/factory.ts` is 4,502 lines, 4,044 once the repair code is out. It holds eleven separate jobs, and it is
+at the limit of names one Lua file may have (185 of 200), which is why new code there must be imported in odd ways.
+
+## The parts
+
+Sizes are for the version without repair code. Each file only calls files above it in the table, so nothing loads in a
+circle. This was checked by listing every call between the 90-odd functions, not by eye.
+
+| File | Lines | What goes there |
+|---|---|---|
+| `factory-state.ts` | ~420 | what a goal and a faction's factory are (the types), and the small questions everybody asks: is a plan running, what is built, end this goal |
+| `factory-design.ts` | ~310 | asking the design what the factory should look like now |
+| `upkeep.ts` | ~80 | keeping burners and boilers fuelled |
+| `goal-build.ts` | ~650 | seeing a build through: placing, blocked spots, reroutes, leftover ghosts, finishing |
+| `goal-grow.ts` | ~550 | growths and upgrades, from start to roll-back |
+| `goal-plan.ts` | ~960 | planning a goal: trying places, handling failures, taking the plan over |
+| `remedies.ts` | ~300 | measuring, and what the reconciler does about what it finds |
+| `goals.ts` | ~230 | which goal starts next |
+| `small-factories.ts` | ~70 | the early chest-fed cells and the radar |
+| `stalls.ts` | ~70 | noticing that nothing moves any more |
+| `factory-debug.ts` | ~130 | probes for tests and debugging |
+| `factory.ts` | ~200 | start-up, the regular think step, test hooks |
+
+Six functions move to a different job than the one they stand next to today, or the files would need each other:
+`canMakeEntity` to the design, `clearObstacles`, `retireTemp`, `powerEdges` and `claimModuleFields` to the build, `growNode`
+to the remedies.
+
+`goal-plan.ts` stays large because of two functions: `updatePlanning` (397 lines) and `adoptPlan` (232). Cutting those up
+changes code instead of moving it, so it would be a second step with its own review.
+
+## How
+
+1. Only after the open branches that change `factory.ts` are merged or dropped: repairs out, pole swap, lab lanes,
+   split-held. Each would otherwise have to be redone by hand. `proto/biters` and the performance branch also touch it;
+   they take the split over when they next update.
+2. Move text only: no renamed functions, no changed lines but imports. The check is that the moved lines, sorted, are
+   the same as before.
+3. The 28 files that import from `factory.ts` import from the new files directly. No forwarding file is left behind.
+4. All tests, then one game replayed from the start on the old and the new build: the logs must be the same line for
+   line, as nothing may change in play.
+
+## Not proposed
+
+`design.ts` (3,790 lines) and `plan.ts` (2,684) are also large, but each does one job. They are left alone here.
