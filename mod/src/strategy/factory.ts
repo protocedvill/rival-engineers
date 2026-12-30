@@ -1311,8 +1311,8 @@ function startUpgrade(ctx: Ctx, gr: NonNullable<GoalSpec["growth"]>): boolean {
     rounds: 0,
     growth: { node: gr.node, units: 0 },
   }
-  // Before the node counts for its new size: whether it runs flat out is measured against what stands. A swap is one job.
-  const priority = GH.growJobPriority(f, node, plan.swaps.length + plan.remove.length, ctx.config)
+  // Before the node counts for its new size: whether it runs flat out is measured against what stands.
+  const priority = GH.growJobPriority(f, node, ctx.config)
   f.goals.push(g)
   f.layout = plan.layout
   const m = LO.findModule(f.layout, gr.node)!
@@ -1582,7 +1582,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role} growth by ${gr.units} units would pick up ${plan.remove.length} entities, ${interrupts} of other flows (cap ${maxPickup}); planning a parallel provider instead (B242, B342)`)
     return false
   }
-  const priority = GH.growJobPriority(f, node, plan.remove.length + plan.add.length, ctx.config)
+  const priority = GH.growJobPriority(f, node, ctx.config)
   const g: FactoryGoal = {
     id: IDS.goalId(`g${f.nextGoal++}`),
     kind: "grow",
