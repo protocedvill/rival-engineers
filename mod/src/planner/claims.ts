@@ -1,7 +1,7 @@
 // Typed views, conflict queries and the paired write helpers over LayoutState's existing spatial indexes. The indexes
 // stay separate: this module gives them one ownership vocabulary without adding a second stored representation.
 
-import { interactionTag, isLaneReservation, isOwnPortReservation, isPoleTag, moduleTag, poleTag } from "./claim-tags"
+import { interactionTag, isLaneReservation, isOwnPortReservation, isPoleTag, laneTag, moduleTag, poleTag } from "./claim-tags"
 import { layoutClaimTag, moduleId } from "../shared/ids"
 import type { ModuleId, RouteId } from "../shared/ids"
 import { keyX, keyY } from "./grid"
@@ -53,11 +53,11 @@ function conflict(code: ClaimConflict["code"], claim: SpatialClaim): ClaimConfli
 }
 
 /** Claim rules for a belt route. Returns nothing on the common free/allowed path, avoiding diagnostic allocations. */
-export function routeClaimConflict(state: LayoutState, key: number, ownReservations: Record<string, boolean>, fromModule: string | undefined, toModule: string, ripRoutes: boolean, moveFixed = false): ClaimConflict | undefined {
+export function routeClaimConflict(state: LayoutState, key: number, ownReservations: Record<string, boolean>, fromModule: string | undefined, toModule: string, ripRoutes: boolean, moveFixed = false, pushLane = false): ClaimConflict | undefined {
   const occ = state.occ[key]
   if (occ !== undefined && !isPoleTag(occ)) return conflict("occupied", occupancyClaim(occ))
   const reserved = state.reserved[key]
-  if (reserved !== undefined && !ownReservations[reserved]) return conflict("reserved", reservationClaim(reserved))
+  if (reserved !== undefined && !ownReservations[reserved] && !(pushLane && isLaneReservation(reserved))) return conflict("reserved", reservationClaim(reserved))
   const mine = state.mine?.[key]
   if (mine !== undefined && mine !== fromModule && mine !== toModule) return conflict("mine-claimed", { kind: "mine-growth", owner: mine, strength: "hard", index: "mine" })
   const route = state.routeOcc[key]
@@ -184,11 +184,26 @@ export function releaseReservation(state: LayoutState, key: number, tag: string)
   return true
 }
 
-/** B57: drops a plan's temporary lane reservation, leaving any later reservation on that tile alone. */
-export function releaseLaneReservation(state: LayoutState, key: number): boolean {
-  if (!isLaneReservation(state.reserved[key])) return false
-  delete state.reserved[key]
-  return true
+/** P147: reserves a lane for port `port` (its tag): the free ones of `tiles`, and the underground stretches between them. */
+export function claimLane(state: LayoutState, port: string, tiles: number[], spans: { line: string; a: number; b: number }[]): void {
+  for (const k of tiles) if (state.routeOcc[k] === undefined) reserveFreeTile(state, k, laneTag(port))
+  if (spans.length === 0) return
+  const all = (state.laneSpans ??= {})
+  for (const s of spans) (all[s.line] ??= []).push({ a: s.a, b: s.b, port })
+}
+
+/** Drops the lanes of the ports `of` picks (by port tag). */
+export function dropLanes(state: LayoutState, of: (this: void, port: string) => boolean): void {
+  for (const [k, tag] of pairs(state.reserved)) {
+    if (isLaneReservation(tag as string) && of(string.sub(tag as string, 6))) delete state.reserved[k as number]
+  }
+  const all = state.laneSpans
+  if (all === undefined) return
+  for (const [line, list] of pairs(all)) {
+    const left = list.filter((s) => !of(s.port))
+    if (left.length === 0) delete all[line as string]
+    else all[line as string] = left
+  }
 }
 
 /** Adds a route tile claim. The route's own search has already cleared the tile. */

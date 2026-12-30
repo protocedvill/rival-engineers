@@ -16,11 +16,11 @@
 import { connectionId, routeId } from "../shared/ids"
 import type { RouteId } from "../shared/ids"
 import { BeltTier } from "./capacity"
-import { laneTag, portTag } from "./claim-tags"
+import { isLaneReservation, laneTag, portTag } from "./claim-tags"
 import { claimRouteTile, routeClaimConflict } from "./claims"
-import { ccw, cw, DX, DY, FREE, keyX, keyY, OWN, ROCK, TerrainView, tkey, TREE, UNKNOWN, WATER } from "./grid"
-import { bumpLayout, evictPoleLines, findModule, isPoleTag, LayoutState, lineKey, PlacedModule, PortRef, Route, RouteStep, spanConflicts } from "./layout"
-import type { ModuleDef } from "../modules/types"
+import { ccw, cw, dirIndex, DX, DY, FREE, keyX, keyY, OWN, ROCK, TerrainView, tkey, TREE, UNKNOWN, WATER } from "./grid"
+import { bumpLayout, evictPoleLines, findModule, isPoleTag, layoutMargins, LayoutState, lineKey, PlacedModule, PortRef, portTile, Route, RouteStep, spanConflicts } from "./layout"
+import type { ModuleDef, Port } from "../modules/types"
 import { LayoutPolicy } from "./policy"
 import { joinTiles, tunnelSite } from "./tunnel"
 import { proveSealFromGoal, SealOutcome, SealProof, SealTransport } from "./route-seal"
@@ -111,6 +111,10 @@ export interface RouteRequest {
    * each other in turn until one gives up: replay `m7-seed11-blue-wide`).
    */
   keep?: Record<string, boolean>
+  /** P147: lanes of unused ports a rip pass may not push aside: all (`true`), or those of these ports (tags). */
+  holdLanes?: true | Record<string, unknown>
+  /** B432: no goal to reach: the search ends on the first tile this many steps (Manhattan) from its start (`portWayOut`). */
+  out?: number
 }
 
 interface TapStart {
@@ -176,6 +180,9 @@ export interface Search {
    * self-crossing marks (`markHeld`). Absent (a search saved before it): every move is checked.
    */
   rt?: Record<number, number>
+  /** A way-out search (`RouteRequest.out`): its farthest state so far, and how far that is. */
+  far?: number
+  farOut?: number
   /** The window's margin and the box of its starts (and tapped routes) before it (`retargetSearch`). */
   m?: number
   sb?: { x1: number; y1: number; x2: number; y2: number }
@@ -327,6 +334,26 @@ function cellOf(s: Search, x: number, y: number): number {
   return math.floor((y - s.y0) / s.cell) * s.cellsW + math.floor((x - s.x0) / s.cell)
 }
 
+/** P147: whether this request may not push aside the lane of `port`. */
+function laneHeld(req: RouteRequest, port: string): boolean {
+  return req.holdLanes === true || (req.holdLanes !== undefined && req.holdLanes[port] !== undefined)
+}
+
+/** P147: how an underground from a to b on a line meets the lanes kept there: 0 none, 1 one it may push aside, -1 blocked. */
+function laneSpanAt(s: Search, list: { a: number; b: number; port: string }[], a: number, b: number): number {
+  let out = 0
+  for (const l of list) {
+    if (l.a > b || a > l.b || s.req.own[laneTag(l.port)]) continue
+    if (laneHeld(s.req, l.port)) return -1
+    if (!s.rip) {
+      s.ripHit = true
+      return -1
+    }
+    out = 1
+  }
+  return out
+}
+
 /**
  * Cost of a belt (or underground end) on a tile, or -1 if it can't go there. In rip mode, other routes' tiles cost
  * `rip` extra instead of blocking.
@@ -338,13 +365,16 @@ export function tileCost(state: LayoutState, terrain: TerrainView, policy: Layou
   const pole = isPoleTag(o)
   const occupant = state.routeOcc[k]
   const moving = rip && occupant !== undefined && req.move?.routes[occupant] === true && state.routes[occupant]?.fixed === true
-  if (routeClaimConflict(state, k, req.own, req.from?.module, req.to.module, rip, moving) !== undefined) return -1
+  const lane = state.reserved[k]
+  const push = rip && isLaneReservation(lane) && req.own[lane] !== true && !laneHeld(req, string.sub(lane, 6))
+  if (routeClaimConflict(state, k, req.own, req.from?.module, req.to.module, rip, moving, push) !== undefined) return -1
   // B33: a tile the route used twice is blocked on the retry. As an extra cost (`rip`) the retry found the same
   // self-crossing path whenever every detour cost more (seed 222's copper feed with undergrounds, three retries).
   if (req.avoid?.[k]) return -1
   const r = state.reserved[k]
   const w = policy.router
   let extra = pole ? policy.obstacles.poleEvict ?? 0 : 0
+  if (push) extra += w.rip
   // B58: a splitter tap may not rip up a route it could tap. Its trunk is the branch's only feed; if the search
   // crosses it here, it is ripped, the tap is committed alone and the re-routed trunk can cover the splitter.
   if (occupant !== undefined && rip && req.taps !== undefined && req.taps.indexOf(occupant) >= 0) return -1
@@ -575,7 +605,8 @@ export function newSearch(state: LayoutState, terrain: TerrainView, policy: Layo
   if (policy.router.mergeReuse === true) for (const g of req.mergeGoals ?? []) grow(g.x2 ?? g.x, g.y2 ?? g.y)
   const sb = x1 <= x2 ? { x1, y1, x2, y2 } : undefined
   grow(req.goal.x, req.goal.y)
-  const m = policy.router.margin * (req.windowMargin ?? 1)
+  // A way out: every tile within its distance, and an underground's exit from there.
+  const m = req.out !== undefined ? req.out + req.tier.maxUnderground + 2 : policy.router.margin * (req.windowMargin ?? 1)
   const w = policy.router
   const maxK = req.tier.maxUnderground
   const C = math.max(1, w.coarseCell ?? 8)
@@ -606,11 +637,11 @@ export function newSearch(state: LayoutState, terrain: TerrainView, policy: Layo
     m,
     sb,
   }
-  s.goalS = encode(s, req.goal.x, req.goal.y, sideHeading(req.goal.dir, req.goal.side))
+  s.goalS = req.out !== undefined ? -1 : encode(s, req.goal.x, req.goal.y, sideHeading(req.goal.dir, req.goal.side))
   for (const id of req.taps ?? []) for (const c of tapCandidates(state, terrain, policy, req, rip, id, s)) s.tapStarts.push(c)
   // A retry after "no path" runs the seal check to the end (`sealRetry`, 0: no cap): proving the pocket closed there
   // skips the wider windows, while a first search only pays the small cap.
-  const sealCap = (w.sealCheck ?? 0) <= 0 ? 0 : retry ? (w.sealRetry ?? 0) > 0 ? w.sealRetry! : math.huge : w.sealCheck!
+  const sealCap = req.out !== undefined || (w.sealCheck ?? 0) <= 0 ? 0 : retry ? (w.sealRetry ?? 0) > 0 ? w.sealRetry! : math.huge : w.sealCheck!
   if (sealCap > 0) s.seal = newSeal(s, state, terrain, policy, sealCap)
   s.sealFull = sealCap === math.huge
   // Two-level routing: a long connection searches cells first (`stepCoarse`), then tiles inside their corridor.
@@ -639,9 +670,12 @@ export function newSearch(state: LayoutState, terrain: TerrainView, policy: Layo
 /** Whether an underground from (x, y) heading d to the exit (ex, ey) may run there (the search's span rule). */
 function sealSpanOk(s: Search, state: LayoutState, x: number, y: number, ex: number, ey: number, d: number): boolean {
   const list = state.spans[lineKey(x, y, d)]
-  if (list === undefined) return true
+  const lanes = state.laneSpans?.[lineKey(x, y, d)]
+  if (list === undefined && lanes === undefined) return true
   const a = d % 2 === 1 ? math.min(x, ex) : math.min(y, ey)
   const b = d % 2 === 1 ? math.max(x, ex) : math.max(y, ey)
+  if (lanes !== undefined && laneSpanAt(s, lanes, a, b) < 0) return false
+  if (list === undefined) return true
   for (const sp of list) {
     if (sp.a <= b && a <= sp.b) {
       if (!s.rip && state.routes[sp.route]?.fixed !== true) s.ripHit = true
@@ -858,6 +892,7 @@ function sealForward(s: Search, seal: Seal, state: LayoutState, terrain: Terrain
   const dx = DX[d]
   const dy = DY[d]
   const list = state.spans[lineKey(x, y, d)]
+  const lanes = state.laneSpans?.[lineKey(x, y, d)]
   for (let k = 2; k <= maxK; k++) {
     work += ROUTER_MOVE_WORK
     if (!underPassable(state, terrain, policy, x + dx * (k - 1), y + dy * (k - 1))) break
@@ -870,6 +905,7 @@ function sealForward(s: Search, seal: Seal, state: LayoutState, terrain: Terrain
     const wx = x + dx * k
     const wy = y + dy * k
     if (!sealPass(s, seal, state, terrain, policy, wx, wy)) continue
+    if (lanes !== undefined && laneSpanAt(s, lanes, d % 2 === 1 ? math.min(x, wx) : math.min(y, wy), d % 2 === 1 ? math.max(x, wx) : math.max(y, wy)) < 0) continue
     if (list !== undefined && !spanListOk(s, state, list, d % 2 === 1 ? math.min(x, wx) : math.min(y, wy), d % 2 === 1 ? math.max(x, wx) : math.max(y, wy))) continue
     const ox = ex + dx
     const oy = ey + dy
@@ -918,6 +954,7 @@ function sealBackward(s: Search, seal: Seal, state: LayoutState, terrain: Terrai
   const dx = DX[d]
   const dy = DY[d]
   const list = state.spans[lineKey(px, py, d)]
+  const lanes = state.laneSpans?.[lineKey(px, py, d)]
   for (let k = 2; k <= maxK; k++) {
     work += ROUTER_MOVE_WORK
     if (!underPassable(state, terrain, policy, px - dx * (k - 1), py - dy * (k - 1))) break
@@ -930,6 +967,7 @@ function sealBackward(s: Search, seal: Seal, state: LayoutState, terrain: Terrai
     const wx = px - dx * k
     const wy = py - dy * k
     if (!sealPass(s, seal, state, terrain, policy, wx, wy)) continue
+    if (lanes !== undefined && laneSpanAt(s, lanes, d % 2 === 1 ? math.min(wx, px) : math.min(wy, py), d % 2 === 1 ? math.max(wx, px) : math.max(wy, py)) < 0) continue
     if (list !== undefined && !spanListOk(s, state, list, d % 2 === 1 ? math.min(wx, px) : math.min(wy, py), d % 2 === 1 ? math.max(wx, px) : math.max(wy, py))) continue
     sealAddR(seal, ((iy + rows) * W + ix) * 4 + d)
   }
@@ -1118,7 +1156,8 @@ function beltMovesBack(s: Search, state: LayoutState, terrain: TerrainView, poli
 function noteRip(s: Search, state: LayoutState, x: number, y: number, cost: number): number {
   if (cost < 0 && !s.rip && s.ripHit !== true) {
     const r = state.routeOcc[tkey(x, y)]
-    if (r !== undefined && state.routes[r]?.fixed !== true) s.ripHit = true
+    const lane = state.reserved[tkey(x, y)]
+    if ((r !== undefined && state.routes[r]?.fixed !== true) || (isLaneReservation(lane) && !laneHeld(s.req, string.sub(lane, 6)))) s.ripHit = true
   }
   return cost
 }
@@ -1142,7 +1181,7 @@ function seedFine(s: Search): void {
     if (s.g[st] !== undefined && s.g[st] <= g) return undefined
     s.g[st] = g
     s.mv[st] = mv
-    heapPush(s, st, g + (s.hw ?? 1) * s.hMin * (math.abs(x - req.goal.x) + math.abs(y - req.goal.y)))
+    heapPush(s, st, g + (s.hw ?? 1) * s.hMin * (req.out !== undefined ? req.out : math.abs(x - req.goal.x) + math.abs(y - req.goal.y)))
     return st
   }
   if (req.start) push(req.start.x, req.start.y, req.start.dir, 0, -1)
@@ -1352,6 +1391,7 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
   const maxK = req.tier.maxUnderground
   const gx = req.goal.x
   const gy = req.goal.y
+  const out = req.out
   let used = 0
   if (s.seal !== undefined) {
     used += stepSeal(s, state, terrain, policy, budget)
@@ -1384,7 +1424,8 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
     s.g[st] = g
     s.par[st] = parent
     s.mv[st] = mv
-    heapPush(s, st, g + (s.hw ?? 1) * s.hMin * (math.abs(x - gx) + math.abs(y - gy)))
+    const from = math.abs(x - gx) + math.abs(y - gy)
+    heapPush(s, st, g + (s.hw ?? 1) * s.hMin * (out !== undefined ? math.max(0, out - from) : from))
   }
   while (s.status === "running" && used < budget) {
     if (heapSize(s) === 0) {
@@ -1430,6 +1471,19 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
     // The goal tile is the port's own tile (inside its module): nothing is placed there and nothing continues.
     if (x === gx && y === gy) continue
     const c = cost(x, y)
+    if (out !== undefined) {
+      const from = math.abs(x - gx) + math.abs(y - gy)
+      // Ground not explored yet is out, too: nothing is known to close it.
+      if (c >= 0 ? from >= out : terrain.block(x, y) === UNKNOWN) {
+        s.status = "found"
+        s.found = cur
+        break
+      }
+      if (c >= 0 && from > (s.farOut ?? -1)) {
+        s.farOut = from
+        s.far = cur
+      }
+    }
     if (c < 0) continue
     const g = s.g[cur]
     // The self-crossing marks, only for moves whose stretch of path has every heading (`headingAges`): `wide`, every
@@ -1477,6 +1531,7 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
     }
     // Undergrounds: entered straight, exit k tiles ahead.
     const spans = maxK >= 2 ? state.spans[lineKey(x, y, d)] : undefined
+    const lanes = maxK >= 2 ? state.laneSpans?.[lineKey(x, y, d)] : undefined
     for (let k = 2; k <= maxK; k++) {
       used += ROUTER_MOVE_WORK
       const mx = x + DX[d] * (k - 1)
@@ -1488,6 +1543,11 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
       const ce = cost(ex, ey)
       if (ce < 0) continue
       let extra = 0
+      if (lanes !== undefined) {
+        const at = laneSpanAt(s, lanes, d % 2 === 1 ? math.min(x, ex) : math.min(y, ey), d % 2 === 1 ? math.max(x, ex) : math.max(y, ey))
+        if (at < 0) continue
+        extra = at * w.rip
+      }
       if (spans !== undefined) {
         const a = d % 2 === 1 ? math.min(x, ex) : math.min(y, ey)
         const b = d % 2 === 1 ? math.max(x, ex) : math.max(y, ey)
@@ -1509,7 +1569,7 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
         if (hit) {
           if (!s.rip && !fixed) s.ripHit = true
           if (!s.rip || fixed) continue
-          extra = w.rip + (moved ? req.move!.cost : 0)
+          extra += w.rip + (moved ? req.move!.cost : 0)
         }
       }
       if (wide && heldMark[(ey - keyTop(s)) * s.w + (ex - s.x0)] === held) continue
@@ -1518,6 +1578,59 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
     }
   }
   return used
+}
+
+/** B432: a port's way out: the tiles a belt would take, and the routes it would have to rip (`rip`). */
+export interface PortWay {
+  tiles: number[]
+  spans: { line: string; a: number; b: number }[]
+  victims: RouteId[]
+}
+
+/** States (four headings a tile) from which an enclosed area counts as open ground: an island or a peninsula, not a pocket. */
+const WAY_OUT_ROOM = 10000
+
+/** Heuristic weight of a way-out search: whether there is one matters, not that it is the cheapest. */
+const WAY_OUT_WEIGHT = 3
+
+/**
+ * B432 (user, 2026-12-30: "having the guard and the actual router use the same router"): the way a belt can take between
+ * port `p` of module `m` and ground `need` steps off (or unexplored, or the far end of a large area), or undefined when the port is walled in. This is the router's own
+ * search (its tiles, its undergrounds of `reach`, its rule that a route may not cross itself), run from the port
+ * outwards: every move of a belt route is one backwards too, so an input's lane is judged the same way. `rip`: over
+ * routes not built yet; `cross`: with tunnel crossings under others' belts too.
+ */
+export function portWayOut(state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, m: PlacedModule, p: Port, reach: number, need: number, rip = false, cross = false): PortWay | undefined {
+  const at = portTile(m, p)
+  const into = sideHeading(dirIndex(p.dir), p.side)
+  const dir = p.kind === "belt-in" ? cw(cw(into)) : into
+  const start = { x: at.x + DX[dir], y: at.y + DY[dir], dir }
+  const tag = portTag(m.id, p.id)
+  const ref = { module: m.id, port: p.id }
+  const req: RouteRequest = {
+    id: `way:${tag}`, conn: "", item: p.item ?? "", from: ref, to: ref, start, goal: { x: at.x, y: at.y, dir: into },
+    tier: { belt: "", underground: "", splitter: "", laneCapacity: 0, maxUnderground: reach },
+    own: { [tag]: true, [laneTag(tag)]: true },
+    tunnel: cross && reach >= 2 && (policy.router.tunnel ?? 0) > 0 ? { cost: policy.router.tunnel! } : undefined, out: need, holdLanes: true,
+  }
+  // B85: where the view does not open the modules' margin rings to belts (B439), a new module's ring is closed once built.
+  if (terrain.belt === undefined) {
+    req.avoid = {}
+    for (const [k] of pairs(layoutMargins(state))) if (req.own[state.reserved[k as number] ?? ""] !== true) req.avoid[k as number] = true
+  }
+  if (p.side !== undefined) {
+    const b = blockerTile({ x: at.x, y: at.y, dir: dirIndex(p.dir) })
+    ;(req.avoid ??= {})[tkey(b.x, b.y)] = true
+  }
+  const s = newSearch(state, terrain, policy, req, rip)
+  s.hw = WAY_OUT_WEIGHT
+  while (s.status === "running") stepSearch(s, state, terrain, policy, 100000)
+  if (s.status !== "found") {
+    if (s.expansions < WAY_OUT_ROOM || s.far === undefined) return undefined
+    s.found = s.far
+  }
+  const r = searchResult(s, state, policy)
+  return r.route !== undefined ? { tiles: r.route.tiles, spans: r.route.spans.map((x) => ({ line: x.line, a: x.span.a, b: x.span.b })), victims: r.victims.map((v) => routeId(v)) } : undefined
 }
 
 export interface RouteResult {

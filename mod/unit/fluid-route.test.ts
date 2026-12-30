@@ -2,11 +2,11 @@ import { ModuleDef, EAST, NORTH, Port, SOUTH } from "../src/modules/types"
 import { routeEntities } from "../src/planner/build-list"
 import { asciiTerrain, DX, DY, FREE, OWN, TerrainView, tkey } from "../src/planner/grid"
 import type { RouteStep } from "../src/planner/layout"
-import { checkLayout, commitModule, commitRoute, dependentRoutes, findModule, fluidJoinIndex, LayoutState, newLayout, PlacedModule, portTag, routesLand } from "../src/planner/layout"
-import { laneLeadsOut, layoutLaneGround, portLaneEnd, sealedInputs } from "../src/planner/placement"
+import { checkLayout, commitModule, commitRoute, dependentRoutes, fluidJoinIndex, LayoutState, newLayout, PlacedModule, routesLand } from "../src/planner/layout"
+import { sealedInputs } from "../src/planner/lanes"
 import { defPortSegment, fluidExtent } from "../src/planner/fluids"
 import { cloneLayout, ConnectionRequest, fluidSegments, newPlanJob, newRoutingJob, overlongSegment, overlongTaps, PlanRequest, pumpPoleSpot, runJob } from "../src/planner/plan"
-import { selectPolicy } from "../src/planner/policy"
+import { EARLY_COMPACT, selectPolicy } from "../src/planner/policy"
 import { planReroute } from "../src/planner/reroute"
 import { handOver, rerootInputs } from "../src/planner/orphans"
 import { unpoweredModules } from "../src/planner/power"
@@ -122,11 +122,11 @@ test("B613: a belt input whose only way out is a module's margin ring is not wal
   const open: TerrainView = { block: closed.block, belt: (x, y) => (end(x, y) || ring(x, y) ? FREE : OWN), ore: closed.ore }
   const belt = newLayout()
   place(belt, box("dst", 5, 5, [{ id: "in", kind: "belt-in", pos: { x: 0.5, y: 2.5 }, dir: EAST as 0, item: "iron-ore" }]), 10, 10)
-  eq(sealedInputs(belt, open, "dst", {}, 8).length, 0, "the router may lay the belt along the ring (B439)")
-  eq(sealedInputs(belt, closed, "dst", {}, 8).length, 1, "closed where the view does not open rings to belts")
+  eq(sealedInputs(belt, open, EARLY_COMPACT, "dst", {}, 8).length, 0, "the router may lay the belt along the ring (B439)")
+  eq(sealedInputs(belt, closed, EARLY_COMPACT, "dst", {}, 8).length, 1, "closed where the view does not open rings to belts")
   const pipe = newLayout()
   place(pipe, box("dst", 5, 5, [{ id: "in", kind: "pipe-in", pos: { x: 0.5, y: 2.5 }, dir: EAST as 0, item: "crude-oil" }]), 10, 10)
-  eq(sealedInputs(pipe, open, "dst", {}, 8).length, 1, "no pipe may use it")
+  eq(sealedInputs(pipe, open, EARLY_COMPACT, "dst", {}, 8).length, 1, "no pipe may use it")
 })
 
 test("B157 phase 3: a pipe lane is judged with pipe rules, not a belt's", () => {
@@ -142,12 +142,12 @@ test("B157 phase 3: a pipe lane is judged with pipe rules, not a belt's", () => 
   place(state, other, 6, 12)
   place(state, wallN, 8, 11)
   place(state, wallS, 8, 13)
-  ok(sealedInputs(state, asciiTerrain(rows), "dst", {}, 8).indexOf("in") >= 0, "another fluid's port moat seals the lane")
+  ok(sealedInputs(state, asciiTerrain(rows), EARLY_COMPACT, "dst", {}, 8).indexOf("in") >= 0, "another fluid's port moat seals the lane")
   const clean = newLayout()
   place(clean, dst, 10, 10)
   place(clean, wallN, 8, 11)
   place(clean, wallS, 8, 13)
-  eq(sealedInputs(clean, asciiTerrain(rows), "dst", {}, 8).length, 0, "without the water port the lane leads west, out")
+  eq(sealedInputs(clean, asciiTerrain(rows), EARLY_COMPACT, "dst", {}, 8).length, 0, "without the water port the lane leads west, out")
 
   // A 7-tile band west of the lane end: a pipe-to-ground span of 10 crosses it, a belt's 5 does not.
   const band = field(30, 30)
@@ -157,10 +157,12 @@ test("B157 phase 3: a pipe lane is judged with pipe rules, not a belt's", () => 
   place(bandState, wallN, 8, 11)
   place(bandState, wallS, 8, 13)
   const terrain = asciiTerrain(band)
-  eq(sealedInputs(bandState, terrain, "dst", {}, 8).length, 0, "the pipe hop crosses a 7-tile band")
-  const m = findModule(bandState, "dst")!
-  const belt = layoutLaneGround(bandState, terrain, portTag("dst", "in"))
-  eq(laneLeadsOut(portLaneEnd(m, m.def.ports[0]), belt.free, 8, belt.hop), false, "the belt hop does not")
+  eq(sealedInputs(bandState, terrain, EARLY_COMPACT, "dst", {}, 8).length, 0, "the pipe hop crosses a 7-tile band")
+  const beltState = newLayout()
+  place(beltState, box("dst", 5, 5, [{ id: "in", kind: "belt-in", pos: { x: 0.5, y: 2.5 }, dir: EAST as 0, item: "coal" }]), 10, 10)
+  place(beltState, wallN, 8, 11)
+  place(beltState, wallS, 8, 13)
+  eq(sealedInputs(beltState, terrain, EARLY_COMPACT, "dst", {}, 8).length, 1, "the belt hop does not")
 })
 
 test("B147 (seed 11 g154): never runs a plain pipe next to a module's own pipe on its edge", () => {

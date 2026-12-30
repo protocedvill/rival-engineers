@@ -863,56 +863,28 @@ export function portLaneEnd(m: PlacedModule, p: Port): LaneEnd {
 }
 
 /**
- * B51 / B57: the ground a lane of port `tag` may lead out over in a layout (not a module, route, mine claim or another
- * port's reservation; trees and rocks pass), and what its undergrounds may go under (anything but a module). `ring`: the tile is
- * a module's margin ring that is closed to it.
+ * B157: the ground a pipe lane of port `tag` may lead out over in a layout (not a module, route, mine claim, another
+ * port's reservation or a module's margin ring; trees and rocks pass; nor another fluid's line or port moat, `conflicts`),
+ * and what its undergrounds may go under (anything but a module). A belt's lane is the router's to judge (`lanes.ts`).
  */
-export function layoutLaneGround(state: LayoutState, terrain: TerrainView, tag: string, pipe?: { conflicts: Record<number, boolean>; hop: number }): { free: (this: void, x: number, y: number) => boolean; ring: (this: void, k: number) => boolean; hop: LaneHop } {
+export function pipeLaneGround(state: LayoutState, terrain: TerrainView, tag: string, conflicts: Record<number, boolean>): { free: (this: void, x: number, y: number) => boolean; hop: LaneHop } {
   const protectedLane = laneTag(tag)
-  // B85: a module's margin ring is own ground once built (reserved by the faction): not a way out. B613: except for a belt
-  // where the view opens the rings to belts (`TerrainView.belt`, B439), as the router reads them.
-  const margins = pipe !== undefined || terrain.belt === undefined ? layoutMargins(state) : undefined
-  const ring = (k: number): boolean => margins !== undefined && margins[k] === true
-  const conflicts = pipe?.conflicts
+  const margins = layoutMargins(state)
   const free = (x: number, y: number): boolean => {
     const k = tkey(x, y)
-    // B157: a pipe may not lead out through another fluid's line or port moat, not even on its own port reservation.
-    if (conflicts !== undefined && conflicts[k] === true) return false
+    if (conflicts[k] === true) return false
     if (laneClaimConflict(state, k, tag, protectedLane) !== undefined) return false
     const r = state.reserved[k]
     if (r === tag || r === protectedLane) return true
-    if (ring(k)) return false
-    const b = (pipe === undefined ? terrain.belt?.(x, y) : undefined) ?? terrain.block(x, y)
+    if (margins[k] === true) return false
+    const b = terrain.block(x, y)
     return b === FREE || b === TREE || b === ROCK
   }
   const under = (x: number, y: number): boolean => {
     const o = state.occ[tkey(x, y)]
     return !(o !== undefined && string.sub(o, 1, 2) === "m:") && terrain.block(x, y) !== UNKNOWN
   }
-  return { free, ring, hop: { under, max: pipe?.hop ?? LANE_HOP, state, pipe: pipe !== undefined } }
-}
-
-/** B57: the reservation tag of a protected lane's way out (a plan keeps it clear; see plan.ts `guardLanes`). */
-export { laneTag }
-
-/**
- * B51: the belt inputs of module `id` not in `fed` whose lane (from the approach tile) no longer leads `need` steps out
- * over ground a route could use (`layoutLaneGround`).
- */
-export function sealedInputs(state: LayoutState, terrain: TerrainView, id: string, fed: Record<string, boolean>, need: number): string[] {
-  const m = findModule(state, id)
-  const out: string[] = []
-  if (m === undefined) return out
-  const routes = fluidRouteMap(state)
-  const conflicts: Record<string, Record<number, boolean>> = {}
-  for (const p of m.def.ports) {
-    if ((p.kind !== "belt-in" && p.kind !== "pipe-in") || fed[p.id]) continue
-    let pipe: { conflicts: Record<number, boolean>; hop: number } | undefined
-    if (p.kind === "pipe-in" && p.item !== undefined) pipe = { conflicts: (conflicts[p.item] ??= fluidConflicts(state, p.item, routes)), hop: PIPE_LANE_HOP }
-    const g = layoutLaneGround(state, terrain, portTag(m.id, p.id), pipe)
-    if (!laneLeadsOut(portLaneEnd(m, p), g.free, need, g.hop)) out.push(p.id)
-  }
-  return out
+  return { free, hop: { under, max: PIPE_LANE_HOP, state, pipe: true } }
 }
 
 export function laneLeadsOut(start: LaneEnd, free: (this: void, x: number, y: number) => boolean, need: number, hop?: LaneHop, goal?: Vec, work?: { n: number }): boolean {

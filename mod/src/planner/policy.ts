@@ -45,6 +45,12 @@ export interface RouterWeights {
   mergeReuse?: boolean
   /** Search window margin around a connection's endpoints (tiles). */
   margin: number
+  /**
+   * B432: an unused port counts as reachable when the router finds a way from it to ground this many steps (Manhattan)
+   * off (`portWayOut`; 0: not checked). At 32 (`portEscape`, still the placement's quick test) the router called 14 of 30
+   * recorded walled-in lab inputs open, at 64 five, at 100 three, at 160 one.
+   */
+  laneEscape?: number
   /** Undergrounds may pass under module footprints. */
   underModules: boolean
   /**
@@ -339,6 +345,7 @@ export const EARLY_COMPACT: LayoutPolicy = {
     softClaim: 16,
     softClaimDecay: 0.5,
     sealCheck: 2000,
+    laneEscape: 160,
     sealRetry: 0,
     sideLoadLaneShare: 0.8,
     longRoute: 128,

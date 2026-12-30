@@ -10,8 +10,8 @@ import { ModuleDef, Port, Rate } from "../modules/types"
 import { DEFAULT_TIER_NAMES } from "./capacity"
 import { routeId } from "../shared/ids"
 import type { ConnectionId, LayoutClaimTag, ModuleId, PoleId, PoleLineId, RouteId } from "../shared/ids"
-import { claimInteractionTile, claimMineTile, claimModuleTile, claimPoleTile, claimRouteTile, claimSoftTile, releaseInteractionTile, releaseMineClaims, releaseModuleTile, releasePoleTile, releaseReservation, releaseRouteTile, releaseSoftClaims, reserveFreeTile, reserveTile } from "./claims"
-import { isPoleTag, moduleTag, poleTag, portTag } from "./claim-tags"
+import { claimInteractionTile, claimMineTile, claimModuleTile, claimPoleTile, claimRouteTile, claimSoftTile, dropLanes, releaseInteractionTile, releaseMineClaims, releaseModuleTile, releasePoleTile, releaseReservation, releaseRouteTile, releaseSoftClaims, reserveFreeTile, reserveTile } from "./claims"
+import { isLaneReservation, isOwnPortReservation, isPoleTag, moduleTag, poleTag, portTag } from "./claim-tags"
 import { CLIFF, DX, DY, FOREIGN, keyX, keyY, OWN, Rect, rectContains, TerrainView, tkey, UNKNOWN, Vec, WATER } from "./grid"
 import { moduleTunnelEnds, routeTunnelMaps, tunnelCuts } from "./tunnel-cuts"
 import { cache as registerCache } from "../cache-registry"
@@ -188,6 +188,8 @@ export interface LayoutState {
   mine?: Record<number, ModuleId>
   /** Underground spans per line ("h<y>" or "v<x>"). */
   spans: Record<string, UgSpan[]>
+  /** P147: the underground stretches of the lanes kept for unused ports (`lane:<port>` in `reserved`), per line, by port tag. */
+  laneSpans?: Record<string, { a: number; b: number; port: string }[]>
   routes: Record<string, Route>
   routeOrder: RouteId[]
   /** Poles between modules (power.ts), occupying `occ` tiles tagged "x:<line>". */
@@ -482,6 +484,11 @@ function isLanePort(p: Port): boolean {
   return p.kind === "belt-in" || p.kind === "belt-out" || p.kind === "pipe-in" || p.kind === "pipe-out"
 }
 
+/** A lab block's belt input for one science pack. */
+export function isSciencePort(p: Port): boolean {
+  return p.kind === "belt-in" && p.item !== undefined && string.find(p.item, "science-pack", 1, true)[0] !== undefined
+}
+
 export function markModule(state: LayoutState, m: PlacedModule, facts: ProtoFacts, corridor: number): void {
   // B37: pole lines on the module's ground (footprint, interaction tiles, port lanes, a mine's claim) give way.
   if ((state.poles?.length ?? 0) > 0) {
@@ -672,6 +679,10 @@ export function unmarkModule(state: LayoutState, m: PlacedModule, facts: ProtoFa
   for (const t of interactionTiles(m.def, facts)) {
     releaseInteractionTile(state, tkey(m.origin.x + t.x, m.origin.y + t.y), m.id)
   }
+  // P147: the lanes kept for its unused science inputs go with it (`lanes.ts` `settleLanes` puts them back).
+  if (m.def.ports.some((p) => isSciencePort(p))) {
+    dropLanes(state, (port) => isOwnPortReservation(port, m.id))
+  }
   for (const p of m.def.ports) {
     if (!isLanePort(p)) continue
     const o = portOutside(m, p)
@@ -711,6 +722,23 @@ export function lineKey(x: number, y: number, dir: number): string {
   return k
 }
 
+/** P147: the lanes of other ports `route` takes ground of go: `settleLanes` finds each another way out. */
+function pushLanes(state: LayoutState, route: Route): void {
+  const own: Record<string, boolean> = {}
+  for (const p of present(route.from, route.to)) own[portTag(p.module, p.port)] = true
+  const gone: Record<string, boolean> = {}
+  for (const k of route.tiles) {
+    const tag = state.reserved[k]
+    if (isLaneReservation(tag) && own[string.sub(tag, 6)] !== true) gone[string.sub(tag, 6)] = true
+  }
+  if (state.laneSpans !== undefined && route.fluid === undefined) {
+    for (const s of route.spans) {
+      for (const l of state.laneSpans[s.line] ?? []) if (l.a <= s.span.b && s.span.a <= l.b && own[l.port] !== true) gone[l.port] = true
+    }
+  }
+  if (next(gone)[0] !== undefined) dropLanes(state, (port) => gone[port] === true)
+}
+
 export function commitRoute(state: LayoutState, route: Route): void {
   // B58: replacing a route in place (same id) must take its splitter taps with it. Otherwise the old tap keeps its
   // splitter on the new route's tiles, which may now be an underground span: the splitter stands with no input, the
@@ -720,6 +748,7 @@ export function commitRoute(state: LayoutState, route: Route): void {
   evictPoleLines(state, route.tiles)
   state.routes[route.id] = route
   state.routeOrder.push(route.id)
+  pushLanes(state, route)
   for (const k of route.tiles) claimRouteTile(state, k, route.id)
   for (const s of route.spans) {
     let list = state.spans[s.line]

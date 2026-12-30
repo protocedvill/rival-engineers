@@ -10,7 +10,8 @@ import { feedKey, portKey } from "./constraints"
 import type { TerrainView } from "../planner/grid"
 import { findModule, sealedGoalPorts } from "../planner/layout"
 import type { LayoutState, PortRef } from "../planner/layout"
-import { sealedInputs } from "../planner/placement"
+import { sealedInputs } from "../planner/lanes"
+import type { LayoutPolicy } from "../planner/policy"
 
 /** What a constraint change makes the next plan do; the factory logs the strongest one. */
 export type Replan = "parallel providers" | "without that merge" | "a mine of its own" | "without taps"
@@ -248,7 +249,8 @@ export interface SealEvidence {
  * port is only marked when the persistent `layout` still seals that very port (`sealedInputs`, unfed inputs only), not
  * when any other input of the module is sealed. `idOfRole` maps a connection subject's consumer role to its module id.
  */
-export function noFeedPorts(layout: LayoutState, terrain: TerrainView, evidence: SealEvidence[], idOfRole: (this: void, role: string) => string | undefined, escape: number): PortRef[] {
+export function noFeedPorts(layout: LayoutState, terrain: TerrainView, evidence: SealEvidence[], idOfRole: (this: void, role: string) => string | undefined, policy: LayoutPolicy, reach?: number): PortRef[] {
+  const escape = policy.router.laneEscape ?? 0
   if (escape <= 0) return []
   const candidates: PortRef[] = []
   for (const { port } of sealedGoalPorts(layout, evidence)) candidates.push(port)
@@ -271,7 +273,7 @@ export function noFeedPorts(layout: LayoutState, terrain: TerrainView, evidence:
       const r = layout.routes[rid]
       if (r !== undefined && r.to.module === c.module) fed[r.to.port] = true
     }
-    sealedOf[c.module] ??= sealedInputs(layout, terrain, c.module, fed, escape)
+    sealedOf[c.module] ??= sealedInputs(layout, terrain, policy, c.module, fed, escape, reach)
     if (sealedOf[c.module].indexOf(c.port) >= 0) out.push(c)
   }
   return out

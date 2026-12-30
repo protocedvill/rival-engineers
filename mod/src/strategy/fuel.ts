@@ -1,7 +1,7 @@
 import type { RouteId } from "../shared/ids"
 import type { TerrainView } from "../planner/grid"
 import { LuaEntity, LuaForce, LuaSurface } from "factorio:runtime"
-import { Config } from "../config"
+import { Config, getConfig } from "../config"
 import { FactionState } from "../jobs/types"
 import { abandonParts, applyDiff, giveBackBelts } from "../planner/conflicts"
 import { entityDiff, routeEntities } from "../planner/build-list"
@@ -11,7 +11,8 @@ import type { LayoutState } from "../planner/layout"
 import type { Rect } from "../planner/grid"
 import * as LG from "../planner/logical"
 import type { LogicalGraph, LogicalNode } from "../planner/logical"
-import { sealedInputs } from "../planner/placement"
+import { sealedInputs } from "../planner/lanes"
+import type { LayoutPolicy } from "../planner/policy"
 import { decodeWells } from "../modules/generators"
 import * as RT from "../planner/runtime"
 import * as HELD from "../jobs/held"
@@ -278,8 +279,17 @@ export function markUnreachableMinePatches(ctx: FuelCtx, goal: string, layout: L
   }
 }
 
-/** B51: how far (Manhattan steps over free ground) an input lane must lead out, as B45's `portEscape` (B57: 32). */
-const LANE_ESCAPE = 32
+/** The planner's policy with the config's overrides, as the plans read it. */
+function planPolicy(): LayoutPolicy {
+  return RT.entryPolicy({ request: { modules: [], connections: [], center: { x: 0, y: 0 }, region: { x: 0, y: 0, w: 0, h: 0 } }, policy: getConfig().layoutPolicy } as never)
+}
+
+/** The inputs of module `id` not in `fed` that no belt or pipe can reach, by the router and the undergrounds the force has. */
+function walledInputs(faction: FactionState, f: FactoryState, view: TerrainView, id: string, fed: Record<string, boolean>): string[] {
+  const policy = planPolicy()
+  const force = game.forces[faction.force]
+  return sealedInputs(f.layout, view, policy, id, fed, policy.router.laneEscape ?? 0, force !== undefined ? RT.longestHop(force)?.maxUnderground : undefined)
+}
 
 /**
  * B423: the ground as a "walled in" check sees it: as a plan does, with the faction's own belts queued for pickup out of
@@ -321,7 +331,7 @@ export function sealedConsumers(ctx: Pick<FuelCtx, "faction" | "f">, ids: string
     if (n === undefined || n.kind === "power" || out.indexOf(n) >= 0) continue
     const fed: Record<string, boolean> = {}
     for (const e of LG.edgesInto(f.graph, id)) if (e.kind === "belt" && e.toPort !== undefined) fed[e.toPort] = true
-    if (sealedInputs(f.layout, view, id, fed, LANE_ESCAPE).some((p) => had[`${id}.${p}`] === true && held[`${id}.${p}`] !== true)) out.push(n)
+    if (walledInputs(ctx.faction, f, view, id, fed).some((p) => had[`${id}.${p}`] === true && held[`${id}.${p}`] !== true)) out.push(n)
   }
   return out
 }
@@ -634,9 +644,6 @@ export function relocateNoFeed(ctx: FuelCtx): string | undefined {
   if (t === undefined) return undefined
   const view = laneView(ctx.faction, terrainView(t))
   const held = HELD.heldPorts(ctx.faction)
-  // The escape `markSealedNoFeed` proved the seal with (factory.ts), or the recheck could disagree and flip the mark.
-  const escape = RT.entryPolicy({ request: { modules: [], connections: [], center: { x: 0, y: 0 }, region: { x: 0, y: 0, w: 0, h: 0 } }, policy: ctx.config.layoutPolicy } as never).placement.portEscape ?? 0
-  if (escape <= 0) return undefined
   for (const key of keys) {
     const [role, port] = string.match(key, "^(.*)%.([^%.]+)$")
     if (role === undefined || port === undefined) continue
@@ -649,7 +656,7 @@ export function relocateNoFeed(ctx: FuelCtx): string | undefined {
       if (r !== undefined && r.to.module === n.id) fed[r.to.port] = true
     }
     if (fed[port] === true) continue
-    if (sealedInputs(f.layout, view, n.id, fed, escape).indexOf(port) < 0) {
+    if (walledInputs(ctx.faction, f, view, n.id, fed).indexOf(port) < 0) {
       // The layout no longer seals it (what walled it in moved): plan its feed again.
       delete f.constraints!.noFeed![key]
       log(`[rival-engineers] faction ${ctx.faction.name}: ${role} has its ${port} port open again: its input is planned again (B256)`)
