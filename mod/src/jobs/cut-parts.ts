@@ -57,7 +57,10 @@ export function partsAsked(faction: FactionState, alive: (this: void, id: string
   if (faction.cutParts === undefined) return out
   for (const id of faction.board.active) {
     const j = faction.board.jobs[id]
-    if (j.status === "claimed" || waitsForParts(faction, j)) for (const m of j.materials) used[m.item] = (used[m.item] ?? 0) + m.count
+    if (j.status !== "claimed") {
+      if (j.status !== "open" || j.kind !== "place" || j.priority !== PARTS_RANK || j.held === true || !depsDone(faction.board, j)) continue
+    }
+    for (const m of j.materials) used[m.item] = (used[m.item] ?? 0) + m.count
   }
   for (const id of Object.keys(faction.cutParts).sort()) {
     if (!alive(id)) {
@@ -81,11 +84,6 @@ export function closesCut(job: CrewJob): boolean {
   return job.kind === "place" && job.priority === PARTS_RANK
 }
 
-/** Whether open `job` closes a cut line and its piece could be placed now. */
-function waitsForParts(faction: FactionState, job: CrewJob): boolean {
-  return job.status === "open" && closesCut(job) && job.held !== true && depsDone(faction.board, job)
-}
-
 /**
  * What the crew keeps for cut lines: other jobs only use what is left over. `cuts3` seed 1212121, 57 min: both ends of an
  * underground were in stock. The member that set the first one put the other down on an ordinary belt beside it, as a load
@@ -101,7 +99,8 @@ export function keptParts(faction: FactionState): Record<string, number> | undef
   for (const id in faction.cutParts ?? {}) for (const item in faction.cutParts![id].need) keep(item, faction.cutParts![id].need[item])
   for (const id of faction.board.active) {
     const j = faction.board.jobs[id]
-    if (waitsForParts(faction, j)) for (const m of j.materials) keep(m.item, m.count)
+    if (j.status !== "open" || j.kind !== "place" || j.priority !== PARTS_RANK || j.held === true || !depsDone(faction.board, j)) continue
+    for (const m of j.materials) keep(m.item, m.count)
   }
   return any ? kept : undefined
 }
