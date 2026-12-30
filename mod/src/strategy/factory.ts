@@ -2558,6 +2558,9 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   const layout = delta.layout
   const intent = AR.begin(ctx.faction, f, g, entry.id, ctx.tick)
   EX.exploreDone(ctx, g)
+  // With frame dumps on (soaks), every adopted plan's input too (before its layout becomes the base): plan-replay
+  // fixtures for planner changes (D36).
+  if (ctx.config.frameDumpIntervalTicks > 0) RT.exportPlanInput(entry, `rival-engineers/plans/${ctx.faction.name}/${g.id}-a${g.attempts}-t${ctx.tick}.input.lua`, 3000)
   job.layout = layout
   f.layout = layout
   const parts = delta.add
