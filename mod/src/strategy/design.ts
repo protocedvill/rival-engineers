@@ -3456,7 +3456,7 @@ function labCount(def: ModuleDef | undefined, lab: string): number | undefined {
 }
 
 /** What built node `have` would make upgraded to `up`: a mine's productivity counts, up to what its new belt carries (B610). */
-function upgradedRate(tiers: BeltTier[], have: LogicalNode, def: ModuleDef | undefined, up: ModuleDef): number {
+export function upgradedRate(tiers: BeltTier[], have: LogicalNode, def: ModuleDef | undefined, up: ModuleDef): number {
   const base = rateIn(up.rates.outputs, have.item ?? "")
   return base * mineGain(base, have.drillGain, outletAfter(tiers, have, def, up))
 }

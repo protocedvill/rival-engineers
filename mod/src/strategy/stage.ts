@@ -83,7 +83,14 @@ export function labUnitTime(config: Config, stage: number): number {
  * design forks a parallel provider instead (B60). The count is kept until the next stage clears it (factory.ts), like
  * `providerShort`.
  */
-function growableInPlace(f: Pick<FactoryState, "graph" | "layout" | "constraints" | "growRoom">, id: string, item: string): number {
+function growableInPlace(f: Pick<FactoryState, "graph" | "layout" | "constraints" | "growRoom" | "upgradeRoom">, id: string, item: string): number {
+  const node = f.graph.nodes[id]
+  // P149: by units or by an upgrade, whichever adds more; the other counts once that one stands.
+  return math.max(growableByUnits(f, id, item), node?.item === item ? (f.upgradeRoom?.[id] ?? 0) : 0)
+}
+
+/** The part of `growableInPlace` that adding units gives. */
+function growableByUnits(f: Pick<FactoryState, "graph" | "layout" | "constraints" | "growRoom">, id: string, item: string): number {
   const node = f.graph.nodes[id]
   if (node !== undefined && (CS.value(f.constraints, "growFails", node.role) ?? 0) > 0) return 0
   const units = f.growRoom?.[id]?.units ?? 0
@@ -514,6 +521,9 @@ export function designSignals(f: FactoryState): string {
   for (const id of f.graph.nodeOrder) {
     const units = f.growRoom?.[id]?.units ?? 0
     if (units > 0 && (CS.value(f.constraints, "growFails", f.graph.nodes[id].role) ?? 0) === 0) rooms.push(`${id}:${units}`)
+    // P149: and by an upgrade.
+    const up = f.upgradeRoom?.[id] ?? 0
+    if (up > 0) rooms.push(`${id}^${string.format("%.6g", up)}`)
   }
   return `${runningOut.join(";")}|${rooms.join(";")}|${draws.join(";")}|${depots.join(";")}|${feedAskKey(f)}`
 }

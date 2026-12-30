@@ -215,6 +215,8 @@ export interface FactoryState extends LatePoleState {
   /** B571: units each built provider was found able to grow by in place, by node (`growth-room.ts`), and whose turn it is to be checked again. */
   growRoom?: Record<string, GR.GrowRoom>
   growRoomNext?: number
+  /** P149: items/s more each built provider would make once upgraded in place, by node; none it can be upgraded to: absent. */
+  upgradeRoom?: Record<string, number>
   /** Last design (summary for telemetry and stall reports). */
   /** `short` (B470): roles the design wants to grow, i.e. it needs more of them than their capacity. */
   design?: { unplanned?: number; cluster1Share?: number; short?: Record<string, boolean>; stage: number; nodes: number; edges: number; electricW: number; techs: string[]; errors: string[]; overflow: Record<string, string>; clusters: number; missing: number; grow: number }
@@ -519,6 +521,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
   if (FU.checkMineOre(ctx, planning(f) !== undefined) === undefined) FU.replaceBurnerOutposts({ ...ctx, electricDrill: ctx.entities["electric-drill"] ?? "electric-mining-drill" }, planning(f) !== undefined)
   measureAndReconcile(ctx)
   GR.updateGrowRoom(f, faction.surface, policyFor(config))
+  f.upgradeRoom = upgradeRoom(ctx)
   const d = designNow(ctx)
   tempFactories(ctx)
   const hooks: EX.ExploreHooks = { busy: () => (planning(f) !== undefined ? "the current plan" : !GLC.everDone(f.goals, "power") ? "power" : undefined), startRadar: (role, site) => startRadar(ctx, role, site) }
@@ -799,7 +802,7 @@ function designNow(ctx: Ctx, found: Record<string, boolean> = {}): Design | unde
   // P136: what each producer keeps for the crew; one the design no longer uses keeps nothing.
   for (const gn of LG.nodesOf(f.graph)) gn.crew = d.nodes.find((dn) => dn.role === gn.role)?.crew
   const canMake = canMakeEntity(ctx)
-  const diff = DS.diffDesign(d, f.graph, (node) => { const m = LO.findModule(f.layout, node); return m !== undefined ? LO.growthDef(m) : undefined }, ctx.config.factoryUpgrades ? (node) => (CS.value(f.constraints, "noUpgrade", node) === undefined ? GROW.upgradeFor(f.layout, node, prototypeFacts, canMake) : undefined) : undefined)
+  const diff = DS.diffDesign(d, f.graph, (node) => { const m = LO.findModule(f.layout, node); return m !== undefined ? LO.growthDef(m) : undefined }, (node) => upgradeOf(ctx, node, canMake))
   for (const e of DS.newDangling(ctx.faction.name, diff)) log(`[rival-engineers] faction ${ctx.faction.name}: DANGLING DESIGN EDGE (B422): ${e.role} (${e.from} -> ${e.to}): an end is neither built nor designed; left out`)
   // B60: remember built providers with no expansion unit. The next design keeps their capacity and plans the
   // residual as a parallel provider; it never relocates this one.
@@ -1285,6 +1288,31 @@ function canMakeEntity(ctx: Ctx): CanMake {
   }
 }
 
+/** What built module `node` can be upgraded to in place now. */
+function upgradeOf(ctx: Ctx, node: string, canMake: CanMake): ModuleDef | undefined {
+  return ctx.config.factoryUpgrades && CS.value(ctx.f.constraints, "noUpgrade", node) === undefined ? GROW.upgradeFor(ctx.f.layout, node, prototypeFacts, canMake) : undefined
+}
+
+/**
+ * P149 (user, in-session 2026-12-30: "a pass to see if there is any existing capacity that can be used instead, so we don't
+ * build stuff for no reason"): what each built provider would make more once upgraded. `need9` seed 7718665: a 5/s smelter
+ * with 0.2/s left got no further consumer, a new smelter and two mines were planned, and 25 min later it was upgraded to 10/s.
+ */
+function upgradeRoom(ctx: Ctx): Record<string, number> {
+  const out: Record<string, number> = {}
+  const canMake = canMakeEntity(ctx)
+  for (const n of LG.nodesOf(ctx.f.graph)) {
+    if (n.lifecycle !== "built" || n.item === undefined || (n.kind !== "module" && n.kind !== "outpost")) continue
+    const up = upgradeOf(ctx, n.id, canMake)
+    if (up === undefined) continue
+    let made = 0
+    for (const r of n.capacity.outputs) if (r.item === n.item) made += r.perSecond
+    const more = DS.upgradedRate(RT.tiers(), n, LO.findModule(ctx.f.layout, n.id)?.canonical, up) - made
+    if (more > 1e-6) out[n.id] = more
+  }
+  return out
+}
+
 /**
  * D82 a (user decision in-session 2026-11-03): grows built module `gr.node` by upgrading it in place. Each swapped
  * entity is an upgrade job (the crew fast-replaces it: no pick-up, recipe and contents stay); entities the upgraded
@@ -1318,6 +1346,8 @@ function startUpgrade(ctx: Ctx, gr: NonNullable<GoalSpec["growth"]>): boolean | 
   }
   const have: Record<string, number> = {}
   for (const h of FU.takeable(ctx.faction, ctx.config.supplyMinTake)) have[h.item] = (have[h.item] ?? 0) + h.amount
+  // What the swaps under way still take is theirs: two upgrades never count the same parts.
+  for (const [, j] of pairs(ctx.faction.board.jobs)) if (j.payload.kind === "upgrade" && j.status !== "done" && j.status !== "failed") have[j.payload.item] = (have[j.payload.item] ?? 0) - (j.payload.pair !== undefined ? 2 : 1)
   const wait = UP.partsWait(f, gr.node, parts, have, ctx.tick, ctx.config.stallTicks)
   if (wait === "never") {
     CS.setValue((f.constraints ??= {}), "noUpgrade", gr.node, 1)

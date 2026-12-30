@@ -25,10 +25,17 @@ export function partWanted(f: Pick<FactoryState, "upgradeWaits">, item: string |
   return false
 }
 
+/** Drops the upgrades the design has not offered for `stallTicks`: nothing asks for their parts any more. */
+function dropStale(f: Pick<FactoryState, "upgradeWaits">, tick: number, stallTicks: number): void {
+  const waits = f.upgradeWaits
+  if (waits !== undefined) for (const id of Object.keys(waits)) if (tick - waits[id].asked >= stallTicks) delete waits[id]
+}
+
 /** The parts all waiting upgrades ask for together: item -> how many. */
 export function partsAsked(f: Pick<FactoryState, "upgradeWaits">, tick: number, stallTicks: number): Record<string, number> {
+  dropStale(f, tick, stallTicks)
   const out: Record<string, number> = {}
-  for (const [, w] of pairs(f.upgradeWaits ?? {})) if (tick - w.asked < stallTicks) for (const [item, n] of pairs(w.parts)) out[item] = (out[item] ?? 0) + n
+  for (const [, w] of pairs(f.upgradeWaits ?? {})) for (const [item, n] of pairs(w.parts)) out[item] = (out[item] ?? 0) + n
   return out
 }
 
@@ -39,7 +46,7 @@ export function partsAsked(f: Pick<FactoryState, "upgradeWaits">, tick: number, 
  */
 export function partsWait(f: Pick<FactoryState, "upgradeWaits">, node: string, parts: Record<string, number>, have: Record<string, number>, tick: number, stallTicks: number): string | undefined {
   const waits = (f.upgradeWaits ??= {})
-  for (const id of Object.keys(waits)) if (tick - waits[id].asked >= stallTicks) delete waits[id]
+  dropStale(f, tick, stallTicks)
   const own = waits[node]
   for (const id of Object.keys(waits).sort()) {
     const w = waits[id]
@@ -49,8 +56,8 @@ export function partsWait(f: Pick<FactoryState, "upgradeWaits">, node: string, p
   let ready = 0
   const missing: string[] = []
   for (const item of Object.keys(parts).sort()) {
-    ready += math.min(have[item] ?? 0, parts[item])
-    if ((have[item] ?? 0) < parts[item]) missing.push(`${item} ${have[item] ?? 0}/${parts[item]}`)
+    ready += math.max(0, math.min(have[item] ?? 0, parts[item]))
+    if ((have[item] ?? 0) < parts[item]) missing.push(`${item} ${math.max(0, have[item] ?? 0)}/${parts[item]}`)
   }
   if (missing.length === 0) {
     delete waits[node]

@@ -2199,6 +2199,20 @@ test("B571: the last resort offers what sharing does: nothing of a mine or field
   eq(offers("pumpjack-field", "crude-oil", 0, 20), "- -", "an oil field too")
 })
 
+test("P149 (user, 2026-12-30): a provider that can be upgraded in place takes a new consumer before a new one is planned", () => {
+  // `need9` seed 7718665, 198 min: 0.61 copper/s more got a new smelter and two mines; this one was upgraded 25 min later.
+  const spare = (upgradeRoom?: Record<string, number>, constraints: object = {}): number | undefined => {
+    const g = newGraph()
+    addNode(g, { id: moduleId("n14"), role: "copper", kind: "module", item: "copper-plate", capacity: { inputs: [], outputs: [{ item: "copper-plate", perSecond: 5 }] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built" } as never)
+    addNode(g, { id: moduleId("use"), role: "use", kind: "module", item: "x", capacity: { inputs: [{ item: "copper-plate", perSecond: 4.79 }], outputs: [{ item: "x", perSecond: 1 }] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built" } as never)
+    addEdge(g, { id: "e", role: "copper=>use.in", kind: "belt", item: "copper-plate", from: moduleId("n14"), to: moduleId("use"), toPort: "in", plannedRate: 4.79 } as never)
+    return sharing({ config: { factorySharedProviders: 1 } as never, force: {} as never }, { faction: "x", graph: g, layout: newLayout(), center: { x: 0, y: 0 }, constraints, upgradeRoom } as never, 0, true)!.spare["copper-plate"]?.copper
+  }
+  near(spare() ?? 0, 0.21, 1e-9, "what it makes now")
+  near(spare({ n14: 5 }) ?? 0, 5.21, 1e-9, "10/s with steel furnaces")
+  near(spare({ n14: 5 }, { providerShort: { copper: true } }) ?? 0, 0.21, 1e-9, "one that cannot give more offers what it makes")
+})
+
 test("B318, B599: a provider that cannot grow still offers what it makes and its belt carries, by pipe or belt", () => {
   const g = newGraph()
   const crude = [{ item: "crude-oil", perSecond: 50.7 }]
