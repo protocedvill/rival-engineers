@@ -1184,10 +1184,10 @@ export function startBuild(entry: PlannerEntry, opts: { fuel?: { item: string; c
   // M7c.9: a target with an open clear job (another goal's, or a resumed adoption's) is waited on too: before, the
   // build skipped it and placed its ghosts while the tree still stood.
   const queueClear = (e: LuaEntity): void => {
+    // B591: what still feeds its consumer goes last (`laidAhead`).
+    if (e.valid && HELD.holds(faction, e)) return
     const open = e.valid ? (clearJobFor(faction, e) as JobId | undefined) : undefined
     if (open !== undefined) {
-      // B591: what still feeds its consumer goes last (`laidAhead`).
-      if (getJob(faction.board, open)?.held === true) return
       if (clearJobs.indexOf(open) < 0) clearJobs.push(open)
       return
     }
@@ -1264,9 +1264,8 @@ export function heldOutputs(faction: FactionState, surface: string, feeds?: Reco
   for (const h of faction.handovers ?? []) {
     if (own.indexOf(h) >= 0) continue
     for (const id of h.jobs) {
-      const j = getJob(faction.board, id)
-      const t = j !== undefined && j.payload.kind === "clear" ? j.payload.target : undefined
-      if (t === undefined || !t.valid || t.surface.name !== surface) continue
+      const t = HELD.removes(getJob(faction.board, id)?.payload)
+      if (t === undefined || t.surface.name !== surface) continue
       if (t.type === "mining-drill" || t.type === "inserter") {
         out[tkey(math.floor(t.drop_position.x), math.floor(t.drop_position.y))] = true
         continue
@@ -1413,8 +1412,8 @@ function heldInWay(faction: FactionState, olds: HELD.Handover[], specs: EntitySp
   const out: JobId[] = []
   for (const h of olds) for (const id of h.jobs) {
     const j = getJob(faction.board, id)
-    if (j === undefined || j.held !== true || j.payload.kind !== "clear" || !j.payload.target.valid) continue
-    if (inWay(j.payload.target)) out.push(id)
+    const t = j?.held === true ? HELD.removes(j.payload) : undefined
+    if (t !== undefined && inWay(t)) out.push(id)
   }
   return out
 }
@@ -1508,7 +1507,8 @@ function laidAhead(entry: PlannerEntry, faction: FactionState, b: BuildState): b
     const theirs: Record<number, boolean> = {}
     for (const h of olds) for (const id of h.jobs) {
       const j = getJob(faction.board, id)
-      if (j?.held === true && j.payload.kind === "clear" && j.payload.target.valid) theirs[j.payload.target.unit_number ?? 0] = true
+      const t = j?.held === true ? HELD.removes(j.payload) : undefined
+      if (t !== undefined) theirs[t.unit_number ?? 0] = true
     }
     const rest = partEntities(layout, { ...parts, modules: parts.modules.filter((m) => b.aheadModules === undefined || b.aheadModules.indexOf(m) < 0) })
       .filter((e) => findEntities(surface, { name: e.name, position: { x: e.x, y: e.y }, force: faction.force, limit: 1 }).every((o) => theirs[o.unit_number ?? 0] === true))

@@ -3,7 +3,7 @@ import type { TerrainView } from "../planner/grid"
 import { LuaEntity, LuaForce, LuaSurface } from "factorio:runtime"
 import { Config } from "../config"
 import { FactionState } from "../jobs/types"
-import { abandonParts, applyDiff } from "../planner/conflicts"
+import { abandonParts, applyDiff, giveBackBelts } from "../planner/conflicts"
 import { entityDiff, routeEntities } from "../planner/build-list"
 import { findModule } from "../planner/layout"
 import { adoptFeeds, dropOrphans, handOver } from "../planner/orphans"
@@ -523,7 +523,7 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
   }
   // B289: a replacement merging into its belts keeps their tail past its join.
   const rr = handOver(f.layout, n.id, tooSmall)
-  const tail = entityDiff(beforeReroot, routeEntities(f.layout)).remove
+  const { remove: tail, add: under } = entityDiff(beforeReroot, routeEntities(f.layout))
   const tailJobs = tail.length > 0 ? applyDiff(ctx.surface, ctx.faction, tail, [], { priority: ctx.config.factoryBuildPriority }, f.layout).clearJobs : []
   for (const eid of f.graph.edgeOrder) {
     const e = f.graph.edges[eid]
@@ -548,12 +548,6 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
     parts.routes = routes
   }
   const r = abandonParts(ctx.surface, ctx.faction, f.layout, { modules: [n.id], routes: rr.dangling, poles: [] }, ctx.config.factoryBuildPriority)
-  for (const id of tailJobs) r.clearJobs.push(id)
-  // D55/P36: the replacement goal waits for these clear jobs; until then the old footprint is still `OWN` on the map.
-  if (r.clearJobs.length > 0 && keepFor.length === 0) {
-    f.relocation ??= {}
-    f.relocation[n.role] = r.clearJobs
-  }
   // Belt edges from it lose their routes (their consumers get producers again from the design); taps on its routes went
   // with them (ripRoute), so edges whose physical route is gone are dropped too.
   const gone: Record<string, boolean> = {}
@@ -590,6 +584,14 @@ export function relocate(ctx: FuelCtx, n: LogicalNode, what: string, why: string
     const o = abandonParts(ctx.surface, ctx.faction, f.layout, { modules: [], routes: orphans.routes, poles: [] }, ctx.config.factoryBuildPriority)
     for (const id of o.clearJobs) r.clearJobs.push(id)
     for (const rid of orphans.routes) r.routes.push(rid)
+  }
+  // B623 (`norepair` seed 7718665, min 513): a splitter that went with the tail stood on a line that stays: its belt goes back.
+  giveBackBelts(ctx.surface, ctx.faction, under.filter((e) => f.layout.routes[e.owner as RouteId] !== undefined), tailJobs, ctx.config.factoryBuildPriority)
+  for (const id of tailJobs) r.clearJobs.push(id)
+  // D55/P36: the replacement goal waits for these clear jobs; until then the old footprint is still `OWN` on the map.
+  if (r.clearJobs.length > 0 && keepFor.length === 0) {
+    f.relocation ??= {}
+    f.relocation[n.role] = r.clearJobs
   }
   for (const d of drop) {
     LG.removeNode(f.graph, d.id)
