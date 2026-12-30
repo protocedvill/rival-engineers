@@ -219,14 +219,6 @@ export interface Config {
   moduleBufferSlots: number
   /** D51 (user, 2026-11-26): a buffer chest holds at most this many minutes of its module's planned output (whole stacks, at least one). */
   moduleBufferMinutes: number
-  /** P85: a worn-out mine's move to the next part of its patch obeys `factoryGrowMaxPickup`; over it, a new mine replaces it. */
-  mineMovesCapped: boolean
-  /** P90: a goal's belt swaps rank just below its new pieces, and the parts for new pieces are crafted first. */
-  newPiecesFirst: boolean
-  /** P94: production, mall and growth goals start in the order of how far they hold science back. */
-  rankByLimit: boolean
-  /** P95: that rank also orders the crew's build jobs, and a build's rank the crafts and gathers for its parts. */
-  partsFollowRank: boolean
   /** P105: power builds go before all others only while at least this share of the built power is in use (0: always). */
   powerFirstShare: number
   /** D38: temporary chest-fed assembler cells per product (item=count, empty = none). */
@@ -260,11 +252,6 @@ export interface Config {
   /** P71 (a): explore for an ore when its built mines and the free ore on known ground last less than this (0 = off). */
   factoryExploreAheadMinutes: number
   factorySiteRetryMinutes: number
-  /**
-   * B272, D93: game minutes the small blue stage waits for the robot technologies once its packs are automated (0 = no limit).
-   * Every other stage ends as soon as its packs are automated (P116).
-   */
-  factoryStageMaxMinutes: number
   /** B54: Job Board priority of electric-pole place jobs in factory builds (above every other job: power first). */
   factoryPowerBuildPriority: number
   /** P36 (b): when a new fuel producer can't be placed, new consumers tap the nearest built one (which grows). */

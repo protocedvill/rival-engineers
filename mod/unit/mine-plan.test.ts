@@ -7,7 +7,7 @@ import { entityRect, portOutsideTile } from "../src/modules/geometry"
 import { partEntities } from "../src/planner/build-list"
 import { CLIFF, FOREIGN, FREE, keyX, keyY, Rect, TerrainView, tkey, UNKNOWN, WATER } from "../src/planner/grid"
 import { commitModule, modulesOnTiles, newLayout, PlacedModule } from "../src/planner/layout"
-import { connectedPatch, liveGrowth, materializeMinePlan, newPatchSearch, openSplitterOutputs, planWholePatch, stepPatchSearch, WholePatchMinePlan } from "../src/planner/mine-plan"
+import { connectedPatch, materializeMinePlan, newPatchSearch, openSplitterOutputs, planWholePatch, stepPatchSearch, WholePatchMinePlan } from "../src/planner/mine-plan"
 import { placeNow, tryExpand } from "../src/planner/placement"
 import { newWholePatchPrep, prepareWholePatchPlacement, stepWholePatch } from "../src/planner/whole-patch"
 import { selectPolicy } from "../src/planner/policy"
@@ -91,20 +91,6 @@ test("D52 touching copper is neither joined nor put under an iron drill", () => 
     const y2 = math.ceil(d.y + DRILL.miningRadius! - 0.01)
     for (let x = x1; x < x2; x++) for (let y = y1; y < y2; y++) ok(view.ore(x, y) !== "copper-ore", `iron drill at ${d.x},${d.y} avoids copper`)
   }
-})
-
-test("D52 growth fills any live part of the preplanned patch", () => {
-  const region = { x: 0, y: 0, w: 80, h: 60 }
-  let depletedLeft = false
-  const view = terrain(region, (x, y) => (x >= 12 && x < 62 && y >= 12 && y < 44 && (!depletedLeft || x >= 40) ? "iron-ore" : undefined))
-  const patch = connectedPatch(view, "iron-ore", [{ x: 20, y: 20 }], region)!
-  const plan = planWholePatch(view, patch, DRILL)
-  const built: Record<number, boolean> = {}
-  for (let i = 0; i < math.floor(plan.drills.length / 2); i++) built[i] = true
-  depletedLeft = true
-  const add = liveGrowth(plan, view, DRILL, built, 3)
-  eq(add.length, 3, "three growth drills remain available")
-  for (const d of add) ok(d.x >= 37.5, `growth jumps to live ore at x=${d.x}`)
 })
 
 test("D52 materializes one fixed port with partial and complete 2D stages", () => {

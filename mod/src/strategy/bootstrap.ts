@@ -240,8 +240,6 @@ interface Ctx {
   shortfalls: Record<string, { demand: number; stock: number; pending: number; action: string }>
   /** D61: raw materials of poles being crafted this think: gathered at the power priority. */
   powerItems: Record<string, boolean>
-  /** P90: items only the late belt swaps ask for: crafted after everything else. */
-  lateItems: Record<string, boolean>
   /** P95: the highest priority of the build jobs that wait for an item, or for something made from it. */
   itemRank: Record<string, number>
   /** B399: resources a site goal found no placeable patch of this think, with the home zone already explored. */
@@ -262,7 +260,6 @@ function think(faction: FactionState, brain: BrainState, config: Config, tick: n
     demand: {},
     order: [],
     powerItems: {},
-    lateItems: {},
     itemRank: {},
     patchless: {},
     oreInbound: {},
@@ -1171,7 +1168,6 @@ function isOreFeed(ctx: Ctx, p: JobPayload): boolean {
 /** Demand and pending output from every active job. */
 function scanJobs(ctx: Ctx): void {
   const board = ctx.faction.board
-  const late: CrewJob[] = []
   const goals = storage.factories?.[ctx.faction.name]?.goals ?? []
   const forCuts = CP.partsAsked(ctx.faction, (id) => goals.some((g) => g.status === "building" && (g.id === id || g.plan === id)), ctx.stock)
   for (const m of forCuts) addDemand(ctx, m.item, m.count)
@@ -1198,17 +1194,10 @@ function scanJobs(ctx: Ctx): void {
     if (p.kind === "haul" || p.kind === "deposit" || p.kind === "transfer") continue
     // B38: a feed moves ore the depot already holds into a furnace; as demand it sent the crew hand-mining ore for it.
     if (isOreFeed(ctx, p)) continue
-    // P90: the parts of new pieces are asked for, and so crafted, before those of late swaps.
-    if (p.kind === "upgrade" && p.late === true) {
-      late.push(job)
-      continue
-    }
     for (const m of job.materials) addDemand(ctx, m.item, m.count)
   }
-  for (const job of late) for (const m of job.materials) if (ctx.demand[m.item] === undefined) ctx.lateItems[m.item] = true
-  for (const job of late) for (const m of job.materials) addDemand(ctx, m.item, m.count)
   for (const m of forCuts) ctx.itemRank[m.item] = CP.PARTS_RANK
-  if (ctx.config.partsFollowRank) rankItems(ctx)
+  rankItems(ctx)
 }
 
 /** P95: the parts of the highest-ranked builds are asked for, and so crafted and given stock, first. */
@@ -1774,7 +1763,7 @@ function craft(ctx: Ctx, item: string, recipeName: string, short: number): void 
   // B54 (user decision 2026-10-21): poles for a power network are crafted first, like their place jobs.
   const placed = prototypes.item[item]?.place_result
   const power = placed?.type === "electric-pole"
-  const priority = power ? math.max(PRIORITY.craft, ctx.config.factoryPowerBuildPriority) : ctx.lateItems[item] === true ? PRIORITY.craft - 1 : PRIORITY.craft + partBonus(ctx.itemRank[item], ctx.config.factoryBuildPriority)
+  const priority = power ? math.max(PRIORITY.craft, ctx.config.factoryPowerBuildPriority) : PRIORITY.craft + partBonus(ctx.itemRank[item], ctx.config.factoryBuildPriority)
   // ...and so is what they are made of (B54: the poles waited 25 game-min on wood gathered at priority 20).
   if (power) for (const r in one.raw) ctx.powerItems[r] = true
   while (crafts > 0) {

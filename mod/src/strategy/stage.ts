@@ -833,13 +833,12 @@ export type StageWait = "none" | "robots"
  * asks for the next; in 47 games the blue stage waited 82 game-min in the median for a moment with nothing pending. What is
  * left of the stage stays in the design of the next. D93 (user, 2026-12-05): the small blue stage (P46) is there so that the
  * robot technologies get researched before the base grows, so a stage whose packs can research them (`waits`) goes on until
- * they are, at most `maxMinutes` (setting `factory-stage-max-minutes`; 0 = no limit).
+ * they are, without a time limit (user, in-session 2026-12-30: the 120 game-min fallback never ran in 26 long games).
  */
-export function stageOver(stages: { item: string; perMinute: number }[][], stage: number, automated: Record<string, boolean>, readyTick: number | undefined, tick: number, maxMinutes: number, waits: StageWait): { ready: boolean; over: boolean } {
-  if (stage + 1 >= stages.length) return { ready: false, over: false }
-  for (const t of stages[stage] ?? []) if (automated[t.item] !== true) return { ready: false, over: false }
-  if (waits === "none") return { ready: true, over: true }
-  return { ready: true, over: maxMinutes > 0 && readyTick !== undefined && tick - readyTick >= maxMinutes * 3600 }
+export function stageOver(stages: { item: string; perMinute: number }[][], stage: number, automated: Record<string, boolean>, waits: StageWait): boolean {
+  if (stage + 1 >= stages.length) return false
+  for (const t of stages[stage] ?? []) if (automated[t.item] !== true) return false
+  return waits === "none"
 }
 
 /**

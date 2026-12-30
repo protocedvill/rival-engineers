@@ -1,6 +1,6 @@
 import { LuaEntity } from "factorio:runtime"
 import { clearConfigOverrides, setConfigOverride } from "../config"
-import { bufferSources, registerBuffer } from "../modules/buffers"
+import { registerBuffer } from "../modules/buffers"
 import { generatedModule } from "../modules/library"
 import { stampModule } from "../modules/stamp"
 import { limitMallChest, noteDemand } from "../strategy/factory-report"
@@ -13,7 +13,7 @@ import { at, createLab } from "./lab"
 describe("D42 buffer depots", () => {
   after_each(() => clearConfigOverrides())
 
-  test("a revived buffer ghost is limited to module-buffer-slots and listed as a collect source", () => {
+  test("a revived buffer ghost is limited to module-buffer-slots", () => {
     setConfigOverride("moduleBufferSlots", 2)
     const lab = createLab(8)
     const ghost = lab.surface.create_entity({ name: "entity-ghost", inner_name: "iron-chest", position: at(lab, 0.5, 0.5), force: "player" })!
@@ -25,9 +25,6 @@ describe("D42 buffer depots", () => {
     assert(inv.get_bar() === 3, `bar ${inv.get_bar()} (2 usable slots)`)
     const inserted = chest.insert({ name: "iron-plate", count: 500 })
     assert(inserted === 200, `holds 2 stacks, took ${inserted}`)
-    const src = bufferSources("player", "iron-plate").filter((s) => s.entity === chest)
-    assert(src.length === 1 && src[0].amount === 200, "a collect source with 200 plates")
-    assert(bufferSources("player", "copper-plate").filter((s) => s.entity === chest).length === 0, "nothing else")
     // A chest that is not a registered buffer keeps its slots.
     const other = lab.surface.create_entity({ name: "iron-chest", position: at(lab, 3.5, 0.5), force: "player", raise_built: true })!
     assert(other.get_inventory(defines.inventory.chest)!.get_bar() === other.get_inventory(defines.inventory.chest)!.length + 1, "unrelated chest untouched")

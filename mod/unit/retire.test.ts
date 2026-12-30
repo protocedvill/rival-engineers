@@ -1,5 +1,5 @@
 import { eq, run, test } from "./harness"
-import { beginRetire, mineDrainRate, mineShortIn, pruneRetiring, replacement, RetireFeed, RetireRecord, shouldRetire, smallHeirs, stillMakes, takenByOther, Takeover, takeOver } from "../src/strategy/retire"
+import { beginRetire, mineDrainRate, mineShortIn, pruneRetiring, replacement, RetireFeed, RetireRecord, smallHeirs, stillMakes, takenByOther, Takeover, takeOver } from "../src/strategy/retire"
 
 // T1: D76 retirement (replaces goalpost 1's verified handover). A retiring provider keeps producing until its drills run
 // dry or every consumer port it feeds is also fed by a built provider that did not feed that port when it began.
@@ -25,20 +25,19 @@ test("retire: a provider that already fed its port when retirement began is not 
   const r = records["coal>power"]
   eq(replacement(r, feeds), undefined)
   // The design's replacement (`~3`) is planned, not built: still waiting.
-  eq(shouldRetire(r, false, [...feeds, feed("coal>power~3", "power.in-fuel", false)]), false)
+  eq(replacement(r, [...feeds, feed("coal>power~3", "power.in-fuel", false)]) !== undefined, false)
   eq(replacement(r, [...feeds, feed("coal>power~3", "power.in-fuel")]), "coal>power~3")
 })
 
-test("retire: every port it feeds must be covered; dry drills retire it at once", () => {
+test("retire: every port it feeds must be covered", () => {
   const records: Record<string, RetireRecord> = {}
   const feeds = [feed("ore", "smelt.in-ore"), feed("ore", "mall.in-ore")]
   beginRetire(records, "ore", "n5", 0, "lead", feeds)
   const r = records["ore"]
-  eq(shouldRetire(r, false, [...feeds, feed("ore~2", "smelt.in-ore")]), false, "one port still waits")
-  eq(shouldRetire(r, false, [...feeds, feed("ore~2", "smelt.in-ore"), feed("ore~3", "mall.in-ore")]), true)
-  eq(shouldRetire(r, true, feeds), true, "dry")
+  eq(replacement(r, [...feeds, feed("ore~2", "smelt.in-ore")]) !== undefined, false, "one port still waits")
+  eq(replacement(r, [...feeds, feed("ore~2", "smelt.in-ore"), feed("ore~3", "mall.in-ore")]) !== undefined, true)
   // A burner outpost whose replacement can never be built keeps producing (no time limit).
-  eq(shouldRetire(r, false, feeds), false)
+  eq(replacement(r, feeds) !== undefined, false)
   eq(replacement(r, []), "", "it feeds nothing any more")
 })
 
@@ -48,7 +47,7 @@ test("retire: a new provider of the same family feeding other consumers is not a
   const records: Record<string, RetireRecord> = {}
   const feeds = [feed("ore>plate", "n15.in-ore"), feed("ore>plate~2", "n29.in-ore")]
   beginRetire(records, "ore>plate~2", "n25", 0, "lead", feeds)
-  eq(shouldRetire(records["ore>plate~2"], false, [...feeds, feed("ore>plate~3", "n15.in-ore")]), false)
+  eq(replacement(records["ore>plate~2"], [...feeds, feed("ore>plate~3", "n15.in-ore")]) !== undefined, false)
 })
 
 test("retire: records of roles gone from the graph are dropped", () => {

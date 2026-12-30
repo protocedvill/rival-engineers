@@ -324,30 +324,25 @@ function nearIsle(t: TerrainState, cx: number, cy: number): boolean {
 }
 
 function onIsle(t: TerrainState, x: number, y: number): boolean {
+  return t.isle !== undefined && inGround(t.isle, x, y)
+}
+
+/** Land tiles by chunk: the whole chunk (true) or its tiles by index. */
+type Ground = Record<number, true | Record<number, boolean>>
+
+function inGround(g: Ground, x: number, y: number): boolean {
   const cx = math.floor(x / 32)
   const cy = math.floor(y / 32)
-  const c = t.isle?.[tkey(cx, cy)]
+  const c = g[tkey(cx, cy)]
   return c === true || (c !== undefined && c[(y - cy * 32) * 32 + (x - cx * 32)] === true)
 }
 
 /**
- * B448 (seed 1459426): a walk to `at` found no path at `tick`. Floods the land around it, a chunk without water at a time; if only
- * water bounds it and it holds none of `reach` (the hub, the crew), it is an island: every later plan reads it as
- * water (`runtime.ts` `islands`), as it does the small ones. Unscanned ground at its edge is asked for and the land is
- * looked at again on a later failed walk. Returns the island's tiles when it found a new one.
+ * The land around a tile, a chunk without water at a time. `open`: it is more than `ISLAND_GROUND_MAX` tiles, or it
+ * reaches `main`; `unknown`: the unscanned ground at its edge. Water in `fill` counts as land.
  */
-export function learnIsland(t: TerrainState, at: Vec, reach: Vec[], tick: number): number | undefined {
-  const sx = math.floor(at.x)
-  const sy = math.floor(at.y)
-  const start = tkey(math.floor(sx / 32), math.floor(sy / 32))
-  if (onIsle(t, sx, sy)) return undefined
-  const last = t.isleTries?.[start]
-  if (last !== undefined && tick - last < ISLAND_RETRY_TICKS) return undefined
-  if (t.isleLooked !== undefined && tick - t.isleLooked < ISLAND_LOOK_TICKS) return undefined
-  t.isleLooked = tick
-  const tries = (t.isleTries ??= {})
-  tries[start] = tick
-  const found: Record<number, true | Record<number, boolean>> = {}
+function floodLand(t: TerrainState, sx: number, sy: number, main?: Ground, fill?: Record<number, boolean>): { found: Ground; tiles: number; unknown: Vec[]; open: boolean } {
+  const found: Ground = {}
   const qx = [sx]
   const qy = [sy]
   const unknown: Vec[] = []
@@ -358,6 +353,7 @@ export function learnIsland(t: TerrainState, at: Vec, reach: Vec[], tick: number
     const cx = math.floor(x / 32)
     const cy = math.floor(y / 32)
     const ck = tkey(cx, cy)
+    if (main !== undefined && inGround(main, x, y)) return { found, tiles, unknown, open: true }
     const seen = found[ck]
     if (seen === true) continue
     const c = t.chunks[ck]
@@ -378,7 +374,7 @@ export function learnIsland(t: TerrainState, at: Vec, reach: Vec[], tick: number
       const j = (y - cy * 32) * 32 + (x - cx * 32)
       if (seen !== undefined && seen[j]) continue
       const b = c.block[j]
-      if (b === WATER) continue
+      if (b === WATER && fill?.[tkey(x, y)] !== true) continue
       if (b === UNKNOWN) continue // Out of the map: nobody walks there.
       if (seen === undefined) found[ck] = { [j]: true }
       else seen[j] = true
@@ -386,22 +382,43 @@ export function learnIsland(t: TerrainState, at: Vec, reach: Vec[], tick: number
       qx.push(x + 1, x - 1, x, x)
       qy.push(y, y, y + 1, y - 1)
     }
-    if (tiles > ISLAND_GROUND_MAX) return undefined
+    if (tiles > ISLAND_GROUND_MAX) return { found, tiles, unknown, open: true }
   }
+  return { found, tiles, unknown, open: false }
+}
+
+/**
+ * B448 (seed 1459426): a walk to `at` found no path at `tick`. Floods the land around it, a chunk without water at a time; if only
+ * water bounds it and it holds none of `reach` (the hub, the crew), it is an island: every later plan reads it as
+ * water (`runtime.ts` `islands`), as it does the small ones. Unscanned ground at its edge is asked for and the land is
+ * looked at again on a later failed walk. Returns the island's tiles when it found a new one.
+ */
+export function learnIsland(t: TerrainState, at: Vec, reach: Vec[], tick: number): number | undefined {
+  const sx = math.floor(at.x)
+  const sy = math.floor(at.y)
+  const start = tkey(math.floor(sx / 32), math.floor(sy / 32))
+  if (onIsle(t, sx, sy)) return undefined
+  const last = t.isleTries?.[start]
+  if (last !== undefined && tick - last < ISLAND_RETRY_TICKS) return undefined
+  if (t.isleLooked !== undefined && tick - t.isleLooked < ISLAND_LOOK_TICKS) return undefined
+  t.isleLooked = tick
+  const tries = (t.isleTries ??= {})
+  tries[start] = tick
+  const { found, tiles, unknown, open } = floodLand(t, sx, sy)
+  if (open) return undefined
   if (unknown.length > 0) {
     tries[start] = tick - ISLAND_RETRY_TICKS + ISLAND_SCAN_TICKS
     for (const p of unknown) requestArea(t, { x: p.x, y: p.y, w: 1, h: 1 })
     return undefined
   }
   if (tiles === 0) return undefined
-  for (const p of reach) {
-    const px = math.floor(p.x)
-    const py = math.floor(p.y)
-    const cx = math.floor(px / 32)
-    const cy = math.floor(py / 32)
-    const c = found[tkey(cx, cy)]
-    if (c === true || (c !== undefined && c[(py - cy * 32) * 32 + (px - cx * 32)])) return undefined
-  }
+  for (const p of reach) if (inGround(found, math.floor(p.x), math.floor(p.y))) return undefined
+  rememberIsland(t, found)
+  return tiles
+}
+
+/** B448: later plans read the land `found` as water. */
+function rememberIsland(t: TerrainState, found: Ground): void {
   const isle = (t.isle ??= {})
   delete groundMemos[t.id]
   for (const [k, c] of pairs(found)) {
@@ -409,7 +426,34 @@ export function learnIsland(t: TerrainState, at: Vec, reach: Vec[], tick: number
     if (old === undefined || c === true) isle[k as number] = c
     else if (old !== true) for (const [j] of pairs(c as Record<number, boolean>)) old[j as number] = true
   }
-  return tiles
+}
+
+/**
+ * B629: the first of `points` on land nobody can walk to: known to be an island, or found to be one now, as after a
+ * failed walk (`learnIsland`) but at once. Land at unscanned ground is not judged. Ground found to be no island is not
+ * looked at again for the next points. Water under a point is filled by the build (D83), so it carries the crew across.
+ */
+export function landCutOff(t: TerrainState, points: Vec[], reach: Vec[]): { x: number; y: number; tiles: number } | undefined {
+  const main: Ground = {}
+  const fill: Record<number, boolean> = {}
+  for (const p of points) fill[tkey(math.floor(p.x), math.floor(p.y))] = true
+  for (const p of points) {
+    const x = math.floor(p.x)
+    const y = math.floor(p.y)
+    if (onIsle(t, x, y)) return { x, y, tiles: 0 }
+    if (inGround(main, x, y)) continue
+    const { found, tiles, unknown, open } = floodLand(t, x, y, main, fill)
+    if (!open && unknown.length === 0 && tiles > 0 && !reach.some((r) => inGround(found, math.floor(r.x), math.floor(r.y)))) {
+      rememberIsland(t, found)
+      return { x, y, tiles }
+    }
+    for (const [k, c] of pairs(found)) {
+      const old = main[k as number]
+      if (old === undefined || c === true) main[k as number] = c
+      else if (old !== true) for (const [j] of pairs(c as Record<number, boolean>)) old[j as number] = true
+    }
+  }
+  return undefined
 }
 
 /**

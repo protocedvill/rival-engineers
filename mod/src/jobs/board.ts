@@ -380,7 +380,8 @@ function overlaps(p: Pos, r: Rect): boolean {
  * The standing spot nearest to `from` from which every target is within `reach` (centre distance)
  * and that is outside every `avoid` rect. Candidates lie on a half-tile grid (tile centres and edges).
  * `isFree` is the runtime's collision check against real entities; it is called in order of preference
- * and at most `maxFreeChecks` times. Returns undefined if no candidate works.
+ * and at most `maxFreeChecks` times; spots `skip` names are passed over without a check. Returns undefined if no
+ * candidate works.
  */
 export function chooseStandingSpot(
   targets: Pos[],
@@ -389,6 +390,7 @@ export function chooseStandingSpot(
   reach: number,
   isFree?: (this: void, p: Pos) => boolean,
   maxFreeChecks = 12,
+  skip?: (this: void, p: Pos) => boolean,
 ): Pos | undefined {
   if (targets.length === 0) return undefined
   let minX = targets[0].x
@@ -439,6 +441,7 @@ export function chooseStandingSpot(
   })
   let checks = 0
   for (const c of candidates) {
+    if (skip !== undefined && skip(c.p)) continue
     if (!isFree) return c.p
     if (checks++ >= maxFreeChecks) break
     if (isFree(c.p)) return c.p
@@ -454,6 +457,10 @@ export interface BatchOptions<P> {
   isFree?: (this: void, p: Pos) => boolean
   /** More places not to stand, e.g. where other crew members stand or are heading. */
   extraAvoid?: Rect[]
+  /** B630: like `isFree`, with every piece still to be placed standing already; spots it takes are preferred. */
+  isOpen?: (this: void, p: Pos) => boolean
+  /** B630: spots `isOpen` is known to refuse (in a pocket it found): passed over without a check. */
+  isShut?: (this: void, p: Pos) => boolean
 }
 
 export interface Batch {
@@ -488,7 +495,9 @@ export function planBatch<P>(board: Board<P>, anchor: Job<P>, from: Pos, tick: n
   while (members.length > 0) {
     const targets: Pos[] = []
     for (const m of members) targets.push(m.pos)
-    const spot = chooseStandingSpot(targets, avoid, from, options.reach, options.isFree)
+    // B630: rather a spot the pieces still to be placed leave a way out of.
+    const open = options.isOpen !== undefined ? chooseStandingSpot(targets, avoid, from, options.reach, options.isOpen, undefined, options.isShut) : undefined
+    const spot = open ?? chooseStandingSpot(targets, avoid, from, options.reach, options.isFree)
     if (spot) {
       const ids: number[] = []
       for (const m of members) ids.push(m.id)

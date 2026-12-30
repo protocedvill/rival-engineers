@@ -22,6 +22,7 @@ import { ProtoFacts, RecipeFacts } from "../modules/facts"
 import { encodeWells } from "../modules/generators"
 import { CHEM_ROW_MAX_PLANTS, ENGINE_CELL_MAX_COUNT, GeneratorName, OIL_MAX_UNITS, SOLAR_MAX_UNITS, smelterMaxFurnaces } from "../modules/generators"
 import { ModuleDef, Rate } from "../modules/types"
+import type { LineLink } from "../planner/layout"
 import { availableTiers, BeltTier, decideOverflow, OverflowDecision, tierByBelt } from "../planner/capacity"
 import { edgeByRole, FeedNext, labsStanding, LogicalGraph, LogicalNode, mineGain, nodeByRole, NodeKind, rateIn } from "../planner/logical"
 import { requiredRates, SupplyEdge, SupplyNode } from "./growth-plan"
@@ -172,6 +173,8 @@ export interface DesignContext {
   /** Seconds per research unit the lab count is sized for. */
   researchUnitTime: number
   tiers: BeltTier[]
+  /** P101: the built belt lines by connection, with the lines they are tapped from and joined to. */
+  lines?: Record<string, LineLink>
   policy: LayoutPolicy
   /**
    * Curated modules by the item they make (M6: the green science line). Generators come first (D34); a curated module
@@ -2811,17 +2814,10 @@ function beltDecision(ctx: DesignContext, tier: BeltTier, lanes: number, demand:
 export function checkEdges(ctx: DesignContext, w: Walk, overflow: Record<string, string>, sharedPower = false, splitRates: Record<string, number> = {}, prevRates: Record<string, number> = {}, asked?: Record<string, number>): number {
   const available = availableTiers(ctx.tiers, ctx.researched)
   let split = 1
-  const outputsAsked: Record<string, number> = {}
-  const faster: Record<string, boolean> = {}
-  for (const n of w.nodes ?? []) if (typeof n.params.belt === "string" && n.params.belt !== ctx.tiers[0]?.belt) faster[n.role] = true
-  for (const e of w.edges) if (faster[e.from] === true && !isCrew(e)) {
-    const key = `${e.from}.${e.fromPort}`
-    outputsAsked[key] = (outputsAsked[key] ?? 0) + askedRate(ctx, e, asked)
-  }
   for (const e of w.edges) {
     // P136: the crew's share leaves by the chest, before the port: no belt carries it.
     if (isCrew(e)) continue
-    const demand = outputsAsked[`${e.from}.${e.fromPort}`] ?? askedRate(ctx, e, asked)
+    const demand = askedRate(ctx, e, asked)
     // M7c.9: a fluid edge is a pipe, not a belt (a pipe carries ~1000/s within the pipeline extent, M7b finding): belt
     // capacity never limits it. Seed 11 split a 54/s crude edge into ×4 clusters per attempt (2 → 1250 clusters).
     if (ctx.facts.isFluid?.(e.item) === true) continue
@@ -2866,52 +2862,111 @@ export function checkEdges(ctx: DesignContext, w: Walk, overflow: Record<string,
   return split
 }
 
+/**
+ * What several providers of one port bring together. They join by splitters, which fill both lanes; a side join is offered
+ * only while the port takes less than a lane (P44). `checkLines` raises the lines that carry it.
+ */
 export function checkMergeLoads(ctx: DesignContext, edges: DesignEdge[], overflow: Record<string, string>, splitRates: Record<string, number>, prevRates: Record<string, number>, asked?: Record<string, number>): number {
   const tier = ctx.tiers[0]
   if (tier === undefined) return 1
-  edges = edges.filter((e) => !isCrew(e))
   const groups: Record<string, DesignEdge[]> = {}
-  for (const e of edges) {
-    if (ctx.facts.isFluid?.(e.item) === true) continue
-    const key = `${e.to}.${e.toPort}`
-    ;(groups[key] ??= []).push(e)
-  }
+  for (const e of edges) if (!isCrew(e) && ctx.facts.isFluid?.(e.item) !== true) (groups[`${e.to}.${e.toPort}`] ??= []).push(e)
   const available = availableTiers(ctx.tiers, ctx.researched)
   let split = 1
   for (const key of Object.keys(groups).sort()) {
     const group = groups[key]
-    if (group.length < 2) continue
-    const primary: Record<string, number> = {}
-    const providers = new Set<string>()
-    let total = 0
-    let trunk = 0
-    for (const e of group) {
-      providers.add(e.from)
-      total += e.rate
-      if (e.merge !== true) {
-        primary[e.from] = (primary[e.from] ?? 0) + e.rate
-        trunk = math.max(trunk, primary[e.from])
-      }
-    }
-    if (providers.size < 2) continue
-    // The trunk uses two lanes. Side-loaded branches may all land on the same lane.
-    const full = total - trunk / 2
-    const demand = full * (group[0].rate > EPS ? askedRate(ctx, group[0], asked) / group[0].rate : 1)
-    const d = beltDecision(ctx, tier, 1, demand, available)
-    if (d.action === "upgrade-tier") {
-      for (const e of group) {
-        promoteEdge(ctx, e, d.belt)
-        overflow[e.role] = `merged lane → ${e.belt}`
-      }
-    } else if (d.action !== "none") {
-      const id = `merge:${key}`
-      overflow[id] = `${d.action}: ${demand}/s on a merged lane`
-      if (isPowerRole(group[0].to) || demand >= (prevRates[id] ?? math.huge) - EPS) continue
-      splitRates[id] = demand
-      split = math.max(split, math.ceil(demand / (tier.laneCapacity * ctx.policy.utilization) - EPS))
-    }
+    if (!group.some((e) => e.from !== group[0].from)) continue
+    const demand = group.reduce((sum, e) => sum + askedRate(ctx, e, asked), 0)
+    const d = beltDecision(ctx, tier, 2, demand, available)
+    if (d.action === "none" || d.action === "upgrade-tier") continue
+    const id = `merge:${key}`
+    overflow[id] = `${d.action}: ${demand}/s on a merged line`
+    if (isPowerRole(group[0].to) || demand >= (prevRates[id] ?? math.huge) - EPS) continue
+    splitRates[id] = demand
+    split = math.max(split, math.ceil(demand / (tier.laneCapacity * 2 * ctx.policy.utilization) - EPS))
   }
   return split
+}
+
+/**
+ * P101: the most each line carries anywhere on its way, by edge. A built line (`ctx.lines`): its own load, that of every
+ * line tapped from it, and what others bring onto it. A side join fills one lane only, so it counts twice there. A line
+ * still to be laid may start or end anywhere on the built ones of its port: the line at the port itself counts it. Where
+ * none is built, the first laid takes the port's whole load, and which one that is, is not known here.
+ */
+export function lineLoads(ctx: DesignContext, edges: DesignEdge[], asked?: Record<string, number>): Record<string, number> {
+  const lines = ctx.lines ?? {}
+  const own: Record<string, number> = {}
+  const outputs: Record<string, DesignEdge[]> = {}
+  const inputs: Record<string, DesignEdge[]> = {}
+  for (const e of edges) {
+    if (isCrew(e) || ctx.facts.isFluid?.(e.item) === true) continue
+    own[e.role] = (own[e.role] ?? 0) + askedRate(ctx, e, asked)
+    ;(outputs[`${e.from}.${e.fromPort}`] ??= []).push(e)
+    ;(inputs[`${e.to}.${e.toPort}`] ??= []).push(e)
+  }
+  const taps: Record<string, string[]> = {}
+  const joins: Record<string, string[]> = {}
+  for (const role of Object.keys(lines).sort()) {
+    const l = lines[role]
+    if (l.tapOf !== undefined) (taps[l.tapOf] ??= []).push(role)
+    if (l.joins !== undefined) (joins[l.joins] ??= []).push(role)
+  }
+  // `seen`: a line met again on the way down counts once.
+  const drawn = (role: string, seen: Record<string, boolean>): number => {
+    if (seen[role]) return 0
+    seen[role] = true
+    let sum = own[role] ?? 0
+    for (const t of taps[role] ?? []) sum += drawn(t, seen)
+    return sum
+  }
+  const brought = (role: string, seen: Record<string, boolean>): number => {
+    if (seen[role]) return 0
+    seen[role] = true
+    let sum = own[role] ?? 0
+    for (const j of joins[role] ?? []) sum += brought(j, seen)
+    return sum
+  }
+  const out: Record<string, number> = {}
+  for (const role of Object.keys(own).sort()) {
+    out[role] = drawn(role, {})
+    const seen: Record<string, boolean> = { [role]: true }
+    for (const j of joins[role] ?? []) out[role] += brought(j, seen) * (lines[j].side === true ? 2 : 1)
+  }
+  const isNew = (e: DesignEdge): boolean => lines[e.role] === undefined
+  const sum = (group: DesignEdge[]): number => group.reduce((n, e) => n + own[e.role], 0)
+  for (const key of Object.keys(outputs).sort()) {
+    const group = outputs[key]
+    const fresh = group.filter((e) => isNew(e))
+    if (fresh.length === 0) continue
+    if (fresh.length === group.length) for (const e of group) out[e.role] = math.max(out[e.role], sum(group))
+    else for (const e of group) if (!isNew(e) && !group.some((o) => o.role === lines[e.role].tapOf)) out[e.role] += sum(fresh)
+  }
+  for (const key of Object.keys(inputs).sort()) {
+    const group = inputs[key]
+    const fresh = group.filter((e) => isNew(e))
+    if (fresh.length === 0) continue
+    const main = group.filter((e) => !isNew(e) && !group.some((o) => o.role === lines[e.role].joins))
+    for (const e of main) out[e.role] += sum(fresh)
+    if (main.length === 0) for (const e of fresh) if (e.merge !== true) out[e.role] = math.max(out[e.role], sum(group))
+  }
+  return out
+}
+
+/** P101: each line gets the tier its own load calls for, whatever the lines beside it need. */
+function checkLines(ctx: DesignContext, edges: DesignEdge[], overflow: Record<string, string>, asked?: Record<string, number>): void {
+  const tier = ctx.tiers[0]
+  if (tier === undefined) return
+  const available = availableTiers(ctx.tiers, ctx.researched)
+  const loads = lineLoads(ctx, edges, asked)
+  for (const e of edges) {
+    const load = loads[e.role]
+    if (load === undefined || isCrew(e) || ctx.facts.isFluid?.(e.item) === true) continue
+    const d = beltDecision(ctx, tier, 2, load, available)
+    if (d.action !== "upgrade-tier") continue
+    promoteEdge(ctx, e, d.belt)
+    overflow[e.role] = `line of ${string.format("%.4g", load)}/s → ${e.belt}`
+  }
 }
 
 function promoteEdge(ctx: DesignContext, e: DesignEdge, belt: string): void {
@@ -2942,18 +2997,12 @@ function checkRaised(ctx: DesignContext, nodes: DesignNode[], edges: DesignEdge[
   checkSharedLoads(ctx, edges, overflow, {}, {}, asked)
 }
 
-/** Size the common output before propagating tier through all taps and joins of a connected belt network. */
-function checkSharedLoads(ctx: DesignContext, edges: DesignEdge[], overflow: Record<string, string>, prevRates: Record<string, number>, splitRates: Record<string, number>, asked?: Record<string, number>): number {
+/** The common output of a port several lines leave from, then the tier of every line (`checkLines`). */
+export function checkSharedLoads(ctx: DesignContext, edges: DesignEdge[], overflow: Record<string, string>, prevRates: Record<string, number>, splitRates: Record<string, number>, asked?: Record<string, number>): number {
   const tier = ctx.tiers[0]
   if (tier === undefined) return 1
-  edges = edges.filter((e) => !isCrew(e))
   const outputs: Record<string, DesignEdge[]> = {}
-  const inputs: Record<string, DesignEdge[]> = {}
-  for (const e of edges) {
-    if (ctx.facts.isFluid?.(e.item) === true) continue
-    ;(outputs[`${e.from}.${e.fromPort}`] ??= []).push(e)
-    ;(inputs[`${e.to}.${e.toPort}`] ??= []).push(e)
-  }
+  for (const e of edges) if (!isCrew(e) && ctx.facts.isFluid?.(e.item) !== true) (outputs[`${e.from}.${e.fromPort}`] ??= []).push(e)
   const available = availableTiers(ctx.tiers, ctx.researched)
   let split = 1
   for (const key of Object.keys(outputs).sort()) {
@@ -2961,41 +3010,14 @@ function checkSharedLoads(ctx: DesignContext, edges: DesignEdge[], overflow: Rec
     if (group.length < 2) continue
     const demand = group.reduce((sum, e) => sum + askedRate(ctx, e, asked), 0)
     const d = beltDecision(ctx, tier, 2, demand, available)
-    if (d.action === "upgrade-tier") {
-      for (const e of group) promoteEdge(ctx, e, d.belt)
-    } else if (d.action !== "none") {
-      const id = `tap:${key}`
-      overflow[id] = `${d.action}: ${demand}/s on a common output`
-      if (demand >= (prevRates[id] ?? math.huge) - EPS) continue
-      splitRates[id] = demand
-      split = math.max(split, math.ceil(demand / (tier.laneCapacity * 2 * ctx.policy.utilization) - EPS))
-    }
+    if (d.action === "none" || d.action === "upgrade-tier") continue
+    const id = `tap:${key}`
+    overflow[id] = `${d.action}: ${demand}/s on a common output`
+    if (demand >= (prevRates[id] ?? math.huge) - EPS) continue
+    splitRates[id] = demand
+    split = math.max(split, math.ceil(demand / (tier.laneCapacity * 2 * ctx.policy.utilization) - EPS))
   }
-  const visited: Record<string, boolean> = {}
-  for (const e of edges) {
-    if (visited[e.role] || ctx.facts.isFluid?.(e.item) === true) continue
-    let fastest = tier
-    const component = [e]
-    visited[e.role] = true
-    const ports: Record<string, boolean> = {}
-    for (let i = 0; i < component.length; i++) {
-      const current = component[i]
-      const speed = tierByBelt(ctx.tiers, current.belt) ?? tier
-      if (speed.laneCapacity > fastest.laneCapacity) fastest = speed
-      const from = `${current.from}.${current.fromPort}`
-      const to = `${current.to}.${current.toPort}`
-      for (const [key, group] of [[`out:${from}`, outputs[from]], [`in:${to}`, inputs[to]]] as [string, DesignEdge[]][]) {
-        if (ports[key]) continue
-        ports[key] = true
-        for (const next of group) {
-          if (visited[next.role]) continue
-          visited[next.role] = true
-          component.push(next)
-        }
-      }
-    }
-    for (const edge of component) promoteEdge(ctx, edge, fastest.belt)
-  }
+  checkLines(ctx, edges, overflow, asked)
   return split
 }
 

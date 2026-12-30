@@ -61,15 +61,6 @@ export function nodeServes(n: NodeFacts): Serves | undefined {
   return rolePower(n.role) ? "power" : roleMall(n.role) ? "mall" : undefined
 }
 
-export function nodeHomeCluster(n: NodeFacts): number {
-  return n.homeCluster ?? roleCluster(n.role)
-}
-
-/** Whether the node is a parallel provider (`<role>~N`, B68), not the first of its family. */
-export function nodeParallel(n: NodeFacts): boolean {
-  return nodeFamily(n) !== n.role
-}
-
 /** Whether a node (or, when the graph no longer has it, the role it had) is power or a fuel supply of it. */
 export function servesPower(n: NodeFacts | undefined, role: string): boolean {
   return n !== undefined ? nodeServes(n) === "power" : rolePower(role)

@@ -90,7 +90,7 @@ function noProblems(state: LayoutState, terrain: TerrainView, what: string): voi
   if (c.problems.length > 0) error(`${what}: ${c.problems.join("; ")}`, 2)
 }
 
-test("round 3: a fast merge upgrades its installed trunk and dependent tap", () => {
+test("P101: a fast merge onto an installed yellow trunk leaves the trunk and its tap as they are", () => {
   const terrain = asciiTerrain(Array.from({ length: 50 }, () => ".".repeat(50)))
   const base = newLayout()
   place(base, source("source", EAST), 4, 20)
@@ -105,11 +105,10 @@ test("round 3: a fast merge upgrades its installed trunk and dependent tap", () 
   const job = newPlanJob(request([], [merge]), YELLOW, first.layout, TIERS)
   runJob(job, terrain, F, pol)
   eq(job.phase, "done", job.failures.join ?? "")
-  for (const id of job.layout.routeOrder) eq(job.layout.routes[id].belt, FAST.belt, id)
+  for (const id of job.layout.routeOrder) eq(job.layout.routes[id].belt, job.layout.routes[id].conn === "join" ? FAST.belt : YELLOW.belt, id)
   const prepared = preparePlanDelta(job, first.layout)
   if (prepared.status !== "ready") error(prepared.detail)
-  eq(prepared.delta.reworked.length, 2, "the installed belts and splitter are replaced")
-  ok(prepared.delta.reworked.some((r) => r.add.some((e) => e.name === FAST.splitter)), "upgrade the existing tap splitter")
+  eq(prepared.delta.reworked.length, 0, "nothing that stands is swapped")
   noProblems(job.layout, terrain, "fast join")
 })
 

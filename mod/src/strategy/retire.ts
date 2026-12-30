@@ -165,11 +165,6 @@ export function stillMakes(peak: number, capacity: number, dryShare: number): nu
   return math.min(peak, capacity * math.max(0, 1 - dryShare))
 }
 
-/** Whether the provider goes now: its drills ran dry, or its replacement feeds every consumer port it fed. */
-export function shouldRetire(r: RetireRecord, dry: boolean, feeds: RetireFeed[]): boolean {
-  return dry || replacement(r, feeds) !== undefined
-}
-
 /** Drops records whose role is no longer in the graph; returns the dropped roles (sorted). */
 export function pruneRetiring(records: Record<string, RetireRecord>, roles: string[]): string[] {
   const dropped: string[] = []

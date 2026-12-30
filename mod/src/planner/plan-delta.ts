@@ -6,7 +6,7 @@ import type { ProtoFacts } from "../modules/facts"
 import { adoptLegacyCellGrowth } from "./grow"
 import { cloneLayout } from "./plan"
 import { checkClaimOwners } from "./claims"
-import { checkLayoutIndexes, layoutRevision } from "./layout"
+import { checkLayoutIndexes, layoutRevision, splitterName } from "./layout"
 import type { LayoutState, Route } from "./layout"
 import type { ModuleId, PoleId, RouteId } from "../shared/ids"
 
@@ -100,7 +100,7 @@ function sameSteps(a: Route, b: Route): boolean {
   for (let i = 0; i < a.steps.length; i++) {
     const p = a.steps[i]
     const q = b.steps[i]
-    if (p.kind !== q.kind || p.x !== q.x || p.y !== q.y || p.dir !== q.dir || p.x2 !== q.x2 || p.y2 !== q.y2) return false
+    if (p.kind !== q.kind || p.x !== q.x || p.y !== q.y || p.dir !== q.dir || p.x2 !== q.x2 || p.y2 !== q.y2 || p.tier !== q.tier) return false
   }
   return true
 }
@@ -225,6 +225,17 @@ export function preparePlanDelta(input: PlanDeltaInput, current: LayoutState): P
       takenSeen[tile] = true
       takenTiles.push(tile)
     }
+  }
+
+  // P101: a joint splitter takes the faster tier of the lines it joins, so it changes with its trunk's though its own route does not.
+  for (const id of input.layout.routeOrder) {
+    const now = input.layout.routes[id]
+    const was = current.routes[id]
+    if (!input.baseRoutes[id] || was === undefined || now.fluid !== undefined || reworked.some((r) => r.route === id)) continue
+    if (!now.steps.some((s, i) => s.kind === "splitter" && was.steps[i] !== undefined && splitterName(input.layout, now, s) !== splitterName(current, was, was.steps[i]))) continue
+    const own = (l: LayoutState): EntitySpec[] => partEntities(l, { modules: [], routes: [id], poles: [] }).filter((e) => e.owner === id)
+    const d = entityDiff(own(current), own(input.layout))
+    reworked.push({ route: id, remove: d.remove, add: d.add })
   }
 
   // B394: a built splitter tap a move pass routed again may tap its trunk elsewhere. The trunk's own pieces change

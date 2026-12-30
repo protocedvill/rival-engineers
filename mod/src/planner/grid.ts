@@ -174,16 +174,6 @@ export function asciiTerrain(rows: string[], ox = 0, oy = 0): TerrainView {
   }
 }
 
-/** A mutable terrain for tests: a base view plus per-tile overrides. */
-export function overlayTerrain(base: TerrainView, blocks: Record<number, number>): TerrainView {
-  return {
-    block: (x, y) => blocks[tkey(x, y)] ?? base.block(x, y),
-    wet: (x, y) => isWet(base, x, y),
-    clearCost: (x, y) => base.clearCost?.(x, y) ?? 0,
-    ore: (x, y) => base.ore(x, y),
-  }
-}
-
 /** The smallest rectangle holding both. */
 export function unionRect(a: Rect, b: Rect): Rect {
   const x = math.min(a.x, b.x)

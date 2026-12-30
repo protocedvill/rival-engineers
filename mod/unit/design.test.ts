@@ -3,10 +3,10 @@ import { ModuleDef, Port } from "../src/modules/types"
 import { rateOf } from "../src/modules/rates"
 import { moduleId } from "../src/shared/ids"
 import { beltTiers } from "../src/planner/capacity"
-import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, applyPlan, fedAsPlanned, newGraph, sharersOf, spareCapacity } from "../src/planner/logical"
+import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, applyPlan, fedAsPlanned, newGraph, sharersOf, edgeDraw } from "../src/planner/logical"
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
-import { StockItem, solarBuildable, stockMakeable, shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor, finalTotals, isMaker } from "../src/strategy/design"
+import { StockItem, solarBuildable, stockMakeable, shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, checkSharedLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor, finalTotals, isMaker } from "../src/strategy/design"
 import { freeOutput, horizon, openSplits, passRate, fallbackProducers, parseStages, providerCaps, providerFeeds, providerOverdraw, sharing, spareForNode, stageOver } from "../src/strategy/stage"
 import { add as markConstraint } from "../src/strategy/constraints"
 import type { FactoryState } from "../src/strategy/factory"
@@ -1207,23 +1207,23 @@ test("D68: a split coal group taps the fallback producer instead of one new mine
   eq(d.errors.length, 0, d.errors.join("; "))
 })
 
-test("D68: spare capacity is full-speed output minus the planned belt draw", () => {
+test("D68: a belt draws what is planned on it", () => {
   const g = newGraph()
   addNode(g, { id: moduleId("m"), role: "coal>power", kind: "outpost", item: "coal", capacity: { inputs: [], outputs: [{ item: "coal", perSecond: 1 }] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 })
   addNode(g, { id: moduleId("p"), role: "power", kind: "power", item: "electricity", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 })
   addEdge(g, { id: "e", role: "coal>power=>power.in-fuel", kind: "belt", item: "coal", from: moduleId("m"), to: moduleId("p"), plannedRate: 0.189, physical: [] })
-  near(spareCapacity(g, "m"), 0.811, 1e-9, "1 - 0.189")
+  near(edgeDraw(g.edges["e"], g), 0.189, 1e-9, "the plan")
 })
 
-test("M7c: spare capacity counts a consumer's measured draw when it is above the plan (user-approved 2026-11-01)", () => {
+test("M7c: a consumer's measured draw counts when it is above the plan (user-approved 2026-11-01)", () => {
   const g = newGraph()
   addNode(g, { id: moduleId("m"), role: "coal>power", kind: "outpost", item: "coal", capacity: { inputs: [], outputs: [{ item: "coal", perSecond: 1 }] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 })
   addNode(g, { id: moduleId("p"), role: "power", kind: "power", item: "electricity", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 })
   addEdge(g, { id: "e", role: "coal>power=>power.in-fuel", kind: "belt", item: "coal", from: moduleId("m"), to: moduleId("p"), plannedRate: 0.189, physical: [] })
   g.edges["e"].measuredRate = 0.9
-  near(spareCapacity(g, "m"), 0.1, 1e-9, "1 - measured 0.9")
+  near(edgeDraw(g.edges["e"], g), 0.9, 1e-9, "measured")
   g.edges["e"].measuredRate = 0.05
-  near(spareCapacity(g, "m"), 0.811, 1e-9, "a draw below the plan still reserves the plan")
+  near(edgeDraw(g.edges["e"], g), 0.189, 1e-9, "a draw below the plan still reserves the plan")
 })
 
 test("B366: labs take what arrives, so their draw above the plan is not demand (proposed)", () => {
@@ -1232,7 +1232,7 @@ test("B366: labs take what arrives, so their draw above the plan is not demand (
   addNode(g, { id: moduleId("l"), role: "labs", kind: "labs", item: "research-unit", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 })
   addEdge(g, { id: "e", role: `${RED}>labs=>labs.in-${RED}`, kind: "belt", item: RED, from: moduleId("m"), to: moduleId("l"), plannedRate: 0.5, physical: [] })
   g.edges["e"].measuredRate = 0.9
-  near(spareCapacity(g, "m"), 0.5, 1e-9, "1 - planned 0.5, not the 0.9 the labs took")
+  near(edgeDraw(g.edges["e"], g), 0.5, 1e-9, "planned 0.5, not the 0.9 the labs took")
 })
 
 test("B367: labs fed what their feeds were planned for are not short, though they read starved (proposed)", () => {
@@ -2586,22 +2586,17 @@ test("bench15 seed 44444: a provider asked for more than its remaining units gro
 
 test("P116 (user, 2026-12-28): a stage ends as soon as its packs are automated, pending goals or not", () => {
   const stages = parseStages("a=10;a=30,b=30;a=30,b=30,c=10;a=30,b=30,c=30")
-  eq(stageOver(stages, 1, { a: true }, undefined, 0, 120, "none").over, false, "green not automated yet")
-  eq(stageOver(stages, 1, { a: true, b: true }, undefined, 0, 120, "none").over, true, "automated: at once")
-  eq(stageOver(stages, 1, { a: true, b: true }, undefined, 0, 0, "none").over, true, "with the limit off too")
-  eq(stageOver(stages, 3, { a: true, b: true, c: true }, 0, 1e9, 120, "none").over, false, "the last stage never ends")
+  eq(stageOver(stages, 1, { a: true }, "none"), false, "green not automated yet")
+  eq(stageOver(stages, 1, { a: true, b: true }, "none"), true, "automated: at once")
+  eq(stageOver(stages, 3, { a: true, b: true, c: true }, "none"), false, "the last stage never ends")
 })
 
 test("D93 (user, 2026-12-05): the small blue stage ends once the robot technologies are researched", () => {
   const stages = parseStages("a=10;a=30,b=30;a=30,b=30,c=10;a=30,b=30,c=30")
   const all = { a: true, b: true, c: true }
-  eq(stageOver(stages, 2, { a: true, b: true }, undefined, 0, 120, "robots").ready, false, "blue not automated yet")
-  const ready = stageOver(stages, 2, all, undefined, 1000, 120, "robots")
-  eq(ready.ready && !ready.over, true, "automated: the clock starts")
-  eq(stageOver(stages, 2, all, 1000, 1000 + 120 * 3600 - 1, 120, "robots").over, false, "not yet")
-  eq(stageOver(stages, 2, all, 1000, 1000 + 120 * 3600, 120, "robots").over, true, "at the latest after 120 game-min")
-  eq(stageOver(stages, 2, all, 0, 1e9, 0, "robots").over, false, "0: no limit")
-  eq(stageOver(stages, 2, all, 1000, 1001, 120, "none").over, true, "robots researched: at once")
+  eq(stageOver(stages, 2, { a: true, b: true }, "none"), false, "blue not automated yet")
+  eq(stageOver(stages, 2, all, "robots"), false, "automated, the robot technologies not researched yet")
+  eq(stageOver(stages, 2, all, "none"), true, "robots researched: at once")
 })
 
 
@@ -2723,16 +2718,29 @@ test("a retained producer books its generator capacity once across walks", () =>
   eq(d.errors.length, 0, d.errors.join(", "))
 })
 
-test("joined ore feeds promote both branches and their downstream belt", () => {
-  const c = ctx({ researched: { "logistics-2": true } })
-  const edge = (from: string, rate: number, merge: boolean): DesignEdge => ({
-    role: from, from, fromPort: "out", to: "smelter", toPort: "in-ore", item: "iron-ore",
+test("P101: each line is raised for its own load only", () => {
+  const base = ctx({ researched: { "logistics-2": true } })
+  const edge = (role: string, from: string, to: string, rate: number, merge = false): DesignEdge => ({
+    role, from, fromPort: "out", to, toPort: "in-ore", item: "iron-ore",
     rate, headroomRate: rate, belt: "transport-belt", decision: { action: "none" }, merge,
   })
-  const group = [edge("main", 14, false), edge("branch", 1, true)]
-  eq(checkMergeLoads(c, group, {}, {}, {}), 1, "the fast tier fits")
-  for (const e of group) eq(e.belt, "fast-transport-belt", e.role)
-  ok(checkMergeLoads(ctx(), [edge("main", 14, false), edge("branch", 1, true)], {}, {}, {}) > 1, "split without a researched tier")
+  const belts = (lines: DesignContext["lines"], group: DesignEdge[], c = base): string => {
+    checkSharedLoads({ ...c, lines }, group, {}, {}, {})
+    return group.map((e) => e.belt === "fast-transport-belt" ? "fast" : "yellow").join(",")
+  }
+  // Two providers of one smelter.
+  const joined = (): DesignEdge[] => [edge("main", "m1", "smelter", 14), edge("branch", "m2", "smelter", 2, true)]
+  eq(belts(undefined, joined()), "fast,yellow", "still to be laid: the join carries its own")
+  eq(belts({ main: { joins: "branch" }, branch: {} }, joined()), "yellow,fast", "built: the line at the port carries both")
+  eq(belts({ main: {}, branch: { joins: "main" } }, [edge("main", "m1", "smelter", 7), edge("branch", "m2", "smelter", 7, true)]), "yellow,yellow", "14/s joined by a splitter fits both lanes")
+  eq(belts({ main: {}, branch: { joins: "main", side: true } }, [edge("main", "m1", "smelter", 4), edge("branch", "m2", "smelter", 7, true)]), "fast,yellow", "7/s from the side overfill the lane 4/s already use")
+  eq(belts({ main: {} }, [edge("main", "m1", "smelter", 10), edge("next", "m2", "smelter", 10)]), "fast,yellow", "a second provider counts, marked as a join or not")
+  // One mine, 18/s: a trunk, a tap with a tap of its own, and a small tap (g108: a whole coal network went fast).
+  const tree = [edge("trunk", "m", "a", 3), edge("tap", "m", "b", 8), edge("tip", "m", "c", 6), edge("small", "m", "d", 1)]
+  eq(belts({ trunk: {}, tap: { tapOf: "trunk" }, tip: { tapOf: "tap" }, small: { tapOf: "trunk" } }, tree), "fast,yellow,yellow,yellow", "only the trunk is over 15/s")
+  eq(belts({ trunk: {} }, [edge("trunk", "m", "a", 10), edge("next", "m", "b", 6)]), "fast,yellow", "a line still to be laid is counted at the port")
+  ok(checkMergeLoads(base, joined(), {}, {}, {}) === 1, "the fast tier fits")
+  ok(checkMergeLoads(ctx(), joined(), {}, {}, {}) > 1, "split without a researched tier")
 })
 
 test("a larger outpost uses a researched collector tier for its shared output", () => {

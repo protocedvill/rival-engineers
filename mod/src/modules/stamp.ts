@@ -3,7 +3,7 @@
 
 import { LuaEntity, LuaForce, LuaSurface, MapPosition, SurfaceCreateEntity } from "factorio:runtime"
 import { limitBuffer } from "./buffers"
-import { ModuleDef, ModuleEntity, Port } from "./types"
+import { ModuleDef, ModuleEntity } from "./types"
 
 export interface StampOptions {
   ghost?: boolean
@@ -75,9 +75,4 @@ export function stampModule(surface: LuaSurface, force: LuaForce | string, def: 
     if (made !== undefined && def.entities[i].buffer && opts.ghost !== true) limitBuffer(made, opts.bufferSlots ?? 0)
   }
   return out
-}
-
-/** World position of a port's tile. */
-export function portWorld(origin: MapPosition, port: Port): MapPosition {
-  return worldPos(origin, port.pos)
 }

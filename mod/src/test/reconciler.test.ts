@@ -18,7 +18,7 @@ import { entityDiff, partEntities } from "../planner/build-list"
 import { portSnapshot } from "../planner/conflicts"
 import { FREE, OWN, tkey, Vec } from "../planner/grid"
 import { commitModule, commitRoute, findModule, findPort, LayoutState, newLayout, PlacedModule, portTile } from "../planner/layout"
-import { addEdge, addNode, LogicalGraph, LogicalNode, NodeKind, rateIn } from "../planner/logical"
+import { addEdge, addNode, edgesInto, LogicalGraph, LogicalNode, NodeKind, rateIn } from "../planner/logical"
 import type { Route, RouteStep } from "../planner/layout"
 import { newRoutingJob, runJob } from "../planner/plan"
 import { tryExpand } from "../planner/placement"
@@ -29,7 +29,7 @@ import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/te
 import { startBootstrap } from "../strategy/bootstrap"
 import { unbuiltPoles } from "../strategy/built-poles"
 import { add as setConstraint } from "../strategy/constraints"
-import { beginRetire, checkMineOre, powerFuelled, relocate, serviceRetiring } from "../strategy/fuel"
+import { beginRetire, checkMineOre, relocate, serviceRetiring } from "../strategy/fuel"
 import { FactoryGoal, FactoryState, getFactory, growNow, reconcileNow, refuelBoilers, remedyNow, replanGhostsNow, startFactory } from "../strategy/factory"
 import { describeMachines, newMeter, sampleNodes } from "../strategy/measure"
 import { reservePoints, selfFuelled, updateFuelReserve } from "../strategy/fuel-reserve"
@@ -609,8 +609,9 @@ describe("M5b reconciler", () => {
     assert(f.retiring?.["poor"] === undefined, "the retirement is finished")
     assert(f.graph.nodes["poor"] === undefined && f.graph.edges["coal>power=>power.in-fuel"] === undefined, "its node and edge leave the graph")
     assert(findModule(f.layout, moduleId("poor")) === undefined && findModule(f.layout, moduleId("rich")) !== undefined, "it leaves the layout, the rich one stays")
-    assert(powerFuelled(f.graph, f.graph.nodes["pw"]), "the replacement feeds the first steam block")
-    assert(powerFuelled(f.graph, f.graph.nodes["pw2"]), "the rich outpost is untouched")
+    const fuelled = (id: string): boolean => edgesInto(f.graph, id).some((e) => e.kind === "belt" && e.from !== undefined && f.graph.nodes[e.from]?.lifecycle === "built")
+    assert(fuelled("pw"), "the replacement feeds the first steam block")
+    assert(fuelled("pw2"), "the rich outpost is untouched")
     clears = 0
     for (const id of faction.board.active) if (faction.board.jobs[id].payload.kind === "clear") clears++
     assert(clears > 0, `its entities get clear jobs (${clears})`)
@@ -913,7 +914,7 @@ describe("M5b reconciler", () => {
     assert(f.growWaits["mine"] === undefined, "built: the wait is over and the growth is planned again")
   })
 
-  test("P85: a worn-out mine whose move picks up more than the cap allows is replaced instead; without the setting it moves", () => {
+  test("D55: a worn-out mine moves to the next part of its patch whatever the pick-up cap; a repair still placing its belt is waited for", () => {
     const lab = createLab(48)
     const { faction, f } = testFaction(lab, 30, 30)
     const s = lab.surface
@@ -947,32 +948,23 @@ describe("M5b reconciler", () => {
     edge(f.graph, "ore", moduleId("mine"), "out", moduleId("smelt"), "in-ore", "iron-ore", 1)
     // The ore its drills reach is used up; the rest of the patch is untouched.
     for (const e of s.find_entities_filtered({ type: "resource", area: { left_top: { x: placed.rect.x - 2, y: placed.rect.y - 2 }, right_bottom: { x: placed.rect.x + placed.rect.w + 2, y: placed.rect.y + placed.rect.h + 2 } } })) e.destroy()
-    const remedy = { key: "deplete:mine", kind: "deplete" as const, node: "mine", why: "P85 test" }
+    const remedy = { key: "deplete:mine", kind: "deplete" as const, node: "mine", why: "D55 test" }
     const goals = f.goals.length
     setConfigOverride("factoryGrowMaxPickup", 1)
-    setConfigOverride("mineMovesCapped", true)
-    const refused = remedyNow(faction, f, remedy)
-    assert(f.goals.length === goals && findModule(f.layout, moduleId("mine"))!.origin.x === placed.origin.x, `it does not move (${refused.join("; ")})`)
-    assert(f.retiring?.["mine"] !== undefined, `it retires, and runs until a new mine replaces it (${refused.join("; ")})`)
-    assert(f.growthDiagnostics?.["mine"] === undefined, `the move could be planned (${f.growthDiagnostics?.["mine"]?.reason ?? ""})`)
-    // The setting off (today's D55): the same move goes ahead, whatever it picks up.
-    f.retiring = {}
-    setConfigOverride("mineMovesCapped", false)
     // B479 (`rn60` seed 3891760): a repair is still placing the belt the move reroutes: the move waits for it.
     const repair = { id: "g-b479", kind: "repair", status: "building", nodes: [], edges: [], techs: [], attempts: 1, radius: 0, createdTick: game.tick, plannedTick: game.tick, placed: 0, rounds: 0, growBuild: { phase: "clear", clearJobs: [], add: [{ name: "transport-belt", x: ox + 0.5, y: oy + 0.5, dir: 0, owner: "route:ore" }], ghosts: [], placeJobs: [] } } as unknown as FactoryGoal
     f.goals.push(repair)
     const waited = remedyNow(faction, f, remedy)
-    assert(f.goals.length === goals + 1 && f.growWaits?.["mine"] === "g-b479" && f.retiring["mine"] === undefined, `it waits for the repair (${waited.join("; ")})`)
+    assert(f.goals.length === goals + 1 && f.growWaits?.["mine"] === "g-b479" && f.retiring?.["mine"] === undefined, `it waits for the repair (${waited.join("; ")})`)
     assert(findModule(f.layout, moduleId("mine"))!.origin.x === placed.origin.x, "and has not moved")
     // The repair stalls: it ends, and the move takes its pieces over.
     repair.plannedTick = game.tick - 1000000
     repair.createdTick = game.tick - 1000000
     const moved = remedyNow(faction, f, remedy)
     assert(repair.status === "failed" && repair.growBuild!.phase === "done", `the stalled repair hands over (${repair.status})`)
-    assert(f.goals.length === goals + 2 && f.retiring["mine"] === undefined, `it moves (${moved.join("; ")})`)
+    assert(f.goals.length === goals + 2 && f.retiring?.["mine"] === undefined, `it moves (${moved.join("; ")})`)
     assert(findModule(f.layout, moduleId("mine"))!.origin.x !== placed.origin.x, "to another part of the patch")
     setConfigOverride("factoryGrowMaxPickup", undefined)
-    setConfigOverride("mineMovesCapped", undefined)
   })
 
   test("P138: a worn-out mine moves and its ore lines stay but for the first stretch; the built belts join", () => {

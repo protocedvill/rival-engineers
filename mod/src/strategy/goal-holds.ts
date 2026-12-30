@@ -779,7 +779,6 @@ export interface HurriedBuild {
   placeJobs?: number[]
   poleJobs?: number[]
   upgradeJobs?: number[]
-  swapsLast?: boolean
 }
 
 /** Raises the jobs of build `b`, and those it will still make, to `priority`; returns how many. */
@@ -795,14 +794,11 @@ export function hurryGoal(jobs: Record<number, { status: string; priority: numbe
   const raise = (b: HurriedBuild | undefined): void => {
     if (b === undefined) return
     if ((b.priority ?? 0) < priority) b.priority = priority
-    const swaps = b.upgradeJobs ?? []
-    for (const ids of [b.clearJobs ?? [], b.placeJobs ?? [], b.poleJobs ?? [], swaps]) {
-      // P90: such swaps keep their place below the build's new pieces.
-      const to = ids === swaps && b.swapsLast === true ? priority - 1 : priority
+    for (const ids of [b.clearJobs ?? [], b.placeJobs ?? [], b.poleJobs ?? [], b.upgradeJobs ?? []]) {
       for (const id of ids) {
         const j = jobs[id]
-        if (j === undefined || j.status === "done" || j.status === "failed" || j.priority >= to) continue
-        j.priority = to
+        if (j === undefined || j.status === "done" || j.status === "failed" || j.priority >= priority) continue
+        j.priority = priority
         n++
       }
     }
@@ -895,9 +891,9 @@ export function servingPriority(f: { graph: FactoryState["graph"] }, n: LG.Logic
  * limits science (P95), or P78's when it is small and `n` runs flat out while a consumer lacks its item; power's for power
  * and its fuel. `pieces`: how many jobs it takes. Asked before `n` counts for its new size.
  */
-export function growJobPriority(f: FactoryState, n: LG.LogicalNode, pieces: number, c: Pick<Config, "factoryBuildPriority" | "partsFollowRank" | "powerFirstShare">): number {
+export function growJobPriority(f: FactoryState, n: LG.LogicalNode, pieces: number, c: Pick<Config, "factoryBuildPriority" | "powerFirstShare">): number {
   const build = c.factoryBuildPriority
-  const other = math.max(growthPriority(f, n.id, pieces, build, POWER_JOB_PRIORITY), limitPriority(build, c.partsFollowRank ? limitOf(f, n.role) : 0))
+  const other = math.max(growthPriority(f, n.id, pieces, build, POWER_JOB_PRIORITY), limitPriority(build, limitOf(f, n.role)))
   return servingPriority(f, n, n.role, c.powerFirstShare, POWER_JOB_PRIORITY, other)
 }
 

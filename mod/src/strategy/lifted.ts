@@ -1,4 +1,4 @@
-import { LuaEntity, MapPosition } from "factorio:runtime"
+import { LuaEntity, LuaSurface, MapPosition } from "factorio:runtime"
 import { getJob } from "../jobs/board"
 import type { FactionState } from "../jobs/types"
 import { destroyEntity } from "../planner/terrain"
@@ -20,12 +20,24 @@ export interface LiftedGhost {
   clear: number
 }
 
-/** Records `gh` (what re-creating it needs) and removes it. */
+/** Own ghosts like `l`, on its spot and facing its way: two goals can each have put one there. */
+function sameGhosts(surface: LuaSurface, l: LiftedGhost, force: string): LuaEntity[] {
+  return surface.find_entities_filtered({ ghost_name: l.name, position: l.position, force }).filter((e) => e.position.x === l.position.x && e.position.y === l.position.y && e.direction === l.direction)
+}
+
+/**
+ * Records `gh` (what re-creating it needs) and removes it. B628 (`approved-fixed` seed 555555): a second ghost of the
+ * same piece on the same spot, another goal's, goes too. It kept covering the old pole, every pick-up was refused, and
+ * the other goal took down 1,851 pieces over it. The one put back afterwards serves both.
+ */
 export function liftGhost(gh: LuaEntity, clear: number): LiftedGhost {
   const l: LiftedGhost = { name: gh.ghost_name, position: { x: gh.position.x, y: gh.position.y }, direction: gh.direction, surface: gh.surface.name, clear }
   if (gh.ghost_type === "assembling-machine") l.recipe = gh.get_recipe()[0]?.name
   if (gh.ghost_type === "underground-belt") l.beltType = gh.belt_to_ground_type
+  const surface = gh.surface
+  const force = gh.force.name
   destroyEntity(gh)
+  for (const twin of sameGhosts(surface, l, force)) destroyEntity(twin)
   return l
 }
 
@@ -34,10 +46,12 @@ export function liftedFor(lifted: LiftedGhost[] | undefined, clear: number): boo
   return lifted !== undefined && lifted.some((l) => l.clear === clear)
 }
 
-/** Puts a lifted ghost back; undefined if it can't be created. */
+/** Puts a lifted ghost back, or finds the same one standing there (B628); undefined if it can't be created. */
 export function restoreGhost(l: LiftedGhost, force: string): LuaEntity | undefined {
   const surface = game.surfaces[l.surface]
   if (surface === undefined) return undefined
+  const standing = sameGhosts(surface, l, force)[0]
+  if (standing !== undefined) return standing
   return surface.create_entity({ name: "entity-ghost", inner_name: l.name, position: l.position, direction: l.direction, force, recipe: l.recipe, type: l.beltType })
 }
 

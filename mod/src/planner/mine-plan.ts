@@ -986,13 +986,3 @@ export function materializeMinePlan(base: ModuleDef, plan: WholePatchMinePlan, f
   return { initial, full, origin, claim: occupiedKeys(full, origin, facts), occupied: occupiedKeys(initial, origin, facts) }
 }
 
-/** Chooses up to `count` unbuilt drills that still reach ore; position in the original plan is irrelevant. */
-export function liveGrowth(plan: WholePatchMinePlan, terrain: TerrainView, drill: EntityFacts, built: Record<number, boolean>, count: number): PlannedDrill[] {
-  const out: PlannedDrill[] = []
-  for (let i = 0; i < plan.drills.length && out.length < count; i++) {
-    if (built[i] || !candidateOk(terrain, plan.patch.resource, drill, plan.drills[i].x, plan.drills[i].y)) continue
-    out.push(plan.drills[i])
-  }
-  return out
-}
-

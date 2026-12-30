@@ -54,8 +54,6 @@ export interface GoalSelectionState {
   growMaxFails: number
   /** B330 / D92: an active goal was started to restore supply (`FactoryGoal.restores`); only one at a time is urgent. */
   restoring?: boolean
-  /** P94 (`Config.rankByLimit`): goals of one rank and stage go by `limits`. */
-  rankByLimit?: boolean
 }
 
 export interface GoalDecision {
@@ -105,7 +103,7 @@ function inOrder<T extends { spec: GoalSelectionSpec }>(pending: T[], state: Goa
     stages.sort((a, b) => a - b)
     for (const stage of stages) {
       const group = here.filter((p) => (p.spec.cluster ?? 1) === stage)
-      out.push(...(state.rankByLimit !== true ? group : byLimit(group, (p) => p.spec.kind !== "power" && p.spec.kind !== "labs", (p) => p.spec.limits ?? 0)))
+      out.push(...byLimit(group, (p) => p.spec.kind !== "power" && p.spec.kind !== "labs", (p) => p.spec.limits ?? 0))
     }
   }
   return out

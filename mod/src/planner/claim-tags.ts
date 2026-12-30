@@ -25,10 +25,6 @@ export function isPoleTag(o: string | undefined): boolean {
   return o !== undefined && string.sub(o, 1, 8) === "x:poles:"
 }
 
-export function isModuleTag(o: string | undefined): boolean {
-  return o !== undefined && string.sub(o, 1, 2) === "m:"
-}
-
 /** A port outside tile: "p:<module>.<port>". */
 export function portTag(module: string, port: string): LayoutClaimTag {
   return layoutClaimTag(`p:${module}.${port}`)

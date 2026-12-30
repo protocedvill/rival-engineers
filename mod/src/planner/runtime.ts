@@ -101,8 +101,6 @@ export interface BuildState {
   cut?: boolean
   /** B625: see `TakenOver`. */
   takenOver?: TakenOver[]
-  /** P90: its swaps rank just below its other jobs. */
-  swapsLast?: boolean
   /**
    * B380 (`fx4` seed 11): route specs the stamp left out because one of this build's swaps was still open on their tiles
    * (the build no longer waits for every swap before stamping). The build finishes once those swaps are done. A swap
@@ -2050,4 +2048,9 @@ export function exportPlanInput(entry: PlannerEntry, file: string, maxSide = 400
   }
   helpers.write_file(file, serpent.dump(data))
   return true
+}
+
+/** Tiles per tick. */
+export function beltSpeed(belt: string): number {
+  return prototypeFacts.entity(belt)?.beltSpeed ?? 0.03125
 }

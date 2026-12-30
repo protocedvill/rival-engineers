@@ -42,8 +42,7 @@ test("rule 1: lost supply, power while short, robots, growth that runs flat out,
 
 test("rule 1: within a rank and stage what holds science back most goes first (P94); power and labs keep their place", () => {
   const specs = [spec("labs", { limits: 0 }), spec("production", { limits: 0.1 }), spec("mall", { limits: 0.9 }), spec("production", { cluster: 2, limits: 1 })]
-  eq(order(specs), "0+ 1+ 2+ 3+")
-  eq(order(specs, { rankByLimit: true }), "0+ 2+ 1+ 3+", "a later stage stays behind")
+  eq(order(specs), "0+ 2+ 1+ 3+", "a later stage stays behind")
 })
 
 test("rule 2: one of each kind at a time; anything may be built beside another kind", () => {

@@ -44,7 +44,7 @@ export type JobPayload =
   /** D82 a: replace `target` where it stands with the better entity `name` (fast replace; its item is the material). */
   /** `at` (B415): a tap's splitter over the trunk belt `target`; it is two tiles wide, so its centre is not the belt's. */
   // `pair` (B500): the other end of an underground belt, swapped by the same job (two ends of different tiers do not connect).
-  | { kind: "upgrade"; target: LuaEntity; name: string; item: string; at?: { x: number; y: number }; pair?: LuaEntity; late?: boolean }
+  | { kind: "upgrade"; target: LuaEntity; name: string; item: string; at?: { x: number; y: number }; pair?: LuaEntity }
   /** M7d (D83): fill the water tile at `position` (its top-left corner) with `item` (landfill). */
   | { kind: "fill"; surface: string; position: MapPosition; item: string }
 

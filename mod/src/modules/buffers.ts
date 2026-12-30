@@ -100,11 +100,6 @@ export function bufferFeedsProduction(entity: LuaEntity): boolean {
   return storage.buffers?.[key(entity.surface.name, entity.position)]?.production === true
 }
 
-/** B36: a built buffer chest is registered at `pos`. */
-export function isBufferAt(surface: string, pos: MapPosition): boolean {
-  return bufferAt(surface, pos) !== undefined
-}
-
 /** Built-entity events: a registered buffer ghost became its chest. */
 export function onBufferBuilt(entity: LuaEntity | undefined): void {
   if (storage.buffers === undefined || entity === undefined || !entity.valid || (entity.type !== "container" && entity.type !== "logistic-container")) return
@@ -126,25 +121,6 @@ export function bufferChests(force: string): LuaEntity[] {
     const chest = all[k].entity!
     if (chest.valid) out.push(chest)
     else delete all[k]
-  }
-  return out
-}
-
-/** Built buffer chests of a force holding `item` (or anything), with amounts: a collect source for the crew. */
-export function bufferSources(force: string, item: string | undefined): { entity: LuaEntity; item: string; amount: number }[] {
-  const out: { entity: LuaEntity; item: string; amount: number }[] = []
-  const all = storage.buffers
-  if (all === undefined) return out
-  const keys: string[] = []
-  for (const [k, e] of pairs(all)) if (e.force === force && e.entity !== undefined) keys.push(k as string)
-  keys.sort()
-  for (const k of keys) {
-    const chest = all[k].entity!
-    if (!chest.valid) {
-      delete all[k]
-      continue
-    }
-    for (const c of chest.get_inventory(defines.inventory.chest)!.get_contents()) if (item === undefined || c.name === item) out.push({ entity: chest, item: c.name, amount: c.count })
   }
   return out
 }

@@ -63,7 +63,8 @@ function route(id: string, conn: string, fromModule: string, toModule: string, t
   }
 }
 
-test("merge splitter: a splitter on the trunk joins a second producer, and both feeds reach the consumer", () => {
+/** Two producers joined by a splitter; `lanes2`: the lanes the second one fills (the same twice: that one only). Checks the items/s on each lane at the consumer. */
+function joined(perSecond: [number, number], lanes2: number[], check: (this: void, lanes: [number, number], text: string) => void): void {
   const lab = createLab(40)
   const force = labForce()
   const s = lab.surface
@@ -102,26 +103,34 @@ test("merge splitter: a splitter on the trunk joins a second producer, and both 
   const db = s.find_entities_filtered({ position: { x: ox + 11.5, y: oy + 0.5 }, type: "transport-belt" })[0]
   assert(b1 !== undefined && b2 !== undefined && db !== undefined, "both sources and the consumer belt exist")
   const fs = [
-    { item: "iron-plate", lines: [b1.get_transport_line(1), b1.get_transport_line(2)], perTick: 6 / 60, credit: 0, next: 0 },
-    { item: "iron-plate", lines: [b2.get_transport_line(1), b2.get_transport_line(2)], perTick: 6 / 60, credit: 0, next: 0 },
+    { item: "iron-plate", lines: [b1.get_transport_line(1), b1.get_transport_line(2)], perTick: perSecond[0] / 60, credit: 0, next: 0 },
+    { item: "iron-plate", lines: lanes2.map((n) => b2.get_transport_line(n)), perTick: perSecond[1] / 60, credit: 0, next: 0 },
   ]
-  let n = 0
+  const n: [number, number] = [0, 0]
   let t = 0
   on_tick(() => {
     feed(fs)
     t++
     for (const i of [1, 2]) {
       const line = db.get_transport_line(i)
-      if (t > 1800) n += line.get_item_count()
+      if (t > 1800) n[i - 1] += line.get_item_count()
       line.clear()
     }
     if (t < 3600) return
-    const rate = (n / 1800) * 60
-    log(`[b60-merge] consumer received ${string.format("%.2f", rate)}/s from two 6/s feeds`)
-    // Both feeds arrive: one unmerged feed could only deliver about 6/s.
-    assert(rate > 8, `merged flow carried ${string.format("%.2f", rate)}/s, expected both feeds`)
+    const lanes: [number, number] = [(n[0] / 1800) * 60, (n[1] / 1800) * 60]
+    const text = `${string.format("%.2f + %.2f", lanes[0], lanes[1])}/s on the two lanes from ${perSecond[0]}/s and ${perSecond[1]}/s`
+    log(`[b60-merge] ${text}`)
+    check(lanes, text)
     done()
     return false
   })
   async(60 * 60 * 5)
+}
+
+test("merge splitter: a splitter on the trunk joins a second producer, and both lanes carry a yellow belt's full 15/s", () => {
+  joined([7.5, 7.5], [1, 2], (lanes, text) => assert(lanes[0] > 7.2 && lanes[1] > 7.2, text))
+})
+
+test("merge splitter: a feed on one lane stays on it, so that lane fills before the belt is full", () => {
+  joined([7.5, 7], [1, 1], (lanes, text) => assert(lanes[0] < 7.8 && lanes[1] < 4.1, text))
 })
