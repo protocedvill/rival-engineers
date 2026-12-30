@@ -46,6 +46,7 @@ import { crewInsertable, orderRemoval, sweepOrders } from "./robot-orders"
 import { countEntities, countWork, findEntities } from "../work"
 import { tkey } from "../planner/grid"
 import { learnIsland, noteNoShore } from "../planner/terrain"
+import { nodeKey } from "./pockets"
 import { fillReachTiles } from "../character/cliffs"
 import { piecePriority, POWER_JOB_PRIORITY } from "../strategy/goal-holds"
 import { carryAllowance, parseLoadout, vehicleCarry } from "../strategy/loadout"
@@ -1148,6 +1149,24 @@ function dropDeadJobs(faction: FactionState, tick: number): void {
   }
 }
 
+/** B630 (agent guess): how far inside its tiles a piece's box ends (a steam engine 0.25, a pipe 0.2). */
+const WALL_INSET = 0.2
+
+/** B630: what the open and claimed place jobs will put in a character's way (belts are walked over). */
+function plannedWalls(faction: FactionState): Rect[] {
+  const out: Rect[] = []
+  const wall: Record<string, boolean> = {}
+  for (const id of faction.board.active) {
+    const job = faction.board.jobs[id]
+    const p = job.payload
+    const r = job.footprint
+    if (p.kind !== "place" || r === undefined) continue
+    wall[p.entity] ??= prototypes.entity[p.entity]?.collision_mask.layers["player"] === true
+    if (wall[p.entity]) out.push({ x1: r.x1 + WALL_INSET, y1: r.y1 + WALL_INSET, x2: r.x2 - WALL_INSET, y2: r.y2 - WALL_INSET })
+  }
+  return out
+}
+
 function otherSpots(faction: FactionState, member: CrewMember): Rect[] {
   const rects: Rect[] = []
   for (const id of faction.crew) {
@@ -1390,12 +1409,18 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
     }
     let alive = 0
     for (const id of faction.crew) if (!storage.crew[id].dead) alive++
+    // B630 (17 of 19 boxed-in members with machines around them stood in a steam block): the crew closed the corridors
+    // they stood in with the poles and pipes of the same block.
+    const planned = plannedWalls(faction)
+    const shut: Record<string, boolean> = {}
     const legs = planTour(board, anchor, from, tick, {
       reach,
       maxJobs: config.batchMaxJobs,
       accept,
       // B176: and not in a pocket the pathfinder cannot enter (a steam block's corridor between two poles).
       isFree: (p) => surface.can_place_entity({ name: "character", position: p }) && !spotInPocket(surface, p),
+      isOpen: (p) => surface.can_place_entity({ name: "character", position: p }) && !spotInPocket(surface, p, planned, shut),
+      isShut: (p) => shut[nodeKey(p)] === true,
       extraAvoid: otherSpots(faction, member),
       maxSpots: config.batchMaxSpots,
       hop: config.batchSpotHop,

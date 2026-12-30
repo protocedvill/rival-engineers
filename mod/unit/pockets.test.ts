@@ -1,6 +1,6 @@
 import { eq, run, test } from "./harness"
 import type { Rect } from "../src/jobs/board"
-import { inPocket } from "../src/jobs/pockets"
+import { inPocket, nodeKey } from "../src/jobs/pockets"
 
 // T1: B176. The steam-block corridor of the engine-capabilities finding, in local coordinates (x 0 = world 447, y 0 =
 // world 54 in m7-fresh4 seed 11): engine columns at x -2.5 and 1.5 (3x5, boxes 2.5 x 4.7), small poles at (-0.5, 0.5)
@@ -29,6 +29,18 @@ test("B176: a spot past a pole in a steam block's corridor is a pocket; the corr
   eq(inPocket({ x: 0, y: 1 }, b), true, "the spot beside the pole (447.0, 55.0)")
   eq(inPocket({ x: -0.5, y: 3 }, b), true, "the corridor between the poles")
   eq(inPocket({ x: 0, y: 3 }, b), true, "the tile centre beside the pole")
+})
+
+test("B630: the nodes of a pocket are handed over, so its other spots need no search; open ground hands over none", () => {
+  const b = corridor()
+  const shut: Record<string, boolean> = {}
+  eq(inPocket({ x: -0.5, y: 3 }, b, undefined, undefined, shut), true)
+  eq(shut[nodeKey({ x: -0.5, y: 3 })], true)
+  eq(shut[nodeKey({ x: -0.5, y: 2.5 })], true, "a spot beside it")
+  eq(shut[nodeKey({ x: -0.5, y: -4 })], undefined, "the corridor mouth is outside")
+  const none: Record<string, boolean> = {}
+  eq(inPocket({ x: 6, y: -6 }, b, undefined, undefined, none), false)
+  for (const k in none) eq(k, "", "nothing for open ground")
 })
 
 test("B176: an open corridor without poles is no pocket", () => {

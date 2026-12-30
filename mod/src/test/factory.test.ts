@@ -12,7 +12,7 @@ import { planGrowth, planUpgrade } from "../planner/grow"
 import { commitModule, findModule, newLayout, PlacedModule, portTile } from "../planner/layout"
 import { FactoryGoal, getFactory, rework, startFactory } from "../strategy/factory"
 import { dropEvictedPoleGhosts, dropPlannedPoles, dropPolesFromBuilding } from "../strategy/ghost-adopt"
-import { restoreLifted } from "../strategy/lifted"
+import { liftGhost, restoreGhost, restoreLifted } from "../strategy/lifted"
 import { placePendingGhosts } from "../jobs/crew"
 import { getConfig } from "../config"
 import { adoptPlannedPoles } from "../strategy/ghost-adopt"
@@ -884,6 +884,24 @@ describe("M5a power and growth", () => {
     assert(restoreLifted(owner2, faction, ghosts, () => planned) === false, "nothing waits after restoring")
     assert(ghosts.length === 1 && ghosts[0].valid && ghosts[0].name === "entity-ghost", "the planned lift is restored")
     destroyFaction(faction.name)
+  })
+
+  test("B628: lifting a pole's ghost lifts another goal's ghost of the same pole too; one comes back for both", () => {
+    const lab = createLab(16)
+    const force = labForce()
+    const s = lab.surface
+    const p = at(lab, 0.5, 0.5)
+    const old = s.create_entity({ name: "small-electric-pole", position: p, force })!
+    const ghost = (): LuaEntity => s.create_entity({ name: "entity-ghost", inner_name: "medium-electric-pole", position: p, force })!
+    const mine = ghost()
+    const other = ghost()
+    const count = (): number => s.count_entities_filtered({ ghost_name: "medium-electric-pole", force })
+    log(`B628 finding: ${count()} ghosts of one pole on one spot, the first ${mine.valid ? "still there" : "gone"}`)
+    const l = liftGhost(other, 1)
+    assert(count() === 0 && old.valid, `nothing covers the old pole (${count()})`)
+    old.destroy()
+    const back = restoreGhost(l, force.name)!
+    assert(restoreGhost(l, force.name) === back && count() === 1, "one ghost for both goals")
   })
 
   test("B158: a pending ghost whose kept route is gone is dropped instead of created", () => {

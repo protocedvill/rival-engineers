@@ -2049,3 +2049,8 @@ export function exportPlanInput(entry: PlannerEntry, file: string, maxSide = 400
   helpers.write_file(file, serpent.dump(data))
   return true
 }
+
+/** Tiles per tick. */
+export function beltSpeed(belt: string): number {
+  return prototypeFacts.entity(belt)?.beltSpeed ?? 0.03125
+}
