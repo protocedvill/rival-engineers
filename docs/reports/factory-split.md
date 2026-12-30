@@ -1,4 +1,4 @@
-# How `factory.ts` would be split (proposed 2026-12-30, not approved; no code moved)
+# How `factory.ts` would be split (approved by the user, in-session 2026-12-30: "yes to all four"; no code moved yet)
 
 `mod/src/strategy/factory.ts` is 4,502 lines, 4,044 once the repair code is out. It holds eleven separate jobs, and it is
 at the limit of names one Lua file may have (185 of 200), which is why new code there must be imported in odd ways.

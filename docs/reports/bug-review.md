@@ -1,4 +1,4 @@
-# Bug list review, 2026-12-30 (proposed, nothing closed yet)
+# Bug list review, 2026-12-30 (approved by the user, in-session 2026-12-30: "yes to all four"; the 36 rows are closed)
 
 All 88 rows (86 bugs, 2 notes for later) of `docs/BUGS.md`, held against the nine comparison games that passed (`need9`, 8469c00e: belt sizing
 on, repairs on). "Not seen" means not in these nine games, not proven gone.
@@ -150,7 +150,7 @@ did (46; those under 80 pieces that did not go ahead also took 5, so part of it 
 science back. Removes a number.
 
 **3. An upgrade starts swapping when its parts are in stock (B471; P87).** 23 of 148 upgrades were undone after 15 min
-without progress; in seed 8080808 five, four of them of science rows or their suppliers that ran flat out.
+without progress; in seed 8080808 five, three of them of science rows or their suppliers that ran flat out.
 
 **4. The crew takes coal from its own mines' belts (B472; P88).** At the end of five of the nine games the crew had 0 to
 180 coal, with up to 33 refuelling jobs open. In one of them (5387208) the mines had made 16,000 in the last 30 min. Only from mines whose
