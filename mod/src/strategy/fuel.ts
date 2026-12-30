@@ -439,7 +439,6 @@ export function serviceRetiring(ctx: FuelCtx): void {
   for (const r of roles) roleOf[r] = true
   // What was taken over lasts as long as the mine that took it and the port it goes to.
   if (f.takeovers !== undefined) f.takeovers = f.takeovers.filter((t) => roleOf[t.role] === true && !RE.takenByOther(t, feeds, f.retiring!) && f.graph.nodeOrder.some((id) => string.sub(t.port, 1, id.length + 1) === `${id}.`))
-  const repairing = f.goals.some((g) => g.kind === "repair" && (g.status === "planning" || g.status === "building"))
   for (const [role] of pairs(f.retiring)) {
     const rec = f.retiring[role as string]
     const n = f.graph.nodes[rec.node]
@@ -450,8 +449,7 @@ export function serviceRetiring(ctx: FuelCtx): void {
     // B261 (Codex review): a replacement counts once its module stands (B135), before the plan's belt into the port is
     // finished. A goal still planning or building a feed into one of this provider's ports finishes first, or its
     // consumers (a steam block's fuel included) lose the old belt before the new one carries anything.
-    // A route repair (an in-place reroute: no edges of its own) may be rebuilding the replacement's belt: wait for it too.
-    if (heir !== undefined && (repairing || feeds.some((x) => x.role === rec.role && pending[x.port] === true))) heir = undefined
+    if (heir !== undefined && feeds.some((x) => x.role === rec.role && pending[x.port] === true)) heir = undefined
     if (heir === undefined && !mineDry(ctx, n)) continue
     // B574: connected is not enough: what it still makes must be covered (`RE.takeOver`).
     const resource = findModule(f.layout, n.id)?.def.anchor?.resource

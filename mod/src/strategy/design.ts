@@ -3496,10 +3496,9 @@ export function newDangling(faction: string, diff: DesignDiff): DesignEdge[] {
 }
 
 /**
- * Goal kinds; "repair" comes from the reconciler (M5b): missing pieces of a route or pole line re-placed; "temp" builds
- * D38 temporary factories (chest cells), outside the design.
+ * Goal kinds; "temp" builds D38 temporary factories (chest cells), outside the design.
  */
-export type GoalKind = "power" | "labs" | "production" | "mall" | "grow" | "repair" | "temp" | "radar" | "robots"
+export type GoalKind = "power" | "labs" | "production" | "mall" | "grow" | "temp" | "radar" | "robots"
 
 export interface GoalSpec {
   kind: GoalKind

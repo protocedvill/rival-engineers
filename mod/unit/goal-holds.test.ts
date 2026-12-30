@@ -1,4 +1,4 @@
-import { dropHolds, goalJobs, feederGoals, hurryFeeders, growJobPriority, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, priorityGoals, heldBy, sealHeld, upgradeStalled, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { dropHolds, goalJobs, feederGoals, hurryFeeders, growJobPriority, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, priorityGoals, heldBy, sealHeld, upgradeStalled, goalStalled, placingOwners, routeHolder, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { tkey } from "../src/planner/grid"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
@@ -73,16 +73,16 @@ test("M7c: a building goal with no placement for stall-ticks holds no lock (seed
   eq(goalStalled(1e9, stall, undefined), false, "no goal")
 })
 
-test("B180 (m7-fresh6 seed 11, g111/g112): the parts building goals still place, so a remedy waits for them", () => {
+test("B180 (m7-fresh6 seed 11, g111/g112): the parts building goals still place, so a look at a line waits for them", () => {
   const spec = (owner: string) => ({ name: "transport-belt", x: 0.5, y: 0.5, dir: 0, owner })
-  const repair = goal("building", { id: "g111", kind: "repair", plannedTick: 1000, progressTick: 2000, growBuild: { phase: "place", clearJobs: [], add: [spec("route:a"), spec("n63")], ghosts: [], placeJobs: [] } } as never)
+  const grow = goal("building", { id: "g111", kind: "grow", plannedTick: 1000, progressTick: 2000, growBuild: { phase: "place", clearJobs: [], add: [spec("route:a"), spec("n63")], ghosts: [], placeJobs: [] } } as never)
   const plan = goal("building", { id: "g120", plannedTick: 1000, progressTick: 2000, plan: "1:g120:1" } as never)
-  const stalled = goal("building", { id: "g99", kind: "repair", plannedTick: 0, progressTick: 0, growBuild: { phase: "place", clearJobs: [], add: [spec("route:c")], ghosts: [], placeJobs: [] } } as never)
-  const done = goal("done", { id: "g98", kind: "repair", growBuild: { phase: "done", clearJobs: [], add: [spec("route:d")], ghosts: [], placeJobs: [] } } as never)
-  const f = { goals: [repair, plan, stalled, done] } as unknown as FactoryState
+  const stalled = goal("building", { id: "g99", kind: "grow", plannedTick: 0, progressTick: 0, growBuild: { phase: "place", clearJobs: [], add: [spec("route:c")], ghosts: [], placeJobs: [] } } as never)
+  const done = goal("done", { id: "g98", kind: "grow", growBuild: { phase: "done", clearJobs: [], add: [spec("route:d")], ghosts: [], placeJobs: [] } } as never)
+  const f = { goals: [grow, plan, stalled, done] } as unknown as FactoryState
   const owners = placingOwners(f, 3000, 2500, (id) => (id === "1:g120:1" ? { parts: { modules: ["n200"], routes: ["route:b"], poles: [] }, extraAdd: [spec("route:below")] } : undefined) as never)
-  eq(owners["route:a"], "g111", "a repair's route")
-  eq(owners["n63"], "g111", "a repair's module poles")
+  eq(owners["route:a"], "g111", "a growth's route")
+  eq(owners["n63"], "g111", "a growth's module poles")
   eq(owners["route:b"], "g120", "a plan's route")
   eq(owners["n200"], "g120", "a plan's module")
   eq(owners["route:below"], "g120", "a route the plan lays again to tunnel below it")
@@ -90,45 +90,12 @@ test("B180 (m7-fresh6 seed 11, g111/g112): the parts building goals still place,
   eq(owners["route:d"], undefined, "a finished goal holds nothing")
 })
 
-test("B379 (fx3 seed 11, g113/g134): a stalled repair still holding pieces is found, so a new repair ends it first", () => {
-  const spec = (owner: string) => ({ name: "transport-belt", x: 0.5, y: 0.5, dir: 0, owner })
-  const live = goal("building", { id: "g111", kind: "repair", plannedTick: 1000, progressTick: 2000, growBuild: { phase: "place", clearJobs: [], add: [spec("route:a")], ghosts: [], placeJobs: [] } } as never)
-  const stalled = goal("building", { id: "g113", kind: "repair", plannedTick: 0, progressTick: 0, growBuild: { phase: "clear", clearJobs: [], add: [spec("route:c"), spec("route:e")], ghosts: [], placeJobs: [] } } as never)
-  const growth = goal("building", { id: "g90", kind: "grow", plannedTick: 0, progressTick: 0, growth: { node: "n5" }, growBuild: { phase: "clear", clearJobs: [], add: [spec("route:c")], ghosts: [], placeJobs: [] } } as never)
-  const ended = goal("building", { id: "g80", kind: "repair", plannedTick: 0, progressTick: 0, growBuild: { phase: "done", clearJobs: [], add: [spec("route:c")], ghosts: [], placeJobs: [] } } as never)
-  const f = { goals: [live, stalled, growth, ended] } as unknown as FactoryState
-  const ids = (want: string[]): string => {
-    const owners: Record<string, boolean> = {}
-    for (const w of want) owners[w] = true
-    return stalledRepairsHolding(f, 3000, 2500, owners).map((g) => g.id).join(",")
-  }
-  eq(ids(["route:c"]), "g113", "the stalled repair holding route:c (not the growth, the finished build or the live repair)")
-  eq(ids(["route:a"]), "", "a live repair is waited for (B180), not ended")
-  eq(ids(["route:x"]), "", "a stalled repair holding none of the pieces stays")
-})
-
-test("B535 (b532rand seed 8646103, g276): a stalled repair whose old line still runs keeps its routes", () => {
-  const spec = (owner: string) => ({ name: "fast-transport-belt", x: 0.5, y: 0.5, dir: 0, owner })
-  const old = (type: string, valid = true) => ({ type, valid })
-  const staged = (id: string, route: string, breakAfter: unknown[], more: object = {}) =>
-    goal("building", { id, kind: "repair", plannedTick: 0, progressTick: 0, growBuild: { phase: "poles", clearJobs: [], add: [spec(route)], ghosts: [], placeJobs: [], breakAfter }, ...more } as never)
-  const line = staged("g276", "route:ore", [old("electric-pole"), old("transport-belt")])
-  const poles = staged("g277", "route:poles", [old("electric-pole")])
-  const lost = staged("g278", "route:lost", [old("transport-belt", false)])
-  const growth = staged("g279", "route:grow", [old("transport-belt")], { growth: { node: "n5" } })
-  const cut = goal("building", { id: "g280", kind: "repair", plannedTick: 0, progressTick: 0, growBuild: { phase: "clear", clearJobs: [], add: [spec("route:cut")], ghosts: [], placeJobs: [] } } as never)
-  const f = { goals: [line, poles, lost, growth, cut] } as unknown as FactoryState
-  const all: Record<string, boolean> = { "route:ore": true, "route:poles": true, "route:lost": true, "route:grow": true, "route:cut": true }
-  eq(stalledRepairsHolding(f, 3000, 2500, all).map((g) => g.id).join(","), "g277,g278,g280", "only the repairs with no running line left to keep are ended")
-  const owners = placingOwners(f, 3000, 2500, () => undefined)
-  eq(owners["route:ore"], "g276", "other repairs wait for the one whose old line runs")
-  eq(owners["route:poles"], undefined, "poles only: a stalled goal holds nothing")
-  eq(owners["route:lost"], undefined, "its old belts are gone: a stalled goal holds nothing")
-  eq(owners["route:grow"], undefined, "a stalled growth holds nothing, as before")
-  const forGrowth = placingOwners(f, 3000, 2500, () => undefined, true)
-  eq(forGrowth["route:grow"], growth.id, "but another growth leaves its pieces alone (P137)")
-  eq(forGrowth["route:cut"], undefined, "a stalled repair is ended by the growth (B379)")
-  eq(owners["route:cut"], undefined, "a repair that has cut its line holds nothing, as before")
+test("P137: a stalled growth's pieces stay its own for another growth, and hold nothing for a look at a line", () => {
+  const add = [{ name: "fast-transport-belt", x: 0.5, y: 0.5, dir: 0, owner: "route:grow" }]
+  const growth = goal("building", { id: "g279", kind: "grow", plannedTick: 0, progressTick: 0, growth: { node: "n5" }, growBuild: { phase: "poles", clearJobs: [], add, ghosts: [], placeJobs: [] } } as never)
+  const f = { goals: [growth] } as unknown as FactoryState
+  eq(placingOwners(f, 3000, 2500, () => undefined)["route:grow"], undefined, "a stalled goal holds nothing")
+  eq(placingOwners(f, 3000, 2500, () => undefined, true)["route:grow"], growth.id, "but another growth leaves its pieces alone")
 })
 
 test("B185 (user, 2026-11-11): a solar power goal waits for the stock rows making its buildings", () => {

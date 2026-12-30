@@ -1,6 +1,6 @@
 import { fieldPotential, wellRate } from "../strategy/oil"
 import { LuaEntity, LuaForce, LuaSurface } from "factorio:runtime"
-import { getJob, isReady } from "../jobs/board"
+import { isReady } from "../jobs/board"
 import { hold, release } from "../jobs/held"
 import { clearConfigOverrides, getConfig, setConfigOverride } from "../config"
 import { moduleId, connectionId, routeId } from "../shared/ids"
@@ -30,7 +30,7 @@ import { startBootstrap } from "../strategy/bootstrap"
 import { unbuiltPoles } from "../strategy/built-poles"
 import { add as setConstraint } from "../strategy/constraints"
 import { beginRetire, checkMineOre, relocate, serviceRetiring } from "../strategy/fuel"
-import { FactoryGoal, FactoryState, getFactory, growNow, reconcileNow, refuelBoilers, remedyNow, replanGhostsNow, startFactory } from "../strategy/factory"
+import { FactoryGoal, FactoryState, growNow, reconcileNow, refuelBoilers, remedyNow, replanGhostsNow, startFactory, updateGrowing } from "../strategy/factory"
 import { describeMachines, newMeter, sampleNodes } from "../strategy/measure"
 import { reservePoints, selfFuelled, updateFuelReserve } from "../strategy/fuel-reserve"
 import { feedAsks, nextFeeds } from "../strategy/stage"
@@ -372,97 +372,42 @@ describe("M5b reconciler", () => {
     })
   })
 
-  test("a belt cut out of a built route: found as a broken edge, repaired by the crew through a reconciler goal, the smelter recovers", () => {
+  test("P146: a belt gone from a route or from the module at its end is said, and nothing is built", () => {
+    // B201 (m7-b199 seed 3333): the route stood whole, the belt gone was inside the consumer.
     const c = chainLab()
-    power(c.lab.surface, c.faction.force, c.mine)
-    power(c.lab.surface, c.faction.force, c.gears)
-    power(c.lab.surface, c.faction.force, c.smelt)
     const s = c.lab.surface
     const route = c.f.layout.routes["route:ore"]
     const step = route.steps[math.floor(route.steps.length / 2)]
-    const cut = s.find_entities_filtered({ position: { x: step.x + 0.5, y: step.y + 0.5 }, type: "transport-belt" })[0]
-    assert(cut !== undefined, "a belt to cut")
-    cut.destroy()
-    // The crew's materials: a chest of belts next to them.
-    const chest = s.create_entity({ name: "iron-chest", position: at(c.lab, 30, 26), force: c.faction.force })!
-    chest.insert({ name: "transport-belt", count: 20 })
-    chest.insert({ name: "coal", count: 50 })
-    addStockpile(c.faction, chest)
-    const g = c.f.graph
-    let repaired: number | undefined
-    async(60 * 60 * 15)
-    reconcileUntil(c.faction, c.f, 60 * 60 * 14, () => fuelFurnaces(c), () => {
-      const goal = c.f.goals.filter((x) => x.kind === "repair")[0]
-      if (goal?.status === "done" && repaired === undefined) repaired = game.tick
-      return repaired !== undefined && g.nodes.smelt.status === "ok"
-    }, (ok) => {
-      log(`[m5b] repair:\n  ${describe_(g, c.f)}\n  goals ${serpent.line(c.f.goals.map((x) => `${x.id} ${x.kind} ${x.status} ${x.reason ?? ""}`))}\n  remedies ${serpent.line(c.f.reconciler?.log)}`)
-      assert(ok, `repaired ${repaired}, smelter ${g.nodes.smelt.status}`)
-      const log0 = c.f.reconciler!.log[0]
-      assert(log0.kind === "repair" && log0.key === "repair:ore", `first remedy ${serpent.line(log0)}`)
-      assert(s.find_entities_filtered({ position: { x: step.x + 0.5, y: step.y + 0.5 }, type: "transport-belt" }).length === 1, "the belt is back")
-      assert(getFactory(c.faction.name) === c.f, "same factory")
-      done()
-    })
-  })
-
-  test("B278: a shared-port reroute in place re-places a route piece the world lost (the layout still lists it)", () => {
-    // acc6 seed 44444: B102's belt back under a picked-up splitter failed; three reroutes of the copper ore port diffed the
-    // old layout against the new one, so the lost belt was "unchanged" and never placed again.
-    // B385: the shared-port remedy now checks the merge tree against the world first, so a lost piece is re-placed by a
-    // plain repair before any reroute is tried; the lost belt must be rebuilt either way.
-    const c = chainLab()
-    const s = c.lab.surface
-    const route = c.f.layout.routes["route:ore"]
-    // The route's last piece, on the consumer port's outside tile: every reroute ends there, whatever path it takes
-    // (B344/D97 changed the middle of this one).
-    const step = route.steps[route.steps.length - 1]
-    const cut = s.find_entities_filtered({ position: { x: step.x + 0.5, y: step.y + 0.5 }, type: "transport-belt" })[0]
-    assert(cut !== undefined, "a belt to cut")
-    cut.destroy()
-    // The faction's own terrain (the reroute's view), scanned with the routes built and the belt gone.
-    const t = storage.terrains![c.f.terrain]
-    const r = c.lab.radius
-    requestArea(t, { x: math.floor(c.lab.origin.x) - r, y: math.floor(c.lab.origin.y) - r, w: 2 * r, h: 2 * r })
-    while (stepTerrain(t, 100) > 0) {
-      // synchronous scan for the test
+    const goals = c.f.goals.length
+    const look = (key: string): string => {
+      const said = remedyNow(c.faction, c.f, { key, kind: "repair", edge: "ore", why: "P146 test" })
+      assert(c.f.goals.length === goals && s.count_entities_filtered({ type: "entity-ghost", force: c.faction.force }) === 0, `nothing is built: ${said.join("; ")}`)
+      return said.join("; ")
     }
-    const said = remedyNow(c.faction, c.f, { key: "shared:ore", kind: "repair", edge: "ore", why: "B278 test" })
-    const goal = c.f.goals.filter((x) => x.kind === "repair")[0]
-    assert(goal !== undefined, `a repair goal: ${serpent.line(said)}`)
-    const add = goal.growBuild?.add ?? []
-    // B501 (xx95fix seed 555555): a repair of a cut line goes ahead of plain builds (90), as a goal that restores a supply.
-    assert((goal.growBuild?.priority ?? 0) > getConfig().factoryBuildPriority && goal.growBuild?.cut === true, `the repair goes ahead of other builds (${goal.growBuild?.priority})`)
-    const clears = (goal.growBuild?.clearJobs ?? []).map((id) => getJob(c.faction.board, id)?.priority)
-    assert(clears.every((p) => p === goal.growBuild?.priority), `so do its pick-ups, trees and landfill (${clears.join(", ")})`)
-    assert(add.some((e) => e.name === "transport-belt" && math.floor(e.x) === step.x && math.floor(e.y) === step.y), `the lost belt at ${step.x},${step.y} is rebuilt: ${serpent.line(add.map((e) => `${e.name}@${e.x},${e.y}`))} (${serpent.line(said)})`)
+    const says = (said: string, what: string): void => {
+      assert(string.find(said, what, 1, true)[0] !== undefined, `"${what}" in: ${said}`)
+    }
+    for (const key of ["repair:ore", "shared:ore"]) says(look(key), "nothing missing; at the port:")
+    s.find_entities_filtered({ position: { x: step.x + 0.5, y: step.y + 0.5 }, type: "transport-belt" })[0].destroy()
+    for (const key of ["repair:ore", "shared:ore"]) says(look(key), "wrong: 1 missing (first transport-belt of route:ore")
+    s.create_entity({ name: "transport-belt", position: { x: step.x + 0.5, y: step.y + 0.5 }, direction: (step.dir * 4) as never, force: c.faction.force })
+    const r = c.smelt.rect
+    s.find_entities_filtered({ area: { left_top: { x: r.x, y: r.y }, right_bottom: { x: r.x + r.w, y: r.y + r.h } }, type: "transport-belt" })[0].destroy()
+    says(look("repair:ore"), "wrong: 1 missing (first transport-belt of smelt")
   })
 
-  test("B614: a shared port's belts that stand as planned and still deliver are not laid again", () => {
-    // power613 seed 7718665 (9.5 h): 835 pieces of the copper smelter's only, whole ore belt were laid again.
+  test("P146: a route that ends at another port than its edge's is said", () => {
     const c = chainLab()
-    const ore = c.f.graph.edges.ore
-    ore.measuredRate = 1
-    const said = remedyNow(c.faction, c.f, { key: "shared:ore", kind: "repair", edge: "ore", why: "B614 test" })
-    assert(c.f.goals.filter((x) => x.kind === "repair").length === 0 && said.some((x) => string.find(x, "B614")[0] !== undefined), `they stay: ${serpent.line(said)}`)
-    // A reading from before the belts were last rebuilt does not keep them.
-    ore.measuredFrom = game.tick
-    ore.arrivesTick = game.tick + 1000
-    const early = remedyNow(c.faction, c.f, { key: "shared:ore", kind: "repair", edge: "ore", why: "B614 test" })
-    assert(early.some((x) => string.find(x, "nothing arrives")[0] !== undefined || string.find(x, "could not reroute")[0] !== undefined), `an early reading does not count: ${serpent.line(early)}`)
-    ore.arrivesTick = undefined
-    // The layout sends the belt to a port that is not the smelter's: that is a fault.
     const route = c.f.layout.routes["route:ore"]
-    const to = route.to
-    route.to = { module: to.module, port: "in-fuel" }
-    const again = remedyNow(c.faction, c.f, { key: "shared:ore", kind: "repair", edge: "ore", why: "B614 test" })
-    assert(!again.some((x) => string.find(x, "B614")[0] !== undefined), `a belt that lands elsewhere does not stay: ${serpent.line(again)}`)
-    route.to = to
+    route.to = { module: route.to.module, port: "in-fuel" }
+    const said = remedyNow(c.faction, c.f, { key: "shared:ore", kind: "repair", edge: "ore", why: "P146 test" })
+    assert(string.find(said[0], "wrong: the routes of ore do not reach smelt.in-ore", 1, true)[0] !== undefined, serpent.line(said))
+    assert(c.f.goals.length === 0 && route.to.port === "in-fuel", "and left as it is")
   })
 
-  test("B385: a shared port's repair picks up an underground standing inside the merge tree's underground span", () => {
+  test("B385: an underground standing inside the merge tree's underground span is said", () => {
     // `fx5` seed 11 (6.8-8.2 h): old underground ends a tier rework had swapped fast stood inside n60's ore trunk's spans
-    // and took their pairing. The shared-port remedy only rerouted in place (0 entities placed) and never looked.
+    // and took their pairing.
     const c = chainLab()
     const s = c.lab.surface
     const route = c.f.layout.routes["route:ore"]
@@ -487,10 +432,8 @@ describe("M5b reconciler", () => {
     const intruder = s.create_entity({ name: route.underground, position: { x: mid.x + 0.5, y: mid.y + 0.5 }, direction: dir as never, type: "output", force: c.faction.force } as never)!
     assert(intruder !== undefined && intruder.valid, "the intruder stands")
     const said = remedyNow(c.faction, c.f, { key: "shared:ore", kind: "repair", edge: "ore", why: "B385 test" })
-    const goal = c.f.goals.filter((x) => x.kind === "repair")[0]
-    assert(goal !== undefined, `a repair goal: ${serpent.line(said)}`)
-    const targets = (goal.growBuild?.clearJobs ?? []).map((id) => c.faction.board.jobs[id]?.payload).filter((p) => p?.kind === "clear").map((p) => (p as { target: LuaEntity }).target)
-    assert(targets.some((t) => t.valid && t === intruder), `the intruder is picked up: ${serpent.line(said)}`)
+    assert(string.find(said[0], "1 underground(s) inside its underground spans", 1, true)[0] !== undefined, serpent.line(said))
+    assert(intruder.valid && c.f.goals.length === 0, "and left standing")
   })
 
   test("B360: a reroute places its new plain belts and poles beside the old line first; pieces on old tiles and undergrounds wait", () => {
@@ -518,39 +461,32 @@ describe("M5b reconciler", () => {
     assert(old.valid && old.direction === EAST, "the old belt is untouched")
   })
 
-  test("B101: a repair whose belt tile a tree from the next tile overlaps clears the tree first, then places the belt", () => {
-    // Sweep 628fa29 seed 7718665: lab cluster 3's coal belt missed one piece; every repair (and an earlier growth) got
-    // stuck "cannot-place": a tree centred in the next tile reached 0.15 into it, and repairs and growths placed their
-    // ghosts without clearing trees (only a new plan's build did).
+  test("B101: a growth whose belt tile a tree from the next tile overlaps clears the tree before it places the belt", () => {
+    // Sweep 628fa29 seed 7718665: a tree centred in the next tile reached 0.15 into the belt's; its ghost never revived.
     const c = chainLab()
-    power(c.lab.surface, c.faction.force, c.mine)
-    power(c.lab.surface, c.faction.force, c.gears)
-    power(c.lab.surface, c.faction.force, c.smelt)
     const s = c.lab.surface
     const route = c.f.layout.routes["route:ore"]
     const step = route.steps[math.floor(route.steps.length / 2)]
-    const cut = s.find_entities_filtered({ position: { x: step.x + 0.5, y: step.y + 0.5 }, type: "transport-belt" })[0]
-    assert(cut !== undefined, "a belt to cut")
-    cut.destroy()
+    const at0 = { x: step.x + 0.5, y: step.y + 0.5 }
+    s.find_entities_filtered({ position: at0, type: "transport-belt" })[0].destroy()
     // tree-01's box is ~0.8 wide: centred 0.27 past the tile's edge, across the route, it reaches ~0.03 into the belt's
     // box (the soak's tree: ~0.05, under the old leftover-ghost search's 0.05 inset).
     const across = step.dir === 1 || step.dir === 3
-    const tree = s.create_entity({ name: "tree-01", position: across ? { x: step.x + 0.5, y: step.y - 0.27 } : { x: step.x - 0.27, y: step.y + 0.5 } })!
-    assert(!s.can_place_entity({ name: "transport-belt", position: { x: step.x + 0.5, y: step.y + 0.5 }, force: c.faction.force }), "the tree blocks the belt")
-    const chest = s.create_entity({ name: "iron-chest", position: at(c.lab, 30, 26), force: c.faction.force })!
-    chest.insert({ name: "transport-belt", count: 20 })
-    chest.insert({ name: "coal", count: 50 })
-    // Wood in stock: the brain has no reason to gather this tree for wood.
-    chest.insert({ name: "wood", count: 100 })
-    addStockpile(c.faction, chest)
-    const g = c.f.graph
-    async(60 * 60 * 15)
-    reconcileUntil(c.faction, c.f, 60 * 60 * 14, () => fuelFurnaces(c), () => g.nodes.smelt.status === "ok" && !tree.valid, (ok) => {
-      log(`[b101] goals ${serpent.line(c.f.goals.map((x) => `${x.id} ${x.kind} ${x.status} ${x.reason ?? ""}`))}`)
-      assert(ok, `tree ${tree.valid ? "still there" : "cleared"}, smelter ${g.nodes.smelt.status}`)
-      assert(s.find_entities_filtered({ position: { x: step.x + 0.5, y: step.y + 0.5 }, type: "transport-belt" }).length === 1, "the belt is back")
-      done()
-    })
+    const tree = s.create_entity({ name: "tree-01", position: across ? { x: at0.x, y: step.y - 0.27 } : { x: step.x - 0.27, y: at0.y } })!
+    assert(!s.can_place_entity({ name: "transport-belt", position: at0, force: c.faction.force }), "the tree blocks the belt")
+    const belt = { name: "transport-belt", x: at0.x, y: at0.y, dir: step.dir, owner: "route:ore" }
+    const g = { id: "g-b101", kind: "grow", status: "building", nodes: [], edges: [], techs: [], attempts: 1, radius: 0, createdTick: game.tick, plannedTick: game.tick, placed: 0, rounds: 0, growth: { node: "smelt", units: 1 }, growBuild: { phase: "clear", clearJobs: [], add: [belt], ghosts: [], placeJobs: [] } } as unknown as FactoryGoal
+    c.f.goals.push(g)
+    const step1 = (): void => updateGrowing({ faction: c.faction, f: c.f, force: game.forces[c.faction.force], config: getConfig(), surface: s, tick: game.tick, entities: {}, waiting: [] }, g)
+    const ghosts = (): number => s.count_entities_filtered({ type: "entity-ghost", position: at0 })
+    step1()
+    const b = g.growBuild!
+    const target = b.clearJobs.map((id) => c.faction.board.jobs[id]?.payload).map((x) => (x?.kind === "clear" ? (x as { target: LuaEntity }).target : undefined))[0]
+    assert(target === tree && ghosts() === 0, `the tree goes first (${b.clearJobs.length} jobs, ${ghosts()} ghosts)`)
+    tree.destroy()
+    c.faction.board.jobs[b.clearJobs[0]].status = "done"
+    step1()
+    assert(ghosts() === 1, `then the belt is placed (${b.phase}, ${serpent.line(b.failed)})`)
   })
 
   test("P36 (a), D76: a steam block's coal outpost with little ore left retires (nothing deconstructed until its replacement is built); one with plenty is kept", () => {
@@ -951,17 +887,14 @@ describe("M5b reconciler", () => {
     const remedy = { key: "deplete:mine", kind: "deplete" as const, node: "mine", why: "D55 test" }
     const goals = f.goals.length
     setConfigOverride("factoryGrowMaxPickup", 1)
-    // B479 (`rn60` seed 3891760): a repair is still placing the belt the move reroutes: the move waits for it.
-    const repair = { id: "g-b479", kind: "repair", status: "building", nodes: [], edges: [], techs: [], attempts: 1, radius: 0, createdTick: game.tick, plannedTick: game.tick, placed: 0, rounds: 0, growBuild: { phase: "clear", clearJobs: [], add: [{ name: "transport-belt", x: ox + 0.5, y: oy + 0.5, dir: 0, owner: "route:ore" }], ghosts: [], placeJobs: [] } } as unknown as FactoryGoal
-    f.goals.push(repair)
+    // B479 (`rn60` seed 3891760): another growth is still placing the belt the move reroutes: the move waits for it.
+    const other = { id: "g-b479", kind: "grow", status: "building", nodes: [], edges: [], techs: [], attempts: 1, radius: 0, createdTick: game.tick, plannedTick: game.tick, placed: 0, rounds: 0, growth: { node: "smelt", units: 1 }, growBuild: { phase: "clear", clearJobs: [], add: [{ name: "transport-belt", x: ox + 0.5, y: oy + 0.5, dir: 0, owner: "route:ore" }], ghosts: [], placeJobs: [] } } as unknown as FactoryGoal
+    f.goals.push(other)
     const waited = remedyNow(faction, f, remedy)
-    assert(f.goals.length === goals + 1 && f.growWaits?.["mine"] === "g-b479" && f.retiring?.["mine"] === undefined, `it waits for the repair (${waited.join("; ")})`)
+    assert(f.goals.length === goals + 1 && f.growWaits?.["mine"] === "g-b479" && f.retiring?.["mine"] === undefined, `it waits for the growth (${waited.join("; ")})`)
     assert(findModule(f.layout, moduleId("mine"))!.origin.x === placed.origin.x, "and has not moved")
-    // The repair stalls: it ends, and the move takes its pieces over.
-    repair.plannedTick = game.tick - 1000000
-    repair.createdTick = game.tick - 1000000
+    other.status = "done"
     const moved = remedyNow(faction, f, remedy)
-    assert(repair.status === "failed" && repair.growBuild!.phase === "done", `the stalled repair hands over (${repair.status})`)
     assert(f.goals.length === goals + 2 && f.retiring?.["mine"] === undefined, `it moves (${moved.join("; ")})`)
     assert(findModule(f.layout, moduleId("mine"))!.origin.x !== placed.origin.x, "to another part of the patch")
     setConfigOverride("factoryGrowMaxPickup", undefined)
@@ -1178,52 +1111,23 @@ describe("M5b reconciler", () => {
     })
   })
 
-  test("B47: a module whose own pole is gone is repaired through its power edge (the pole is re-placed, not its machines)", () => {
+  test("P146: a lost pole is said, a module's own (B47) and one of another pole line (B282)", () => {
+    // acc7 seed 44444: pole islands hung off the grid through other lines' poles the world had lost.
     const c = chainLab()
     const s = c.lab.surface
     const g = c.f.graph
     const tick = game.tick
     addNode(g, { id: moduleId("pw"), role: "power", kind: "power", item: "electricity", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: tick, builtTick: tick })
     addEdge(g, { id: "e:power=>gears", role: "power=>gears", kind: "power", item: "electricity", from: moduleId("pw"), to: moduleId("gears"), plannedRate: 0, physical: [] })
-    const m = c.gears
-    const area = { left_top: { x: m.rect.x, y: m.rect.y }, right_bottom: { x: m.rect.x + m.rect.w, y: m.rect.y + m.rect.h } }
-    const poles = s.find_entities_filtered({ area, type: "electric-pole" })
-    assert(poles.length > 0, "the gear row has its own poles")
-    const gone = poles[0].position
-    poles[0].destroy()
-    let goal: FactoryGoal | undefined
-    async(60 * 60 * 6)
-    reconcileUntil(c.faction, c.f, 60 * 60 * 5, () => undefined, () => {
-      goal = c.f.goals.filter((x) => x.kind === "repair")[0]
-      // B101: a repair's ghosts follow its clear phase (trees in the way first).
-      return goal !== undefined && goal.growBuild?.phase !== "clear"
-    }, (ok) => {
-      log(`[b47] ${describe_(g, c.f)}\n  remedies ${serpent.line(c.f.reconciler?.log)}`)
-      assert(ok, `a repair goal (gears ${g.nodes.gears.status}, cause ${g.nodes.gears.cause?.why})`)
-      const ghosts = s.find_entities_filtered({ ghost_name: "small-electric-pole", position: gone })
-      assert(ghosts.length === 1, `the module's pole is ghosted again (${ghosts.length})`)
-      assert(s.find_entities_filtered({ area, type: "entity-ghost" }).length === 1, "nothing else of the module")
-      done()
-    })
-  })
-
-  test("B282: a power repair re-places a lost layout pole of another pole line", () => {
-    // acc7 seed 44444: pole islands hung off the grid through other lines' poles the world had lost; every repair checked
-    // only the edge's own line and said "nothing missing (the layout's poles reach it)".
-    const c = chainLab()
-    const s = c.lab.surface
-    const g = c.f.graph
-    const tick = game.tick
-    addNode(g, { id: moduleId("pw"), role: "power", kind: "power", item: "electricity", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: tick, builtTick: tick })
-    addEdge(g, { id: "e:power=>gears", role: "power=>gears", kind: "power", item: "electricity", from: moduleId("pw"), to: moduleId("gears"), plannedRate: 0, physical: [] })
-    const px = c.gears.rect.x - 3
-    const py = c.gears.rect.y
-    ;(c.f.layout.poles ??= []).push({ id: "pole:b282" as never, name: "small-electric-pole", x: px, y: py, line: "line:other" as never })
-    const said = remedyNow(c.faction, c.f, { key: "repair:e:power=>gears", kind: "repair", edge: "e:power=>gears", why: "B282 test" })
-    const goal = c.f.goals.filter((x) => x.kind === "repair")[0]
-    const add = goal?.growBuild?.add ?? []
-    const ghosts = s.find_entities_filtered({ ghost_name: "small-electric-pole", position: { x: px + 0.5, y: py + 0.5 }, radius: 0.6 })
-    assert(ghosts.length === 1 || add.some((e) => e.name === "small-electric-pole" && math.floor(e.x) === px && math.floor(e.y) === py), `the other line's lost pole is re-placed (${serpent.line(add.map((e) => `${e.name}@${e.x},${e.y}`))}; ${serpent.line(said)})`)
+    const look = (): string => remedyNow(c.faction, c.f, { key: "repair:e:power=>gears", kind: "repair", edge: "e:power=>gears", why: "P146 test" }).join("; ")
+    const m = c.gears.rect
+    s.find_entities_filtered({ area: { left_top: { x: m.x, y: m.y }, right_bottom: { x: m.x + m.w, y: m.y + m.h } }, type: "electric-pole" })[0].destroy()
+    const own = look()
+    assert(string.find(own, "wrong: 1 missing (first small-electric-pole of gears", 1, true)[0] !== undefined, own)
+    ;(c.f.layout.poles ??= []).push({ id: "pole:b282" as never, name: "small-electric-pole", x: m.x - 3, y: m.y, line: "line:other" as never })
+    const both = look()
+    assert(string.find(both, "wrong: 2 missing (first small-electric-pole of", 1, true)[0] !== undefined, both)
+    assert(c.f.goals.length === 0 && s.count_entities_filtered({ type: "entity-ghost", force: c.faction.force }) === 0, "nothing is built")
   })
 
   test("B532: a power repair with nothing missing names the planned poles that are still ghosts", () => {
@@ -1245,45 +1149,6 @@ describe("M5b reconciler", () => {
     // A pole ghost the layout does not hold is not its business.
     s.create_entity({ name: "entity-ghost", inner_name: "small-electric-pole", position: { x: at.x, y: at.y - 2 }, force: c.faction.force })
     assert(unbuiltPoles(s, c.faction, c.f.layout) === withJob, "a ghost outside the layout is left out")
-  })
-
-  test("B201: a belt gone from inside the consumer module is re-placed through the edge's repair (not its machines)", () => {
-    // m7-b199 seed 3333: an abandoned growth had picked up the mall smelter's tail; the route stood whole, every repair
-    // found "nothing missing" and research stopped for 90 game-min.
-    const c = chainLab()
-    power(c.lab.surface, c.faction.force, c.mine)
-    power(c.lab.surface, c.faction.force, c.gears)
-    power(c.lab.surface, c.faction.force, c.smelt)
-    const s = c.lab.surface
-    const route = c.f.layout.routes["route:ore"]
-    const last = route.steps[route.steps.length - 1]
-    const m = c.smelt
-    const area = { left_top: { x: m.rect.x, y: m.rect.y }, right_bottom: { x: m.rect.x + m.rect.w, y: m.rect.y + m.rect.h } }
-    // The module's belt nearest the route's end: the first piece the ore crosses inside the smelter.
-    let cut: LuaEntity | undefined
-    let best = math.huge
-    for (const b of s.find_entities_filtered({ area, type: "transport-belt" })) {
-      const d = (b.position.x - last.x - 0.5) ** 2 + (b.position.y - last.y - 0.5) ** 2
-      if (d < best) {
-        best = d
-        cut = b
-      }
-    }
-    assert(cut !== undefined, "a smelter belt to cut")
-    const gone = cut!.position
-    cut!.destroy()
-    let goal: FactoryGoal | undefined
-    async(60 * 60 * 15)
-    reconcileUntil(c.faction, c.f, 60 * 60 * 14, () => fuelFurnaces(c), () => {
-      goal = c.f.goals.filter((x) => x.kind === "repair")[0]
-      return goal !== undefined && goal.growBuild?.phase !== "clear"
-    }, (ok) => {
-      log(`[b201] ${describe_(c.f.graph, c.f)}\n  remedies ${serpent.line(c.f.reconciler?.log)}`)
-      assert(ok, `a repair goal (smelt ${c.f.graph.nodes.smelt.status}, cause ${c.f.graph.nodes.smelt.cause?.why})`)
-      assert(s.find_entities_filtered({ ghost_name: "transport-belt", position: gone }).length === 1, "the smelter's belt is ghosted again")
-      assert(s.find_entities_filtered({ area, type: "entity-ghost" }).length === 1, "nothing else of the module")
-      done()
-    })
   })
 
   test("B48: drills built into a built mine later (same builtTick) join its measurement", () => {

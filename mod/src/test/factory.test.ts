@@ -1137,27 +1137,13 @@ describe("M5a power and growth", () => {
     for (const e of partEntities(job.layout, parts)) if (belt === undefined && e.name === "transport-belt") belt = e
     assert(belt !== undefined, "a route belt")
     const clash = { name: "underground-belt", x: belt!.x, y: belt!.y, dir: belt!.dir, ioType: "input" as const, owner: "route:b144" }
-    const g: FactoryGoal = {
-      id: goalId("g144"),
-      kind: "repair",
-      status: "building",
-      nodes: [],
-      edges: [],
-      techs: [],
-      attempts: 1,
-      radius: 64,
-      createdTick: game.tick,
-      placed: 0,
-      rounds: 0,
-      growBuild: { phase: "clear", clearJobs: [], add: [belt!, clash], ghosts: [], placeJobs: [] },
-    }
     // B512 (ch10fix seed 6666666): a growth given up here is marked by its node's role, as every reader looks it up.
     addNode(f.graph, { id: moduleId("b144-dst"), role: "b512-row", kind: "module", item: "iron-plate", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "building", status: "ok", createdTick: game.tick })
-    const grow: FactoryGoal = { ...g, id: goalId("g145"), kind: "production", growth: { node: "b144-dst", units: 1 }, growBuild: { phase: "clear", clearJobs: [], add: [belt!, clash], ghosts: [], placeJobs: [] } }
-    f.goals = [g, grow]
+    const grow: FactoryGoal = { id: goalId("g145"), kind: "grow", status: "building", nodes: [], edges: [], techs: [], attempts: 1, radius: 64, createdTick: game.tick, placed: 0, rounds: 0, growth: { node: "b144-dst", units: 1 }, growBuild: { phase: "clear", clearJobs: [], add: [belt!, clash], ghosts: [], placeJobs: [] } }
+    f.goals = [grow]
     async(300)
     on_tick(() => {
-      if (g.status !== "failed" || grow.status !== "failed") return
+      if (grow.status !== "failed") return
       assert(CS.value(f.constraints, "growFails", "b512-row") === ST.GROW_MAX_FAILS, "the row is not grown again")
       assert(CS.value(f.constraints, "growFails", "b144-dst") === undefined, "nothing is stored under the node's id")
       done()
