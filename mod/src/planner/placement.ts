@@ -307,8 +307,6 @@ export function newPlacement(req: PlacementRequest): PlacementSearch {
   }
 }
 
-const TOP_K = 3
-
 /** Whether a tile is a site point: water with land next to it (shore), or ore of the resource. */
 export function patchKey(resource: string, p: { x1: number; y1: number; x2: number; y2: number }): string {
   return `${resource}:${p.x1},${p.y1},${p.x2},${p.y2}`
@@ -1195,6 +1193,7 @@ function startWindow(s: PlacementSearch, state: LayoutState, policy: LayoutPolic
 }
 
 function keepTop(s: PlacementSearch, ti: number, score: number, ox: number, oy: number): void {
+  const TOP_K = 3
   let list = s.top[ti]
   if (list === undefined) {
     list = []
@@ -2047,6 +2046,23 @@ export function groundUnits(state: LayoutState, terrain: TerrainView, facts: Pro
   return out
 }
 
+/** One cached growth geometry relative to the module origin; origin/rect are rebuilt per call (pure derivation). */
+interface GrownCacheEntry {
+  grown?: ModuleDef
+  placed?: ModuleDef
+  reason?: string | boolean
+  dx: number
+  dy: number
+  w: number
+  h: number
+  size: number
+}
+
+// Session cache of `grownGeometry` for `confirmUnits`, per module definition (pure derived data: definition, transform, k
+// and end; `renameChest`, the one edit of a definition in place, swaps a chest for one of the same size). Weak keys: an
+// entry goes with its definition. Never saved.
+const grownCache = new WeakMap<ModuleDef, Record<string, GrownCacheEntry>>()
+
 /**
  * B571: the units of `ground` (`groundUnits`) that hold for the grown module itself: its ports stay reachable, its belts closed,
  * no second ore in a drill's reach, no foreign pipe beside it. All of them, else the most found by halving.
@@ -2054,10 +2070,30 @@ export function groundUnits(state: LayoutState, terrain: TerrainView, facts: Pro
 export function confirmUnits(state: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, m: PlacedModule, ground: { head: number; tail: number }): number {
   if (m.minePlan !== undefined) return ground.tail
   const { bare, view } = withoutRoutes(state, terrain, m)
+  const known = grownCache.get(m.canonical) ?? {}
+  grownCache.set(m.canonical, known)
+  const fitGeom = (k: number, end: "head" | "tail"): GrownGeometry | string | undefined => {
+    const t = m.transform
+    const key = `${t.rot}|${t.mirror ? 1 : 0}|${k}|${end}`
+    let e: GrownCacheEntry | undefined = known[key]
+    if (e === undefined) {
+      const g = grownGeometry(m, k, end, facts)
+      if (g === undefined || typeof g === "string") {
+        e = { reason: g === undefined ? false : g, dx: 0, dy: 0, w: 0, h: 0, size: 0 }
+      } else {
+        e = { grown: g.grown, placed: g.placed, dx: g.origin.x - m.origin.x, dy: g.origin.y - m.origin.y, w: g.rect.w, h: g.rect.h, size: g.size }
+      }
+      known[key] = e
+    }
+    if (e.reason !== undefined) return typeof e.reason === "string" ? e.reason : undefined
+    const x = m.origin.x + e.dx
+    const y = m.origin.y + e.dy
+    return { grown: e.grown!, placed: e.placed!, origin: { x, y }, rect: { x, y, w: e.w, h: e.h }, size: e.size }
+  }
   let best = 0
   for (const end of ["head", "tail"] as const) {
     const fits = (k: number): boolean => {
-      const g = grownGeometry(m, k, end, facts)
+      const g = fitGeom(k, end)
       return g !== undefined && typeof g !== "string" && grownBlocker(bare, view, facts, policy, m, g, k, end) === undefined
     }
     let no = ground[end] + 1
