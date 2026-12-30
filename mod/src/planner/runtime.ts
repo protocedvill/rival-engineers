@@ -1655,6 +1655,33 @@ export function stagedPolesPending(surface: LuaSurface, faction: FactionState, b
   return placed.length > 0 || next.specs.length > 0
 }
 
+/**
+ * B624 (review): build `b` is given up before its stamp, but the lines it was to change stay as it planned them (tucked
+ * underground, say). Their old pieces go now and what closes them follows (`placePendingGhosts`). Its old poles stay up: what
+ * was to replace them goes with the build.
+ */
+export function finishLines(surface: LuaSurface, faction: FactionState, b: BuildState): void {
+  if (b.ghosts !== undefined || b.closes === undefined) return
+  const after: JobId[] = []
+  for (const e of b.clearLast ?? []) if (e.valid && LP.isLine(e.type)) after.push(claimClearJob(faction, e, HELD.SWITCH_JOB_PRIORITY))
+  for (const id of b.clearJobs) {
+    const j = getJob(faction.board, id)
+    if (j !== undefined && j.payload.kind === "clear" && j.payload.target.valid && LP.isLine(j.payload.target.type) && j.status !== "done" && j.status !== "failed") after.push(id)
+  }
+  const going: Record<number, boolean> = {}
+  for (const id of after) {
+    const p = getJob(faction.board, id)!.payload
+    if (p.kind === "clear") going[p.target.unit_number ?? 0] = true
+  }
+  for (const s of b.closes) {
+    // A piece an in-place swap is turning into it stands there: that job goes on.
+    if (findEntities(surface, { type: LP.LINE_PIECES, position: { x: s.x, y: s.y }, force: faction.force }).some((e) => going[e.unit_number ?? 0] !== true)) continue
+    ;(faction.pendingGhosts ??= []).push({ name: s.name, x: s.x, y: s.y, dir: s.dir, ioType: s.ioType, after, priority: HELD.SWITCH_JOB_PRIORITY, owner: s.owner })
+  }
+  b.clearLast = undefined
+  b.closes = undefined
+}
+
 /** B625: true while a goal that took poles of build `b` over has some of its own still to place. */
 export function takenPolesPending(surface: LuaSurface, faction: FactionState, b: { takenOver?: TakenOver[] }): boolean {
   if (b.takenOver === undefined) return false

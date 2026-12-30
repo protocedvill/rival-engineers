@@ -3159,6 +3159,7 @@ function relocateGoal(ctx: Ctx, g: FactoryGoal, entry: Entry, what: string, caus
   const f = ctx.f
   const b = entry.build!
   const r = abandonParts(ctx.surface, ctx.faction, f.layout, b.parts!, b.priority)
+  RT.finishLines(ctx.surface, ctx.faction, b)
   // D55/P36: its roles' replacement goals wait for the same clear jobs (the old footprint is still `OWN`).
   if (r.clearJobs.length > 0) {
     f.relocation ??= {}

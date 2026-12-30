@@ -24,7 +24,7 @@ import { newRoutingJob, runJob } from "../planner/plan"
 import { commitPlacement, placeNow } from "../planner/placement"
 import { polesNow, unpoweredModules } from "../planner/power"
 import { selectPolicy } from "../planner/policy"
-import { claimView, layoutEntityKeys, PlannerEntry, pickUpLast, placeReplacementPoles, polesPending, PoleWait, stagedPolesPending, stampParts, startBuild, stepBuild, strayUnder } from "../planner/runtime"
+import { claimView, finishLines, layoutEntityKeys, PlannerEntry, pickUpLast, placeReplacementPoles, polesPending, PoleWait, stagedPolesPending, stampParts, startBuild, stepBuild, strayUnder } from "../planner/runtime"
 import { claim, complete, failJob, getJob } from "../jobs/board"
 import { addFillJob, clearJobFor } from "../jobs/faction"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
@@ -690,6 +690,33 @@ describe("M5a power and growth", () => {
       const name = j.payload.kind === "place" ? j.payload.ghost.ghost_name : ""
       assert(j.priority === (name === "underground-belt" ? SWITCH_JOB_PRIORITY : 90), `${name}: priority ${j.priority}`)
     }
+    destroyFaction(f.name)
+  })
+
+  test("B624: a build given up before its cut still finishes the lines it changed", () => {
+    const lab = createLab(16)
+    const f = createFaction(`b624-up-${game.tick}`, { position: at(lab, 0, 0), crew: 0 })
+    const s = lab.surface
+    const x = math.floor(lab.origin.x) + 0.5
+    const y = math.floor(lab.origin.y) + 0.5
+    const dir = defines.direction.east
+    const belts = [0, 1, 2, 3].map((dx) => s.create_entity({ name: "transport-belt", position: { x: x + dx, y }, direction: dir, force: f.force })!)
+    const pair = [{ name: "underground-belt", x, y, dir, ioType: "input" as const, owner: "route:x" }, { name: "underground-belt", x: x + 2, y, dir, ioType: "output" as const, owner: "route:x" }]
+    const swapped = { name: "fast-transport-belt", x: x + 3, y, dir, owner: "route:x" }
+    const b = { phase: "clear", faction: f.name, clearJobs: [], placeJobs: [], failed: [], clearLast: belts.slice(0, 3), closes: [...pair, swapped] } as unknown as Parameters<typeof finishLines>[2]
+    finishLines(s, f, b)
+    placePendingGhosts()
+    assert(clearJobFor(f, belts[3]) === undefined && s.count_entities_filtered({ name: "entity-ghost", force: f.force }) === 0, "the belt a swap changes stays, and nothing is ghosted over a standing belt")
+    for (const e of belts.slice(0, 3)) {
+      const id = clearJobFor(f, e) as JobId
+      assert(getJob(f.board, id)?.priority === SWITCH_JOB_PRIORITY, "its belts go")
+      e.destroy()
+      claim(f.board, [id], 1, game.tick)
+      complete(f.board, id, 1, game.tick)
+    }
+    placePendingGhosts()
+    const ghosts = s.find_entities_filtered({ name: "entity-ghost", force: f.force })
+    assert(ghosts.length === 2 && ghosts.every((g) => g.ghost_name === "underground-belt"), `the pair follows (${ghosts.length})`)
     destroyFaction(f.name)
   })
 
