@@ -1,3 +1,4 @@
+import { hurryLines } from "../jobs/held"
 import { newLayout } from "../planner/layout"
 import { routeId } from "../shared/ids"
 import { tkey } from "../planner/grid"
@@ -278,6 +279,24 @@ describe("job board", () => {
       log(["", "[m2] AI time (crew + controllers), whole build: ", profiler])
       profiler.divide(ticks)
       log(["", "[m2] AI time per tick: ", profiler])
+    })
+  })
+
+  test("B624: what closes a cut line is not spent on the ordinary pieces beside it", () => {
+    // `cuts3` seed 1212121: two underground ends in stock; one closed half the line, the other went down next to it.
+    const lab = createLab(32)
+    const f = createFaction(newFactionName("kept"), { position: at(lab, -8, 4), crew: 1 })
+    const ghost = (x: number, y: number, ioType: "input" | "output"): LuaEntity => lab.surface.create_entity({ name: "entity-ghost", inner_name: "underground-belt", type: ioType, position: at(lab, x + 0.5, y + 0.5), direction: defines.direction.east, force: f.force })!
+    const ends = [ghost(0, 0, "input"), ghost(4, 0, "output")]
+    const closing = ends.map((g) => addPlaceJob(f, g, { priority: 90 })!)
+    for (const y of [1, 2, 3]) addPlaceJob(f, ghost(0, y, "input"), { priority: 90 })
+    hurryLines(f, closing)
+    stockpile(lab, f, -8.5, 2.5, { "underground-belt": 2 })
+    async(3600)
+    on_tick(() => {
+      if (lab.surface.count_entities_filtered({ name: "underground-belt", force: f.force }) < 2) return
+      assert(ends.every((g) => !g.valid), "both went into the cut line")
+      done()
     })
   })
 

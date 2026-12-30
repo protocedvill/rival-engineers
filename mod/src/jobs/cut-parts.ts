@@ -3,8 +3,12 @@
 // for what closes a running line first, ahead of everything the crew makes, and cuts the line once that is in stock. The
 // brain answers (`strategy/bootstrap.ts` `scanJobs`): it knows the whole stock, the crew's pockets too.
 
+import { depsDone, fitMaterials } from "./board"
 import { SWITCH_JOB_PRIORITY } from "./held"
-import type { FactionState } from "./types"
+import type { Job } from "./board"
+import type { FactionState, JobPayload } from "./types"
+
+type CrewJob = Job<JobPayload>
 
 /** What the parts rank at: the same as the jobs that place them. */
 export const PARTS_RANK = SWITCH_JOB_PRIORITY
@@ -44,12 +48,18 @@ export function partsPlaced(faction: FactionState, id: string): void {
 
 /**
  * The brain's side: the parts builds wait for, of those that still go on (`alive`), each marked ready if `stock` has it on
- * top of what the ones before it need.
+ * top of what the ones before it need and what members have already taken jobs for or other cut lines
+ * wait for.
  */
 export function partsAsked(faction: FactionState, alive: (this: void, id: string) => boolean, stock: Record<string, number>): { item: string; count: number }[] {
   const out: { item: string; count: number }[] = []
   const used: Record<string, number> = {}
-  for (const id of Object.keys(faction.cutParts ?? {}).sort()) {
+  if (faction.cutParts === undefined) return out
+  for (const id of faction.board.active) {
+    const j = faction.board.jobs[id]
+    if (j.status === "claimed" || waitsForParts(faction, j)) for (const m of j.materials) used[m.item] = (used[m.item] ?? 0) + m.count
+  }
+  for (const id of Object.keys(faction.cutParts).sort()) {
     if (!alive(id)) {
       delete faction.cutParts![id]
       continue
@@ -64,4 +74,53 @@ export function partsAsked(faction: FactionState, alive: (this: void, id: string
     asked.ready = ready
   }
   return out
+}
+
+/** Whether `job` places what closes a cut line (`held.ts` `hurryLines`). */
+export function closesCut(job: CrewJob): boolean {
+  return job.kind === "place" && job.priority === PARTS_RANK
+}
+
+/** Whether open `job` closes a cut line and its piece could be placed now. */
+function waitsForParts(faction: FactionState, job: CrewJob): boolean {
+  return job.status === "open" && closesCut(job) && job.held !== true && depsDone(faction.board, job)
+}
+
+/**
+ * What the crew keeps for cut lines: other jobs only use what is left over. `cuts3` seed 1212121, 57 min: both ends of an
+ * underground were in stock. The member that set the first one put the other down on an ordinary belt beside it, as a load
+ * is filled with what is near, and red science's iron stood cut for 13 min.
+ */
+export function keptParts(faction: FactionState): Record<string, number> | undefined {
+  const kept: Record<string, number> = {}
+  let any = false
+  const keep = (item: string, count: number): void => {
+    kept[item] = (kept[item] ?? 0) + count
+    any = true
+  }
+  for (const id in faction.cutParts ?? {}) for (const item in faction.cutParts![id].need) keep(item, faction.cutParts![id].need[item])
+  for (const id of faction.board.active) {
+    const j = faction.board.jobs[id]
+    if (waitsForParts(faction, j)) for (const m of j.materials) keep(m.item, m.count)
+  }
+  return any ? kept : undefined
+}
+
+/** Whether `job` may use its materials out of `avail` with `kept` set aside. A craft may: it can be what makes them. */
+export function leavesKept(job: CrewJob, avail: Record<string, number>, kept: Record<string, number> | undefined): boolean {
+  if (kept === undefined || job.kind === "craft" || closesCut(job)) return true
+  for (const m of job.materials) if (kept[m.item] !== undefined && (avail[m.item] ?? 0) - kept[m.item] < m.count) return false
+  return true
+}
+
+/** `fitMaterials` with `kept` set aside: the jobs, in order, `avail` has enough for. */
+export function fitKept(jobs: CrewJob[], avail: Record<string, number>, kept: Record<string, number> | undefined): CrewJob[] {
+  if (kept === undefined) return fitMaterials(jobs, avail)
+  const left: Record<string, number> = {}
+  for (const item in avail) left[item] = avail[item] - (kept[item] ?? 0)
+  const first = (j: CrewJob): boolean => j.kind === "craft" || closesCut(j)
+  const fits: Record<number, boolean> = {}
+  for (const j of fitMaterials(jobs.filter((x) => first(x)), avail)) fits[j.id] = true
+  for (const j of fitMaterials(jobs.filter((x) => !first(x)), left)) fits[j.id] = true
+  return jobs.filter((j) => fits[j.id] === true)
 }

@@ -51,6 +51,7 @@ import { piecePriority, POWER_JOB_PRIORITY } from "../strategy/goal-holds"
 import { carryAllowance, parseLoadout, vehicleCarry } from "../strategy/loadout"
 import { wornBy } from "../character/equipment"
 import * as TR from "./take-rank"
+import * as CP from "./cut-parts"
 import { partsWanted } from "./neglected"
 import { cache as registerCache } from "../cache-registry"
 import { present } from "../shared/present"
@@ -1300,11 +1301,13 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
   if (!carry && forced === undefined && (faction.brain || faction.depositBetweenJobs) && deposit(faction, member, held, tick, coveredItems(board, held, tick, member.id))) return
   const rejected: Record<number, string> = {}
   const robots = robotWork(faction, tick, config)
+  const keptForCuts = CP.keptParts(faction)
   const accept = (job: CrewJob): boolean => {
     if (carry && (job.kind === "craft" || job.priority <= craftPriority)) { rejected[job.id] = "crafts-carried"; return false }
     if (isSelfJob(job)) { rejected[job.id] = "self-job"; return false }
     if (job.payload.kind === "equip" && job.payload.member !== member.id) { rejected[job.id] = "other-member"; return false }
     if (!hasMaterials(job, avail)) { rejected[job.id] = "materials"; return false }
+    if (!CP.leavesKept(job, avail, keptForCuts)) { rejected[job.id] = "kept for a cut line"; return false }
     if (job.kind === "fuel" && fuelTarget(faction, job) === undefined) { rejected[job.id] = "fuel-target"; return false }
     if (robots !== undefined && robots(job)) { rejected[job.id] = "robots"; return false }
     return true
@@ -1419,7 +1422,7 @@ function planNext(faction: FactionState, member: CrewMember, config: Config, tic
     jobs = []
     for (const id of trip) jobs.push(board.jobs[id])
   }
-  jobs = fitMaterials(jobs, avail)
+  jobs = CP.fitKept(jobs, avail, keptForCuts)
   if (background > crafts.length && anchor.kind !== "craft" && missingMaterials(jobs, held).length > 0) {
     let rest = avail
     for (const job of jobs) rest = withoutMaterials(rest, job.materials)
