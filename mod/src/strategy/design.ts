@@ -190,9 +190,11 @@ export interface DesignContext {
    * of the item could not be placed (the first one takes them all and grows). B393: `fallbackRoom` (role → items/s it
    * can still take: spare full-speed output plus growth in place) caps what each takes; absent, no cap. `blocked` is an exact
    * `provider=>consumer.port` deny-list: the historical assignment stays visible, but the design must not preserve it.
+   * `idle`: the standing producers with no consumer; `feeders`: consumer port → its producers with their planned rates, for
+   * ports that have several.
    * `at` (B552): where each placed module stands, by role, and `center` the base's: spare is taken from the nearest provider.
    */
-  sharing?: { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; at?: Record<string, { x: number; y: number }>; next?: Record<string, { role: string; rate: number; built: boolean }>; center?: { x: number; y: number } }
+  sharing?: { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; at?: Record<string, { x: number; y: number }>; next?: Record<string, { role: string; rate: number; built: boolean }>; center?: { x: number; y: number }; idle?: Record<string, boolean>; feeders?: Record<string, { role: string; rate: number }[]> }
   /**
    * M6: the largest share of the stage target production cluster 1 may take (0..1): some of its modules (the previous
    * stage's) can't grow far enough, so the other clusters make the rest. Absent: equal shares.
@@ -1557,6 +1559,28 @@ function servesCrew(w: Walk, p: string, d: Demand): boolean {
   return !isCrew(d) || w.ctx.chests?.[p] === true
 }
 
+/**
+ * Demand `d`, kept by `p`, in one part for each producer that feeds its port: `p` and those of other families (P77 (b), D99,
+ * B515), each of these its planned rate, or less when less is asked than all were planned for; `p` the rest. Without them the
+ * whole demand fell to `p`, which then was too small and got a parallel mine. `p`'s own family is told apart in
+ * `addProducer` (B97). Each part follows the rules for its own producer: one that retires gets its share replaced.
+ */
+function feederParts(d: Demand, p: string | undefined, feeders: { role: string; rate: number }[] | undefined): { d: Demand; from: string | undefined }[] {
+  if (p === undefined || feeders === undefined) return [{ d, from: p }]
+  let planned = 0
+  for (const x of feeders) planned += x.rate
+  const scale = planned > d.rate ? d.rate / planned : 1
+  const out: { d: Demand; from: string | undefined }[] = []
+  let rest = d.rate
+  for (const x of feeders) {
+    if (roleFamily(x.role) === roleFamily(p) || x.rate * scale <= EPS) continue
+    out.push({ d: { ...d, rate: x.rate * scale, merge: true }, from: x.role })
+    rest -= x.rate * scale
+  }
+  if (rest > EPS) out.unshift({ d: { ...d, rate: rest }, from: p })
+  return out
+}
+
 /** `bookedRates` key of what this design already tapped of provider `p`'s spare `item` (prefixed: never a role). */
 function spareKey(item: string, p: string): string {
   return `spare:${item}:${p}`
@@ -1577,9 +1601,22 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
   // M7 (B, user request in-session 2026-11-03): which retiring provider fed each such port.
   const heirOf: Record<string, string> = {}
   const waiting: { d: Demand; from: string }[] = []
+  const give = (p: string, d: Demand): void => {
+    if (byProducer[p] === undefined) {
+      byProducer[p] = []
+      producers.push(p)
+    }
+    byProducer[p].push(d)
+  }
+  const parts: { d: Demand; from: string | undefined }[] = []
   for (const d of mine) {
     // B575: a port without a feed belongs to the mine built for it.
-    let p: string | undefined = shared.keep[`${item}@${d.to}@${d.toPort}`] ?? shared.next?.[`${d.to}.${d.toPort}`]?.role ?? shared.keep[`${item}@${d.to}`]
+    const p: string | undefined = shared.keep[`${item}@${d.to}@${d.toPort}`] ?? shared.next?.[`${d.to}.${d.toPort}`]?.role ?? shared.keep[`${item}@${d.to}`]
+    for (const x of feederParts(d, p, shared.feeders?.[`${d.to}.${d.toPort}`])) parts.push(x)
+  }
+  for (const part of parts) {
+    const d = part.d
+    let p = part.from
     if (p !== undefined && shared.blocked?.[`${p}=>${d.to}.${d.toPort}`] === true) p = undefined
     // D76: the provider is retiring. Its consumer needs a replacement that side-loads into the belt it still feeds.
     if (p !== undefined && w.ctx.retiring?.[p] === true) {
@@ -1604,13 +1641,8 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
       heirOf[`${d.to}.${d.toPort}`] = p
       p = undefined
     }
-    if (p !== undefined) {
-      if (byProducer[p] === undefined) {
-        byProducer[p] = []
-        producers.push(p)
-      }
-      byProducer[p].push(d)
-    } else fresh.push(d)
+    if (p !== undefined) give(p, d)
+    else fresh.push(d)
   }
   producers.sort()
   const spare = shared.spare[item] ?? {}
@@ -1650,8 +1682,28 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
     }
     if (!taken) rest.push(d)
   }
+  // B515 / P124 (user, in-session 2026-12-30: "they should only be reassigned if the plan says there is capacity"): what no
+  // producer holds whole, those that stand with no consumer supply in part, as far as their room goes (P77 (b)'s rule).
+  // In `need9` 14 of 17 idle mines had lost the smelter they were built for and gave less than another one's whole draw, so
+  // a further mine was built each time (7718665: 4.2 and 4.8/s idle for 11 h beside a new mine for 12.5/s).
   fresh.length = 0
-  for (const d of rest) fresh.push(d)
+  const minPart = math.max(w.ctx.minTopUp ?? 0, EPS)
+  for (const d of rest) {
+    const port = `${d.to}.${d.toPort}`
+    let need = d
+    if (!isCrew(d) && w.ctx.noMerge?.[port] !== true) {
+      for (const p of nearestFirst(w, d, assign)) {
+        const take = math.min(left[p], need.rate)
+        if (shared.idle?.[p] !== true || shared.blocked?.[`${p}=>${port}`] === true || take < minPart - EPS) continue
+        left[p] -= take
+        byProducer[p].push({ ...need, rate: take, merge: need.merge === true || mergePorts[port] === true })
+        need = { ...need, rate: need.rate - take, merge: true }
+        if (need.rate <= EPS) break
+      }
+    }
+    // A rest too small for a belt of its own gets no producer, as for any other top-up (`minTopUp`).
+    if (need === d || need.rate >= minPart - EPS) fresh.push(need)
+  }
   const shortMerge = shortToSpare(w, byProducer, producers, assign, left, shared)
   for (const p of assign) {
     const took = startRoom[p] - (left[p] ?? 0)

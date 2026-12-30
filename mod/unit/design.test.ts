@@ -2860,6 +2860,47 @@ test("P77 (b): a D68 fallback tap takes part of a demand; the rest merges from a
   eq(noMerge.edges.filter((e) => e.from === role && e.to === port.to && e.toPort === port.toPort).length, 0, "no tap into a sealed port")
 })
 
+test("B515 / P124 (user, 2026-12-30): idle producers supply a demand none holds whole, as far as they have room", () => {
+  // need9 seed 7718665: mines for 4.2 and 4.8/s stood without a consumer for 11 h; a smelter's 12.5/s got a new mine for all of it.
+  const base = { enabled: ELECTRIC, researched: { "logistics-2": true }, minTopUp: 0.1 }
+  const plan = (spare: Record<string, number>, idle: Record<string, boolean>, more: Partial<DesignContext> = {}): Design =>
+    design(ctx({ ...base, ...more, sharing: { keep: {}, spare: { "iron-ore": spare }, idle } }), { item: "iron-plate", perSecond: 8 })
+  const ore = (d: Design): DesignEdge[] => d.edges.filter((e) => e.item === "iron-ore")
+  const from = (d: Design, role: string): number => ore(d).filter((e) => e.from === role).reduce((sum, e) => sum + e.rate, 0)
+  const all = ore(plan({}, {})).reduce((sum, e) => sum + e.rate, 0)
+  const A = "iron-ore>a"
+  const B = "iron-ore>b"
+  const one = plan({ [A]: 3 }, { [A]: true })
+  near(from(one, A), 3, 1e-6, "the idle mine is used to its room")
+  near(ore(one).filter((e) => e.from !== A).reduce((sum, e) => sum + e.rate, 0), all - 3, 1e-6, "a new one makes the rest only")
+  ok(ore(one).filter((e) => e.from !== A).every((e) => e.merge === true), "and joins the same belt")
+  const two = plan({ [A]: 3, [B]: 6 }, { [A]: true, [B]: true })
+  near(from(two, A) + from(two, B), all, 1e-6, "two idle mines hold it together: no new one")
+  eq(ore(two).filter((e) => e.from !== A && e.from !== B).length, 0)
+  eq(from(plan({ [A]: 3 }, {}), A), 0, "one that has consumers is not split up for a part")
+  eq(from(plan({ [A]: 0.05 }, { [A]: true }), A), 0, "no belt for less than factory-min-top-up")
+  const port = ore(one)[0]
+  eq(from(plan({ [A]: 3 }, { [A]: true }, { noMerge: { [`${port.to}.${port.toPort}`]: true } }), A), 0, "a port for one belt gets one producer")
+})
+
+test("B515: a port two producers of different families feed keeps both on the next pass", () => {
+  const base = { enabled: ELECTRIC, researched: { "logistics-2": true }, minTopUp: 0.1 }
+  const A = "iron-ore>gone"
+  const first = design(ctx({ ...base, sharing: { keep: {}, spare: {} } }), { item: "iron-plate", perSecond: 8 }).edges.find((e) => e.item === "iron-ore")!
+  const N = first.from
+  const P = `${first.to}.${first.toPort}`
+  const again = (rate: number, changes: Partial<DesignContext> = {}): string => design(ctx({
+    ...base, providerCaps: { [A]: 3, [N]: 6 }, providerShort: { [N]: true }, providerFeeds: { [A]: { [P]: true }, [N]: { [P]: true } },
+    sharing: { keep: { [`iron-ore@${first.to}@${first.toPort}`]: N }, spare: {}, feeders: { [P]: [{ role: A, rate: 3 }, { role: N, rate: 5.75 }] } }, ...changes,
+  }), { item: "iron-plate", perSecond: rate }).edges.filter((e) => e.item === "iron-ore").map((e) => `${e.from}=${string.format("%.4g", e.rate)}`).sort().join(" ")
+  eq(again(8), `${A}=3 ${N}=5.75`, "each its planned rate, no parallel mine")
+  eq(again(4), `${A}=1.714 ${N}=3.286`, "less asked (5/s): each gives less")
+  const other = again(8, { retiring: { [A]: true } })
+  eq(other, `${N}=6 ${N}~2=2.75`, "the other one goes: the first is asked for no more than it makes, a new one for the rest")
+  const gone = again(8, { retiring: { [N]: true } })
+  ok(string.find(gone, `${A}=3`, 1, true)[0] !== undefined && string.find(gone, "=5.75", 1, true)[0] !== undefined, `one goes: only its share is planned anew (${gone})`)
+})
+
 test("round 3: a sealed fuel feed limits installed steam assignment", () => {
   const fuel = "coal>power"
   const d = design(ctx({
