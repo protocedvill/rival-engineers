@@ -378,19 +378,6 @@ export function supplyGaps(g: LogicalGraph, minRate = 0.01): SupplyGap[] {
   return out
 }
 
-export function powerBalance(g: LogicalGraph, built?: boolean): { supplyW: number; demandW: number } {
-  let supplyW = 0
-  let demandW = 0
-  for (const id of g.nodeOrder) {
-    const n = g.nodes[id]
-    if (built === true && n.lifecycle !== "built") continue
-    // B52: a grown plant's capacity (saves from before the fix kept the first unit's powerW).
-    if (n.kind === "power") supplyW += math.max(n.powerW, rateIn(n.capacity.outputs, "electricity"))
-    else demandW += n.powerW
-  }
-  return { supplyW, demandW }
-}
-
 /**
  * Upstream walk (M5b's reconciler traces a starved node to its root cause): every node feeding `node`, nearest first.
  */
@@ -627,14 +614,6 @@ export function portShare(g: LogicalGraph, edge: LogicalEdge, rate: number): num
   }
   if (n <= 1) return rate
   return planned > 0 ? (rate * edge.plannedRate) / planned : rate / n
-}
-
-export function spareCapacity(g: LogicalGraph, id: string): number {
-  const n = g.nodes[id]
-  if (n === undefined || n.item === undefined) return 0
-  let used = 0
-  for (const e of edgesFrom(g, id)) if (e.kind === "belt") used += edgeDraw(e, g)
-  return rateIn(n.capacity.outputs, n.item) - used
 }
 
 /**

@@ -829,9 +829,9 @@ export function servingPriority(f: { graph: FactoryState["graph"] }, n: LG.Logic
  * limits science (P95), or P78's when it is small and `n` runs flat out while a consumer lacks its item; power's for power
  * and its fuel. `pieces`: how many jobs it takes. Asked before `n` counts for its new size.
  */
-export function growJobPriority(f: FactoryState, n: LG.LogicalNode, pieces: number, c: Pick<Config, "factoryBuildPriority" | "partsFollowRank" | "powerFirstShare">): number {
+export function growJobPriority(f: FactoryState, n: LG.LogicalNode, pieces: number, c: Pick<Config, "factoryBuildPriority" | "powerFirstShare">): number {
   const build = c.factoryBuildPriority
-  const other = math.max(growthPriority(f, n.id, pieces, build, POWER_JOB_PRIORITY), limitPriority(build, c.partsFollowRank ? limitOf(f, n.role) : 0))
+  const other = math.max(growthPriority(f, n.id, pieces, build, POWER_JOB_PRIORITY), limitPriority(build, limitOf(f, n.role)))
   return servingPriority(f, n, n.role, c.powerFirstShare, POWER_JOB_PRIORITY, other)
 }
 

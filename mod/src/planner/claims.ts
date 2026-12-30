@@ -52,22 +52,6 @@ function conflict(code: ClaimConflict["code"], claim: SpatialClaim): ClaimConfli
   return { code, claim }
 }
 
-/** Every claim on a tile, in stable index order. Intended for diagnostics and tests, not router hot loops. */
-export function claimsAt(state: LayoutState, key: number): SpatialClaim[] {
-  const out: SpatialClaim[] = []
-  const occ = state.occ[key]
-  if (occ !== undefined) out.push(occupancyClaim(occ))
-  const reserved = state.reserved[key]
-  if (reserved !== undefined) out.push(reservationClaim(reserved))
-  const route = state.routeOcc[key]
-  if (route !== undefined) out.push({ kind: "route", owner: route, strength: state.routes[route]?.fixed ? "hard" : "evictable", index: "routeOcc" })
-  const mine = state.mine?.[key]
-  if (mine !== undefined) out.push({ kind: "mine-growth", owner: mine, strength: "hard", index: "mine" })
-  const soft = state.soft?.[key]
-  if (soft !== undefined) out.push({ kind: "soft-growth", owner: soft, strength: "soft", index: "soft" })
-  return out
-}
-
 /** Claim rules for a belt route. Returns nothing on the common free/allowed path, avoiding diagnostic allocations. */
 export function routeClaimConflict(state: LayoutState, key: number, ownReservations: Record<string, boolean>, fromModule: string | undefined, toModule: string, ripRoutes: boolean, moveFixed = false): ClaimConflict | undefined {
   const occ = state.occ[key]

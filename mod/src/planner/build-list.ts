@@ -283,10 +283,3 @@ export function layoutTiles(layout: LayoutState): number[] {
   for (const p of layout.poles ?? []) add(tkey(p.x, p.y))
   return out
 }
-
-/** Items to build everything (one per entity, by entity name: the item that places it is the caller's mapping). */
-export function entityBill(specs: EntitySpec[]): Record<string, number> {
-  const bill: Record<string, number> = {}
-  for (const e of specs) bill[e.name] = (bill[e.name] ?? 0) + 1
-  return bill
-}

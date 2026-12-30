@@ -542,11 +542,10 @@ describe("burner bootstrap", () => {
   test("B399: with stone in stock and every stone patch taken, a hand-fed furnace makes bricks", () => handFedBricks("hand-fed-taken", true))
 
   // P95: crafts for the parts of the build that holds science back most go first; robots and urgent builds the same way.
-  function rankedParts(tag: string, on: boolean): void {
+  function rankedParts(tag: string): void {
     const lab = createLab(24)
     setConfigOverride("bootstrapSites", "stone=0")
     setConfigOverride("firstElectricityItems", "")
-    setConfigOverride("partsFollowRank", on)
     const faction = labFaction(lab, tag, { "wooden-chest": 2, "iron-plate": 60 })
     const ghost = (inner: string, dx: number, priority: number): void => {
       const e = lab.surface.create_entity({ name: "entity-ghost", inner_name: inner, position: at(lab, dx + 0.5, -5.5), force: faction.force, expires: false } as never) as LuaEntity
@@ -570,13 +569,11 @@ describe("burner bootstrap", () => {
         if (j.payload.item === "burner-inserter") arm ??= { id: j.id, priority: j.priority }
       }
       if (chest === undefined || arm === undefined) return false
-      if (on) assert(arm.priority === 54 && chest.priority === 50 && arm.id < chest.id, `the inserter first: ${arm.priority} (#${arm.id}), chest ${chest.priority} (#${chest.id})`)
-      else assert(arm.priority === 50 && chest.priority === 50 && chest.id < arm.id, `as before, in job order: ${arm.priority} (#${arm.id}), chest ${chest.priority} (#${chest.id})`)
+      assert(arm.priority === 54 && chest.priority === 50 && arm.id < chest.id, `the inserter first: ${arm.priority} (#${arm.id}), chest ${chest.priority} (#${chest.id})`)
       return true
     })
   }
-  test("P95: parts for a higher-ranked build are crafted first", () => rankedParts("ranked", true))
-  test("P95: setting off: parts are crafted in the order their jobs were made", () => rankedParts("unranked", false))
+  test("P95: parts for a higher-ranked build are crafted first", () => rankedParts("ranked"))
 
   test("B15: a patch the factory reserved near the hub still gets a site on its far ore", () => {
     const lab = createLab(40)

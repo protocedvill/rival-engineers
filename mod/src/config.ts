@@ -223,10 +223,6 @@ export interface Config {
   mineMovesCapped: boolean
   /** P90: a goal's belt swaps rank just below its new pieces, and the parts for new pieces are crafted first. */
   newPiecesFirst: boolean
-  /** P94: production, mall and growth goals start in the order of how far they hold science back. */
-  rankByLimit: boolean
-  /** P95: that rank also orders the crew's build jobs, and a build's rank the crafts and gathers for its parts. */
-  partsFollowRank: boolean
   /** P105: power builds go before all others only while at least this share of the built power is in use (0: always). */
   powerFirstShare: number
   /** D38: temporary chest-fed assembler cells per product (item=count, empty = none). */

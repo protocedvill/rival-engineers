@@ -6,7 +6,6 @@ import {
   claimPoleTile,
   claimRouteTile,
   claimSoftTile,
-  claimsAt,
   laneClaimConflict,
   moduleGrowthClaimConflict,
   placementClaimConflict,
@@ -28,19 +27,6 @@ import { moduleId, routeId, layoutClaimTag } from "../src/shared/ids"
 import { tkey } from "../src/planner/grid"
 import { newLayout, Route } from "../src/planner/layout"
 import { eq, ok, run, test } from "./harness"
-
-test("claims expose every existing index through one typed vocabulary", () => {
-  const state = newLayout()
-  const k = tkey(3, 4)
-  state.occ[k] = layoutClaimTag("x:poles:g1:0")
-  state.reserved[k] = layoutClaimTag("lane:p:m1.in")
-  state.routeOcc[k] = routeId("route:r1")
-  state.mine = { [k]: moduleId("m1") }
-  state.soft = { [k]: moduleId("m1") }
-  const claims = claimsAt(state, k)
-  eq(claims.map((c) => c.kind).join(","), "pole-line,lane-reservation,route,mine-growth,soft-growth")
-  eq(claims.map((c) => c.strength).join(","), "evictable,hard,evictable,hard,soft")
-})
 
 test("typed conflict queries preserve route, placement, pole and lane policies", () => {
   const state = newLayout()

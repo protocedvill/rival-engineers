@@ -923,7 +923,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
   for (const g of f.goals) if ((g.status === "planning" || g.status === "building") && !stalled(g)) busy[g.growBuild?.upgrade !== undefined && g.kind === "grow" ? "upgrade" : g.kind] = true
   const priority = GH.priorityGoals(f.graph, f.goals, specs)
   const restoring = GH.restoresSupplyAll(f, specs)
-  const limits = getConfig().rankByLimit || getConfig().partsFollowRank ? GH.limitScores(f, specs) : undefined
+  const limits = GH.limitScores(f, specs)
   const sealHeld = GH.sealHeld(f, game.tick, getConfig().stallTicks)
   // P122, no exceptions (user, in-session 2026-12-27: robot builds and supply repairs wait too; "Their upstream requirements
   // are built first, they also have the priority of the robots").
@@ -966,7 +966,6 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
       researched,
       growMaxFails: ST.GROW_MAX_FAILS,
       restoring: f.goals.some((g) => g.restores === true && (g.status === "planning" || g.status === "building") && !stalled(g)) || undefined,
-      rankByLimit: getConfig().rankByLimit || undefined,
     },
   }
 }
@@ -1193,7 +1192,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     if (startGoal(ctx, spec)) {
       // B300: remember a priority build (its jobs go first).
       if (snapshot.specs[decision.index].priority === true) f.goals[f.goals.length - 1].priority = true
-      if (ctx.config.partsFollowRank) f.goals[f.goals.length - 1].limits = snapshot.specs[decision.index].limits
+      f.goals[f.goals.length - 1].limits = snapshot.specs[decision.index].limits
       // D92/D94 (Codex review): an urgent goal upstream of a restoration holds the one-at-a-time urgent turn too.
       if (snapshot.specs[decision.index].restoresSupply === true) f.goals[f.goals.length - 1].restores = true
       if (f.goals[f.goals.length - 1].restores === true) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${f.goals[f.goals.length - 1].id} is urgent (D92/D94)`)
@@ -3434,10 +3433,8 @@ function measureAndReconcile(ctx: Ctx): void {
   if (ctx.tick - meter.lastSample >= ctx.config.measureIntervalTicks) {
     meter.lastSample = ctx.tick
     MS.sampleNodes(meter, f.graph, f.layout, ctx.surface, ctx.faction.force, ctx.tick, ctx.config.measureWindowSamples)
-    if (ctx.config.rankByLimit || ctx.config.partsFollowRank) {
-      const stages = ST.parseStages(ctx.config.factoryTargets)
-      GH.trackLimits(f, stages[math.min(f.stage, stages.length - 1)] ?? [], ctx.tick)
-    }
+    const stages = ST.parseStages(ctx.config.factoryTargets)
+    GH.trackLimits(f, stages[math.min(f.stage, stages.length - 1)] ?? [], ctx.tick)
     // B125: built merge splitters get their filter and trunk-side priority (the crew sets them like a player would).
     const tuned = RT.tuneMergeSplitters(ctx.surface, ctx.faction.force, f.layout)
     if (tuned > 0) log(`[rival-engineers] faction ${ctx.faction.name}: ${tuned} merge splitter(s) set to their item, trunk side first (B125)`)

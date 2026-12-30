@@ -1023,9 +1023,3 @@ export function removePoles(layout: LayoutState, ids: string[]): void {
   bumpLayout(layout)
 }
 
-export function poleTileKeys(layout: LayoutState): number[] {
-  const out: number[] = []
-  for (const p of layout.poles ?? []) out.push(tkey(p.x, p.y))
-  return out
-}
-

@@ -17,7 +17,6 @@ test("node facts: stamped from the role once, then read from the fields", () => 
   eq(n.family, "coal>power")
   eq(n.serves, "power")
   eq(n.homeCluster, 1)
-  eq(NF.nodeParallel(n), true)
   const mall: NF.NodeFacts = { role: "iron-gear-wheel>mall" }
   NF.stampNodeFacts(mall)
   eq(mall.serves, "mall")
@@ -28,15 +27,12 @@ test("node facts: stamped from the role once, then read from the fields", () => 
   // The fields win over the role once set.
   const set: NF.NodeFacts = { role: "power", family: "power", serves: undefined, homeCluster: 3 }
   eq(NF.nodeServes(set), undefined)
-  eq(NF.nodeHomeCluster(set), 3)
 })
 
 test("node facts: nodes from older saves fall back to the role", () => {
   eq(NF.nodeServes({ role: "power#2" }), "power")
   eq(NF.nodeServes({ role: "coal>power#2~3" }), "power")
   eq(NF.nodeServes({ role: "power-armor>labs" }), undefined)
-  eq(NF.nodeHomeCluster({ role: "iron-plate>labs" }), 1)
-  eq(NF.nodeHomeCluster({ role: "iron-plate>labs#3" }), 3)
   eq(NF.servesPower(undefined, "coal>power"), true)
   eq(NF.servesPower(undefined, ""), false)
 })

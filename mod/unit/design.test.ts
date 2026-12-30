@@ -3,7 +3,7 @@ import { ModuleDef, Port } from "../src/modules/types"
 import { rateOf } from "../src/modules/rates"
 import { moduleId } from "../src/shared/ids"
 import { beltTiers } from "../src/planner/capacity"
-import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, applyPlan, fedAsPlanned, newGraph, sharersOf, spareCapacity } from "../src/planner/logical"
+import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, applyPlan, fedAsPlanned, newGraph, sharersOf, edgeDraw } from "../src/planner/logical"
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
 import { StockItem, solarBuildable, stockMakeable, shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor, finalTotals, isMaker } from "../src/strategy/design"
@@ -1207,23 +1207,23 @@ test("D68: a split coal group taps the fallback producer instead of one new mine
   eq(d.errors.length, 0, d.errors.join("; "))
 })
 
-test("D68: spare capacity is full-speed output minus the planned belt draw", () => {
+test("D68: a belt draws what is planned on it", () => {
   const g = newGraph()
   addNode(g, { id: moduleId("m"), role: "coal>power", kind: "outpost", item: "coal", capacity: { inputs: [], outputs: [{ item: "coal", perSecond: 1 }] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 })
   addNode(g, { id: moduleId("p"), role: "power", kind: "power", item: "electricity", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 })
   addEdge(g, { id: "e", role: "coal>power=>power.in-fuel", kind: "belt", item: "coal", from: moduleId("m"), to: moduleId("p"), plannedRate: 0.189, physical: [] })
-  near(spareCapacity(g, "m"), 0.811, 1e-9, "1 - 0.189")
+  near(edgeDraw(g.edges["e"], g), 0.189, 1e-9, "the plan")
 })
 
-test("M7c: spare capacity counts a consumer's measured draw when it is above the plan (user-approved 2026-11-01)", () => {
+test("M7c: a consumer's measured draw counts when it is above the plan (user-approved 2026-11-01)", () => {
   const g = newGraph()
   addNode(g, { id: moduleId("m"), role: "coal>power", kind: "outpost", item: "coal", capacity: { inputs: [], outputs: [{ item: "coal", perSecond: 1 }] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 })
   addNode(g, { id: moduleId("p"), role: "power", kind: "power", item: "electricity", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 })
   addEdge(g, { id: "e", role: "coal>power=>power.in-fuel", kind: "belt", item: "coal", from: moduleId("m"), to: moduleId("p"), plannedRate: 0.189, physical: [] })
   g.edges["e"].measuredRate = 0.9
-  near(spareCapacity(g, "m"), 0.1, 1e-9, "1 - measured 0.9")
+  near(edgeDraw(g.edges["e"], g), 0.9, 1e-9, "measured")
   g.edges["e"].measuredRate = 0.05
-  near(spareCapacity(g, "m"), 0.811, 1e-9, "a draw below the plan still reserves the plan")
+  near(edgeDraw(g.edges["e"], g), 0.189, 1e-9, "a draw below the plan still reserves the plan")
 })
 
 test("B366: labs take what arrives, so their draw above the plan is not demand (proposed)", () => {
@@ -1232,7 +1232,7 @@ test("B366: labs take what arrives, so their draw above the plan is not demand (
   addNode(g, { id: moduleId("l"), role: "labs", kind: "labs", item: "research-unit", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "unknown", createdTick: 0 })
   addEdge(g, { id: "e", role: `${RED}>labs=>labs.in-${RED}`, kind: "belt", item: RED, from: moduleId("m"), to: moduleId("l"), plannedRate: 0.5, physical: [] })
   g.edges["e"].measuredRate = 0.9
-  near(spareCapacity(g, "m"), 0.5, 1e-9, "1 - planned 0.5, not the 0.9 the labs took")
+  near(edgeDraw(g.edges["e"], g), 0.5, 1e-9, "planned 0.5, not the 0.9 the labs took")
 })
 
 test("B367: labs fed what their feeds were planned for are not short, though they read starved (proposed)", () => {

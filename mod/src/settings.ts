@@ -901,22 +901,6 @@ data.extend([
     order: "l-kg",
   },
   {
-    // P94: on by default (user, in-session 2026-12-24: "BCD on by default is fine").
-    type: "bool-setting",
-    name: Settings.rankByLimit,
-    setting_type: "runtime-global",
-    default_value: true,
-    order: "l-kj",
-  },
-  {
-    // P95: on by default (user, in-session 2026-12-24: "BCD on by default is fine").
-    type: "bool-setting",
-    name: Settings.partsFollowRank,
-    setting_type: "runtime-global",
-    default_value: true,
-    order: "l-kk",
-  },
-  {
     // P105: on for good, no off value (user, in-session 2026-12-27).
     type: "double-setting",
     name: Settings.powerFirstShare,

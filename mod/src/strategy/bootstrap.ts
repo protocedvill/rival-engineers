@@ -1208,7 +1208,7 @@ function scanJobs(ctx: Ctx): void {
   for (const job of late) for (const m of job.materials) if (ctx.demand[m.item] === undefined) ctx.lateItems[m.item] = true
   for (const job of late) for (const m of job.materials) addDemand(ctx, m.item, m.count)
   for (const m of forCuts) ctx.itemRank[m.item] = CP.PARTS_RANK
-  if (ctx.config.partsFollowRank) rankItems(ctx)
+  rankItems(ctx)
 }
 
 /** P95: the parts of the highest-ranked builds are asked for, and so crafted and given stock, first. */

@@ -204,11 +204,6 @@ export function transformModule(def: ModuleDef, t: Transform): ModuleDef {
   return out
 }
 
-/** Module-local → world: `origin` is the world tile coordinate of the module's top-left corner (integers). */
-export function toWorld(origin: Vec, p: Vec): Vec {
-  return { x: origin.x + p.x, y: origin.y + p.y }
-}
-
 /** The tile just outside a belt port where the router connects (upstream of belt-in, downstream of belt-out). */
 export function portOutsideTile(port: Port): Vec {
   const v = dirVec(port.dir)

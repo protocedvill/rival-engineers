@@ -89,7 +89,7 @@ test("P94: a goal counts as much as the consumer that needs it, through modules 
 })
 
 test("P94: goals go by score; urgent, robot, power and labs goals keep their place, near-ties the design's order", () => {
-  const st = (rankByLimit?: boolean): GoalSelectionState => ({ busy: {}, planning: false, powerShort: true, growingPower: false, researched: {}, growMaxFails: 3, rankByLimit })
+  const st: GoalSelectionState = ({ busy: {}, planning: false, powerShort: true, growingPower: false, researched: {}, growMaxFails: 3 })
   const grow = (role: string, limits: number): GoalSelectionSpec => ({ kind: "grow", techs: [], limits, growth: { role, have: 1, need: 2, units: 1, power: false, failed: 0 } }) as GoalSelectionSpec
   const specs: GoalSelectionSpec[] = [
     { kind: "power", techs: [] },
@@ -102,9 +102,7 @@ test("P94: goals go by score; urgent, robot, power and labs goals keep their pla
     grow("plates~2", 0.6),
     { kind: "production", techs: [], limits: 0, restoresSupply: true },
   ]
-  const order = (on?: boolean): string => selectGoals(specs, st(on)).decisions.map((d) => d.index).join(",")
-  eq(order(), "8,0,4,1,2,3,5,6,7", "off: the design's order")
-  eq(order(true), "8,0,4,7,2,5,6,1,3")
+  eq(selectGoals(specs, st).decisions.map((d) => d.index).join(","), "8,0,4,7,2,5,6,1,3")
   eq(byLimit([1, 2, 3], () => true, () => 0).join(","), "1,2,3")
 })
 

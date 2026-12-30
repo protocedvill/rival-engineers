@@ -518,7 +518,7 @@ test("B598: growing a module by units or by an upgrade has one priority: P78's, 
     addNode(g, { id: "n2", role: "engines", kind: "module", lifecycle: "built", capacity: { inputs: [], outputs: [] }, measured: { states: {}, outputs: [], missing: { steel: 0.6 } } } as never)
     addEdge(g, { id: "e1", role: "steel=>engines.in-steel", kind: "belt", item: "steel", from: "n1", to: "n2", toPort: "in-steel" } as never)
     const f = { graph: g, limits: [{ tick: 0, own: { [role]: score }, need: {}, gap: {} }] } as unknown as FactoryState
-    return growJobPriority(f, n, pieces, { factoryBuildPriority: 90, partsFollowRank: true, powerFirstShare: 0 })
+    return growJobPriority(f, n, pieces, { factoryBuildPriority: 90, powerFirstShare: 0 })
   }
   eq(at("steel", 1, 24, 0), 95, "small, flat out, its consumer short: ahead of other builds")
   eq(at("steel", 1, RELIEF_MAX_PIECES + 1, 0), 90, "a large one waits its turn")

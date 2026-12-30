@@ -18,7 +18,7 @@ import { entityDiff, partEntities } from "../planner/build-list"
 import { portSnapshot } from "../planner/conflicts"
 import { FREE, OWN, tkey, Vec } from "../planner/grid"
 import { commitModule, commitRoute, findModule, findPort, LayoutState, newLayout, PlacedModule, portTile } from "../planner/layout"
-import { addEdge, addNode, LogicalGraph, LogicalNode, NodeKind, rateIn } from "../planner/logical"
+import { addEdge, addNode, edgesInto, LogicalGraph, LogicalNode, NodeKind, rateIn } from "../planner/logical"
 import type { Route, RouteStep } from "../planner/layout"
 import { newRoutingJob, runJob } from "../planner/plan"
 import { tryExpand } from "../planner/placement"
@@ -29,7 +29,7 @@ import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/te
 import { startBootstrap } from "../strategy/bootstrap"
 import { unbuiltPoles } from "../strategy/built-poles"
 import { add as setConstraint } from "../strategy/constraints"
-import { beginRetire, checkMineOre, powerFuelled, relocate, serviceRetiring } from "../strategy/fuel"
+import { beginRetire, checkMineOre, relocate, serviceRetiring } from "../strategy/fuel"
 import { FactoryGoal, FactoryState, getFactory, growNow, reconcileNow, refuelBoilers, remedyNow, replanGhostsNow, startFactory } from "../strategy/factory"
 import { describeMachines, newMeter, sampleNodes } from "../strategy/measure"
 import { reservePoints, selfFuelled, updateFuelReserve } from "../strategy/fuel-reserve"
@@ -609,8 +609,9 @@ describe("M5b reconciler", () => {
     assert(f.retiring?.["poor"] === undefined, "the retirement is finished")
     assert(f.graph.nodes["poor"] === undefined && f.graph.edges["coal>power=>power.in-fuel"] === undefined, "its node and edge leave the graph")
     assert(findModule(f.layout, moduleId("poor")) === undefined && findModule(f.layout, moduleId("rich")) !== undefined, "it leaves the layout, the rich one stays")
-    assert(powerFuelled(f.graph, f.graph.nodes["pw"]), "the replacement feeds the first steam block")
-    assert(powerFuelled(f.graph, f.graph.nodes["pw2"]), "the rich outpost is untouched")
+    const fuelled = (id: string): boolean => edgesInto(f.graph, id).some((e) => e.kind === "belt" && e.from !== undefined && f.graph.nodes[e.from]?.lifecycle === "built")
+    assert(fuelled("pw"), "the replacement feeds the first steam block")
+    assert(fuelled("pw2"), "the rich outpost is untouched")
     clears = 0
     for (const id of faction.board.active) if (faction.board.jobs[id].payload.kind === "clear") clears++
     assert(clears > 0, `its entities get clear jobs (${clears})`)

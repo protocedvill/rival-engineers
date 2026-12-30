@@ -31,10 +31,6 @@ export function createController(character: LuaEntity): number {
   return id
 }
 
-export function getController(id: number): ControllerState | undefined {
-  return storage.controllers[id]
-}
-
 /** Cancels everything and forgets the controller and its actions. */
 export function destroyController(id: number): void {
   const ctrl = storage.controllers[id]
@@ -67,10 +63,6 @@ export function enqueue(controllerId: number, spec: ActionSpec): number {
 
 export function getAction(id: number): ActionRecord | undefined {
   return storage.actions[id]
-}
-
-export function actionStatus(id: number): ActionStatus | undefined {
-  return storage.actions[id]?.status
 }
 
 export function isIdle(controllerId: number): boolean {

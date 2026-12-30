@@ -65,12 +65,6 @@ function feedsPower(g: LogicalGraph, n: LogicalNode): boolean {
   return false
 }
 
-/** Whether a power node has a fuel belt from a built producer. */
-export function powerFuelled(g: LogicalGraph, power: LogicalNode): boolean {
-  for (const e of LG.edgesInto(g, power.id)) if (e.kind === "belt" && e.from !== undefined && g.nodes[e.from]?.lifecycle === "built") return true
-  return false
-}
-
 /** M7c: whether a resource yields a fluid (crude oil): its wells never run dry the way ore does. */
 function fluidResource(resource: string): boolean {
   const product = prototypes.entity[resource]?.mineable_properties.products?.[0]
