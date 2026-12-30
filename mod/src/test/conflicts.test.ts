@@ -394,7 +394,7 @@ describe("faction conflicts", () => {
     const capacity = m.canonical.rates
     addNode(f.graph, { id: m.id, role: "grow", kind: "module", item: "iron-plate", capacity, planned: capacity, powerW: 0, lifecycle: "built", status: "ok", createdTick: game.tick })
     addEdge(f.graph, { id: "edge", role: conn, kind: "belt", from: producer, fromPort: "port", to: consumer, toPort: "port", item: "iron-plate", plannedRate: 2, physical: [rid] })
-    // P78: the module runs flat out and a built consumer of it lacks its item, but this growth is not small.
+    // P78: the module runs flat out and a built consumer of it lacks its item: this growth goes ahead whatever its size (B528).
     f.graph.nodes[m.id].measured = { states: { working: 1 }, missing: {} } as never
     addNode(f.graph, { id: moduleId("starved"), role: "starved", kind: "module", capacity, planned: capacity, powerW: 0, lifecycle: "built", status: "ok", createdTick: game.tick, measured: { states: {}, missing: { "iron-plate": 0.6 } } } as never)
     addEdge(f.graph, { id: "relief", role: connectionId("relief"), kind: "belt", from: m.id, fromPort: "out", to: moduleId("starved"), toPort: "in", item: "iron-plate", plannedRate: 1, physical: [] })
@@ -402,7 +402,7 @@ describe("faction conflicts", () => {
     assert(started === true, f.waiting.join("; "))
     const b = f.goals[0].growBuild!
     assert(b.phase === "poles" && (b.poleJobs?.length ?? 0) > 0, "replacement pieces stage before cutover")
-    assert(b.priority === getConfig().factoryBuildPriority, `P78: a growth of more than 80 pieces (this one: 93) waits its turn (${b.priority})`)
+    assert((b.priority ?? 0) > getConfig().factoryBuildPriority, `B528: a growth of 93 pieces goes ahead of other builds (${b.priority})`)
     assert((b.breakAfter?.length ?? 0) > 0 && b.clearJobs.length === 0, "old route pickups wait")
     assert(followRoute(lab.surface, job.layout, route) === undefined, "the built line still connects with replacement ghosts present")
     assert(f.graph.edges.edge.plannedRate === 2 && f.graph.edges.edge.physical[0] === rid, "the logical edge keeps its planned rate and physical route")
@@ -469,7 +469,7 @@ describe("faction conflicts", () => {
     assert(obstaclesUnder(s, over).length === 1, "without blasting, trees and rocks only")
   })
 
-  test("P78: a small growth of a module running flat out goes ahead of other builds", () => {
+  test("P78: a growth of a module running flat out goes ahead of other builds", () => {
     // fx10 seed 11: the steel column's 47-piece growth waited 3.1 game-hours behind a 2511-piece build of its priority.
     const lab = createLab(64)
     const a = faction(lab, "p78", 40, 0)
