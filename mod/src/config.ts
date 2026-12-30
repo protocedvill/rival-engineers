@@ -252,11 +252,6 @@ export interface Config {
   /** P71 (a): explore for an ore when its built mines and the free ore on known ground last less than this (0 = off). */
   factoryExploreAheadMinutes: number
   factorySiteRetryMinutes: number
-  /**
-   * B272, D93: game minutes the small blue stage waits for the robot technologies once its packs are automated (0 = no limit).
-   * Every other stage ends as soon as its packs are automated (P116).
-   */
-  factoryStageMaxMinutes: number
   /** B54: Job Board priority of electric-pole place jobs in factory builds (above every other job: power first). */
   factoryPowerBuildPriority: number
   /** P36 (b): when a new fuel producer can't be placed, new consumers tap the nearest built one (which grows). */

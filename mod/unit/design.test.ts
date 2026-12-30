@@ -2586,22 +2586,17 @@ test("bench15 seed 44444: a provider asked for more than its remaining units gro
 
 test("P116 (user, 2026-12-28): a stage ends as soon as its packs are automated, pending goals or not", () => {
   const stages = parseStages("a=10;a=30,b=30;a=30,b=30,c=10;a=30,b=30,c=30")
-  eq(stageOver(stages, 1, { a: true }, undefined, 0, 120, "none").over, false, "green not automated yet")
-  eq(stageOver(stages, 1, { a: true, b: true }, undefined, 0, 120, "none").over, true, "automated: at once")
-  eq(stageOver(stages, 1, { a: true, b: true }, undefined, 0, 0, "none").over, true, "with the limit off too")
-  eq(stageOver(stages, 3, { a: true, b: true, c: true }, 0, 1e9, 120, "none").over, false, "the last stage never ends")
+  eq(stageOver(stages, 1, { a: true }, "none"), false, "green not automated yet")
+  eq(stageOver(stages, 1, { a: true, b: true }, "none"), true, "automated: at once")
+  eq(stageOver(stages, 3, { a: true, b: true, c: true }, "none"), false, "the last stage never ends")
 })
 
 test("D93 (user, 2026-12-05): the small blue stage ends once the robot technologies are researched", () => {
   const stages = parseStages("a=10;a=30,b=30;a=30,b=30,c=10;a=30,b=30,c=30")
   const all = { a: true, b: true, c: true }
-  eq(stageOver(stages, 2, { a: true, b: true }, undefined, 0, 120, "robots").ready, false, "blue not automated yet")
-  const ready = stageOver(stages, 2, all, undefined, 1000, 120, "robots")
-  eq(ready.ready && !ready.over, true, "automated: the clock starts")
-  eq(stageOver(stages, 2, all, 1000, 1000 + 120 * 3600 - 1, 120, "robots").over, false, "not yet")
-  eq(stageOver(stages, 2, all, 1000, 1000 + 120 * 3600, 120, "robots").over, true, "at the latest after 120 game-min")
-  eq(stageOver(stages, 2, all, 0, 1e9, 0, "robots").over, false, "0: no limit")
-  eq(stageOver(stages, 2, all, 1000, 1001, 120, "none").over, true, "robots researched: at once")
+  eq(stageOver(stages, 2, { a: true, b: true }, "none"), false, "blue not automated yet")
+  eq(stageOver(stages, 2, all, "robots"), false, "automated, the robot technologies not researched yet")
+  eq(stageOver(stages, 2, all, "none"), true, "robots researched: at once")
 })
 
 

@@ -120,7 +120,6 @@ export const Settings = {
   factoryMineLeadMinutes: "rival-engineers-factory-mine-lead-minutes",
   factoryExploreAheadMinutes: "rival-engineers-factory-explore-ahead-minutes",
   factorySiteRetryMinutes: "rival-engineers-factory-site-retry-minutes",
-  factoryStageMaxMinutes: "rival-engineers-factory-stage-max-minutes",
   factoryPowerBuildPriority: "rival-engineers-factory-power-build-priority",
   factoryFuelFallback: "rival-engineers-factory-fuel-fallback",
   factoryRadar: "rival-engineers-factory-radar",

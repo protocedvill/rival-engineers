@@ -1067,15 +1067,6 @@ data.extend([
     order: "j-bgaa",
   },
   {
-    type: "int-setting",
-    name: Settings.factoryStageMaxMinutes,
-    setting_type: "runtime-global",
-    default_value: 120,
-    minimum_value: 0,
-    maximum_value: 6000,
-    order: "j-bgb",
-  },
-  {
     type: "bool-setting",
     name: Settings.factoryFuelFallback,
     setting_type: "runtime-global",

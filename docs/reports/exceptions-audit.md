@@ -153,11 +153,14 @@ Checked again 2026-12-30 against the spec and the 26 newest long games. Already 
 - P62 (B276, B277) and P64 (B288): replaced by P137, the one goal order (user, in-session 2026-12-28).
 - The 400-piece growth limit (B242, B342): the user kept it as a safety net (D97 (4), 2026-12-06).
 
+Decided (user, in-session 2026-12-30: "yes you can close out that group"):
+
+- P59 (B272): the 120-minute limit on waiting for the robot technologies (D93) deleted; it ended a stage in 0 of the 26 games.
+- P61 (B275): medium poles start once the crew can take 20 steel: stays.
+- P63 (B279): a plan is given up at 50 million work units: stays. It happened once in the 26 games (`approved-rand` 7718665, g186).
+
 Open:
 
-- P59 (B272): the 120-minute limit on waiting for the robot technologies, all that is left of the timer (D93, P116). It ended a stage in 0 of the 26 games.
-- P61 (B275): medium poles start once the crew can take 20 steel. "Medium once steel flows" is the user's (B228); the 20 is the agent's.
-- P63 (B279): a plan is given up at 50 million work units. Once in the 26 games (`approved-rand` 7718665, g186).
 - From the spec's status table, "proposed; implemented": P9, P22, P26, P27, P28, P30-P35, P40.
 - **Spec to correct:** the P111 heading says "not approved", but its text records your approval of the revised form on 2026-12-24 ("sure").
 

@@ -196,8 +196,6 @@ export interface FactoryState extends LatePoleState {
    */
   fuelReserve?: LuaEntity[]
   stage: number
-  /** B272: tick the current stage's packs were first all automated (cleared on each stage change). */
-  stageReadyTick?: number
   goals: FactoryGoal[]
   /** Last failed in-place growth plan by layout node, for diagnostics and the growth overlay. */
   growthDiagnostics?: Record<string, { tick: number; reason: string; units: number }>
@@ -1129,15 +1127,11 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   // P116: a stage ends once its packs are automated; the small blue one (D93) once the robot technologies are researched too.
   const stages = ST.parseStages(ctx.config.factoryTargets)
   const waits = LF.robotTechsWithin(ctx, (stages[f.stage] ?? []).map((t) => t.item)) ? "robots" : "none"
-  const end = ST.stageOver(stages, f.stage, LF.packsAutomated(f), f.stageReadyTick, ctx.tick, ctx.config.factoryStageMaxMinutes, waits)
-  if (!end.ready) f.stageReadyTick = undefined
-  else f.stageReadyTick ??= ctx.tick
-  if (end.over) {
+  if (ST.stageOver(stages, f.stage, LF.packsAutomated(f), waits)) {
     f.stage++
-    f.stageReadyTick = undefined
     CS.newStage(f.constraints)
     mark(ctx.faction, `stage-${f.stage + 1}`)
-    log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${stages.length} (${waits === "robots" ? `robot technologies not researched ${ctx.config.factoryStageMaxMinutes} game-min after the packs were automated` : "the packs are automated"}; ${selection.pending} goals still pending)`)
+    log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${stages.length} (the packs are automated; ${selection.pending} goals still pending)`)
     return
   }
   if (selection.pending === 0) {
@@ -1149,7 +1143,6 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     if (allBuilt && f.stage + 1 >= stages.length && activeGoal(f, "grow") === undefined && activeGoal(f, "repair") === undefined) f.idle = ST.researchDone(ctx.force) && !ctx.config.debugInfiniteResearch
     if (allBuilt && f.stage + 1 < stages.length) {
       f.stage++
-      f.stageReadyTick = undefined
       CS.newStage(f.constraints)
       mark(ctx.faction, `stage-${f.stage + 1}`)
       log(`[rival-engineers] faction ${ctx.faction.name}: stage ${f.stage + 1} of ${stages.length}`)

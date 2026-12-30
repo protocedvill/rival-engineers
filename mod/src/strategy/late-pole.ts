@@ -4,7 +4,7 @@ import { LuaForce } from "factorio:runtime"
 import { takeable } from "../jobs/supply"
 import { FactionState } from "../jobs/types"
 
-/** B275 (agent guess, proposed): poles' worth of each machine-only ingredient the crew can take before medium poles start. */
+/** B275 (user, in-session 2026-12-30: 20 steel stays): poles' worth of each machine-only ingredient the crew can take before medium poles start. */
 export const LATE_POLE_START_POLES = 10
 /** B275: game ticks between stock checks while the medium pole has not started yet. */
 const CHECK_TICKS = 600
