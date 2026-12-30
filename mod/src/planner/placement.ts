@@ -2058,10 +2058,10 @@ interface GrownCacheEntry {
   size: number
 }
 
-// Session cache of `grownGeometry` for `confirmUnits` (pure derived data: depends only on canonical module, transform,
-// k and end). Cleared whenever the layout revision changes, so it is bounded to the modules standing now and rebuilt
-// after a load; never persisted.
-const grownCache = { rev: -1, n: 0, max: 512, map: {} as Record<string, GrownCacheEntry> }
+// Session cache of `grownGeometry` for `confirmUnits`, per module definition (pure derived data: definition, transform, k
+// and end; `renameChest`, the one edit of a definition in place, swaps a chest for one of the same size). Weak keys: an
+// entry goes with its definition. Never saved.
+const grownCache = new WeakMap<ModuleDef, Record<string, GrownCacheEntry>>()
 
 /**
  * B571: the units of `ground` (`groundUnits`) that hold for the grown module itself: its ports stay reachable, its belts closed,
@@ -2070,29 +2070,20 @@ const grownCache = { rev: -1, n: 0, max: 512, map: {} as Record<string, GrownCac
 export function confirmUnits(state: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, m: PlacedModule, ground: { head: number; tail: number }): number {
   if (m.minePlan !== undefined) return ground.tail
   const { bare, view } = withoutRoutes(state, terrain, m)
-  const rev = state.revision ?? 0
-  if (grownCache.rev !== rev) {
-    grownCache.map = {}
-    grownCache.rev = rev
-    grownCache.n = 0
-  }
+  const known = grownCache.get(m.canonical) ?? {}
+  grownCache.set(m.canonical, known)
   const fitGeom = (k: number, end: "head" | "tail"): GrownGeometry | string | undefined => {
     const t = m.transform
-    const key = `${m.canonical.id}|${t.rot}|${t.mirror ? 1 : 0}|${k}|${end}`
-    let e = grownCache.map[key]
+    const key = `${t.rot}|${t.mirror ? 1 : 0}|${k}|${end}`
+    let e: GrownCacheEntry | undefined = known[key]
     if (e === undefined) {
-      if (grownCache.n >= grownCache.max) {
-        grownCache.map = {}
-        grownCache.n = 0
-      }
       const g = grownGeometry(m, k, end, facts)
       if (g === undefined || typeof g === "string") {
         e = { reason: g === undefined ? false : g, dx: 0, dy: 0, w: 0, h: 0, size: 0 }
       } else {
         e = { grown: g.grown, placed: g.placed, dx: g.origin.x - m.origin.x, dy: g.origin.y - m.origin.y, w: g.rect.w, h: g.rect.h, size: g.size }
       }
-      grownCache.map[key] = e
-      grownCache.n++
+      known[key] = e
     }
     if (e.reason !== undefined) return typeof e.reason === "string" ? e.reason : undefined
     const x = m.origin.x + e.dx
