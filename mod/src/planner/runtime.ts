@@ -19,7 +19,7 @@ export { requestCorridor } from "./terrain"
 import { LuaEntity, LuaForce, LuaSurface, MapPosition } from "factorio:runtime"
 import { Config, getConfig } from "../config"
 import { activeOfKind, failJob, getJob } from "../jobs/board"
-import { addClearJob, addFillJob, addPlaceJob, addUpgradeJob, clearJobFor, getFaction } from "../jobs/faction"
+import { addClearJob, addFillJob, addPlaceJob, addUpgradeJob, claimClearJob, clearJobFor, getFaction } from "../jobs/faction"
 import type { FactionState } from "../jobs/types"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { ownGhostAt, stampModule } from "../modules/stamp"
@@ -84,16 +84,23 @@ export interface BuildState {
   /** B591: the modules laid ahead (complete: the stamp leaves them out) and their ghosts. */
   aheadModules?: string[]
   aheadGhosts?: LuaEntity[]
-  /**
-   * eff6 seed 3333 (g94, 9.2 h): a tier rework's in-place swaps (upgrade jobs). The pieces the rework removes are picked up
-   * only after every swap is done (`clearAfterUpgrade`): picked up at once, the tap's trunk tile stayed empty for the
-   * whole upgrade of 592 pieces (no ore reached the smelter for ~20 game-min).
-   */
+  /** eff6 seed 3333: a tier rework's in-place swaps (upgrade jobs). */
   upgradeJobs?: JobId[]
-  clearAfterUpgrade?: LuaEntity[]
+  /**
+   * Standing pieces whose pick-up cuts a running belt, pipe or power line: they go when nothing else is left to clear, just
+   * before the stamp, and what closes the line again is placed first (`closes`; poles always are, B54).
+   * eff6 seed 3333 (g94, 9.2 h): not before the build's swaps are done (592 of them left a tap's trunk cut for ~20 game-min).
+   * B624 (user, in-session 2026-12-29; `cuts`): in a build without swaps they went first and the line stood cut for the whole
+   * clearing: 8 to 26 min, up to three of red science's feeds at once.
+   */
+  clearLast?: LuaEntity[]
+  closes?: EntitySpec[]
+  /** `clearLast` was picked up: the stamp closes the lines first. */
+  cut?: boolean
+  /** B625: see `TakenOver`. */
+  takenOver?: TakenOver[]
   /** P90: its swaps rank just below its other jobs. */
   swapsLast?: boolean
-  upgraded?: boolean
   /**
    * B380 (`fx4` seed 11): route specs the stamp left out because one of this build's swaps was still open on their tiles
    * (the build no longer waits for every swap before stamping). The build finishes once those swaps are done. A swap
@@ -101,6 +108,16 @@ export interface BuildState {
    * when its flow needs it. (Settling it here was tried; review: it could finish with holes or ghost over live belts.)
    */
   swapSkipped?: EntitySpec[]
+}
+
+/**
+ * B625 (user, in-session 2026-12-29; `norepair` seed 7718665, 803 and 859 min: 15 and 8 modules without power): `goal` took
+ * unbuilt poles of this build over (`dropPolesFromBuilding`), and places `poles` instead. The old line this build replaces
+ * stays until those stand, or that goal has ended.
+ */
+export interface TakenOver {
+  goal: string
+  poles: { name: string; x: number; y: number }[]
 }
 
 /** B483: replacement poles that wait for clear or fill jobs on their tiles, and those jobs. */
@@ -1221,23 +1238,24 @@ export function startBuild(entry: PlannerEntry, opts: { fuel?: { item: string; c
   // dark for 11 minutes, until a pole of a new plastic row stood.
   const breakAfter = (opts.breakAfter ?? []).filter((e) => e.valid)
   const poleWait: PoleWait = { specs: [], blockers: [] }
-  const poleJobs = breakAfter.length > 0 && opts.parts !== undefined ? placeReplacementPoles(surface, faction, partEntities(entry.job.layout, { modules: opts.parts.modules, routes: [], poles: opts.parts.poles }), clearJobs, opts, poleWait) : []
+  const poleJobs = breakAfter.length > 0 && opts.parts !== undefined ? placeReplacementPoles(surface, faction, partEntities(entry.job.layout, { modules: opts.parts.modules, routes: [], poles: opts.parts.poles }), clearJobs, breakAfter, opts, poleWait) : []
   if (poleJobs.length > 0 || poleWait.specs.length > 0) {
     entry.build.phase = "poles"
     entry.build.poleJobs = poleJobs
     entry.build.breakAfter = breakAfter
     entry.build.poleWait = poleWait
-  } else for (const e of breakAfter) queueClear(e)
+  } else if (breakAfter.length > 0) entry.build.clearLast = breakAfter
   return entry.build
 }
 
 /**
  * D71 (b): ghosts the electric poles among `specs` whose tiles nothing still has to be cleared from (`clearJobs`), with
  * place jobs, so they stand before the poles they replace are picked up. Poles where an obstacle or an old entity goes
- * first are left out; `wait` collects those whose tiles a job is clearing (B483), for `stagedPolesPending`.
+ * first are left out, and those on the ground of the poles they replace (`old`; B207: another kind on the same tile);
+ * `wait` collects those whose tiles a job is clearing (B483), for `stagedPolesPending`.
  */
-export function placeReplacementPoles(surface: LuaSurface, faction: FactionState, specs: EntitySpec[], clearJobs: JobId[], opts: { fuel?: { item: string; count: number }; priority?: number }, wait?: PoleWait): JobId[] {
-  return placeBeforeBreak(surface, faction, specs, clearJobs, [], (type) => type === "electric-pole", opts, wait)
+export function placeReplacementPoles(surface: LuaSurface, faction: FactionState, specs: EntitySpec[], clearJobs: JobId[], old: LuaEntity[], opts: { fuel?: { item: string; count: number }; priority?: number }, wait?: PoleWait): JobId[] {
+  return placeBeforeBreak(surface, faction, specs, clearJobs, old, (type) => type === "electric-pole", opts, wait)
 }
 
 /**
@@ -1574,14 +1592,14 @@ function anyUnfinished(faction: FactionState, ids: JobId[]): boolean {
 }
 
 /**
- * eff6 seed 3333 (g94): pieces a rework removes wait for its in-place swaps (`upgradeJobs`). `startBuild` may already
+ * eff6 seed 3333 (g94), B624: `pieces` cut a running line and are picked up last (`clearLast`). `startBuild` may already
  * have queued a clear job for one (B19: a belt under a new tap's splitter; B56: own pieces on a new route's tiles); an
- * open one is withdrawn, so the line keeps running while the swaps are made. A claimed one stays (it is under way).
+ * open one is withdrawn, so the line keeps running meanwhile. A claimed one stays (it is under way).
  * B441 (`mf23` seed 222 g165, 10.8-14.7 h): a belt under a new tap's splitter does not wait. The splitter is swapped in over
  * it (B415, `tapsPending`), so the line is never cut; deferring it held every new piece of the build until all 2,658
  * swaps were done, for two belts (a build with nothing deferred goes on at once, B380).
  */
-export function deferUntilSwapped(faction: FactionState, b: BuildState, pieces: LuaEntity[], tick: number, layout?: LayoutState): void {
+export function pickUpLast(faction: FactionState, b: BuildState, pieces: LuaEntity[], tick: number, layout?: LayoutState): void {
   const taps: Record<number, number> = {}
   if (layout !== undefined) {
     for (const spot of tapSpots(layout, b.parts)) {
@@ -1594,29 +1612,29 @@ export function deferUntilSwapped(faction: FactionState, b: BuildState, pieces: 
     const id = clearJobFor(faction, e)
     const job = id !== undefined ? getJob(faction.board, id) : undefined
     if (job !== undefined && job.status === "open") {
-      failJob(faction.board, id!, "deferred until the rework's swaps are done", tick)
+      failJob(faction.board, id!, "it cuts a running line: picked up last (B624)", tick)
       const i = b.clearJobs.indexOf(id as JobId)
       if (i >= 0) b.clearJobs.splice(i, 1)
     } else if (job !== undefined) continue
     if (e.type === "transport-belt" && taps[tkey(math.floor(e.position.x), math.floor(e.position.y))] === e.direction) continue
-    ;(b.clearAfterUpgrade ??= []).push(e)
+    ;(b.clearLast ??= []).push(e)
   }
 }
 
 /**
- * B499 (`xx95p93` seed 1212121 g103, from 5.5 h): with a pick-up deferred, the whole build waits for its swaps. A belt of
+ * B499 (`xx95p93` seed 1212121 g103, from 5.5 h): with a pick-up put last, the whole build waits for it. A belt of
  * a line it does not rework (the first power plant's coal, where a second feed joins) was still picked up at once: the
- * plant stood without coal for over 2 h behind 3,755 swaps. Such a build picks up every standing belt and pipe after its
- * swaps. With nothing deferred it goes on at once, and so do its pick-ups.
+ * plant stood without coal for over 2 h behind 3,755 swaps. Such a build picks up every standing belt and pipe
+ * last. With nothing put last it goes on at once, and so do its pick-ups.
  */
-export function deferLines(faction: FactionState, b: BuildState, tick: number, layout?: LayoutState): void {
-  if ((b.clearAfterUpgrade ?? []).length === 0) return
+export function pickUpLinesLast(faction: FactionState, b: BuildState, tick: number, layout?: LayoutState): void {
+  if ((b.clearLast ?? []).length === 0) return
   const lines: LuaEntity[] = []
   for (const id of b.clearJobs) {
     const p = getJob(faction.board, id)?.payload
     if (p?.kind === "clear" && p.target.valid && LP.isLine(p.target.type)) lines.push(p.target)
   }
-  deferUntilSwapped(faction, b, lines, tick, layout)
+  pickUpLast(faction, b, lines, tick, layout)
 }
 
 /**
@@ -1624,17 +1642,51 @@ export function deferLines(faction: FactionState, b: BuildState, tick: number, l
  * once the jobs on its tiles have ended. Until then the poles they replace stay up (jj71 seed 44444: a 33-pole line had
  * only its poles on free ground when the old one went, and two iron mines had no power for an hour).
  */
-export function stagedPolesPending(surface: LuaSurface, faction: FactionState, b: { clearJobs: JobId[]; poleJobs?: JobId[]; poleWait?: PoleWait }, opts: { fuel?: { item: string; count: number }; priority?: number }): boolean {
+export function stagedPolesPending(surface: LuaSurface, faction: FactionState, b: { clearJobs: JobId[]; poleJobs?: JobId[]; poleWait?: PoleWait; breakAfter?: LuaEntity[] }, opts: { fuel?: { item: string; count: number }; priority?: number }): boolean {
   const jobs = (b.poleJobs ??= [])
   if (polesPending(faction, jobs, opts)) return true
   const w = b.poleWait
   if (w === undefined || w.specs.length === 0) return false
   if (anyUnfinished(faction, w.blockers)) return true
   const next: PoleWait = { specs: [], blockers: [] }
-  const placed = placeReplacementPoles(surface, faction, w.specs, b.clearJobs, opts, next)
+  const placed = placeReplacementPoles(surface, faction, w.specs, b.clearJobs, b.breakAfter ?? [], opts, next)
   for (const id of placed) jobs.push(id)
   b.poleWait = next
   return placed.length > 0 || next.specs.length > 0
+}
+
+/** B625: true while a goal that took poles of build `b` over has some of its own still to place. */
+export function takenPolesPending(surface: LuaSurface, faction: FactionState, b: { takenOver?: TakenOver[] }): boolean {
+  if (b.takenOver === undefined) return false
+  const goals = storage.factories?.[faction.name]?.goals ?? []
+  b.takenOver = b.takenOver.filter((t) => goals.some((g) => g.id === t.goal && g.status === "building") &&
+    t.poles.some((p) => findEntities(surface, { name: p.name, position: { x: p.x, y: p.y }, force: faction.force, limit: 1 }).length === 0))
+  if (b.takenOver.length > 0) return true
+  b.takenOver = undefined
+  return false
+}
+
+/**
+ * B624: queues the pick-up of `clearLast`, ahead of other building, once `specs` can go up right after. An old pole that is
+ * not in their way is ordinary work nothing waits for (as in B614). True if the stamp has to wait.
+ */
+function cutLines(surface: LuaSurface, faction: FactionState, b: BuildState, specs: EntitySpec[]): boolean {
+  const last = (b.clearLast ?? []).filter((e) => e.valid)
+  b.clearLast = undefined
+  if (last.length === 0) return false
+  b.cut = true
+  const first: Record<number, boolean> = {}
+  for (const e of inTheWay(surface, faction, specs, last.filter((x) => x.type === "electric-pole"))) first[e.unit_number ?? 0] = true
+  let waits = false
+  for (const e of last) {
+    if (e.type === "electric-pole" && first[e.unit_number ?? 0] !== true) {
+      if (clearJobFor(faction, e) === undefined) addClearJob(faction, e, b.priority)
+      continue
+    }
+    b.clearJobs.push(claimClearJob(faction, e, HELD.SWITCH_JOB_PRIORITY))
+    waits = true
+  }
+  return waits
 }
 
 export function stepBuild(entry: PlannerEntry): void {
@@ -1643,8 +1695,8 @@ export function stepBuild(entry: PlannerEntry): void {
   if (faction === undefined) return
   if (b.phase === "poles") {
     if (stagedPolesPending(game.get_surface(entry.surface)!, faction, b, { fuel: b.fuel, priority: b.priority })) return
-    // The replacement poles stand: now the evicted ones go (with the rest of the clearing).
-    for (const e of b.breakAfter ?? []) if (e.valid && clearJobFor(faction, e) === undefined) b.clearJobs.push(addClearJob(faction, e, b.priority))
+    // The replacement poles stand, but for those on an old one's tile: the evicted ones go once the rest is cleared (B624).
+    b.clearLast = [...(b.clearLast ?? []), ...(b.breakAfter ?? [])]
     b.breakAfter = undefined
     b.poleWait = undefined
     b.phase = "clear"
@@ -1656,12 +1708,9 @@ export function stepBuild(entry: PlannerEntry): void {
     // nothing to pick up, and the whole build (a new coal fuel route among it) waited for every swap; the fast belts came
     // from a stock row starved of iron, whose smelters waited for that coal. With nothing deferred, the build goes on and
     // the swaps finish as board jobs.
-    if (b.upgradeJobs !== undefined && (b.clearAfterUpgrade ?? []).length > 0) {
-      if (anyUnfinished(faction, b.upgradeJobs)) return
-      for (const e of b.clearAfterUpgrade ?? []) if (e.valid && clearJobFor(faction, e) === undefined) b.clearJobs.push(addClearJob(faction, e, b.priority))
-      b.upgraded = true
-      b.clearAfterUpgrade = undefined
-      return
+    if ((b.clearLast ?? []).length > 0) {
+      if (b.upgradeJobs !== undefined && anyUnfinished(faction, b.upgradeJobs)) return
+      if (takenPolesPending(game.surfaces[entry.surface], faction, b)) return
     }
     if (anyUnfinished(faction, b.clearJobs)) return
     // M7d (D83): water still under the parts (a tile no land was within reach of) gets another round of fills, starting
@@ -1702,6 +1751,7 @@ export function stepBuild(entry: PlannerEntry): void {
       b.retryAt = game.tick + 1800
       return
     }
+    if (cutLines(surface, faction, b, [...partEntities(layout, built), ...(b.extraAdd ?? [])])) return
     // B144: an own belt/splitter the plan does not want on a tile is picked up first (a different-type own ghost was
     // swept above); the retry then stamps the planned piece instead of failing ten rounds and relocating.
     // B308 (b306r seed 44444, 11.2 h): the faction's layout may have tapped this plan's routes since it was planned. The
@@ -1780,6 +1830,11 @@ export function stepBuild(entry: PlannerEntry): void {
     for (const g of stamped) {
       const id = addPlaceJob(faction, g, { fuel: b.fuel, priority: b.priority })
       if (id !== undefined) b.placeJobs.push(id)
+    }
+    if (b.cut === true) {
+      const closes: Record<string, boolean> = {}
+      for (const s of b.closes ?? []) closes[`${s.name}@${s.x},${s.y}`] = true
+      HELD.hurryLines(faction, b.placeJobs, (g) => closes[`${g.ghost_name}@${g.position.x},${g.position.y}`] === true)
     }
     // Ghost creation raises no event: mark their chunks for the terrain model (they are planned own structures).
     for (const g of stamped) if (g.valid) markDirty(entry.surface, g.bounding_box.left_top, g.bounding_box.right_bottom)

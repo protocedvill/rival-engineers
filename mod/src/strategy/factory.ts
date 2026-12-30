@@ -157,7 +157,7 @@ export interface FactoryGoal {
   /** Growth goals: the node and units, and their own build (pick up moved entities, then build the new ones). */
   growth?: { node: string; units: number }
   /** A growth or repair build: `poles` (D71 b) stages compatible replacements before the entities in `breakAfter` are picked up. */
-  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; poleWait?: RT.PoleWait; breakAfter?: LuaEntity[]; priority?: number; /** B614: its line is cut (a switch, or a repair of single pieces): its belts and pipes go ahead of other building. */ cut?: boolean; /** B596: what its module counted for before a growth raised it. */ before?: LogicalNode["capacity"]; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
+  growBuild?: { phase: "poles" | "clear" | "place" | "done"; clearJobs: IDS.JobId[]; add: EntitySpec[]; ghosts: LuaEntity[]; placeJobs: IDS.JobId[]; obstacles?: boolean; poleJobs?: IDS.JobId[]; poleWait?: RT.PoleWait; breakAfter?: LuaEntity[]; priority?: number; /** B614: its line is cut (a switch, or a repair of single pieces): its belts and pipes go ahead of other building. */ cut?: boolean; /** B625. */ takenOver?: RT.TakenOver[]; /** B596: what its module counted for before a growth raised it. */ before?: LogicalNode["capacity"]; failed?: string[]; failedSpecs?: EntitySpec[]; retryAt?: number; cleared?: number; polesDone?: number; upgrade?: { prev: ModuleDef; swaps: GROW.UpgradeSwap[]; restoring?: boolean } }
   /** Conflict repairs (M5a.2): reroutes and relocations so far, and a reroute waiting for its pick-ups. */
   repairs?: number
   /** D36: given up because undergrounds were worth researching first (planned again after it). */
@@ -1610,7 +1610,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   const before = LO.findModule(f.layout, gr.node)?.canonical.rates ?? LG.withoutGain(node)
   f.layout = plan.layout
   // B37: the evicted poles are in `plan.remove`; the new lines join the power edges.
-  EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, f.layout, RT.getPlannerEntry)
+  EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, f.layout, RT.getPlannerEntry, plan.add)
   f.layout.evictedPoles = undefined
   powerEdges(f)
   const m = LO.findModule(f.layout, gr.node)!
@@ -1634,8 +1634,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   for (const e of evictSites(ctx.faction, ctx.surface, taken, `goal ${g.id} (grow ${gr.role})`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, priority))
   const old = oldPieces(ctx.surface, ctx.faction, plan.remove)
   // Delay route pickups until compatible replacements stand (B360). For pole-only work, keep D71's pole handover.
-  const breakAfter = replacesRoutes ? old : old.filter((e) => e.type === "electric-pole" && !plan.add.some((spec) =>
-    prototypes.entity[spec.name]?.type === "electric-pole" && spec.x === e.position.x && spec.y === e.position.y))
+  const breakAfter = replacesRoutes ? old : old.filter((e) => e.type === "electric-pole")
   const pickUp = (e: LuaEntity): void => {
     const id = JF.addClearJob(ctx.faction, e, priority)
     clearJobs.push(id)
@@ -1651,10 +1650,9 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   const poleWait: RT.PoleWait = { specs: [], blockers: [] }
   const poleJobs = breakAfter.length === 0 ? [] : replacesRoutes
     ? RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add.filter((e) => e.owner !== gr.node || prototypes.entity[e.name]?.type === "electric-pole"), clearJobs, old, RT.beforeBreak, buildOpts, poleWait)
-    : RT.placeReplacementPoles(ctx.surface, ctx.faction, plan.add, clearJobs, buildOpts, poleWait)
-  // B614: a line's old pieces go in the order `updateGrowing` gives them, also when nothing could be placed first.
-  const staged = poleJobs.length > 0 || poleWait.specs.length > 0 || (replacesRoutes && breakAfter.length > 0)
-  if (!staged) for (const e of breakAfter) pickUp(e)
+    : RT.placeReplacementPoles(ctx.surface, ctx.faction, plan.add, clearJobs, breakAfter, buildOpts, poleWait)
+  // B614, B624: a line's old pieces go in the order `updateGrowing` gives them, also when nothing could be placed first.
+  const staged = breakAfter.length > 0
   g.growBuild = { phase: staged ? "poles" : "clear", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs, poleWait, breakAfter: staged ? breakAfter : undefined, priority, before }
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} grows ${gr.role} by ${gr.units} units${priority > ctx.config.factoryBuildPriority ? " ahead of other builds (P78)" : ""}: ${plan.remove.length} entities to pick up, ${plan.add.length} to build, rerouted ${plan.rerouted.join(", ")}${plan.keptWhy !== undefined ? ` (routes not kept: ${plan.keptWhy})` : ""}`)
   return true
@@ -1707,9 +1705,18 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     // rerouted the same port under it; g145's next stamp met the new ghosts.
     let placed = 0
     for (const id of b.poleJobs ?? []) if (getJob(board, id)?.status === "done") placed++
+    let clearing = false
+    for (const id of b.clearJobs) {
+      const s = getJob(board, id)?.status
+      if (s === "done") placed++
+      else if (s !== undefined && s !== "failed") clearing = true
+    }
     if (placed > (b.polesDone ?? 0)) g.progressTick = ctx.tick
     b.polesDone = placed
     if (RT.stagedPolesPending(ctx.surface, ctx.faction, b, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority })) return
+    // B624: the line is cut once nothing else is left to clear.
+    if (clearing || clearObstacles(ctx, b, b.priority)) return
+    if (RT.takenPolesPending(ctx.surface, ctx.faction, b)) return
     // B614: only the old pieces in the way of the last new ones go before them, and both ahead of other building: the line
     // is cut meanwhile. What else is left of the old line is picked up as ordinary work, and nothing waits for it.
     const old = (b.breakAfter ?? []).filter((e) => e.valid)
@@ -2621,8 +2628,8 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
   const queued: Record<number, boolean> = {}
   for (const e of evicted) if (e.valid && e.unit_number !== undefined) queued[e.unit_number] = true
   // D71 (b): built evicted poles are picked up once the plan's new poles stand (make before break, `RT.startBuild`).
-  // B207: but one on the tile of a new pole of another kind (a medium pole replacing a small one) is cleared before
-  // the ghosts: its replacement can't stand while it does (b205-222: 10 rounds, then the goal gave up its location).
+  // B207: one on the tile of a new pole of another kind (a medium pole replacing a small one) goes before the ghosts: its
+  // replacement can't stand while it does (b205-222: 10 rounds, then the goal gave up its location). B624: last of all.
   const breakAfter: LuaEntity[] = []
   for (const p of layout.evictedPoles ?? []) {
     if (relaid[`${p.name}@${p.x},${p.y}`]) continue
@@ -2630,12 +2637,11 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     const built = WK.findEntities(ctx.surface, { name: p.name, position: at, force: ctx.faction.force, limit: 1 })[0]
     if (built !== undefined && !queued[built.unit_number!]) {
       queued[built.unit_number!] = true
-      if (relaid[`${p.x},${p.y}`]) evicted.push(built)
-      else breakAfter.push(built)
+      breakAfter.push(built)
     }
     for (const gh of WK.findEntities(ctx.surface, { ghost_name: p.name, position: at, force: ctx.faction.force, limit: 1 })) destroyEntity(gh)
   }
-  EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, layout, RT.getPlannerEntry)
+  EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, layout, RT.getPlannerEntry, BL.partEntities(layout, { modules: parts.modules, routes: [], poles: parts.poles }))
   if ((layout.evictedPoles?.length ?? 0) > 0) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} evicts ${layout.evictedPoles!.length} poles (B37)`)
   f.layout.evictedPoles = undefined
   AR.advance(intent, "world")
@@ -2726,8 +2732,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
         } else removed.push(e)
       }
     }
-    // eff6 seed 3333 (g94): what the rework removes is picked up after its swaps (RT.BuildState.clearAfterUpgrade), so the
-    // line keeps running while they are made. With no swap, as before.
+    // eff6 seed 3333 (g94), B624: what the rework removes is picked up last (`RT.BuildState.clearLast`), so the line runs on.
     for (const s of t.remove) {
       for (const e of WK.findEntities(ctx.surface, { name: s.name, position: { x: s.x, y: s.y }, force: ctx.faction.force, limit: 1 })) {
         if (e.unit_number !== undefined && queued[e.unit_number]) continue
@@ -2739,11 +2744,12 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     const add = rw.add.filter((s) => !alreadyAdded[`${s.name}@${s.x},${s.y}`])
     for (const s of add) alreadyAdded[`${s.name}@${s.x},${s.y}`] = true
     b.extraAdd = [...(b.extraAdd ?? []), ...add]
+    b.closes = [...(b.closes ?? []), ...rw.add]
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} reworks ${rw.route}: ${swapped} pieces swapped in place, ${cleared} to pick up, ${add.length - swapped} to build`)
   }
-  if (b.upgradeJobs !== undefined) {
+  if (b.upgradeJobs !== undefined || removed.length > 0) {
     // Pre-soak review D1: startBuild cleared a reworked route's own belt under a new tap's splitter (B19) before this
-    // loop; that clear waits for the swaps too.
+    // loop; that clear waits too.
     const reworkTile: Record<string, boolean> = {}
     for (const rw of delta.reworked) for (const sp of [...rw.add, ...rw.remove]) reworkTile[`${math.floor(sp.x)},${math.floor(sp.y)}`] = true
     for (const id of b.clearJobs) {
@@ -2752,13 +2758,12 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
       if (e === undefined || !e.valid || !RT.isLine(e.type)) continue
       if (reworkTile[`${math.floor(e.position.x)},${math.floor(e.position.y)}`] && removed.indexOf(e) < 0) removed.push(e)
     }
-    RT.deferUntilSwapped(ctx.faction, b, removed, ctx.tick, layout)
-    RT.deferLines(ctx.faction, b, ctx.tick, layout)
+    RT.pickUpLast(ctx.faction, b, removed, ctx.tick, layout)
+    RT.pickUpLinesLast(ctx.faction, b, ctx.tick, layout)
     // P90 (user, in-session 2026-12-23; B480, B451): the swaps rank just below the goal's new pieces. Not when pick-ups
     // wait for the swaps: then the new pieces wait for them too.
-    if (ctx.config.newPiecesFirst && (b.clearAfterUpgrade ?? []).length === 0 && parts.modules.length + parts.routes.length > 0) JF.swapsLast(ctx.faction, b, jobPriority)
+    if (ctx.config.newPiecesFirst && b.upgradeJobs !== undefined && (b.clearLast ?? []).length === 0 && parts.modules.length + parts.routes.length > 0) JF.swapsLast(ctx.faction, b, jobPriority)
   }
-  else for (const e of removed) AR.queueClear(ctx.faction, b, e, jobPriority)
   transitionGoal(g, "building")
   f.adoptions = (f.adoptions ?? 0) + 1
   if (f.adoption === intent) f.adoption = undefined
@@ -3801,7 +3806,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
           : { phase: clearJobs.length > 0 ? "clear" : "place", clearJobs, add: plan.add, ghosts: [], placeJobs: [], priority, cut: true },
       }
       f.goals.push(g)
-      EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, plan.layout, RT.getPlannerEntry)
+      EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, plan.layout, RT.getPlannerEntry, plan.add)
       say(`${fault}: goal ${g.id} reroutes ${tree.length} routes in place (${plan.remove.length} entities to pick up, ${plan.add.length} to build, ${early.length} of them before the pick-up) (B83, B88, B360)`)
       return true
     }

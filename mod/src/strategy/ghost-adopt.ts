@@ -9,7 +9,7 @@ import type { FactionState } from "../jobs/types"
 import { prototypeFacts } from "../modules/prototype-facts"
 import type { BuildParts, EntitySpec } from "../planner/build-list"
 import { bumpLayout, LayoutState, PlannedPole, releasePoleTile } from "../planner/layout"
-import type { PlannerEntry } from "../planner/runtime"
+import type { PlannerEntry, TakenOver } from "../planner/runtime"
 import { destroyEntity } from "../planner/terrain"
 import type { JobId, PoleId, PoleLineId } from "../shared/ids"
 import { tkey } from "../planner/grid"
@@ -133,13 +133,21 @@ type BuildingGoal = Pick<FactoryGoal, "id" | "status" | "plan" | "growBuild">
  * abandoned ("growth blocked"), and the block's five later boilers stood without water for 15 game-hours. Growths and
  * repairs drop them too.
  */
-export function dropPolesFromBuilding(surface: LuaSurface, faction: FactionState, goals: BuildingGoal[], by: BuildingGoal, layout: LayoutState, entryOf: (this: void, id: string) => PlannerEntry | undefined): void {
+export function dropPolesFromBuilding(surface: LuaSurface, faction: FactionState, goals: BuildingGoal[], by: BuildingGoal, layout: LayoutState, entryOf: (this: void, id: string) => PlannerEntry | undefined, adds: EntitySpec[]): void {
   if ((layout.evictedPoles?.length ?? 0) === 0) return
   // A pole the new lines place at the same spot stays.
   const stays: Record<string, boolean> = {}
   for (const p of layout.poles ?? []) stays[`${p.name}@${p.x},${p.y}`] = true
   const gone: Record<string, boolean> = {}
   for (const p of layout.evictedPoles ?? []) if (!stays[`${p.name}@${p.x},${p.y}`]) gone[`${p.name}@${p.x},${p.y}`] = true
+  // B625: what `by` places instead, which the builds that lose poles wait for before they take their old lines down.
+  const instead = adds.filter((e) => prototypes.entity[e.name]?.type === "electric-pole").map((e) => ({ name: e.name, x: e.x, y: e.y }))
+  const takeOver = (b: { takenOver?: TakenOver[] } | undefined, lost: number): void => {
+    if (b === undefined || instead.length === 0) return
+    // The poles it waits for already may be the ones taken over now.
+    if (lost === 0 && !(b.takenOver ?? []).some((t) => t.poles.some((p) => gone[`${p.name}@${math.floor(p.x)},${math.floor(p.y)}`] === true))) return
+    b.takenOver = [...(b.takenOver ?? []).map((t) => ({ goal: t.goal, poles: t.poles.filter((p) => gone[`${p.name}@${math.floor(p.x)},${math.floor(p.y)}`] !== true) })), { goal: by.id, poles: instead }]
+  }
   for (const other of goals) {
     if (other === by || other.status !== "building") continue
     let dropped: PlannedPole[] = []
@@ -160,6 +168,8 @@ export function dropPolesFromBuilding(surface: LuaSurface, faction: FactionState
         for (const p of poles) dropped.push(p)
       }
     }
+    takeOver(entry?.build, dropped.length)
+    takeOver(b, dropped.length)
     if (dropped.length > 0) log(`[rival-engineers] faction ${faction.name}: goal ${by.id} evicts ${dropped.length} poles goal ${other.id} has not built yet (B46)${ghosts > 0 ? ` (removes ${ghosts} ghost(s))` : ""}`)
   }
 }

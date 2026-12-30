@@ -12,7 +12,7 @@ import { addClearJob, addFillJob, addPlaceJob, addStockpile, addUpgradeJob, crea
 import { FactionState, JobPayload } from "../jobs/types"
 import { setAiProfiler } from "../profiling"
 import { latePoleFlowing, LATE_POLE_START_POLES } from "../strategy/late-pole"
-import { BuildState, deferLines, deferUntilSwapped, PlannerEntry, queueFills, stepBuild } from "../planner/runtime"
+import { BuildState, pickUpLinesLast, pickUpLast, PlannerEntry, queueFills, stepBuild } from "../planner/runtime"
 import { at, createLab, itemCount, Lab } from "./lab"
 import { fillReachTiles } from "../character/cliffs"
 import { claimView, onUnfillable } from "../planner/runtime"
@@ -741,20 +741,21 @@ describe("job board", () => {
     // As startBuild does for a belt under a new tap's splitter (B19): an open clear job, queued before the swaps.
     const early = addClearJob(faction, trunk)!
     const b: BuildState = { phase: "clear", faction: faction.name, clearJobs: [early], placeJobs: [], failed: [], upgradeJobs: ids }
-    deferUntilSwapped(faction, b, [trunk], game.tick)
+    pickUpLast(faction, b, [trunk], game.tick)
     assert(getJob(faction.board, early)?.status === "failed" && b.clearJobs.length === 0, "the early clear job is withdrawn")
-    const entry = { id: "swap-order", surface: s.name, force: game.forces[force].name, terrain: "", phase: "done", build: b } as unknown as PlannerEntry
+    const entry = { id: "swap-order", surface: s.name, force: game.forces[force].name, terrain: "", phase: "done", job: { layout: newLayout() }, build: { ...b, parts: { modules: [], routes: [], poles: [] } } } as unknown as PlannerEntry
+    const build = entry.build!
     async(3600 * 2)
     on_tick(() => {
       const pending = ids.some((id) => getJob(faction.board, id)?.status !== "done" && getJob(faction.board, id)?.status !== "failed")
       stepBuild(entry)
       if (pending) {
-        assert(trunk.valid && b.clearJobs.length === 0, `the removed piece stands while swaps run (${b.clearJobs.length} clear jobs)`)
+        assert(trunk.valid && build.clearJobs.length === 0, `the removed piece stands while swaps run (${build.clearJobs.length} clear jobs)`)
         return
       }
-      if (b.upgraded !== true) return
+      if (build.cut !== true) return
       for (const id of ids) assert(getJob(faction.board, id)?.status === "done", `swap: ${getJob(faction.board, id)?.status ?? "gone"}`)
-      assert(b.clearJobs.length === 1, `the removed piece's clear job is queued after the swaps (${b.clearJobs.length})`)
+      assert(build.clearJobs.length === 1, `the removed piece's clear job is queued after the swaps (${build.clearJobs.length})`)
       done()
     })
   })
@@ -778,11 +779,11 @@ describe("job board", () => {
     const line = addClearJob(faction, coal)!
     const other = addClearJob(faction, chest)!
     const b: BuildState = { phase: "clear", faction: faction.name, clearJobs: [line, other], placeJobs: [], failed: [], upgradeJobs: [swap] }
-    deferLines(faction, b, game.tick)
+    pickUpLinesLast(faction, b, game.tick)
     assert(b.clearJobs.length === 2 && getJob(faction.board, line)?.status === "open", "nothing deferred: the build goes on, the pick-up too")
-    deferUntilSwapped(faction, b, [trunk], game.tick)
-    deferLines(faction, b, game.tick)
-    assert(getJob(faction.board, line)?.status === "failed" && (b.clearAfterUpgrade ?? []).indexOf(coal) >= 0, "the coal belt waits for the swaps")
+    pickUpLast(faction, b, [trunk], game.tick)
+    pickUpLinesLast(faction, b, game.tick)
+    assert(getJob(faction.board, line)?.status === "failed" && (b.clearLast ?? []).indexOf(coal) >= 0, "the coal belt waits for the swaps")
     assert(b.clearJobs.length === 1 && b.clearJobs[0] === other && getJob(faction.board, other)?.status === "open", "the chest is picked up now")
   })
 

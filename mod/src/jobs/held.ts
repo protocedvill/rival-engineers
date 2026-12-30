@@ -19,11 +19,14 @@ import type { FactionState, JobPayload } from "./types"
  */
 export const SWITCH_JOB_PRIORITY = 99
 
-/** B614: raises the open place jobs `ids` of belts and pipes to `SWITCH_JOB_PRIORITY`. */
-export function hurryLines(faction: FactionState, ids: JobId[]): void {
+/**
+ * B614: raises the open place jobs `ids` that close a cut line to `SWITCH_JOB_PRIORITY`: of belts and pipes, or those
+ * `closes` picks. Poles go first anyway (B54).
+ */
+export function hurryLines(faction: FactionState, ids: JobId[], closes: (this: void, ghost: LuaEntity) => boolean = (g) => isLine(g.ghost_type)): void {
   for (const id of ids) {
     const j = getJob(faction.board, id)
-    if (j === undefined || j.payload.kind !== "place" || !j.payload.ghost.valid || !isLine(j.payload.ghost.ghost_type)) continue
+    if (j === undefined || j.payload.kind !== "place" || !j.payload.ghost.valid || !closes(j.payload.ghost)) continue
     j.priority = math.max(j.priority, SWITCH_JOB_PRIORITY)
   }
 }

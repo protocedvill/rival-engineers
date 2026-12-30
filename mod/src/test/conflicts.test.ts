@@ -26,7 +26,7 @@ import { supplyStock, takeable } from "../jobs/supply"
 import { claimOreField } from "../world/claims"
 import { at, createLab, Lab } from "./lab"
 import { followRoute } from "./route-lab"
-import { deferUntilSwapped, getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBelts } from "../planner/runtime"
+import { pickUpLast, getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBelts } from "../planner/runtime"
 import { FactoryGoal, growNode, growNow, reroute, startFactory, updateGrowing, upgradeUnfinished } from "../strategy/factory"
 import { getConfig } from "../config"
 import { openJobStocked } from "../strategy/upgrade-wait"
@@ -1945,7 +1945,7 @@ function tapRoute(id: string, unbuilt: boolean, abandon = false, abandonTrunk = 
         }
         assert(tierSwaps.length > 0, "the trunk has tier swaps")
         build.upgradeJobs = [...tierSwaps]
-        deferUntilSwapped(f, build, [belts[0]], game.tick, job.layout)
+        pickUpLast(f, build, [belts[0]], game.tick, job.layout)
       }
       building = true
       return

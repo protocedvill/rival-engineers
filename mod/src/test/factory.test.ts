@@ -17,12 +17,14 @@ import { getConfig } from "../config"
 import { adoptPlannedPoles } from "../strategy/ghost-adopt"
 import { startBootstrap } from "../strategy/bootstrap"
 import { goalId } from "../shared/ids"
+import type { JobId } from "../shared/ids"
+import { SWITCH_JOB_PRIORITY } from "../jobs/held"
 import { recentDiagnosticBuckets } from "../diagnostic-events"
 import { newRoutingJob, runJob } from "../planner/plan"
 import { commitPlacement, placeNow } from "../planner/placement"
 import { polesNow, unpoweredModules } from "../planner/power"
 import { selectPolicy } from "../planner/policy"
-import { claimView, layoutEntityKeys, PlannerEntry, placeReplacementPoles, polesPending, PoleWait, stagedPolesPending, stampParts, startBuild, stepBuild, strayUnder } from "../planner/runtime"
+import { claimView, layoutEntityKeys, PlannerEntry, pickUpLast, placeReplacementPoles, polesPending, PoleWait, stagedPolesPending, stampParts, startBuild, stepBuild, strayUnder } from "../planner/runtime"
 import { claim, complete, failJob, getJob } from "../jobs/board"
 import { addFillJob, clearJobFor } from "../jobs/faction"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
@@ -524,6 +526,7 @@ describe("M5a power and growth", () => {
     }
     stepBuild(entry)
     assert(b.phase === "clear", `then the clearing (${b.phase})`)
+    stepBuild(entry)
     assert(clearJobFor(f, old) !== undefined, "the evicted pole is picked up once every replacement stands")
     // Without an eviction the build is unchanged: clearing first.
     const plain = startBuild({ ...(entry as object), build: undefined } as never as PlannerEntry, { parts, priority: 90 })
@@ -562,6 +565,7 @@ describe("M5a power and growth", () => {
       complete(f.board, id, 1, game.tick)
     }
     stepBuild(entry)
+    stepBuild(entry)
     assert(clearJobFor(f, old) !== undefined, "then it is picked up")
     // The row's stamp takes the standing pole as it is: no ghost over it, no failure.
     const r = stampParts(s, f.force, layout, parts, true)
@@ -579,7 +583,7 @@ describe("M5a power and growth", () => {
     const fill = addFillJob(f, s, { x: x + 4, y }, "landfill")
     const poleWait: PoleWait = { specs: [], blockers: [] }
     const spec = { name: "small-electric-pole", x: x + 4.5, y: y + 0.5, dir: 0, owner: "" }
-    const poleJobs = placeReplacementPoles(s, f, [spec], [fill], {}, poleWait)
+    const poleJobs = placeReplacementPoles(s, f, [spec], [fill], [], {}, poleWait)
     const b = { clearJobs: [fill], poleJobs, poleWait }
     const ghosts = (): LuaEntity[] => s.find_entities_filtered({ ghost_name: "small-electric-pole", force: f.force })
     assert(poleJobs.length === 0 && poleWait.specs.length === 1 && poleWait.blockers.length === 1, "the pole waits for the fill")
@@ -594,7 +598,7 @@ describe("M5a power and growth", () => {
     // Clearing that failed ends the wait: such a pole is left to the normal stamp.
     const lost = addFillJob(f, s, { x: x + 8, y }, "landfill")
     const wait2: PoleWait = { specs: [], blockers: [] }
-    const b2 = { clearJobs: [lost], poleJobs: placeReplacementPoles(s, f, [{ ...spec, x: x + 8.5 }], [lost], {}, wait2), poleWait: wait2 }
+    const b2 = { clearJobs: [lost], poleJobs: placeReplacementPoles(s, f, [{ ...spec, x: x + 8.5 }], [lost], [], {}, wait2), poleWait: wait2 }
     assert(stagedPolesPending(s, f, b2, {}), "waits for the second fill")
     claim(f.board, [lost], 1, game.tick)
     failJob(f.board, lost, "test", game.tick)
@@ -605,7 +609,7 @@ describe("M5a power and growth", () => {
   test("B207: an evicted pole on a new pole's tile of another kind is cleared before the ghosts", () => {
     // b205-222: a medium pole replaced a small one on its tile. Make-before-break (D71 b) waited for the medium pole,
     // whose ghost over the live small pole could never be revived, and the crew could not pick the small pole up under
-    // the ghost: 10 rounds, then the goal gave up its location. The adoption now passes such a pole as `clear`.
+    // the ghost: 10 rounds, then the goal gave up its location. B624: it goes once everything else is cleared.
     const lab = createLab(16)
     const f = createFaction("b207", { position: at(lab, 0, 0), crew: 0 })
     const s = lab.surface
@@ -623,20 +627,111 @@ describe("M5a power and growth", () => {
     layout.poleLines = [{ id: poleLineId("poles:b207:0"), from: "power", to: moduleId("consumer"), poles: [poleId("medium")] }]
     const parts = { modules: [], routes: [], poles: [poleId("medium")] }
     const entry = { id: "b207", surface: s.name, force: f.force, faction: f.name, terrain: "", phase: "done", request: {}, belt: "transport-belt", job: { layout }, startTick: 0, scanTicks: 0, planTicks: 0 } as never as PlannerEntry
-    const b = startBuild(entry, { parts, clear: [old], priority: 90 })
-    assert(b.phase === "clear" && clearJobFor(f, old) !== undefined, `the small pole is picked up first (${b.phase})`)
+    const site = s.create_entity({ name: "wooden-chest", position: { x: x + 4.5, y: y + 0.5 }, force: f.force })!
+    const b = startBuild(entry, { parts, clear: [site], breakAfter: [old], priority: 90 })
+    stepBuild(entry)
+    assert(b.phase === "clear" && clearJobFor(f, old) === undefined, `the small pole carries power while the ground is cleared (${b.phase})`)
+    const siteJob = clearJobFor(f, site)!
+    site.destroy()
+    claim(f.board, [siteJob], 1, game.tick)
+    complete(f.board, siteJob, 1, game.tick)
+    stepBuild(entry)
+    const pickUp = clearJobFor(f, old)
+    assert(pickUp !== undefined && getJob(f.board, pickUp as JobId)!.priority === SWITCH_JOB_PRIORITY, "then it goes first of all")
     assert(s.find_entities_filtered({ ghost_name: "medium-electric-pole", force: f.force }).length === 0, "no ghost over it yet")
     old.destroy()
-    for (const id of b.clearJobs) {
+    claim(f.board, [pickUp as JobId], 1, game.tick)
+    complete(f.board, pickUp as JobId, 1, game.tick)
+    stepBuild(entry)
+    const ghosts = s.find_entities_filtered({ ghost_name: "medium-electric-pole", force: f.force })
+    assert(ghosts.length === 1, `then the medium pole is ghosted (${ghosts.length}, phase ${b.phase})`)
+    assert(getJob(f.board, b.placeJobs[0])!.priority > SWITCH_JOB_PRIORITY, "and goes up before other building (B54)")
+    const [placed] = ghosts[0].revive()
+    assert(placed !== undefined, "and its ghost can be placed")
+    destroyFaction("b207")
+  })
+
+  test("B624: a build that tucks a running belt underground cuts it last and closes it first", () => {
+    // `cuts` seeds 1376111, 1212121: the belts went with the first clearing and stood cut for 8 to 26 min.
+    const lab = createLab(16)
+    const f = createFaction(`b624-${game.tick}`, { position: at(lab, 0, 0), crew: 0 })
+    const s = lab.surface
+    const x = math.floor(lab.origin.x) + 0.5
+    const y = math.floor(lab.origin.y) + 0.5
+    const east = defines.direction.east
+    const north = defines.direction.north
+    const belts = [0, 1, 2].map((dx) => s.create_entity({ name: "transport-belt", position: { x: x + dx, y }, direction: east, force: f.force })!)
+    const site = s.create_entity({ name: "wooden-chest", position: { x: x + 1, y: y + 2 }, force: f.force })!
+    const spec = (name: string, sx: number, sy: number, dir: number, ioType?: "input" | "output") => ({ name, x: sx, y: sy, dir, ioType, owner: "route:x" })
+    const pair = [spec("underground-belt", x, y, east, "input"), spec("underground-belt", x + 2, y, east, "output")]
+    const crossing = [-1, 0, 1].map((dy) => spec("transport-belt", x + 1, y + dy, north))
+    const parts = { modules: [], routes: [], poles: [] }
+    const entry = { id: "b624", surface: s.name, force: f.force, faction: f.name, terrain: "", phase: "done", request: {}, belt: "transport-belt", job: { layout: newLayout() }, startTick: 0, scanTicks: 0, planTicks: 0 } as never as PlannerEntry
+    const b = startBuild(entry, { parts, clear: [site, belts[1]], priority: 90 })
+    b.extraAdd = [...crossing, ...pair]
+    b.closes = pair
+    pickUpLast(f, b, belts, game.tick)
+    const gone = (e: LuaEntity): void => {
+      const id = clearJobFor(f, e) as JobId
+      e.destroy()
       claim(f.board, [id], 1, game.tick)
       complete(f.board, id, 1, game.tick)
     }
     stepBuild(entry)
-    const ghosts = s.find_entities_filtered({ ghost_name: "medium-electric-pole", force: f.force })
-    assert(ghosts.length === 1, `then the medium pole is ghosted (${ghosts.length}, phase ${b.phase})`)
-    const [placed] = ghosts[0].revive()
-    assert(placed !== undefined, "and its ghost can be placed")
-    destroyFaction("b207")
+    assert(clearJobFor(f, site) !== undefined && belts.every((e) => clearJobFor(f, e) === undefined), "the line runs while the ground is cleared, also where the new belt crosses it")
+    gone(site)
+    stepBuild(entry)
+    assert(belts.every((e) => getJob(f.board, clearJobFor(f, e) as JobId)?.priority === SWITCH_JOB_PRIORITY), "then its belts go, ahead of other building")
+    for (const e of belts) gone(e)
+    stepBuild(entry)
+    assert(b.phase === "place" && b.placeJobs.length === 5, `all is ghosted (${b.phase}, ${b.placeJobs.length})`)
+    for (const id of b.placeJobs) {
+      const j = getJob(f.board, id)!
+      const name = j.payload.kind === "place" ? j.payload.ghost.ghost_name : ""
+      assert(j.priority === (name === "underground-belt" ? SWITCH_JOB_PRIORITY : 90), `${name}: priority ${j.priority}`)
+    }
+    destroyFaction(f.name)
+  })
+
+  test("B625: a build whose new poles another build takes over keeps its old line until that one's poles stand", () => {
+    // `norepair` seed 7718665, 803 min: g137 took its old line down when g139 had taken 4 of its new poles: 15 modules dark.
+    const lab = createLab(16)
+    const f = createFaction(`b625-${game.tick}`, { position: at(lab, 0, 0), crew: 0 })
+    const s = lab.surface
+    const x = math.floor(lab.origin.x)
+    const y = math.floor(lab.origin.y)
+    const pole = (id: string, px: number, py: number) => ({ id: poleId(id), name: "small-electric-pole", x: px, y: py, line: poleLineId(`poles:${id}`) })
+    const spec = (px: number, py: number) => ({ name: "small-electric-pole", x: px + 0.5, y: py + 0.5, dir: 0, owner: "p" })
+    const layout = newLayout()
+    layout.poles = [pole("mine", x + 3, y)]
+    const old = s.create_entity({ name: "small-electric-pole", position: { x: x + 0.5, y: y + 0.5 }, force: f.force })!
+    const entry = { id: "b625", surface: s.name, force: f.force, faction: f.name, terrain: "", phase: "done", request: {}, belt: "transport-belt", job: { layout }, startTick: 0, scanTicks: 0, planTicks: 0 } as never as PlannerEntry
+    const b = startBuild(entry, { parts: { modules: [], routes: [], poles: [poleId("mine")] }, breakAfter: [old], priority: 90 })
+    assert(b.phase === "poles", "it starts with its new pole")
+    const goals = ["g1", "g2", "g3"].map((id) => ({ id, status: "building", plan: id === "g1" ? "b625" : undefined }))
+    ;(storage.factories ??= {})[f.name] = { goals, layout: newLayout() } as never
+    const evict = (by: number, px: number, py: number, nx: number, ny: number): void => {
+      const theirs = newLayout()
+      theirs.evictedPoles = [pole("mine", px, py)]
+      dropPolesFromBuilding(s, f, goals as never, goals[by] as never, theirs, (id) => (id === "b625" ? entry : undefined), [spec(nx, ny)])
+    }
+    evict(1, x + 3, y, x + 3, y + 3)
+    // As the crew does with a job whose ghost is gone.
+    for (const id of b.poleJobs ?? []) failJob(f.board, id, "target gone", game.tick)
+    const waits = (why: string): void => {
+      for (let i = 0; i < 3; i++) stepBuild(entry)
+      assert(old.valid && clearJobFor(f, old) === undefined, why)
+    }
+    waits("its new pole went to g2, whose own does not stand yet")
+    // g3 takes over what g2 was to place.
+    evict(2, x + 3, y + 3, x + 3, y - 3)
+    s.create_entity({ name: "small-electric-pole", position: { x: x + 3.5, y: y + 3.5 }, force: f.force })
+    waits("and that one went to g3")
+    s.create_entity({ name: "small-electric-pole", position: { x: x + 3.5, y: y - 2.5 }, force: f.force })
+    stepBuild(entry)
+    assert(clearJobFor(f, old) !== undefined, "it goes once the poles that take over stand")
+    delete storage.factories![f.name]
+    destroyFaction(f.name)
   })
 
   test("B46: poles another plan evicted leave a building goal's own plan: its ghost stamp no longer creates them", () => {
@@ -705,7 +800,7 @@ describe("M5a power and growth", () => {
     const growth = goal("g7", "clear")
     const ended = goal("g3", "done")
     const by = goal("g9", "clear")
-    dropPolesFromBuilding(s, faction, [growth, ended, by] as never, by as never, layout, () => undefined)
+    dropPolesFromBuilding(s, faction, [growth, ended, by] as never, by as never, layout, () => undefined, [])
     assert(growth.growBuild.add.length === 2, `the evicted pole is dropped, the re-laid pole and the pipe stay (${growth.growBuild.add.length})`)
     assert(growth.growBuild.add[0].owner === "again" && growth.growBuild.add[1].name === "pipe", "the right piece went")
     assert(!gh.valid && growth.growBuild.placeJobs.length === 0, "its stamped ghost and job are gone")
