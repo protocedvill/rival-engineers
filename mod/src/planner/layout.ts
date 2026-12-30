@@ -7,6 +7,7 @@ import { ProtoFacts } from "../modules/facts"
 import { portOutsideTile, Transform, transformRect } from "../modules/geometry"
 import { rateOf, rotateVec } from "../modules/rates"
 import { ModuleDef, Port, Rate } from "../modules/types"
+import { DEFAULT_TIER_NAMES } from "./capacity"
 import { routeId } from "../shared/ids"
 import type { ConnectionId, LayoutClaimTag, ModuleId, PoleId, PoleLineId, RouteId } from "../shared/ids"
 import { claimInteractionTile, claimMineTile, claimModuleTile, claimPoleTile, claimRouteTile, claimSoftTile, releaseInteractionTile, releaseMineClaims, releaseModuleTile, releasePoleTile, releaseReservation, releaseRouteTile, releaseSoftClaims, reserveFreeTile, reserveTile } from "./claims"
@@ -58,6 +59,8 @@ export interface RouteStep {
   /** Splitter: the second tile (the first, x/y, is the tapped route's belt, which the splitter replaces). */
   x2?: number
   y2?: number
+  /** P101: the belt tier (its belt's name) of a piece that differs from its route's, after one line took over part of another. */
+  tier?: string
 }
 
 export interface UgSpan {
@@ -769,6 +772,7 @@ export function rerootTap(state: LayoutState, id: RouteId, tapId: RouteId, built
     const s0 = r.steps[0]
     if (rid !== tapId && r.tapOf === id && s0?.kind === "splitter" && kept[tkey(s0.x, s0.y)]) r.tapOf = tapId
   }
+  const ownSteps = jointAsBuilt(state, tap, 0)
   tap.tapOf = trunk.tapOf
   const removed = ripRoute(state, id)
   const head = tkey(sp.x, sp.y)
@@ -794,7 +798,8 @@ export function rerootTap(state: LayoutState, id: RouteId, tapId: RouteId, built
   }
   for (const k of tiles) claimRouteTile(state, k, tapId)
   for (const sp2 of spans) (state.spans[sp2.line] ??= []).push(sp2.span)
-  tap.steps = [...prefix, ...tap.steps]
+  const tiers = joinTiers(tap, ownSteps, trunk, prefix)
+  tap.steps = [...tiers.taken, ...tiers.own]
   tap.tiles = [...tiles, ...tap.tiles]
   tap.spans = [...spans, ...tap.spans]
   tap.from = trunk.from
@@ -810,6 +815,83 @@ export function rerootTap(state: LayoutState, id: RouteId, tapId: RouteId, built
   claimOpenOutputs(state, tap)
   bumpLayout(state)
   return removed
+}
+
+function tierRank(belt: string): number {
+  for (let i = 0; i < DEFAULT_TIER_NAMES.length; i++) if (DEFAULT_TIER_NAMES[i].belt === belt) return i
+  return -1
+}
+
+/** P101: the tier mark for an underground pair that replaces steps `a` and `b` of `r`: ends of two tiers would not connect. */
+export function pairTier(r: Route, a: RouteStep, b: RouteStep): string | undefined {
+  const x = stepTier(r, a).belt
+  const y = stepTier(r, b).belt
+  const fast = tierRank(y) > tierRank(x) ? y : x
+  return fast !== r.belt ? fast : undefined
+}
+
+/** P101: the entity names step `s` of `r` is built with. */
+export function stepTier(r: Route, s: RouteStep): { belt: string; underground: string; splitter: string } {
+  return (s.tier !== undefined ? DEFAULT_TIER_NAMES.find((t) => t.belt === s.tier) : undefined) ?? r
+}
+
+/** P101: a copy of step `s` built with tier `tier` (its belt's name) on a line of tier `line`: marked only where the two differ. */
+export function withTier(s: RouteStep, tier: string, line: string): RouteStep {
+  const mark = tier !== line ? tier : undefined
+  if (s.tier === mark) return s
+  const out = { ...s }
+  out.tier = mark
+  return out
+}
+
+/** P101: raises line `r` to `tier`. Pieces already built as fast or faster (`slow`) stay as they are; older marks go (B564). */
+export function raiseLine(r: Route, tier: { belt: string; underground: string; splitter: string }, slow: (this: void, belt: string) => boolean): void {
+  r.belt = tier.belt
+  r.underground = tier.underground
+  r.splitter = tier.splitter
+  r.steps = r.steps.map((s) => withTier(s, s.tier !== undefined && !slow(s.tier) ? s.tier : tier.belt, tier.belt))
+}
+
+/** P101: the tier of the splitter step `s` of `r`: the fastest of the lines it joins, so a trunk is never slowed. */
+function splitterTier(state: LayoutState, r: Route, s: RouteStep): { belt: string; underground: string; splitter: string } {
+  let best = stepTier(r, s)
+  const owner = state.routeOcc[tkey(s.x, s.y)]
+  for (const id of present(r.tapOf, owner)) {
+    const o = id !== r.id ? state.routes[id] : undefined
+    if (o === undefined || o.fluid !== undefined) continue
+    const on = o.steps.find((t) => t.x === s.x && t.y === s.y)
+    if (on === undefined) continue
+    const t = stepTier(o, on)
+    if (tierRank(t.belt) > tierRank(best.belt)) best = t
+  }
+  return best
+}
+
+export function splitterName(state: LayoutState, r: Route, s: RouteStep): string {
+  return splitterTier(state, r, s).splitter
+}
+
+/** P101: `r`'s steps with the splitter it joins `trunk` by marked with the tier it stands as, before the trunk goes. */
+function jointAsBuilt(state: LayoutState, r: Route, at: number): RouteStep[] {
+  const s = r.steps[at]
+  if (s === undefined || s.kind !== "splitter") return r.steps
+  const joint = withTier(s, splitterTier(state, r, s).belt, r.belt)
+  return joint === s ? r.steps : r.steps.map((o, i) => i === at ? joint : o)
+}
+
+/**
+ * P101: line `r` (its own steps `own`) takes over the steps `taken` of `from`. Every piece keeps the tier it is built with.
+ * The line is named by the slower of the two, so a later upgrade reaches all of it; pieces of another tier are marked.
+ */
+function joinTiers(r: Route, own: RouteStep[], from: Route, taken: RouteStep[]): { own: RouteStep[]; taken: RouteStep[] } {
+  const slow = tierRank(from.belt) < tierRank(r.belt) ? from : r
+  const line = { belt: slow.belt, underground: slow.underground, splitter: slow.splitter }
+  const keep = (of: Route, steps: RouteStep[]): RouteStep[] => steps.map((s) => withTier(s, stepTier(of, s).belt, line.belt))
+  const out = { own: keep(r, own), taken: keep(from, taken) }
+  r.belt = line.belt
+  r.underground = line.underground
+  r.splitter = line.splitter
+  return out
 }
 
 /**
@@ -901,6 +983,7 @@ export function rerootMerge(state: LayoutState, trunkId: RouteId, mergeId: Route
     if (rid !== mergeId && r.tapOf === trunkId && s0?.kind === "splitter" && kept[tkey(s0.x, s0.y)]) r.tapOf = mergeId
   }
   const tunnels = (trunk.tunnels ?? []).filter((t) => (kept[tkey(t.x - 1, t.y)] && kept[tkey(t.x + 1, t.y)]) || (kept[tkey(t.x, t.y - 1)] && kept[tkey(t.x, t.y + 1)]))
+  const ownSteps = jointAsBuilt(state, m, m.steps.length - 1)
   const removed = ripRoute(state, trunkId)
   for (const k of tiles) claimRouteTile(state, k, mergeId)
   const spans: Route["spans"] = []
@@ -916,7 +999,8 @@ export function rerootMerge(state: LayoutState, trunkId: RouteId, mergeId: Route
     spans.push({ line, span: { a, b, route: mergeId } })
   }
   for (const s of spans) (state.spans[s.line] ??= []).push(s.span)
-  m.steps = [...m.steps, ...tail]
+  const tiers = joinTiers(m, ownSteps, trunk, tail)
+  m.steps = [...tiers.own, ...tiers.taken]
   m.tiles = [...m.tiles, ...tiles]
   m.spans = [...m.spans, ...spans]
   if (tunnels.length > 0) m.tunnels = [...(m.tunnels ?? []), ...tunnels]
@@ -930,6 +1014,35 @@ export function rerootMerge(state: LayoutState, trunkId: RouteId, mergeId: Route
   claimOpenOutputs(state, m)
   bumpLayout(state)
   return removed
+}
+
+/** P101: what a built belt line hangs on, by connection. */
+export interface LineLink {
+  /** The line its first splitter takes from. */
+  tapOf?: string
+  /** The line it ends on, and whether it ends there from the side (all of it on one lane) or by a splitter (both lanes). */
+  joins?: string
+  side?: boolean
+}
+
+/** P101: every built belt line by connection, with the lines it is tapped from and joined to. */
+export function lineLinks(state: LayoutState): Record<string, LineLink> {
+  const out: Record<string, LineLink> = {}
+  for (const id of state.routeOrder) {
+    const r = state.routes[id]
+    if (r.fluid !== undefined) continue
+    const link = (out[r.conn] ??= {})
+    const join = r.merge ?? r.mergeSplitter
+    const joined = join !== undefined ? state.routeOcc[tkey(join.x, join.y)] : undefined
+    const trunk = r.tapOf !== undefined ? state.routes[r.tapOf] : undefined
+    if (trunk !== undefined && trunk.conn !== r.conn) link.tapOf = trunk.conn
+    const main = joined !== undefined ? state.routes[joined] : undefined
+    if (main !== undefined && main.conn !== r.conn) {
+      link.joins = main.conn
+      link.side = r.merge !== undefined
+    }
+  }
+  return out
 }
 
 /** The line key of pipe-to-ground spans (apart from belt undergrounds: the two never connect). */
@@ -1478,7 +1591,8 @@ export function checkLayout(state: LayoutState, terrain: TerrainView, maxUndergr
         }
         const dist = math.abs(out.x - s.x) + math.abs(out.y - s.y)
         if (out.x !== s.x + DX[s.dir] * dist || out.y !== s.y + DY[s.dir] * dist) rule(id, `underground exit off line at ${out.x},${out.y}`)
-        const reach = maxUnderground(r.underground)
+        // P101: a stretch taken over from a faster line reaches as far as its own pieces do.
+        const reach = maxUnderground(stepTier(r, s).underground)
         if (dist > reach) rule(id, `underground ${dist} > max ${reach}`)
         const line = lineKey(s.x, s.y, s.dir)
         const a = s.dir % 2 === 1 ? math.min(s.x, out.x) : math.min(s.y, out.y)

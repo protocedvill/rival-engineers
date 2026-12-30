@@ -6,7 +6,7 @@ import { beltTiers } from "../src/planner/capacity"
 import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, applyPlan, fedAsPlanned, newGraph, sharersOf, edgeDraw } from "../src/planner/logical"
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
-import { StockItem, solarBuildable, stockMakeable, shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor, finalTotals, isMaker } from "../src/strategy/design"
+import { StockItem, solarBuildable, stockMakeable, shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, checkSharedLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor, finalTotals, isMaker } from "../src/strategy/design"
 import { freeOutput, horizon, openSplits, passRate, fallbackProducers, parseStages, providerCaps, providerFeeds, providerOverdraw, sharing, spareForNode, stageOver } from "../src/strategy/stage"
 import { add as markConstraint } from "../src/strategy/constraints"
 import type { FactoryState } from "../src/strategy/factory"
@@ -2718,16 +2718,29 @@ test("a retained producer books its generator capacity once across walks", () =>
   eq(d.errors.length, 0, d.errors.join(", "))
 })
 
-test("joined ore feeds promote both branches and their downstream belt", () => {
-  const c = ctx({ researched: { "logistics-2": true } })
-  const edge = (from: string, rate: number, merge: boolean): DesignEdge => ({
-    role: from, from, fromPort: "out", to: "smelter", toPort: "in-ore", item: "iron-ore",
+test("P101: each line is raised for its own load only", () => {
+  const base = ctx({ researched: { "logistics-2": true } })
+  const edge = (role: string, from: string, to: string, rate: number, merge = false): DesignEdge => ({
+    role, from, fromPort: "out", to, toPort: "in-ore", item: "iron-ore",
     rate, headroomRate: rate, belt: "transport-belt", decision: { action: "none" }, merge,
   })
-  const group = [edge("main", 14, false), edge("branch", 1, true)]
-  eq(checkMergeLoads(c, group, {}, {}, {}), 1, "the fast tier fits")
-  for (const e of group) eq(e.belt, "fast-transport-belt", e.role)
-  ok(checkMergeLoads(ctx(), [edge("main", 14, false), edge("branch", 1, true)], {}, {}, {}) > 1, "split without a researched tier")
+  const belts = (lines: DesignContext["lines"], group: DesignEdge[], c = base): string => {
+    checkSharedLoads({ ...c, lines }, group, {}, {}, {})
+    return group.map((e) => e.belt === "fast-transport-belt" ? "fast" : "yellow").join(",")
+  }
+  // Two providers of one smelter.
+  const joined = (): DesignEdge[] => [edge("main", "m1", "smelter", 14), edge("branch", "m2", "smelter", 2, true)]
+  eq(belts(undefined, joined()), "fast,yellow", "still to be laid: the join carries its own")
+  eq(belts({ main: { joins: "branch" }, branch: {} }, joined()), "yellow,fast", "built: the line at the port carries both")
+  eq(belts({ main: {}, branch: { joins: "main" } }, [edge("main", "m1", "smelter", 7), edge("branch", "m2", "smelter", 7, true)]), "yellow,yellow", "14/s joined by a splitter fits both lanes")
+  eq(belts({ main: {}, branch: { joins: "main", side: true } }, [edge("main", "m1", "smelter", 4), edge("branch", "m2", "smelter", 7, true)]), "fast,yellow", "7/s from the side overfill the lane 4/s already use")
+  eq(belts({ main: {} }, [edge("main", "m1", "smelter", 10), edge("next", "m2", "smelter", 10)]), "fast,yellow", "a second provider counts, marked as a join or not")
+  // One mine, 18/s: a trunk, a tap with a tap of its own, and a small tap (g108: a whole coal network went fast).
+  const tree = [edge("trunk", "m", "a", 3), edge("tap", "m", "b", 8), edge("tip", "m", "c", 6), edge("small", "m", "d", 1)]
+  eq(belts({ trunk: {}, tap: { tapOf: "trunk" }, tip: { tapOf: "tap" }, small: { tapOf: "trunk" } }, tree), "fast,yellow,yellow,yellow", "only the trunk is over 15/s")
+  eq(belts({ trunk: {} }, [edge("trunk", "m", "a", 10), edge("next", "m", "b", 6)]), "fast,yellow", "a line still to be laid is counted at the port")
+  ok(checkMergeLoads(base, joined(), {}, {}, {}) === 1, "the fast tier fits")
+  ok(checkMergeLoads(ctx(), joined(), {}, {}, {}) > 1, "split without a researched tier")
 })
 
 test("a larger outpost uses a researched collector tier for its shared output", () => {
