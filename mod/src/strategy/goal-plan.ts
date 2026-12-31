@@ -4,7 +4,7 @@ import * as JF from "../jobs/faction"
 import { prototypeFacts } from "../modules/prototype-facts"
 import * as BL from "../planner/build-list"
 import type { BuildParts, EntitySpec } from "../planner/build-list"
-import { destroyEntity, markDirty, terrainView } from "../planner/terrain"
+import { destroyEntity, markDirty, terrainView, requestCorridor } from "../planner/terrain"
 import { DX, DY, tkey } from "../planner/grid"
 import type { Rect } from "../planner/grid"
 import * as LO from "../planner/layout"
@@ -41,6 +41,11 @@ import { makeModule, maxUndergroundNow, nodeByRoleIn, policyFor, roleToId, trans
 import type { Ctx, FactoryGoal, FactoryState } from "./factory-state"
 import { designContext } from "./factory-design"
 import { claimModuleFields, powerEdges, reportOrphanClaims } from "./goal-build"
+import { badBuildRects, recordBadBuild } from "../planner/bad-build"
+import { exhausted } from "../shared/exhausted"
+import { patchCount } from "./power-choice"
+import { dropPolesFromBuilding } from "./ghost-adopt"
+import { LINE_PIECES, isLine } from "../world/line-pieces"
 
 // Plans a goal: trying places, handling failures, taking the finished plan over.
 
@@ -153,7 +158,7 @@ export function planGoal(ctx: Ctx, g: FactoryGoal): void {
     if (m.def.generator !== "pumpjack-field") continue
     const n = g.nodes.find((x) => x.id === m.id)!
     const resource = (n.params.resource as string | undefined) ?? "crude-oil"
-    const field = OIL.fieldModule(ctx.surface, ctx.faction.force, region, EX.chunkKnownFor(ctx, g), center, resource, n.need, (n.params.pumpjack as string | undefined) ?? "pumpjack", (params) => makeModule("pumpjack-field", { ...params, pole: n.params.pole }), takenWells, [...moduleRects, ...fieldBoxes, ...EX.badBuildRects(ctx.faction, [n.role], ctx.tick)], claimed, (at) => EX.pipesReach(ctx, at))
+    const field = OIL.fieldModule(ctx.surface, ctx.faction.force, region, EX.chunkKnownFor(ctx, g), center, resource, n.need, (n.params.pumpjack as string | undefined) ?? "pumpjack", (params) => makeModule("pumpjack-field", { ...params, pole: n.params.pole }), takenWells, [...moduleRects, ...fieldBoxes, ...badBuildRects(ctx.faction, [n.role], ctx.tick)], claimed, (at) => EX.pipesReach(ctx, at))
     if (field === undefined) {
       transitionGoal(g, "failed")
       g.deferred = true
@@ -170,7 +175,7 @@ export function planGoal(ctx: Ctx, g: FactoryGoal): void {
     m.at = field.at
     // The field may lie in charted-but-unscanned chunks; scan its ground and the corridor from the plan centre before
     // the pole step sees UNKNOWN there.
-    RT.requestCorridor(storage.terrains?.[f.terrain], center, field.at)
+    requestCorridor(storage.terrains?.[f.terrain], center, field.at)
     OIL.moduleWells([field.def], takenWells)
     fieldBoxes.push({ x: field.at.x, y: field.at.y, w: field.def.footprint.w, h: field.def.footprint.h })
     EX.knowRect(f, { x: field.at.x, y: field.at.y, w: field.def.footprint.w, h: field.def.footprint.h })
@@ -184,8 +189,7 @@ export function planGoal(ctx: Ctx, g: FactoryGoal): void {
   // D57 (c): patches earlier plans' mines found no room on.
   if (f.deadPatches !== undefined) request.deadPatches = { ...f.deadPatches }
   // Tunnel crossings may not rebuild routes other goals are still building (their ghosts are out already): a plan's
-  // build parts, and the routes a growth, reroute or repair rebuilds (its entities' owners). Inline: factory.lua is at
-  // its main-chunk local limit.
+  // build parts, and the routes a growth, reroute or repair rebuilds (its entities' owners).
   const busy: Record<string, boolean> = {}
   for (const o of f.goals) {
     if (o === g || o.status !== "building") continue
@@ -202,12 +206,12 @@ export function planGoal(ctx: Ctx, g: FactoryGoal): void {
   // factory still has to connect (seed 11: cells next to the labs' pack input made production unroutable).
   if (g.kind === "temp") request.avoid = f.layout.modules.map((m) => ({ x: m.rect.x - TEMP_CLEARANCE, y: m.rect.y - TEMP_CLEARANCE, w: m.rect.w + 2 * TEMP_CLEARANCE, h: m.rect.h + 2 * TEMP_CLEARANCE }))
   // B144: a role whose plan failed on a blocker a retry cannot clear starts its next attempt away from that tile.
-  const bad = EX.badBuildRects(ctx.faction, g.nodes.map((n) => n.role), ctx.tick)
+  const bad = badBuildRects(ctx.faction, g.nodes.map((n) => n.role), ctx.tick)
   if (bad.length > 0) request.avoid = [...(request.avoid ?? []), ...bad]
   // B324 (b322r3333, 96 give-ups): and its connections' routes avoid their own bad tiles (route-only goals have no nodes).
   request.routeAvoid = {}
   for (const e of g.edges) {
-    const rs = EX.badBuildRects(ctx.faction, [e.role], ctx.tick)
+    const rs = badBuildRects(ctx.faction, [e.role], ctx.tick)
     if (rs.length > 0) request.routeAvoid[IDS.connectionId(e.role)] = rs
   }
   const id = `${ctx.faction.name}:${g.id}:${g.attempts}`
@@ -283,7 +287,7 @@ export function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
     // not the same spot again.
     for (const x of failures) {
       const mid = string.match(x.key, "^module:(.*)$")[0]
-      if (x.failure.at !== undefined && mid !== undefined && roles[mid] !== undefined) EX.recordBadBuild(ctx.faction, [roles[mid]], [x.failure.at], ctx.tick, x.failure.reason)
+      if (x.failure.at !== undefined && mid !== undefined && roles[mid] !== undefined) recordBadBuild(ctx.faction, [roles[mid]], [x.failure.at], ctx.tick, x.failure.reason)
     }
     const failureFacts: FR.FailedPlanFacts = {
       failures,
@@ -501,7 +505,7 @@ export function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
         return
       }
     }
-    const gone = contest === undefined && g.site === undefined ? EX.exhausted(failures.map((x) => x.failure)) : undefined
+    const gone = contest === undefined && g.site === undefined ? exhausted(failures.map((x) => x.failure)) : undefined
     if (gone !== undefined) {
       transitionGoal(g, "failed")
       g.deferred = true
@@ -528,7 +532,7 @@ export function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
         const n = id !== undefined ? g.nodes.find((m) => m.id === id) : undefined
         if (n === undefined || NF.nodeServes(n) !== "power" || n.generator === "steam-block" || (x.failure.kind !== "no-patch" && x.failure.kind !== "no-position")) continue
         if (!CS.has(f.constraints, "solarPower", gone.what)) log(`[rival-engineers] faction ${ctx.faction.name}: no ${gone.what} for ${n.role} (goal ${g.id}): new power comes from solar fields (B185)`)
-        CS.setValue((f.constraints ??= {}), "solarPower", gone.what, ST.patchCount(ctx.faction.brain!.patches, gone.what))
+        CS.setValue((f.constraints ??= {}), "solarPower", gone.what, patchCount(ctx.faction.brain!.patches, gone.what))
       }
       // B319 (b318s11 seed 11, 4.7 h): a search of another kind (crude for production) does not hold this goal's kind;
       // a power goal whose only coal patch was full failed 152 times back to back (solar needs batteries, so crude). It
@@ -576,7 +580,7 @@ export function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
       const solar = dry && FU.solarForWater(ctx, g, designContext(ctx))
       for (const role of FR.unreachableFuel(failureFacts, fuel, NF.rolePower)) {
         if (!CS.has(f.constraints, "solarPower", fuel)) log(`[rival-engineers] faction ${ctx.faction.name}: no path for ${fuel} to ${role} after ${g.attempts} plans (goal ${g.id}): new power comes from solar fields (B191)`)
-        CS.setValue((f.constraints ??= {}), "solarPower", fuel, ST.patchCount(ctx.faction.brain!.patches, fuel))
+        CS.setValue((f.constraints ??= {}), "solarPower", fuel, patchCount(ctx.faction.brain!.patches, fuel))
       }
       // B53 (user, 2026-10-20): no site in the region (e.g. no shore for a steam block) stays true for a while: goals of
       // this kind wait `factory-site-retry-minutes` instead of planning again at once, forever.
@@ -804,7 +808,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     }
     for (const gh of WK.findEntities(ctx.surface, { ghost_name: p.name, position: at, force: ctx.faction.force, limit: 1 })) destroyEntity(gh)
   }
-  EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, layout, RT.getPlannerEntry, BL.partEntities(layout, { modules: parts.modules, routes: [], poles: parts.poles }))
+  dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, layout, RT.getPlannerEntry, BL.partEntities(layout, { modules: parts.modules, routes: [], poles: parts.poles }))
   LP.followPlan(f)
   if ((layout.evictedPoles?.length ?? 0) > 0) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} evicts ${layout.evictedPoles!.length} poles (B37)`)
   f.layout.evictedPoles = undefined
@@ -854,7 +858,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
       const w = p !== undefined ? (side ? p.tile_height : p.tile_width) : 1
       const h = p !== undefined ? (side ? p.tile_width : p.tile_height) : 1
       const r = { x: math.floor(s.x - w / 2 + 0.01), y: math.floor(s.y - h / 2 + 0.01), w, h }
-      for (const e of WK.findEntities(ctx.surface, { type: ["electric-pole", ...RT.LINE_PIECES], force: ctx.faction.force, area: { left_top: { x: r.x + 0.05, y: r.y + 0.05 }, right_bottom: { x: r.x + r.w - 0.05, y: r.y + r.h - 0.05 } } })) {
+      for (const e of WK.findEntities(ctx.surface, { type: ["electric-pole", ...LINE_PIECES], force: ctx.faction.force, area: { left_top: { x: r.x + 0.05, y: r.y + 0.05 }, right_bottom: { x: r.x + r.w - 0.05, y: r.y + r.h - 0.05 } } })) {
         // B37: an evicted pole is already queued.
         if (e.unit_number !== undefined && queued[e.unit_number]) continue
         if (e.unit_number !== undefined) queued[e.unit_number] = true
@@ -919,7 +923,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     for (const id of b.clearJobs) {
       const p = getJob(ctx.faction.board, id)?.payload
       const e = p?.kind === "clear" ? p.target : undefined
-      if (e === undefined || !e.valid || !RT.isLine(e.type)) continue
+      if (e === undefined || !e.valid || !isLine(e.type)) continue
       if (reworkTile[`${math.floor(e.position.x)},${math.floor(e.position.y)}`] && removed.indexOf(e) < 0) removed.push(e)
     }
     RT.pickUpLast(ctx.faction, b, removed, ctx.tick, layout)

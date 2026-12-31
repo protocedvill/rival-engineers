@@ -21,10 +21,10 @@ import { prototypeFacts } from "../modules/prototype-facts"
 import { cache as registerCache } from "../cache-registry"
 
 /** P74 (c): the steam fuel reserve as supply points (bootstrap `registerSupplies`). */
+/** Re-exported for `bootstrap.ts`, which imports this module as a namespace (Lua's limit on locals per file). */
 export { reservePoints } from "./fuel-reserve"
 
-// Read-only views of a faction's factory (split out of factory.ts, whose main chunk hit Lua's 200-local limit): the
-// D38 temporary cells and the mall's chests as supply sources for the bootstrap economy, and the telemetry / graph
+// Read-only views of a faction's factory: the D38 temporary cells and the mall's chests as supply sources for the bootstrap economy, and the telemetry / graph
 // reports (D29).
 
 function getFactory(name: string): FactoryState | undefined {

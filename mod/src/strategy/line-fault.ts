@@ -17,6 +17,7 @@ import type { Ctx } from "./factory-state"
 import * as GH from "./goal-holds"
 import * as MS from "./measure"
 import type { Remedy } from "./reconcile"
+import { isLine } from "../world/line-pieces"
 
 /** What stands wrong; `waits` (B544): another goal is still placing it, so it is looked at again later. */
 export interface LineFault {
@@ -69,7 +70,7 @@ function beltFault(ctx: Ctx, e: LG.LogicalEdge, shared: boolean): LineFault {
     const id = IDS.moduleId(moduleOf(node))
     if (LO.findModule(f.layout, id) !== undefined && f.graph.nodes[id]?.lifecycle === "built" && ends.modules.indexOf(id) < 0) ends.modules.push(id)
   }
-  for (const s of checkBuild(surface, faction.force, f.layout, ends, (s) => RT.isLine(prototypes.entity[s.name]?.type), faction).missing) check.missing.push(s)
+  for (const s of checkBuild(surface, faction.force, f.layout, ends, (s) => isLine(prototypes.entity[s.name]?.type), faction).missing) check.missing.push(s)
   const wrong = wrongPieces(ctx, check)
   if (wrong !== undefined) return wrong
   if (check.conflicts.length > 0) return { said: `blocked: ${check.conflicts[0].blocker}` }

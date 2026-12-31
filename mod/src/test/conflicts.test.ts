@@ -40,7 +40,8 @@ import { failJob, getJob } from "../jobs/board"
 import { SWITCH_JOB_PRIORITY } from "../jobs/held"
 import { POWER_JOB_PRIORITY } from "../strategy/goal-holds"
 import * as CS from "../strategy/constraints"
-import { exploreStep, recountBuilt } from "../strategy/explore"
+import { exploreStep } from "../strategy/explore"
+import { recountBuilt } from "../strategy/give-up"
 
 // M5a.2: factions sharing ground. A faction never plans on another faction's claim (its reserved tiles) or ghosts; a
 // route blocked by something the faction doesn't own is rerouted (old pieces picked up); a module whose ground was

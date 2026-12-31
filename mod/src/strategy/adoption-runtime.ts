@@ -1,6 +1,4 @@
-// Runtime glue for the persisted adoption record (adoption-intent.ts). It lives outside factory.ts because TSTL emits
-// one main-chunk local per top-level function and import, and Lua caps a chunk at 200 locals (the build guards 185).
-// Everything here is a thin adapter: the phase/resume rules stay pure in adoption-intent.ts.
+// Runtime glue for the persisted adoption record (adoption-intent.ts): a thin adapter, the phase/resume rules stay pure in adoption-intent.ts.
 
 import { addClearJob, clearJobFor } from "../jobs/faction"
 import { recordDiagnostic } from "../diagnostic-events"
@@ -11,7 +9,6 @@ import type { AdoptionIntent } from "./adoption-intent"
 import type { FactoryGoal, FactoryState } from "./factory-state"
 import type { FactionState } from "../jobs/types"
 
-export type { AdoptionIntent } from "./adoption-intent"
 
 /**
  * Clears a persisted record whose adoption has committed (the goal is no longer planning) or whose goal/plan vanished.

@@ -1,4 +1,5 @@
-import { dropHolds, goalJobs, feederGoals, hurryFeeders, growJobPriority, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, goalPriority, hurryGoal, growthPriority, restoresSupplyAll, priorityGoals, heldBy, sealHeld, upgradeStalled, goalStalled, placingOwners, routeHolder, stockWaits, splitLate, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { dropHolds, goalJobs, feederGoals, hurryFeeders, growJobPriority, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, goalPriority, hurryGoal, growthPriority, restoresSupplyAll, heldBy, sealHeld, upgradeStalled, goalStalled, placingOwners, routeHolder, stockWaits, splitLate, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { priorityGoals } from "../src/strategy/priority-builds"
 import { tkey } from "../src/planner/grid"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"

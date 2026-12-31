@@ -9,12 +9,11 @@ import { tkey } from "../planner/grid"
 import * as LO from "../planner/layout"
 import { recordDiagnostic } from "../diagnostic-events"
 import * as IDS from "../shared/ids"
-import { applyDiff, oldPieces } from "../planner/conflicts"
+import { applyDiff, oldPieces, lazyPlanned, hardGhostFailure, specTiles } from "../planner/conflicts"
 import * as RI from "../planner/riders"
 import * as BP from "./built-poles"
 import * as WK from "../work"
 import { evictSites, resyncReserved } from "./evict"
-import * as FU from "./fuel"
 import * as HELD from "../jobs/held"
 import * as CS from "./constraints"
 import * as NF from "./node-facts"
@@ -26,13 +25,19 @@ import * as ST from "./stage"
 import * as UP from "./upgrade-parts"
 import * as DS from "./design"
 import type { GoalSpec } from "./design"
-import * as EX from "./explore"
 import * as GH from "./goal-holds"
 import { present } from "../shared/present"
 import { BUILD_ROUND_TICKS, endRestore, growthTurn, maxUndergroundNow, planning, policyFor, stuckRound, transitionGoal } from "./factory-state"
 import type { Ctx, FactoryGoal, GrowRun } from "./factory-state"
 import { canMakeEntity } from "./factory-design"
 import { claimModuleFields, clearObstacles, failureReasons, powerEdges, replanGhosts } from "./goal-build"
+import { takeable } from "../jobs/supply"
+import { giveUpGrowth, recountBuilt, unbuiltPieces } from "./give-up"
+import { dropPolesFromBuilding } from "./ghost-adopt"
+import { isLine } from "../world/line-pieces"
+import { partsPlaced, partsReady } from "../jobs/cut-parts"
+import { hurryStockedUpgrade } from "./upgrade-wait"
+import { recordBadBuild } from "../planner/bad-build"
 
 // Growths and upgrades of built modules, from start to roll-back.
 
@@ -68,7 +73,7 @@ function startUpgrade(ctx: Ctx, gr: NonNullable<GoalSpec["growth"]>): boolean | 
     parts[item] = (parts[item] ?? 0) + 1
   }
   const have: Record<string, number> = {}
-  for (const h of FU.takeable(ctx.faction, ctx.config.supplyMinTake)) have[h.item] = (have[h.item] ?? 0) + h.amount
+  for (const h of takeable(ctx.faction, ctx.config.supplyMinTake)) have[h.item] = (have[h.item] ?? 0) + h.amount
   // What the swaps under way still take is theirs: two upgrades never count the same parts.
   for (const [, j] of pairs(ctx.faction.board.jobs)) if (j.payload.kind === "upgrade" && j.status !== "done" && j.status !== "failed") have[j.payload.item] = (have[j.payload.item] ?? 0) - (j.payload.pair !== undefined ? 2 : 1)
   const wait = UP.partsWait(f, gr.node, parts, have, ctx.tick, ctx.config.stallTicks)
@@ -334,7 +339,7 @@ export function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     return false
   }
   // B596: what an earlier growth of it left out is built now, so all of it counts again.
-  if (node.builtShare !== undefined) for (const e of EX.unbuiltPieces(ctx, plan.layout, gr.node, plan.add)) plan.add.push(e)
+  if (node.builtShare !== undefined) for (const e of unbuiltPieces(ctx, plan.layout, gr.node, plan.add)) plan.add.push(e)
   // B293: a planned growth starts the repeat check afresh.
   if (f.growthDiagnostics !== undefined) delete f.growthDiagnostics[gr.node]
   // B52 (seed 3333): a growth that reroutes a connection still being built (its producer or consumer under
@@ -409,7 +414,7 @@ export function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   const before = LO.findModule(f.layout, gr.node)?.canonical.rates ?? LG.withoutGain(node)
   f.layout = plan.layout
   // B37: the evicted poles are in `plan.remove`; the new lines join the power edges.
-  EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, f.layout, RT.getPlannerEntry, plan.add)
+  dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, f.layout, RT.getPlannerEntry, plan.add)
   LP.followPlan(f)
   f.layout.evictedPoles = undefined
   powerEdges(f)
@@ -483,8 +488,8 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     // B614: only the old pieces in the way of the last new ones go before them, and both ahead of other building: the line
     // is cut meanwhile. What else is left of the old line is picked up as ordinary work, and nothing waits for it.
     const old = (b.breakAfter ?? []).filter((e) => e.valid)
-    if (old.some((e) => RT.isLine(e.type))) {
-      if (!RT.partsReady(ctx.faction, g.id, RT.notStanding(ctx.surface, ctx.faction, b.add))) return
+    if (old.some((e) => isLine(e.type))) {
+      if (!partsReady(ctx.faction, g.id, RT.notStanding(ctx.surface, ctx.faction, b.add))) return
       b.cut = true
     }
     const first: Record<number, boolean> = {}
@@ -514,7 +519,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     // growth (the steam block's too, so all production). Open jobs with no progress for `stall-ticks` roll it back.
     if (b.upgrade !== undefined && GH.upgradeStalled(g, open, ctx.tick, ctx.config.stallTicks)) {
       // B461: its items are in stock, only the crew was busy: it goes ahead of other builds once.
-      if (FU.hurryStockedUpgrade(ctx.faction, g, ctx.config.supplyMinTake, ctx.tick, GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY))) return
+      if (hurryStockedUpgrade(ctx.faction, g, ctx.config.supplyMinTake, ctx.tick, GH.goalPriority({ restores: true }, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY))) return
       g.reason = `upgrade made no progress for ${ctx.config.stallTicks} ticks: ${failureReasons(ctx, b.clearJobs)}`
       upgradeUnfinished(ctx, g, true)
       return
@@ -528,11 +533,11 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     if (clearObstacles(ctx, b, b.priority)) return
     b.add = LP.asPlanned(ctx.f.layout, b.add)
     // One planned-key map for the stamp and its failure check (nothing changes a layout in between).
-    const planned = EX.lazyPlanned(ctx.faction, ctx.f.layout)
+    const planned = lazyPlanned(ctx.faction, ctx.f.layout)
     const d = applyDiff(ctx.surface, ctx.faction, [], b.add, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority ?? ctx.config.factoryBuildPriority }, ctx.f.layout, planned)
     for (const gh of d.ghosts) b.ghosts.push(gh)
     for (const id of d.placeJobs) b.placeJobs.push(id)
-    RT.partsPlaced(ctx.faction, g.id)
+    partsPlaced(ctx.faction, g.id)
     if (b.cut === true) HELD.hurryLines(ctx.faction, b.placeJobs)
     // B99: say so (a clear job that failed leaves its entity standing, and the goal ends with nothing placed).
     // B138 (random seed 1212121): two route belts could not be ghosted, but the growth still reported "grew" because
@@ -548,11 +553,11 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
       // B407 (`rx12` seed 8646103, 5.5 h): a growth has already picked up what it replaces. g84 had taken out 529 pieces
       // of an ore trunk's mine when one piece found "no blocker", and was abandoned at once. With nothing named in the way
       // it retries like a leftover ghost, and is abandoned after `build-stuck-rounds`.
-      const hard = EX.hardGhostFailure(ctx.surface, ctx.faction, ctx.f.layout, d.failedSpecs ?? [], planned)
+      const hard = hardGhostFailure(ctx.surface, ctx.faction, ctx.f.layout, d.failedSpecs ?? [], planned)
       if (hard?.unnamed === true) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} retries: ${hard.reason}`)
       if (hard !== undefined && !hard.unnamed) {
-        EX.recordBadBuild(ctx.faction, g.nodes.map((n) => n.role), hard.tiles, ctx.tick, `grow: ${hard.reason}`)
-        EX.giveUpGrowth(ctx, g, (x) => transitionGoal(x, "failed"))
+        recordBadBuild(ctx.faction, g.nodes.map((n) => n.role), hard.tiles, ctx.tick, `grow: ${hard.reason}`)
+        giveUpGrowth(ctx, g, (x) => transitionGoal(x, "failed"))
         log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} growth blocked: ${hard.reason}`)
         return
       }
@@ -568,9 +573,9 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
       // the old coal belts. The root coal trunk kept a hole and every coal consumer downstream starved (fail fast at 8 h).
       // A failed piece's tiles get the same eviction as a leftover ghost's.
       const under: Record<number, boolean> = {}
-      for (const e of d.failedSpecs ?? []) for (const k of EX.specTiles(e)) under[k] = true
+      for (const e of d.failedSpecs ?? []) for (const k of specTiles(e)) under[k] = true
       for (const e of evictSites(ctx.faction, ctx.surface, under, `goal ${g.id}'s unplaced pieces`)) b.clearJobs.push(JF.claimClearJob(ctx.faction, e, b.priority ?? ctx.config.factoryBuildPriority))
-      if (stuckRound(ctx, g, d.failed.length)) EX.giveUpGrowth(ctx, g, (x) => transitionGoal(x, "failed"))
+      if (stuckRound(ctx, g, d.failed.length)) giveUpGrowth(ctx, g, (x) => transitionGoal(x, "failed"))
       return
     }
     b.retryAt = undefined
@@ -601,7 +606,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     if (stuckRound(ctx, g, left.length)) {
       // B20: a growth that keeps failing to place is abandoned: its leftover ghosts go, the module counts as built with
       // what stands, and it is not grown again this stage.
-      EX.giveUpGrowth(ctx, g, (x) => transitionGoal(x, "failed"))
+      giveUpGrowth(ctx, g, (x) => transitionGoal(x, "failed"))
       return
     }
     const fake = { placeJobs: [] as IDS.JobId[], fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority ?? ctx.config.factoryBuildPriority, phase: "place" }
@@ -618,7 +623,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
   for (const s of b.add) rebuilt[s.owner] = true
   LG.markEdgesBuilt(ctx.f.graph, rebuilt, ctx.tick, (rids) => LO.itemWay(ctx.f.layout, rids, RT.beltSpeed))
   if (g.growth !== undefined) rebuilt[g.growth.node] = true
-  EX.recountBuilt(ctx, rebuilt)
+  recountBuilt(ctx, rebuilt)
   if (g.growth === undefined) {
     // A reconciler repair: its pieces are back.
     mark(ctx.faction, `${g.kind}-built`)

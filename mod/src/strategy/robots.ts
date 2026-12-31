@@ -1,5 +1,4 @@
-// M7d.5: the construction-robot network. Kept out of factory.ts (its Lua main chunk is near the 200-local limit); the
-// factory passes its context and a hook that starts a roboport goal. Where the next roboport goes is pure logic
+// M7d.5: the construction-robot network. The factory passes its context and a hook that starts a roboport goal. Where the next roboport goes is pure logic
 // (`robot-grid.ts`, T1-tested).
 
 import { LuaEntity } from "factorio:runtime"

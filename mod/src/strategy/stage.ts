@@ -19,7 +19,7 @@ import type { Patch } from "../world/resources"
 import * as PC from "./power-choice"
 import { rolePower } from "./node-facts"
 
-// M6 stage helpers (split out of factory.ts, whose main chunk hit Lua's 200-local limit): stage targets, lab sizing per
+// M6 stage helpers: stage targets, lab sizing per
 // stage, the design's curated fallbacks, shared fuel and a second steam block, and the science-throughput sampling that
 // checks the v1 bar (SPEC §3).
 
@@ -657,8 +657,6 @@ export function noCoal(f: FactoryState | undefined, patches: Patch[]): boolean {
 export function coalDistance(f: FactoryState | undefined, patches: Patch[], from: MapPosition, fuel: string): number {
   return PC.coalDistance(f?.layout.modules ?? [], patches, from, fuel)
 }
-
-export const patchCount = PC.patchCount
 
 /** Actual output capacity of built provider roles, for the B60 provider-group split. */
 export function providerCaps(f: FactoryState | undefined): Record<string, number> {

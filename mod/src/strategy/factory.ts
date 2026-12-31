@@ -32,6 +32,10 @@ import { measureAndReconcile, REMEDIES, resumeGrowths } from "./remedies"
 import { advanceGoals, startGoal, updateGoals } from "./goals"
 import { startRadar, tempFactories } from "./small-factories"
 import { checkStall } from "./stalls"
+import { adoptPlannedPoles } from "./ghost-adopt"
+import { trackNeglected } from "../jobs/neglected"
+import { robotsStep, robotsUpkeep } from "./robots"
+import { upgradeOutputChests } from "./provider-chests"
 
 // The M5 strategy layer (SPEC §5.5, §5.8): takes over from the burner bootstrap once the first-electricity materials
 // are gathered, and drives the faction toward staged science targets (D27) with the recipe-graph planner.
@@ -105,7 +109,7 @@ export function onFactoryTick(): void {
     if (poleAdopt < 2) {
       f.poleAdoptVersion = 2
       f.poleAdoptDone = true
-      const adopted = EX.adoptPlannedPoles(JF.factionSurface(faction), faction, f.layout, config.factoryPowerBuildPriority)
+      const adopted = adoptPlannedPoles(JF.factionSurface(faction), faction, f.layout, config.factoryPowerBuildPriority)
       if (adopted > 0) log(`[rival-engineers] faction ${faction.name}: adopted ${adopted} planned pole ghost(s) without a job (one-time migration)`)
     }
     think(faction, f, config)
@@ -133,7 +137,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
     const raised = GH.raisePower(f, config.powerFirstShare, faction.board.jobs, config.factoryBuildPriority, GH.POWER_JOB_PRIORITY, (id) => RT.getPlannerEntry(id)?.build)
     if (raised > 0) log(`[rival-engineers] faction ${faction.name}: power is short: ${raised} jobs of its power builds go first (P105)`)
     if (raised < 0) log(`[rival-engineers] faction ${faction.name}: power is no longer short: ${-raised} jobs of its power builds go back (B642)`)
-    GH.trackNeglected(f.goals, faction, config.crewNeglectedBuildMinutes * 3600, game.tick, (g) => GH.goalJobs(g, g.plan !== undefined ? RT.getPlannerEntry(g.plan)?.build : undefined))
+    trackNeglected(f.goals, faction, config.crewNeglectedBuildMinutes * 3600, game.tick, (g) => GH.goalJobs(g, g.plan !== undefined ? RT.getPlannerEntry(g.plan)?.build : undefined))
   }
   if (!plannerBusy(f)) FU.relocateNoFeed(ctx)
   if (FU.checkMineOre(ctx, plannerBusy(f)) === undefined) FU.replaceBurnerOutposts({ ...ctx, electricDrill: ctx.entities["electric-drill"] ?? "electric-mining-drill" }, plannerBusy(f))
@@ -146,7 +150,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
   tempFactories(ctx)
   const hooks: EX.ExploreHooks = { busy: () => (plannerBusy(f) ? "the current plan" : !GLC.everDone(f.goals, "power") ? "power" : undefined), startRadar: (role, site) => startRadar(ctx, role, site) }
   EX.baseRadar(ctx, hooks)
-  EX.robotsStep(ctx, {
+  robotsStep(ctx, {
     busy: hooks.busy,
     start: (role, anchor, window, chests, aim) => {
       const params = { roboport: ctx.entities.roboport ?? "roboport", chests, pole: ctx.entities["researched-pole"] }
@@ -180,8 +184,8 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
       }
     }
     upkeep(ctx)
-    EX.robotsUpkeep(ctx, ctx.config.factoryBuildPriority)
-    EX.upgradeOutputChests(ctx, ctx.config.factoryBuildPriority)
+    robotsUpkeep(ctx, ctx.config.factoryBuildPriority)
+    upgradeOutputChests(ctx, ctx.config.factoryBuildPriority)
     // A running build retries its own ghosts in rounds (a pole waiting for its item fails `missing-item` meanwhile).
     const owned: Record<number, boolean> = {}
     for (const g of f.goals) {
@@ -193,7 +197,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
         if (j?.payload.kind === "place" && j.payload.ghost.valid && j.payload.ghost.unit_number !== undefined) owned[j.payload.ghost.unit_number] = true
       }
     }
-    EX.adoptPlannedPoles(ctx.surface, ctx.faction, f.layout, ctx.config.factoryPowerBuildPriority, owned)
+    adoptPlannedPoles(ctx.surface, ctx.faction, f.layout, ctx.config.factoryPowerBuildPriority, owned)
   }
   LF.milestones(ctx)
   ST.sampleScience(ctx, LF.packsAutomated(f), (name) => mark(faction, name))
