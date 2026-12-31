@@ -3514,6 +3514,8 @@ export interface GoalSpec {
   growth?: Growth
   /** Unresearched technologies the goal's modules need. */
   techs: string[]
+  /** B627: a goal in two parts (`splitLate`): what can start, and right after it the rest, which waits. */
+  split?: "ready" | "rest"
 }
 
 /**

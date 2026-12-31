@@ -483,11 +483,13 @@ function booked(f: FactoryState, id: string, item: string): number {
  * Only while something that adds supply is pending or building: a growth of the supplier or of a module feeding it, or
  * another goal's belt into either. A growth that keeps failing (`maxFails`) is not waited for; the next design gives the
  * row another supplier (B227). Two goals never wait for each other.
+ * `late`: per spec, its suppliers that are waited for (`splitLate`).
  */
-export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: void, role: string) => number, maxFails: number, limits?: number[], priority?: boolean[], restoring?: boolean[]): { why: (string | undefined)[]; limits?: number[]; priority: boolean[]; restoring: boolean[] } {
+export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: void, role: string) => number, maxFails: number, limits?: number[], priority?: boolean[], restoring?: boolean[]): { why: (string | undefined)[]; late: Record<string, boolean>[]; limits?: number[]; priority: boolean[]; restoring: boolean[] } {
   const growing: Record<string, boolean> = {}
   for (const g of f.goals) if (g.growth !== undefined && (g.status === "planning" || g.status === "building")) growing[g.growth.node] = true
   const why: (string | undefined)[] = []
+  const late: Record<string, boolean>[] = specs.map(() => ({}))
   const roles = priorityRoles(f.graph, specs)
   const after: number[][] = []
   for (let i = 0; i < specs.length; i++) {
@@ -517,7 +519,8 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: v
       if (!busy && booked(f, n.id, n.item) + adds[role] <= givesNow(f, n) * 1.02) continue
       let pending = busy
       for (let j = 0; j < specs.length; j++) {
-        if (j === i) continue
+        // B627: nor does the ready part of a split goal wait for its other part.
+        if (j === i || (spec.split === "ready" && j === i + 1)) continue
         const other = specs[j]
         const gr = other.growth
         const helps = gr !== undefined ? chain[gr.role] === true && (gr.upgrade === true || (gr.units >= 1 && failed(gr.role) < maxFails)) : other.edges.some((e) => chain[e.to] === true)
@@ -525,6 +528,7 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: v
         pending = true
         after[i].push(j)
       }
+      if (pending) late[i][role] = true
       if (pending && why[i] === undefined) why[i] = `${role} grows first (P122)`
     }
   }
@@ -565,19 +569,81 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: v
       }
     }
   }
-  return { why, limits: rank, priority: first, restoring: urgent }
+  return { why, late, limits: rank, priority: first, restoring: urgent }
 }
 
-/** B442: a goal not started yet leaves the connections from or to held modules out, where it can go on without them. */
-export function trimHeld(specs: GoalSpec[], held: Record<string, string>): GoalSpec[] {
-  // Copies: the specs belong to the cached design, which still wants the edges left out here.
-  return specs.map((spec) => {
-    if (spec.kind === "grow") return spec
-    const busy: Record<string, boolean> = {}
-    for (const e of spec.edges) if (heldEdge(e, held) !== undefined) busy[e.role] = true
-    const free = withoutBusyEdges(spec, busy)
-    return free === undefined ? spec : { ...spec, edges: free }
-  })
+/**
+ * B627, B593 (user, in-session 2026-12-30): what a goal waits for holds only the rows that need it. `approved-rand` seed
+ * 7718665: the second blue row shared a goal with processing units, whose acid row had to grow first, and stood unplanned
+ * from 600 to 820 min. A goal with a late supplier (`first`: `growthFirst` of these specs) or a walled-in port (`held`:
+ * `sealHeld`, B442) becomes two, one after the other: what is ready, and the rest, which waits as before. A connection
+ * waits when its supplier is late, its port is walled in or a module at its end waits; a new module when one of its inputs
+ * waits, or all that it feeds (one with a chest for the crew has that to feed too). `coPlan` (B233): a provider planned
+ * with its consumer waits with it. Only production and mall goals part from modules: a power plant or lab array is one.
+ */
+export function splitLate(specs: GoalSpec[], first: Pick<ReturnType<typeof growthFirst>, "why" | "late">, held: Record<string, string>, coPlan: Record<string, string> = {}): GoalSpec[] {
+  const out: GoalSpec[] = []
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i]
+    const grows = first.why[i] !== undefined ? first.late[i] : {}
+    const waits = spec.kind === "grow" ? {} : waitingPart(spec, (e) => grows[e.from] === true || heldEdge(e, held) !== undefined, coPlan)
+    const stays = (e: GoalSpec["edges"][number]): boolean => waits[`edge ${e.role}`] === true
+    const nodes = spec.nodes.filter((n) => waits[n.role] !== true)
+    const edges = spec.edges.filter((e) => !stays(e))
+    const parts = nodes.length + edges.length > 0 && edges.length < spec.edges.length
+    if (!parts || (nodes.length < spec.nodes.length && spec.kind !== "production" && spec.kind !== "mall")) {
+      out.push(spec)
+      continue
+    }
+    // Copies: the specs belong to the cached design. A technology no module asks for is the whole goal's (D36, B19).
+    const asked = (of: GoalSpec["nodes"], tech: string): boolean => of.some((n) => n.def.requiresTech.indexOf(tech) >= 0)
+    const techs = (of: GoalSpec["nodes"]): string[] => spec.techs.filter((t) => asked(of, t) || !asked(spec.nodes, t))
+    const rest = spec.nodes.filter((n) => waits[n.role] === true)
+    out.push({ ...spec, nodes, edges, techs: techs(nodes), split: "ready" })
+    out.push({ ...spec, nodes: rest, edges: spec.edges.filter((e) => stays(e)), techs: techs(rest), split: "rest" })
+  }
+  return out
+}
+
+/**
+ * How often the growth of a role failed, for `growthFirst`. One of a module whose own build is stalled is not waited for
+ * either: that may wait for the very goal asking (B571 review).
+ */
+export function growFails(f: FactoryState, tick: number, stallTicks: number, maxFails: number): (this: void, role: string) => number {
+  return (r) => (nodeGoalStalled(f, tick, stallTicks, LG.nodeByRole(f.graph, r)?.id ?? "") ? maxFails : CS.value(f.constraints, "growFails", r) ?? 0)
+}
+
+/** The design's goals as they can start now: what waits apart from what is ready (`splitLate`). */
+export function startable(f: FactoryState, specs: GoalSpec[], tick: number, stallTicks: number, maxFails: number): GoalSpec[] {
+  return splitLate(specs, growthFirst(f, specs, growFails(f, tick, stallTicks, maxFails), maxFails), sealHeld(f, tick, stallTicks), f.coPlan)
+}
+
+/** `splitLate`: the module roles of `spec` that wait, and its connections as `edge <role>`. */
+function waitingPart(spec: GoalSpec, late: (this: void, e: GoalSpec["edges"][number]) => boolean, coPlan: Record<string, string>): Record<string, boolean> {
+  const waits: Record<string, boolean> = {}
+  for (const e of spec.edges) if (late(e)) waits[`edge ${e.role}`] = true
+  let more = true
+  while (more) {
+    more = false
+    for (const n of spec.nodes) {
+      if (waits[n.role]) continue
+      let input = false
+      let feeds = 0
+      let open = 0
+      for (const e of spec.edges) {
+        const w = waits[`edge ${e.role}`] === true
+        if (e.to === n.role && w) input = true
+        if (e.from !== n.role) continue
+        feeds++
+        if (!w) open++
+      }
+      if (!input && (feeds === 0 || open > 0 || n.crew !== undefined) && waits[coPlan[n.role] ?? ""] !== true) continue
+      waits[n.role] = true
+      for (const e of spec.edges) if (e.from === n.role || e.to === n.role) waits[`edge ${e.role}`] = true
+      more = true
+    }
+  }
+  return waits
 }
 
 /**

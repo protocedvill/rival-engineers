@@ -1,4 +1,4 @@
-import { dropHolds, goalJobs, feederGoals, hurryFeeders, growJobPriority, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, priorityGoals, heldBy, sealHeld, upgradeStalled, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, trimHeld, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { dropHolds, goalJobs, feederGoals, hurryFeeders, growJobPriority, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, priorityGoals, heldBy, sealHeld, upgradeStalled, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, splitLate, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { tkey } from "../src/planner/grid"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
@@ -398,18 +398,20 @@ test("B465: the modules only a field with no ground can feed wait with it; the r
 test("B442: a goal goes on without the connections another goal's unbuilt route blocks", () => {
   const plate = { role: "n84=>n49", from: "smelt~8", to: "circuits" }
   const ore = { role: "n185=>n77", from: "mine~5", to: "smelt~3" }
-  const g = { kind: "production", nodes: [], edges: [plate, ore] } as unknown as GoalSpec
+  const g = { kind: "production", nodes: [], edges: [plate, ore], techs: [] } as unknown as GoalSpec
   eq((withoutBusyEdges(g, { [plate.role]: true }) ?? []).map((e) => e.role).join(), "n185=>n77", "the ore link goes ahead")
   eq(withoutBusyEdges(g, { [plate.role]: true, [ore.role]: true }) === undefined, true, "nothing left: it waits")
   eq(withoutBusyEdges(g, {}) === undefined, true, "nothing blocked: nothing to leave out")
   const made = { kind: "production", nodes: [{ role: "circuits" }], edges: [plate, ore] } as unknown as GoalSpec
   eq(withoutBusyEdges(made, { [plate.role]: true }) === undefined, true, "a new module waits for its input")
-  const [t] = trimHeld([g], { "smelt~8": "g165" })
+  const none = { why: [undefined], late: [{}] }
+  const [t, rest] = splitLate([g], none, { "smelt~8": "g165" })
   eq(t.edges.map((e) => e.role).join(), "n185=>n77", "a goal not started yet leaves a held provider's link out")
   eq(heldBy(t, { "smelt~8": "g165" }) ?? "-", "-", "and is not held")
+  eq(`${rest.edges.map((e) => e.role).join()} ${heldBy(rest, { "smelt~8": "g165" }) ?? "-"}`, "n84=>n49 smelt~8's sealed output moves after goal g165 (B291)", "the link left out waits as a goal of its own")
   eq(g.edges.length, 2, "the design keeps both")
-  const grow = { kind: "grow", nodes: [], edges: [plate, ore] } as unknown as GoalSpec
-  eq(trimHeld([grow], { "smelt~8": "g165" })[0].edges.length, 2, "a growth is left alone")
+  const grow = { kind: "grow", nodes: [], edges: [plate, ore], techs: [] } as unknown as GoalSpec
+  eq(splitLate([grow], none, { "smelt~8": "g165" })[0].edges.length, 2, "a growth is left alone")
 })
 
 test("P122: a row waits until its supplier, and what feeds that, can carry it", () => {
@@ -467,6 +469,50 @@ test("P122: a row waits until its supplier, and what feeds that, can carry it", 
   ;(f.goals as unknown[]).pop()
   smelt.lifecycle = "built"
   eq(why([row("b", 2.6)])[0] ?? "-", "-", "grown: go")
+})
+
+test("B627: a late supplier holds only the rows that use it", () => {
+  const node = (role: string, techs: string[] = [], crew?: number) => ({ role, crew, def: { requiresTech: techs } })
+  const edge = (from: string, to: string) => ({ role: `${from}=>${to}`, from, to, toPort: "in", item: from, rate: 1 })
+  // 7718665: acid (a built row that must grow) feeds only the processing units; `circuit` is new and feeds both rows.
+  const parts = {
+    kind: "production", techs: ["cpu-tech", "undergrounds"],
+    nodes: [node("cpu", ["cpu-tech"]), node("blue"), node("circuit"), node("steel-chest"), node("chest")],
+    edges: [edge("acid", "cpu"), edge("circuit", "cpu"), edge("circuit", "blue"), edge("engine", "blue"), edge("steel", "steel-chest"), edge("steel-chest", "chest"), edge("blue", "labs")],
+  } as unknown as GoalSpec
+  const first = (late: string[]) => ({ why: [late.length > 0 ? "x grows first (P122)" : undefined], late: [Object.fromEntries(late.map((r) => [r, true])) as Record<string, boolean>] })
+  const show = (specs: GoalSpec[]): string => specs.map((s) => `${s.split ?? "whole"}: ${s.nodes.map((n) => n.role).join()} | ${s.edges.map((e) => e.role).join()} | ${s.techs.join()}`).join(" / ")
+  eq(show(splitLate([parts], first(["acid"]), {})),
+    "ready: blue,circuit,steel-chest,chest | circuit=>blue,engine=>blue,steel=>steel-chest,steel-chest=>chest,blue=>labs | undergrounds / rest: cpu | acid=>cpu,circuit=>cpu | cpu-tech,undergrounds",
+    "the blue row goes on with the circuits both use")
+  eq(splitLate([parts], first(["steel"]), {})[1].nodes.map((n) => n.role).join(), "steel-chest,chest", "what a waiting row feeds waits too")
+  eq(splitLate([parts], first(["acid", "engine"]), {})[1].nodes.map((n) => n.role).join(), "cpu,blue,circuit", "a new supplier waits when all it feeds does")
+  const stocked = { ...parts, nodes: parts.nodes.map((n) => (n.role === "circuit" ? { ...n, crew: 0.1 } : n)) } as GoalSpec
+  eq(splitLate([stocked], first(["acid", "engine"]), {})[1].nodes.map((n) => n.role).join(), "cpu,blue", "not one the crew takes from")
+  eq(show(splitLate([parts], first([]), {})).startsWith("whole"), true, "nothing late: one goal")
+  eq(splitLate([parts], first(["acid", "engine", "steel"]), {}).length, 1, "all of it late: one goal")
+  eq(splitLate([parts], first(["acid"]), {}, { circuit: "cpu" })[0].nodes.map((n) => n.role).join(), "steel-chest,chest", "B233: a provider planned with its consumer waits with it")
+  eq(splitLate([{ ...parts, kind: "power" }], first(["acid"]), {}).length, 1, "a power plant is not parted")
+  eq(parts.nodes.length, 5, "the design keeps all")
+})
+
+test("B627: the ready part of a goal does not wait for the other part", () => {
+  const r = (item: string, perSecond: number) => ({ item, perSecond })
+  const g = newGraph()
+  const put = (id: string, role: string, item: string, out: number) => addNode(g, { id, role, item, kind: "module", lifecycle: "built", capacity: { inputs: [], outputs: [r(item, out)] }, planned: { inputs: [], outputs: [] } } as never)
+  put("n1", "acid", "acid", 1)
+  put("n2", "plate", "plate", 1)
+  const f = { graph: g, goals: [] as unknown[] } as unknown as FactoryState
+  const node = (role: string) => ({ role, def: { requiresTech: [] } })
+  const e = (from: string, to: string, rate: number, item = from) => ({ role: `${from}=>${to}`, from, to, rate, item })
+  // The plate row is overbooked too, and only a belt of the waiting part would help it.
+  const spec = { kind: "production", techs: [], nodes: [node("cpu"), node("blue")], edges: [e("acid", "cpu", 5), e("cpu", "plate", 1), e("plate", "blue", 5)] } as unknown as GoalSpec
+  const grow = { kind: "grow", nodes: [], edges: [], techs: [], growth: { role: "acid", node: "n1", units: 1, have: 1, need: 5 } } as unknown as GoalSpec
+  const specs = [spec, grow]
+  const split = splitLate(specs, growthFirst(f, specs, () => 0, 3), {})
+  eq(split.map((s) => s.split ?? s.kind).join(), "ready,rest,grow", "in two")
+  const why = growthFirst(f, split, () => 0, 3).why
+  eq(`${why[0] ?? "-"},${why[1] ?? "-"},${why[2] ?? "-"}`, "-,acid grows first (P122),-", "only the rest waits")
 })
 
 test("B291: a sealed provider's hold lasts while its goal builds, at most twice stall-ticks", () => {
