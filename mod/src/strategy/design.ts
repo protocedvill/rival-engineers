@@ -590,6 +590,11 @@ export interface Design {
   /** D24 remedies applied (edge role → what). */
   overflow: Record<string, string>
   errors: string[]
+  /**
+   * B594: steam blocks whose coal does not cover what they are asked for. Not an error: the plan is complete and its rates
+   * hold (`norep9b1` 1459426, 600 min: 17.6 of 17.8 MW kept every belt of the factory at its old rate).
+   */
+  powerShort: string[]
   solve: SolveResult
   /** B211: items of the generated build stock (`buildStock`): each plans as its own goal, after the production layers. */
   buildStock?: string[]
@@ -938,7 +943,7 @@ export function finalTotals(ctx: DesignContext, target: DesignTarget, recipes: R
     "providerFeeds", "noMerge", "ownSite", "oilGrows", "oilBooked", "oilPlanned", "depotDraw", "builtGenerators", "cluster1Max", "inlandPower", "solarPower",
     "coalDistance", "feedAsks", "noFeed", "chests"]) (c as unknown as Record<string, undefined>)[k] = undefined
   const d = design(c, target)
-  if (d.errors.length > 0) return undefined
+  if (d.errors.length > 0 || d.powerShort.length > 0) return undefined
   const rates: Record<string, number> = {}
   for (const e of d.edges) rates[e.item] = (rates[e.item] ?? 0) + e.rate
   for (const n of d.nodes) if (n.crew !== undefined && n.item !== undefined) rates[n.item] = (rates[n.item] ?? 0) + n.crew
@@ -1108,6 +1113,8 @@ interface Walk {
   edges: DesignEdge[]
   demands: Demand[]
   errors: string[]
+  /** `Design.powerShort`. */
+  powerShort: string[]
   /** A module could not be sized big enough. */
   short: boolean
   /**
@@ -2304,7 +2311,7 @@ function reuseLabArrays(ctx: DesignContext, rate: number, speed: number, packs: 
 
 function designCluster(ctx: DesignContext, target: DesignTarget, order: string[], cluster: number, clusters: number, bookedRates: Record<string, number>): Walk {
   const suffix = clusterSuffix(cluster, clusters)
-  const w: Walk = { ctx, cluster, suffix, nodes: [], edges: [], demands: [], errors: [], short: false, bookedRates }
+  const w: Walk = { ctx, cluster, suffix, nodes: [], edges: [], demands: [], errors: [], powerShort: [], short: false, bookedRates }
   const items = targetItems(target)
   const frac = clusterFraction(ctx, cluster, clusters)
   // Labs consume one of each pack per research unit: sized for the fastest pack rate at the configured unit time.
@@ -2477,6 +2484,7 @@ function designPower(ctx: DesignContext, w: Walk, extraW = 0, report?: { short: 
   const fuelDemands = [...w.demands]
   const coreUsed = { ...w.bookedRates }
   const coreErrors = w.errors.length
+  w.powerShort = []
   const coreShort = w.short
   let estimate = extraW
   for (const n of core) estimate += n.powerW
@@ -2550,7 +2558,7 @@ function designPower(ctx: DesignContext, w: Walk, extraW = 0, report?: { short: 
           feedLimits[n.role] = usable
           fuelShort = true
         } else {
-          w.errors.push(`${n.role}: fuel provides ${usable} W of ${n.need} W`)
+          w.powerShort.push(`${n.role}: fuel provides ${usable} W of ${n.need} W`)
           n.need = usable
         }
       }
@@ -3269,7 +3277,9 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
   const nodes: DesignNode[] = []
   const edges: DesignEdge[] = []
   const errors: string[] = []
+  const powerShort: string[] = []
   for (const w of walks) {
+    for (const x of w.powerShort) powerShort.push(x)
     for (const n of w.nodes) nodes.push(n)
     for (const e of w.edges) edges.push(e)
     for (const x of w.errors) errors.push(x)
@@ -3300,7 +3310,7 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
   const techs: string[] = []
   for (const n of nodes) for (const t of n.def.requiresTech) if (!ctx.researched[t] && techs.indexOf(t) < 0) techs.push(t)
   techs.sort()
-  return { target, nodes, edges, electricW: electric, clusters, techs, overflow, errors, tiers: ctx.tiers, solve: solveJob.result }
+  return { target, nodes, edges, electricW: electric, clusters, techs, overflow, errors, powerShort, tiers: ctx.tiers, solve: solveJob.result }
 }
 
 /**
