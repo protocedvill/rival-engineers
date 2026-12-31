@@ -171,6 +171,40 @@ describe("proto: player-less character drives a car", () => {
     })
   })
 
+  // B651: `first650` seed 1212121: a belt pushed a car back while it sped up and braked for a building ahead in turn. It
+  // never stood still for a second, so it was not seen as stuck and stayed there for up to 3 minutes.
+  test("B651: a car that a belt keeps pushing back from a building ahead is given up as stuck", () => {
+    const lab = createLab(128)
+    const driver = spawnEngineer(lab, -110, 0)
+    driver.get_main_inventory()!.insert({ name: "car", count: 1 })
+    driver.get_main_inventory()!.insert({ name: "coal", count: 20 })
+    const ctrl = createController(driver)
+    enqueue(ctrl, { kind: "walk", goal: at(lab, 110, 0), radius: 1 })
+    let blocked = false
+    let seated = 0
+    everyTickFor(3500, () => {
+      const car = driver.valid ? driver.vehicle : undefined
+      if (car === undefined) return
+      if (blocked) seated++
+      else if ((car.speed ?? 0) > 0.2) {
+        blocked = true
+        // A wall of machines across the lane, and belts toward the car in front of it.
+        const x = math.floor(car.position.x)
+        const y = math.floor(car.position.y)
+        for (let k = -4; k <= 4; k++) lab.surface.create_entity({ name: "assembling-machine-1", position: { x: x + 18.5, y: y + 3 * k + 0.5 }, force: driver.force })
+        for (let bx = -12; bx < 17; bx++) for (let by = -13; by <= 13; by++) lab.surface.create_entity({ name: "express-transport-belt", position: { x: x + bx + 0.5, y: y + by + 0.5 }, direction: defines.direction.west, force: driver.force })
+      }
+    })
+    after_ticks(3500, () => {
+      log(`[car-proto] B651: ${seated} ticks in the car after the lane was blocked`)
+      assert(blocked, "the lane was blocked (the test needs a drive)")
+      assert(seated < 1200, `the member left the car in time (${seated} ticks)`)
+      const g = at(lab, 110, 0)
+      assert(math.abs(driver.position.x - g.x) <= 2 && math.abs(driver.position.y - g.y) <= 2, `driver reached the goal (at ${driver.position.x - g.x},${driver.position.y - g.y})`)
+      destroyController(ctrl)
+    })
+  })
+
   // fx8: the drive must stop on its route; this measures how far a car slides once it brakes (engine data for drive.ts).
   test("fx8 finding: a car's braking distance grows with the square of its speed", () => {
     const lab = createLab(160)

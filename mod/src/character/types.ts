@@ -143,7 +143,9 @@ export interface DriveState {
   length?: number
   /** fx8: route length from each waypoint to the route's end (tiles), so the car brakes in time to stop on its route. */
   rest?: number[]
-  /** Ticks stopped in a row; reverse ticks left; reverses so far. */
+  /** B651: least route left (tiles) when the car last got nearer its end. */
+  nearest?: number
+  /** Ticks without getting nearer in a row; reverse ticks left; reverses so far. */
   stopped: number
   reverse: number
   reverses: number

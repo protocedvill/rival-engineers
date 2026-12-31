@@ -2364,6 +2364,7 @@ enough (a car needs 8 engine units, made only in an assembler; the equip jobs ru
 | `LOOKAHEAD_TILES`, `ANTICIPATE_TILES` (D101) | `character/drive.ts` | 5, 10 tiles | Steering aim point and how far ahead it brakes for a turn | no |
 | `TURN_SPEED`, `STRAIGHT_TURNS`, `SHARP_TURNS` (D101) | `character/drive.ts` | 0.1 tiles/tick, 0.02 and 0.08 turns | Speed for sharp turns (turn radius grows with speed), dead band and sharp-turn threshold | no |
 | `STOPPED_TICKS`, `REVERSE_TICKS`, `MAX_REVERSES` (D101) | `character/drive.ts` | 60, 40, 4 | Stuck recovery: back up after a second stopped, then give up and walk | no |
+| Route a car must gain in `STOPPED_TICKS` (60) not to count as stuck (B651) | `character/drive.ts` `PROGRESS_TILES` | 1 tile | agent guess: about 1/6 of the speed a car takes a sharp turn at | no |
 | `MAX_TICKS_PER_TILE` (D101) | `character/drive.ts` | 12 | A drive slower than this per route tile has failed (walking is ~6.7) | no |
 | `PLACE_SEARCH_TILES` (D101) | `character/drive.ts` | 6 tiles | Where the car may be placed around the member (inside build reach) | no |
 | `OPEN_SAMPLE_TILES` (D101) | `character/drive.ts` | 4 tiles | A walking waypoint counts as open ground (where a drive may start or end) when a 4x4 square around it has no car-blocking entity or tile | no |

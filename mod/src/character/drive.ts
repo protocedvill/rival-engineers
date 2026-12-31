@@ -29,8 +29,12 @@ const SHARP_TURNS = 0.08
 const TURN_SPEED = 0.1
 /** Brake ahead of a turn: the heading error is also checked toward the waypoint this many tiles past the aim point. */
 const ANTICIPATE_TILES = 10
-/** Stopped this long while driving: back up for REVERSE_TICKS, at most MAX_REVERSES times, then get out and walk. */
+/**
+ * No nearer the route's end by `PROGRESS_TILES` for this long while driving (B651: not only at standstill; a belt that pushes
+ * the car back kept it moving on the spot for minutes): back up for REVERSE_TICKS, at most MAX_REVERSES times, then get out and walk.
+ */
 const STOPPED_TICKS = 60
+const PROGRESS_TILES = 1
 const REVERSE_TICKS = 40
 const MAX_REVERSES = 4
 /** A drive that takes longer than this many ticks per route tile has failed (a stuck car crawling back and forth). */
@@ -467,11 +471,14 @@ export function stepDrive(character: LuaEntity, walk: WalkState, stats: ActionSt
     car.riding_state = { acceleration: behind === undefined ? defines.riding.acceleration.reversing : behind === "brake" ? defines.riding.acceleration.braking : defines.riding.acceleration.nothing, direction: back }
     return "running"
   }
-  if (math.abs(speed) < 0.005) d.stopped++
-  else d.stopped = 0
+  if (d.nearest === undefined || left <= d.nearest - PROGRESS_TILES) {
+    d.nearest = left
+    d.stopped = 0
+  } else d.stopped++
   if (d.stopped > STOPPED_TICKS) {
     if (d.reverses >= MAX_REVERSES) return end(character, walk, config, "vehicle stuck")
     d.stopped = 0
+    d.nearest = undefined
     d.reverses++
     d.reverse = REVERSE_TICKS
   }
