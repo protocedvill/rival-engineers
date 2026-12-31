@@ -5,7 +5,7 @@ import { beltTiers } from "../src/planner/capacity"
 import { checkClaimOwners } from "../src/planner/claims"
 import { entityDiff, EntitySpec, factoryReserveTiles, partEntities, routeEntities } from "../src/planner/build-list"
 import { DX, DY, FOREIGN, FREE, keyX, keyY, OWN, TerrainView, tkey, UNKNOWN, WATER } from "../src/planner/grid"
-import { adoptLegacyCellGrowth, interruptingPickups, limitUnderground, maxExpandable, planGrowth } from "../src/planner/grow"
+import { adoptLegacyCellGrowth, interruptingPickups, GrowthPlan, GrowthRun, limitUnderground, maxExpandable, planGrowth, stepGrowth } from "../src/planner/grow"
 import { checkLayout, checkLayoutIndexes, commitModule, commitRoute, findModule, growthUnitRects, LayoutState, layoutRevision, newLayout, PlacedModule, portFeedsRoute, portOutside, portRate, PortRef, ripRoute, RouteStep, routesLand, sealedGoalPorts, tapTree } from "../src/planner/layout"
 import { confirmUnits, groundUnits, growthRouteBlockers, placeNow, tryExpand } from "../src/planner/placement"
 import { moduleTunnelEnds, TunnelEnd } from "../src/planner/tunnel-cuts"
@@ -210,6 +210,44 @@ test("B250: a growth rips only the routes in its way or on a moved port; its oth
   eq(problems.length, 0, problems.join("; "))
   const claims = claimProblems(g.layout)
   eq(claims.length, 0, claims.join("; "))
+})
+
+test("B648: a growth planned over many steps is the one planned at once, and its work limit ends it", () => {
+  const view = free(120, 120)
+  const l = newLayout()
+  place(l, "smelt", smelterColumn(F, { recipe: "iron-plate", furnaces: 4 }), 40, 40)
+  place(l, "mine", miningOutpost(F, { resource: "iron-ore", rows: 2, sides: 1 }), 44, 90)
+  place(l, "steel", smelterColumn(F, { recipe: "steel-plate", furnaces: 4 }), 80, 5)
+  const conns: ConnectionRequest[] = [
+    { id: connectionId("ore"), from: { module: "mine", port: "out" }, to: { module: "smelt", port: "in-ore" } },
+    { id: connectionId("plates"), from: { module: "smelt", port: "out" }, to: { module: "steel", port: "in-ore" } },
+  ]
+  const job = runJob(newRoutingJob({ modules: [], connections: conns, center: { x: 60, y: 60 }, region: { x: 0, y: 0, w: 120, h: 120 } }, TIER, l), view, F, POLICY)
+  eq(job.phase, "done", "routed")
+  /** The growth asked for again and again with `budget` work units a call, stepped twice between two calls. */
+  const paced = (budget: number, maxWork: number): { g: GrowthPlan; run: GrowthRun; calls: number } => {
+    const run: GrowthRun = { jobs: {}, work: 0 }
+    let calls = 0
+    while (true) {
+      calls++
+      const g = planGrowth(job.layout, view, F, POLICY, TIER, "smelt", 1, undefined, undefined, false, false, 0, [], { run, budget, maxWork })
+      if (g.pending !== true) return { g, run, calls }
+      ok(!g.ok && run.now !== undefined, "a growth still planned is no plan yet, and has a search to step")
+      if (calls > 100000) return { g, run, calls }
+      for (let i = 0; i < 2; i++) stepGrowth({ run, budget, maxWork }, view, F, POLICY)
+    }
+  }
+  const text = (g: GrowthPlan): string => [...g.add.map((e) => `+${e.name}@${e.x},${e.y}/${e.dir}`), ...g.remove.map((e) => `-${e.name}@${e.x},${e.y}`)].sort().join(" ")
+  const base = layoutRevision(job.layout)
+  const once = planGrowth(job.layout, view, F, POLICY, TIER, "smelt", 1, undefined, undefined, false, false)
+  const slow = paced(20, 0)
+  ok(once.ok && slow.g.ok, `both grow: ${once.reason} / ${slow.g.reason}`)
+  ok(slow.calls > 3, `over several calls: ${slow.calls} (${slow.run.work} work)`)
+  eq(text(slow.g), text(once), "the same pieces")
+  eq(layoutRevision(job.layout), base, "the layout it is planned on is not touched")
+  const cut = paced(20, 40)
+  ok(!cut.g.ok, "over its work limit it fails")
+  ok(cut.run.work >= 40 && cut.run.work < slow.run.work, `near the limit: ${cut.run.work} of ${slow.run.work}`)
 })
 
 test("B250 (bench14): built routes read as own ground; the module's own route at its port does not stop a growth that keeps it", () => {

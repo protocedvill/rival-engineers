@@ -14,10 +14,10 @@ import { ProtoFacts } from "../modules/facts"
 import { beltTiers, BeltTier } from "./capacity"
 import { BuildParts, bystanderDiff, diffKey, entityDiff, EntitySpec, partEntities, routeEntitiesById } from "./build-list"
 import { DEFAULT_PIPELINE_EXTENT } from "./fluids"
-import { FREE, isWet, OWN, TerrainView, tkey } from "./grid"
+import { FREE, isWet, OWN, Rect, TerrainView, tkey } from "./grid"
 import { bumpLayout, claimModuleGrowth, dependentRoutes, findModule, growthEnd, LayoutState, markModule, PlacedModule, portOutside, ripRoute, unmarkModule } from "./layout"
 import { closedLanes, settleLanes } from "./lanes"
-import { cloneLayout, ConnectionRequest, fluidSegments, newRoutingJob, PlanJob, runJob } from "./plan"
+import { cloneLayout, ConnectionRequest, fluidSegments, newRoutingJob, PlanJob, runJob, stepPlan } from "./plan"
 import { keepLines } from "./keep-lines"
 import { growthRouteBlockers, isMining, moduleFluidBlocker, tryExpand } from "./placement"
 import { LayoutPolicy } from "./policy"
@@ -46,6 +46,61 @@ export interface GrowthPlan {
   keptWhy?: string
   /** B250: a partial rip refused because this kept route's port moves. */
   movedRoute?: RouteId
+  /** B648: a belt search of `GrowthRun` is not finished: step it (`stepGrowth`), then ask again. */
+  pending?: true
+}
+
+/**
+ * B648 (`live646` seed 1212121: one growth plan froze the game for 28 min): the belt searches of a growth planned over
+ * several ticks. `planGrowth` with one goes from the start every time and takes the finished searches from here, so
+ * nothing else of it has to be kept. Only for one layout and one request.
+ */
+export interface GrowthRun {
+  /** Each search by which end, lines and way it was made for. */
+  jobs: Record<string, PlanJob | undefined>
+  /** The search under way, and what `growthView` needs to see the ground as it was planned. */
+  now?: { key: string; rect: Rect; freed: Record<number, boolean>; taps: boolean }
+  /** Work units of all searches together. */
+  work: number
+}
+
+/** What `planGrowth` may spend in this call, and the most `run` may spend in all (0: no limit). */
+export interface GrowthPace {
+  run: GrowthRun
+  budget: number
+  maxWork: number
+}
+
+/** The ground with the growing module and the lines it picked up gone. `ports`: tiles its own kept lines hold. */
+function growthView(terrain: TerrainView, rect: Rect, freed: Record<number, boolean>, ports?: (this: void, k: number) => boolean): TerrainView {
+  return {
+    untrackedFluidAt: terrain.untrackedFluidAt === undefined ? undefined : (x, y, dir) =>
+      !freed[tkey(x, y)] && terrain.untrackedFluidAt?.(x, y, dir) === true,
+    wet: (x, y) => isWet(terrain, x, y),
+    block: (x, y) => {
+      if (x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h) return FREE
+      const b = terrain.block(x, y)
+      const k = tkey(x, y)
+      return b === OWN && (freed[k] || ports?.(k) === true) ? FREE : b
+    },
+    clearCost: (x, y) => terrain.clearCost?.(x, y) ?? 0,
+    ore: (x, y) => terrain.ore(x, y),
+  }
+}
+
+/** Steps the search under way. Returns whether none is left under way. */
+export function stepGrowth(pace: GrowthPace, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy): boolean {
+  const run = pace.run
+  const now = run.now
+  if (now === undefined) return true
+  const job = run.jobs[now.key]!
+  const before = job.stats.work
+  const limit = pace.maxWork > 0 ? before + math.max(1, pace.maxWork - run.work) : 0
+  const done = stepPlan(job, growthView(terrain, now.rect, now.freed), facts, now.taps ? { ...policy, topology: "splitter-tap" } : policy, pace.budget, limit)
+  run.work += job.stats.work - before
+  pace.budget -= job.stats.work - before
+  if (done) run.now = undefined
+  return done
 }
 
 /** `group` with `root` first (a tap is routed onto its root). */
@@ -61,7 +116,7 @@ function growthEnds(m: PlacedModule, reclaim: boolean): GrowEnd[] {
 }
 
 /** Plans growth against the faction's built terrain, using the required ground of each candidate end. `keepRoutes` false: straight to the last resort, every line routed whole (tests of that path). */
-export function planGrowth(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole = "small-electric-pole", polePrefix = "poles:grow:", reclaim = false, keepRoutes = true, maxPickup = 0, riders: Rider[] = []): GrowthPlan {
+export function planGrowth(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole = "small-electric-pole", polePrefix = "poles:grow:", reclaim = false, keepRoutes = true, maxPickup = 0, riders: Rider[] = [], pace?: GrowthPace): GrowthPlan {
   const m = findModule(base, id)
   if (m === undefined) return failedGrowth(base, `no module ${id}`)
   let keptWhy: string | undefined
@@ -97,8 +152,8 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
         lastRoots = roots
         const rip = (which: RouteId[]): GrowthPlan => {
           // P138: lines go back where they stood; routed whole only when that finds no plan.
-          const back = keepRoutes ? growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, end, which, riders, true) : undefined
-          return back !== undefined && (back.ok || back.movedRoute !== undefined) ? back : growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, end, which, riders)
+          const back = keepRoutes ? growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, end, which, riders, true, pace) : undefined
+          return back !== undefined && (back.ok || back.pending || back.movedRoute !== undefined) ? back : growRipping(base, terrain, facts, policy, tier, id, units, pole, polePrefix, reclaim, end, which, riders, false, pace)
         }
         let plan = rip(roots)
         while (plan.movedRoute !== undefined && !moved[plan.movedRoute]) {
@@ -106,6 +161,7 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
           lastRoots = growthRouteRoots(base, id, blockers, moved, full, legOnly)
           plan = rip(lastRoots)
         }
+        if (plan.pending) return plan
         if (plan.ok) {
           plan.keptWhy = keep && !full ? `${keptWhy ?? "routes not kept"}; ripped only the routes in the way` : keptWhy
           if (fits(plan)) return plan
@@ -229,7 +285,7 @@ function keptPortTiles(layout: LayoutState, m: PlacedModule): Record<number, boo
 }
 
 /** Rips the selected route groups on a private layout, expands at this end, and reconnects every ripped connection. */
-function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole: string, polePrefix: string, reclaim: boolean, end: GrowEnd, roots: RouteId[], riders: Rider[], putBack = false): GrowthPlan {
+function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, tier: BeltTier, id: string, units: number, pole: string, polePrefix: string, reclaim: boolean, end: GrowEnd, roots: RouteId[], riders: Rider[], putBack = false, pace?: GrowthPace): GrowthPlan {
   const layout = cloneLayout(base)
   const m = findModule(layout, id)!
   const before = partEntities(layout, { modules: [id], routes: [], poles: [] })
@@ -264,19 +320,7 @@ function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts,
   // B250 (bench14): while the module grows, a kept route's own first tile at its port is not a blocker.
   const portTiles = keptPortTiles(layout, m)
   let expanding = true
-  const view: TerrainView = {
-    untrackedFluidAt: terrain.untrackedFluidAt === undefined ? undefined : (x, y, dir) =>
-      !routeTiles[tkey(x, y)] && terrain.untrackedFluidAt?.(x, y, dir) === true,
-    wet: (x, y) => isWet(terrain, x, y),
-    block: (x, y) => {
-      if (x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h) return FREE
-      const b = terrain.block(x, y)
-      const k = tkey(x, y)
-      return b === OWN && (routeTiles[k] || (expanding && portTiles[k])) ? FREE : b
-    },
-    clearCost: (x, y) => terrain.clearCost?.(x, y) ?? 0,
-    ore: (x, y) => terrain.ore(x, y),
-  }
+  const view = growthView(terrain, rect, routeTiles, (k) => expanding && portTiles[k])
   m.fixed = false
   const r = tryExpand(layout, view, facts, policy, id, units, end, reclaim)
   m.fixed = true
@@ -324,9 +368,20 @@ function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts,
       rh = y2 - y1
     }
   }
-  const job = newRoutingJob({ modules: [], connections: conns, center: { x: rect.x, y: rect.y }, region: { x: rx - 96, y: ry - 96, w: rw + 192, h: rh + 192 } }, tier, layout)
-  job.tiers = beltTiers(facts).map((t) => t.belt === tier.belt ? tier : limitUnderground(t, tier.maxUnderground === 1 ? 1 : undefined))
-  runJob(job, view, facts, taps ? { ...policy, topology: "splitter-tap" } : policy)
+  // Ore under the mine's next part may run out between two calls, so the units count too.
+  const key = `${end}|${units}|${putBack ? "back" : "whole"}|${roots.join(",")}`
+  let job = pace?.run.jobs[key] ?? newRoutingJob({ modules: [], connections: conns, center: { x: rect.x, y: rect.y }, region: { x: rx - 96, y: ry - 96, w: rw + 192, h: rh + 192 } }, tier, layout)
+  if (job.stats.steps === 0) job.tiers = beltTiers(facts).map((t) => t.belt === tier.belt ? tier : limitUnderground(t, tier.maxUnderground === 1 ? 1 : undefined))
+  if (pace === undefined) runJob(job, view, facts, taps ? { ...policy, topology: "splitter-tap" } : policy)
+  else {
+    if (pace.run.jobs[key] === undefined) {
+      pace.run.jobs[key] = job
+      pace.run.now = { key, rect, freed: routeTiles, taps }
+    }
+    if (pace.run.now !== undefined && !stepGrowth(pace, terrain, facts, policy)) return { ...failedGrowth(base, "its belts are being planned"), pending: true }
+    // What follows changes the layout, and the next call may come by here again.
+    if (job.phase === "done") job = { ...job, layout: cloneLayout(job.layout) }
+  }
   if (job.phase !== "done") {
     const why: string[] = []
     for (const [k, v] of pairs(job.failures)) why.push(`${k}: ${v}`)
@@ -361,18 +416,7 @@ function growKeepingRoutes(base: LayoutState, terrain: TerrainView, facts: Proto
   // module grows. A port that moves onto it is refused below (its route would no longer reach it).
   const portTiles = keptPortTiles(layout, m)
   let expanding = true
-  const view: TerrainView = {
-    untrackedFluidAt: terrain.untrackedFluidAt === undefined ? undefined : (x, y, dir) =>
-      terrain.untrackedFluidAt?.(x, y, dir) === true,
-    wet: (x, y) => isWet(terrain, x, y),
-    block: (x, y) => {
-      if (x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h) return FREE
-      const b = terrain.block(x, y)
-      return b === OWN && expanding && portTiles[tkey(x, y)] ? FREE : b
-    },
-    clearCost: (x, y) => terrain.clearCost?.(x, y) ?? 0,
-    ore: (x, y) => terrain.ore(x, y),
-  }
+  const view = growthView(terrain, rect, {}, (k) => expanding && portTiles[k])
   m.fixed = false
   let r = tryExpand(layout, view, facts, policy, id, units, "auto")
   if (!r.ok && m.canonical.expand !== undefined) {

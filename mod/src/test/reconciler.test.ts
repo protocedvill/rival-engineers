@@ -887,6 +887,8 @@ describe("M5b reconciler", () => {
     const remedy = { key: "deplete:mine", kind: "deplete" as const, node: "mine", why: "D55 test" }
     const goals = f.goals.length
     setConfigOverride("factoryGrowMaxPickup", 1)
+    // Its belts are planned in one call (B648).
+    setConfigOverride("plannerWorkPerTick", 1000000)
     // B479 (`rn60` seed 3891760): another growth is still placing the belt the move reroutes: the move waits for it.
     const other = { id: "g-b479", kind: "grow", status: "building", nodes: [], edges: [], techs: [], attempts: 1, radius: 0, createdTick: game.tick, plannedTick: game.tick, placed: 0, rounds: 0, growth: { node: "smelt", units: 1 }, growBuild: { phase: "clear", clearJobs: [], add: [{ name: "transport-belt", x: ox + 0.5, y: oy + 0.5, dir: 0, owner: "route:ore" }], ghosts: [], placeJobs: [] } } as unknown as FactoryGoal
     f.goals.push(other)
@@ -898,6 +900,7 @@ describe("M5b reconciler", () => {
     assert(f.goals.length === goals + 2 && f.retiring?.["mine"] === undefined, `it moves (${moved.join("; ")})`)
     assert(findModule(f.layout, moduleId("mine"))!.origin.x !== placed.origin.x, "to another part of the patch")
     setConfigOverride("factoryGrowMaxPickup", undefined)
+    setConfigOverride("plannerWorkPerTick", undefined)
   })
 
   test("P138: a worn-out mine moves and its ore lines stay but for the first stretch; the built belts join", () => {
