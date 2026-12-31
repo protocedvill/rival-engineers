@@ -77,8 +77,8 @@ export interface RouterWeights {
   softClaimDecay?: number
   /**
    * Seal check (user, 2026-10-20): before a route search, a relaxed flood from both ends proves "no path" when one end
-   * is boxed in, at the cost of that end's enclosed tiles. It gives up (the search runs as before) after this many
-   * tiles. 0: off.
+   * is boxed in, at the cost of that end's enclosed tiles. After this many
+   * tiles the search starts and the flood goes on beside it, a tile for each of the search's (B279). 0: off.
    */
   sealCheck?: number
   /** Seal check cap on a retry after "no path" (rip pass, wider windows): 0 runs it to the end. */
