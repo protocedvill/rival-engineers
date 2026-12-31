@@ -1670,7 +1670,7 @@ function precheck(s: PlacementSearch, policy: LayoutPolicy, td: TDef, ox: number
 }
 
 /**
- * B639 (user, in-session 2026-12-31): moves the cursor past origins that were refused already. A finer grid, and a wider
+ * B639 (user, in-session 2026-12-30): moves the cursor past origins that were refused already. A finer grid, and a wider
  * window, is scanned only when every origin of the one before was refused, and what refuses an origin does not depend on
  * either: with no room in the base one placement tried the same origins at up to three grids in each of its windows.
  */

@@ -512,7 +512,7 @@ test("router: the seal check proves a boxed-in port unreachable cheaply, and cha
   eq(open.route.cost, openPlain.route.cost, "same route cost")
 })
 
-test("placement: with no room no origin is tried twice, and the one clearing far out is still found (user, in-session 2026-12-31)", () => {
+test("placement: with no room no origin is tried twice, and the one clearing far out is still found (user, in-session 2026-12-30)", () => {
   const p = policy()
   const def = sink("m", EAST)
   const w = def.footprint.w
