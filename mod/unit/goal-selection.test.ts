@@ -47,10 +47,10 @@ test("rule 1: within a rank and stage what holds science back most goes first (P
 
 test("rule 2: one of each kind at a time; anything may be built beside another kind", () => {
   const kinds: GoalSelectionSpec["kind"][] = ["power", "labs", "production", "mall"]
-  for (const a of kinds) for (const b of [...kinds, "repair", "radar", "robots", "temp"] as GoalSelectionSpec["kind"][]) {
+  for (const a of kinds) for (const b of [...kinds, "radar", "robots", "temp"] as GoalSelectionSpec["kind"][]) {
     eq(why(spec(a), { busy: { [b]: true } }), a === b ? "skip" : "start", `${a} beside ${b}`)
   }
-  for (const b of ["power", "labs", "production", "mall", "repair", "radar", "robots", "temp"] as GoalSelectionSpec["kind"][]) {
+  for (const b of ["power", "labs", "production", "mall", "radar", "robots", "temp"] as GoalSelectionSpec["kind"][]) {
     eq(why(grow("iron"), { busy: { [b]: true } }), "start", `a growth beside ${b}: startGrow looks at the pieces (B52, B276, B288)`)
     eq(why(spec("production", { cluster: 2 }), { busy: { [b]: true } }), b === "production" ? "skip" : "start", `a later stage beside ${b} (B277)`)
   }

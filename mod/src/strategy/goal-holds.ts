@@ -1,7 +1,6 @@
 // M7c: when a goal holds up others (goal ordering, B52/B98 growth waits) and when it no longer may. Pure: plain factory
 // state only (split out of `factory.ts`, whose compiled chunk sits at the Lua locals limit).
 
-import { isLine } from "../world/line-pieces"
 import type { BuildParts } from "../planner/build-list"
 import { rectContains, tkey } from "../planner/grid"
 import { tapTree } from "../planner/layout"
@@ -13,11 +12,12 @@ import type { GoalSpec } from "./design"
 import type { FactoryGoal, FactoryState } from "./factory"
 import { servesPower } from "./node-facts"
 import * as CS from "./constraints"
+import { partWanted } from "./upgrade-parts"
 import { PRIORITY_MAX_FAILS, priorityRoles } from "./priority-builds"
 import { flatOut, MIN_ACTIVE } from "./reconcile"
 
 export { tapSplitters, uses } from "./mall-first"
-export { priorityGoals } from "./priority-builds"
+export { priorityGoals, priorityRoles } from "./priority-builds"
 export { trackNeglected } from "../jobs/neglected"
 export { byLimit, limitOf, limitPriority, limitScores, trackLimits } from "./bottleneck"
 export { flatOut } from "./reconcile"
@@ -195,21 +195,10 @@ export function restoresSupplyAll(f: FactoryState, specs: GoalSpec[]): boolean[]
 }
 
 /**
- * B535 (`b532rand` seed 8646103, 13.1 h): repair g276 rerouted 15 iron routes and placed the new belts beside the old ones
- * first (B360). It stalled for want of fast belts, the next repair took it over (B379), and that queued its 3,153 old belts,
- * still carrying ore, for pick-up with the new ones unbuilt: all seven iron mines stood still for 1.7 game-hours. A repair
- * that has cut nothing yet keeps its routes, stalled or not: the old line runs, and other repairs wait for it (B180).
- */
-export function keepsOldLine(g: Pick<FactoryGoal, "kind" | "growth" | "growBuild">): boolean {
-  if (g.kind !== "repair" || g.growth !== undefined || g.growBuild?.phase !== "poles") return false
-  return (g.growBuild.breakAfter ?? []).some((e) => e.valid && isLine(e.type))
-}
-
-/**
  * B180 (m7-fresh6 seed 11, g111/g112): the parts building goals are still placing (route, module or pole-line ids), each
  * with its goal. A remedy that changed one of them under such a goal left that goal placing pieces no layout owned any
  * more (reported as orphans) and then blocked it on the new pieces; the remedy waits for the goal instead. A stalled
- * goal places nothing, so nothing waits for it (as in B52), but for a repair whose old line still runs (B535).
+ * goal places nothing, so nothing waits for it (as in B52).
  * `growing`: asked for a growth. P137: a stalled growth no longer holds the others, but its pieces stay its own: nothing
  * ends it, and it goes on when its parts come.
  */
@@ -227,7 +216,7 @@ export function placingOwners(f: FactoryState, tick: number, stallTicks: number,
 
 /** Whether what goal `g` is placing is still its own (`placingOwners`). */
 export function holdsPieces(tick: number, stallTicks: number, g: FactoryGoal, growing: boolean): boolean {
-  return g.status === "building" && (!goalStalled(tick, stallTicks, g) || keepsOldLine(g) || (growing && g.growth !== undefined))
+  return g.status === "building" && (!goalStalled(tick, stallTicks, g) || (growing && g.growth !== undefined))
 }
 
 /**
@@ -251,24 +240,6 @@ export function routeHolder(f: Pick<FactoryState, "goals" | "graph" | "layout">,
     }
   }
   return into
-}
-
-/**
- * B379 (`fx3` seed 11, 6.5-8.6 h): `placingOwners` lets a stalled goal hold nothing (B180: no repair waits forever on a
- * dead build), but the stalled goal kept building. Repair g113 rerouted 9 coal routes in place (652 pieces to pick up);
- * while the crew was busy elsewhere for `stall-ticks` it counted as stalled, repairs g134/g135 re-placed pieces of the
- * same routes, and two game-hours in g113's stamp met their ghosts ("growth blocked: planned transport-belt ghost") and
- * failed with the old pieces gone. The repair goals (a `growBuild` and no growth node) that are stalled but still hold
- * pieces of `owners`: the caller ends them before taking those pieces over.
- */
-export function stalledRepairsHolding(f: FactoryState, tick: number, stallTicks: number, owners: Record<string, boolean>): FactoryGoal[] {
-  const out: FactoryGoal[] = []
-  for (const g of f.goals) {
-    if (g.kind !== "repair" || g.growth !== undefined || g.growBuild === undefined || g.growBuild.phase === "done") continue
-    if (!goalStalled(tick, stallTicks, g) || keepsOldLine(g)) continue
-    if (g.growBuild.add.some((e) => owners[e.owner] === true)) out.push(g)
-  }
-  return out
 }
 
 /**
@@ -483,12 +454,14 @@ function booked(f: FactoryState, id: string, item: string): number {
  * Only while something that adds supply is pending or building: a growth of the supplier or of a module feeding it, or
  * another goal's belt into either. A growth that keeps failing (`maxFails`) is not waited for; the next design gives the
  * row another supplier (B227). Two goals never wait for each other.
+ * `late`: per spec, its suppliers that are waited for (`splitLate`).
  */
-export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: void, role: string) => number, maxFails: number, limits?: number[], priority?: boolean[], restoring?: boolean[]): { why: (string | undefined)[]; limits?: number[]; priority: boolean[]; restoring: boolean[] } {
+export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: void, role: string) => number, maxFails: number, limits?: number[], priority?: boolean[], restoring?: boolean[]): { why: (string | undefined)[]; late: Record<string, boolean>[]; limits?: number[]; priority: boolean[]; restoring: boolean[] } {
   const growing: Record<string, boolean> = {}
   for (const g of f.goals) if (g.growth !== undefined && (g.status === "planning" || g.status === "building")) growing[g.growth.node] = true
   const why: (string | undefined)[] = []
-  const roles = priorityRoles(f.graph, specs)
+  const late: Record<string, boolean>[] = specs.map(() => ({}))
+  const roles = priorityRoles(f.graph, specs, (item) => partWanted(f, item))
   const after: number[][] = []
   for (let i = 0; i < specs.length; i++) {
     const spec = specs[i]
@@ -517,7 +490,8 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: v
       if (!busy && booked(f, n.id, n.item) + adds[role] <= givesNow(f, n) * 1.02) continue
       let pending = busy
       for (let j = 0; j < specs.length; j++) {
-        if (j === i) continue
+        // B627: nor does the ready part of a split goal wait for its other part.
+        if (j === i || (spec.split === "ready" && j === i + 1)) continue
         const other = specs[j]
         const gr = other.growth
         const helps = gr !== undefined ? chain[gr.role] === true && (gr.upgrade === true || (gr.units >= 1 && failed(gr.role) < maxFails)) : other.edges.some((e) => chain[e.to] === true)
@@ -525,6 +499,7 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: v
         pending = true
         after[i].push(j)
       }
+      if (pending) late[i][role] = true
       if (pending && why[i] === undefined) why[i] = `${role} grows first (P122)`
     }
   }
@@ -565,19 +540,81 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: v
       }
     }
   }
-  return { why, limits: rank, priority: first, restoring: urgent }
+  return { why, late, limits: rank, priority: first, restoring: urgent }
 }
 
-/** B442: a goal not started yet leaves the connections from or to held modules out, where it can go on without them. */
-export function trimHeld(specs: GoalSpec[], held: Record<string, string>): GoalSpec[] {
-  // Copies: the specs belong to the cached design, which still wants the edges left out here.
-  return specs.map((spec) => {
-    if (spec.kind === "grow") return spec
-    const busy: Record<string, boolean> = {}
-    for (const e of spec.edges) if (heldEdge(e, held) !== undefined) busy[e.role] = true
-    const free = withoutBusyEdges(spec, busy)
-    return free === undefined ? spec : { ...spec, edges: free }
-  })
+/**
+ * B627, B593 (user, in-session 2026-12-30): what a goal waits for holds only the rows that need it. `approved-rand` seed
+ * 7718665: the second blue row shared a goal with processing units, whose acid row had to grow first, and stood unplanned
+ * from 600 to 820 min. A goal with a late supplier (`first`: `growthFirst` of these specs) or a walled-in port (`held`:
+ * `sealHeld`, B442) becomes two, one after the other: what is ready, and the rest, which waits as before. A connection
+ * waits when its supplier is late, its port is walled in or a module at its end waits; a new module when one of its inputs
+ * waits, or all that it feeds (one with a chest for the crew has that to feed too). `coPlan` (B233): a provider planned
+ * with its consumer waits with it. Only production and mall goals part from modules: a power plant or lab array is one.
+ */
+export function splitLate(specs: GoalSpec[], first: Pick<ReturnType<typeof growthFirst>, "why" | "late">, held: Record<string, string>, coPlan: Record<string, string> = {}): GoalSpec[] {
+  const out: GoalSpec[] = []
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i]
+    const grows = first.why[i] !== undefined ? first.late[i] : {}
+    const waits = spec.kind === "grow" ? {} : waitingPart(spec, (e) => grows[e.from] === true || heldEdge(e, held) !== undefined, coPlan)
+    const stays = (e: GoalSpec["edges"][number]): boolean => waits[`edge ${e.role}`] === true
+    const nodes = spec.nodes.filter((n) => waits[n.role] !== true)
+    const edges = spec.edges.filter((e) => !stays(e))
+    const parts = nodes.length + edges.length > 0 && edges.length < spec.edges.length
+    if (!parts || (nodes.length < spec.nodes.length && spec.kind !== "production" && spec.kind !== "mall")) {
+      out.push(spec)
+      continue
+    }
+    // Copies: the specs belong to the cached design. A technology no module asks for is the whole goal's (D36, B19).
+    const asked = (of: GoalSpec["nodes"], tech: string): boolean => of.some((n) => n.def.requiresTech.indexOf(tech) >= 0)
+    const techs = (of: GoalSpec["nodes"]): string[] => spec.techs.filter((t) => asked(of, t) || !asked(spec.nodes, t))
+    const rest = spec.nodes.filter((n) => waits[n.role] === true)
+    out.push({ ...spec, nodes, edges, techs: techs(nodes), split: "ready" })
+    out.push({ ...spec, nodes: rest, edges: spec.edges.filter((e) => stays(e)), techs: techs(rest), split: "rest" })
+  }
+  return out
+}
+
+/**
+ * How often the growth of a role failed, for `growthFirst`. One of a module whose own build is stalled is not waited for
+ * either: that may wait for the very goal asking (B571 review).
+ */
+export function growFails(f: FactoryState, tick: number, stallTicks: number, maxFails: number): (this: void, role: string) => number {
+  return (r) => (nodeGoalStalled(f, tick, stallTicks, LG.nodeByRole(f.graph, r)?.id ?? "") ? maxFails : CS.value(f.constraints, "growFails", r) ?? 0)
+}
+
+/** The design's goals as they can start now: what waits apart from what is ready (`splitLate`). */
+export function startable(f: FactoryState, specs: GoalSpec[], tick: number, stallTicks: number, maxFails: number): GoalSpec[] {
+  return splitLate(specs, growthFirst(f, specs, growFails(f, tick, stallTicks, maxFails), maxFails), sealHeld(f, tick, stallTicks), f.coPlan)
+}
+
+/** `splitLate`: the module roles of `spec` that wait, and its connections as `edge <role>`. */
+function waitingPart(spec: GoalSpec, late: (this: void, e: GoalSpec["edges"][number]) => boolean, coPlan: Record<string, string>): Record<string, boolean> {
+  const waits: Record<string, boolean> = {}
+  for (const e of spec.edges) if (late(e)) waits[`edge ${e.role}`] = true
+  let more = true
+  while (more) {
+    more = false
+    for (const n of spec.nodes) {
+      if (waits[n.role]) continue
+      let input = false
+      let feeds = 0
+      let open = 0
+      for (const e of spec.edges) {
+        const w = waits[`edge ${e.role}`] === true
+        if (e.to === n.role && w) input = true
+        if (e.from !== n.role) continue
+        feeds++
+        if (!w) open++
+      }
+      if (!input && (feeds === 0 || open > 0 || n.crew !== undefined) && waits[coPlan[n.role] ?? ""] !== true) continue
+      waits[n.role] = true
+      for (const e of spec.edges) if (e.from === n.role || e.to === n.role) waits[`edge ${e.role}`] = true
+      more = true
+    }
+  }
+  return waits
 }
 
 /**
@@ -646,20 +683,19 @@ export function trimUnsourced(f: Pick<FactoryState, "graph" | "explore">, specs:
  */
 export const PRIORITY_JOB_BONUS = 5
 
-/** P78: a growth's relief is "small" up to this many pieces, picked up and built (agent value; report's magic numbers). */
-export const RELIEF_MAX_PIECES = 80
 /** P78: how far above other builds a relieving growth's jobs go (agent value, as `PRIORITY_JOB_BONUS`; below power's). */
 export const RELIEF_JOB_BONUS = 5
 
 /**
- * P78 (user decision in-session 2026-12-21): the build priority of a growth's jobs. A small growth of a producer that
- * runs flat out while a built consumer still lacks its item goes ahead of other builds, below power. `fx10` seed 11: the
+ * P78 (user decision in-session 2026-12-21): the build priority of a growth's jobs. A growth of a producer that runs
+ * flat out while a built consumer still lacks its item goes ahead of other builds, below power, whatever its size (user,
+ * in-session 2026-12-30, B528: 57 growths of the science rows of over 80 pieces waited, 14 min in the median, 90 at worst). `fx10` seed 11: the
  * steel column's 47-piece growth waited 3.1 game-hours behind a 2511-piece build of the same priority while the blue
  * line's engine row lacked steel 60-100% of the time.
  */
-export function growthPriority(f: { graph: FactoryState["graph"] }, node: string, pieces: number, build: number, power: number): number {
+export function growthPriority(f: { graph: FactoryState["graph"] }, node: string, build: number, power: number): number {
   const n = f.graph.nodes[node] as (typeof f.graph.nodes)[string] | undefined
-  if (pieces > RELIEF_MAX_PIECES || n === undefined || !flatOut(n)) return build
+  if (n === undefined || !flatOut(n)) return build
   for (const id of f.graph.edgeOrder) {
     const e = f.graph.edges[id]
     if (e.from !== node || e.item === undefined) continue
@@ -695,15 +731,6 @@ export function withoutBusyEdges(g: { nodes: { role: string }[]; edges: FactoryG
 export function goalPriority(g: Pick<FactoryGoal, "restores" | "hurried" | "priority" | "limits">, build: number, power: number): number {
   if (g.restores !== true && g.hurried !== true) return g.priority === true ? build + PRIORITY_JOB_BONUS : limitPriority(build, g.limits ?? 0)
   return math.min(build + math.max(RELIEF_JOB_BONUS, g.priority === true ? PRIORITY_JOB_BONUS : 0), power - 1)
-}
-
-/**
- * B501: the priority of a repair's jobs: that of a goal that restores a supply (P80), as the reconciler repairs only lines
- * that deliver nothing or too little. At the plain build priority, 194 of 2,803 repairs in 230 games stalled behind
- * urgent builds with their line cut.
- */
-export function repairPriority(build: number, power: number): number {
-  return goalPriority({ restores: true }, build, power)
 }
 
 /** The parts of a goal's build that carry job ids, and the priority of the jobs still to be made. */
@@ -822,12 +849,12 @@ export function servingPriority(f: { graph: FactoryState["graph"] }, n: LG.Logic
 
 /**
  * The priority of the jobs that make built node `n` bigger, by units or by an in-place upgrade alike (B598): how far it
- * limits science (P95), or P78's when it is small and `n` runs flat out while a consumer lacks its item; power's for power
- * and its fuel. `pieces`: how many jobs it takes. Asked before `n` counts for its new size.
+ * limits science (P95), or P78's when `n` runs flat out while a consumer lacks its item; power's for power and its fuel.
+ * Asked before `n` counts for its new size.
  */
-export function growJobPriority(f: FactoryState, n: LG.LogicalNode, pieces: number, c: Pick<Config, "factoryBuildPriority" | "powerFirstShare">): number {
+export function growJobPriority(f: FactoryState, n: LG.LogicalNode, c: Pick<Config, "factoryBuildPriority" | "powerFirstShare">): number {
   const build = c.factoryBuildPriority
-  const other = math.max(growthPriority(f, n.id, pieces, build, POWER_JOB_PRIORITY), limitPriority(build, limitOf(f, n.role)))
+  const other = math.max(growthPriority(f, n.id, build, POWER_JOB_PRIORITY), limitPriority(build, limitOf(f, n.role)))
   return servingPriority(f, n, n.role, c.powerFirstShare, POWER_JOB_PRIORITY, other)
 }
 

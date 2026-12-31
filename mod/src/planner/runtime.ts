@@ -424,6 +424,17 @@ export function canTunnel(force: LuaForce): boolean {
   return recipe !== undefined && force.recipes[recipe]?.enabled === true
 }
 
+/** P147: the longest underground belt the force can build, when it reaches farther than the slowest one. */
+export function longestHop(force: LuaForce): { underground: string; maxUnderground: number } | undefined {
+  let best = tiers()[0]
+  const least = best?.maxUnderground ?? 0
+  for (const t of tiers()) {
+    const recipe = prototypeFacts.recipeForItem(t.underground) ?? t.underground
+    if (t.maxUnderground > best.maxUnderground && force.recipes[recipe]?.enabled === true) best = t
+  }
+  return best !== undefined && best.maxUnderground > least ? { underground: best.underground, maxUnderground: best.maxUnderground } : undefined
+}
+
 /** `factionView` for faction `name` on `surface`; with `ownReserved` false, only other factions' claims. */
 export function claimView(name: string | undefined, surface: string, base: TerrainView, ownReserved = true, leavingClear = false, feeds?: Record<string, boolean>): TerrainView {
   const faction = name !== undefined ? storage.factions[name] : undefined
@@ -1251,7 +1262,7 @@ export function startBuild(entry: PlannerEntry, opts: { fuel?: { item: string; c
 /**
  * D71 (b): ghosts the electric poles among `specs` whose tiles nothing still has to be cleared from (`clearJobs`), with
  * place jobs, so they stand before the poles they replace are picked up. Poles where an obstacle or an old entity goes
- * first are left out, and those on the ground of the poles they replace (`old`; B207: another kind on the same tile);
+ * first are left out; a pole of another kind on the tile of one it replaces (`old`) is swapped in over it (`swapPole`);
  * `wait` collects those whose tiles a job is clearing (B483), for `stagedPolesPending`.
  */
 export function placeReplacementPoles(surface: LuaSurface, faction: FactionState, specs: EntitySpec[], clearJobs: JobId[], old: LuaEntity[], opts: { fuel?: { item: string; count: number }; priority?: number }, wait?: PoleWait): JobId[] {
@@ -1331,6 +1342,18 @@ function touchesLiveLine(surface: LuaSurface, faction: FactionState, spec: Entit
 }
 
 /**
+ * B633 (`norep9` seed 5387208, 168-176 min): a small pole with a medium one planned on its tile was picked up first (B207), and
+ * the sulfur row it fed had no power for 7.4 min. The job that swaps the one of `old` on `spec`'s tile into it instead.
+ */
+function swapPole(surface: LuaSurface, faction: FactionState, spec: EntitySpec, old: LuaEntity[], priority?: number): JobId | undefined {
+  const proto = prototypes.entity[spec.name]
+  if (proto.type !== "electric-pole" || proto.fast_replaceable_group === undefined) return undefined
+  const e = findEntities(surface, { type: "electric-pole", position: { x: spec.x, y: spec.y }, force: faction.force, limit: 1 })[0]
+  if (e === undefined || e.name === spec.name || e.prototype.fast_replaceable_group !== proto.fast_replaceable_group || old.indexOf(e) < 0) return undefined
+  return addUpgradeJob(faction, e, spec.name, priority)
+}
+
+/**
  * D71 (b) / B360 make before break: places the specs whose prototype type `types` accepts and whose box is clear of
  * `clearJobs`' targets and of `old` (pieces still to be picked up), as ghosts with place jobs. Returns the jobs.
  */
@@ -1372,6 +1395,12 @@ export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, spe
     const hh = (proto?.tile_height ?? 1) / 2
     const over = blocked.filter((b) => spec.x + hw > b.x1 && spec.x - hw < b.x2 && spec.y + hh > b.y1 && spec.y - hh < b.y2)
     if (over.length > 0) {
+      // B633: a pole over an old one of another kind is swapped where it stands (its wires stay): the grid is never cut.
+      const swapped = over.every((b) => b.job === undefined) ? swapPole(surface, faction, spec, old, opts.priority) : undefined
+      if (swapped !== undefined) {
+        out.push(swapped)
+        continue
+      }
       // B483: a pole waits only for open jobs. Ground under a piece that goes with the break, or whose clearing failed,
       // is left to the normal stamp.
       if (wait === undefined || proto.type !== "electric-pole" || over.some((b) => b.job === undefined)) continue
@@ -1557,11 +1586,11 @@ export function polesPending(faction: FactionState, poleJobs: JobId[], opts: { f
       pending = true
       continue
     }
-    const ghost = j.payload.kind === "place" ? j.payload.ghost : undefined
-    if (ghost === undefined || !ghost.valid || j.failure !== "missing-item") continue
+    const p = j.payload
+    if (j.failure !== "missing-item" || (p.kind !== "place" && p.kind !== "upgrade") || !(p.kind === "place" ? p.ghost : p.target).valid) continue
     pending = true
     if (game.tick - (j.finishedTick ?? 0) < POLE_RETRY_TICKS) continue
-    const id = addPlaceJob(faction, ghost, opts)
+    const id = p.kind === "place" ? addPlaceJob(faction, p.ghost, opts) : addUpgradeJob(faction, p.target, p.name, opts.priority)
     if (id !== undefined) poleJobs[i] = id
   }
   return pending
@@ -1702,14 +1731,6 @@ export function notStanding(surface: LuaSurface, faction: FactionState, specs: E
   })
 }
 
-/** B624: what closes the lines `b` is about to cut: `closes`, and of `specs` the poles on the tile of one it takes down. */
-function closing(surface: LuaSurface, faction: FactionState, b: BuildState, specs: EntitySpec[]): EntitySpec[] {
-  const poles: Record<number, boolean> = {}
-  for (const e of b.clearLast ?? []) if (e.valid && e.type === "electric-pole") poles[tkey(math.floor(e.position.x), math.floor(e.position.y))] = true
-  const over = specs.filter((s) => prototypes.entity[s.name]?.type === "electric-pole" && specTiles(s).some((k) => poles[k] === true))
-  return notStanding(surface, faction, [...(b.closes ?? []), ...over])
-}
-
 /**
  * B624: queues the pick-up of `clearLast`, ahead of other building, once `specs` can go up right after. An old pole that is
  * not in their way is ordinary work nothing waits for (as in B614). True if the stamp has to wait.
@@ -1739,7 +1760,7 @@ export function stepBuild(entry: PlannerEntry): void {
   if (faction === undefined) return
   if (b.phase === "poles") {
     if (stagedPolesPending(game.get_surface(entry.surface)!, faction, b, { fuel: b.fuel, priority: b.priority })) return
-    // The replacement poles stand, but for those on an old one's tile: the evicted ones go once the rest is cleared (B624).
+    // The replacement poles stand: the evicted ones go once the rest is cleared (B624).
     b.clearLast = [...(b.clearLast ?? []), ...(b.breakAfter ?? [])]
     b.breakAfter = undefined
     b.poleWait = undefined
@@ -1797,7 +1818,7 @@ export function stepBuild(entry: PlannerEntry): void {
     }
     if ((b.clearLast ?? []).length > 0) {
       const specs = [...partEntities(layout, built), ...(b.extraAdd ?? [])]
-      if (!partsReady(faction, entry.id, closing(surface, faction, b, specs)) || cutLines(surface, faction, b, specs)) return
+      if (!partsReady(faction, entry.id, notStanding(surface, faction, b.closes ?? [])) || cutLines(surface, faction, b, specs)) return
     }
     // B144: an own belt/splitter the plan does not want on a tile is picked up first (a different-type own ghost was
     // swept above); the retry then stamps the planned piece instead of failing ten rounds and relocating.

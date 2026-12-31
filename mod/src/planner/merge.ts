@@ -6,6 +6,7 @@
 //
 // Pure: no Factorio globals (T1: mod/unit/merge.test.ts).
 
+import { isLaneReservation } from "./claim-tags"
 import { ccw, cw, DX, DY, manhattan, tkey } from "./grid"
 import { findModule, LayoutState, pointFeeds, portRate, PortRef, Route, routeDangles, stepFeeds } from "./layout"
 import { backTo } from "./ring"
@@ -34,7 +35,8 @@ function free(layout: LayoutState, x: number, y: number): boolean {
   const k = tkey(x, y)
   // B92: nor a whole-patch mine's claim (sweep 922c77c 1264816: a merge splitter took the tile of a mine's future pole,
   // the pole's ghost never revived, and the lab cluster it linked to the plant stayed unpowered for 300 game-min).
-  return layout.occ[k] === undefined && layout.routeOcc[k] === undefined && layout.reserved[k] === undefined && layout.mine?.[k] === undefined
+  // P147: a lane kept for an unused port gives way (it finds another way out).
+  return layout.occ[k] === undefined && layout.routeOcc[k] === undefined && (layout.reserved[k] === undefined || isLaneReservation(layout.reserved[k])) && layout.mine?.[k] === undefined
 }
 
 /**

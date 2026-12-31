@@ -62,8 +62,6 @@ test("schema 2 rekeys layouts, routes, mine claims, terrain, claims and planner 
   const job = {
     layout,
     laneBase,
-    laneKeep: [oldKey(17, 27)],
-    newLaneKeep: [oldKey(18, 28)],
     queue: [] as string[],
     current: { conn: "c1" },
     pipe: { conn: "p1" },
@@ -97,7 +95,6 @@ test("schema 2 rekeys layouts, routes, mine claims, terrain, claims and planner 
   ok(brain.badPatches[0] === true, "patch ids untouched")
   ok(brain.sites[0].tiles[0] === tkey(19, 29), "site tiles rekeyed")
   ok((storage.factories.f as { radarChunks?: Record<number, boolean> }).radarChunks?.[tkey(0, 0)] === true, "radar chunks rekeyed")
-  ok(job.laneKeep[0] === tkey(17, 27) && job.newLaneKeep[0] === tkey(18, 28), "lane keeps rekeyed")
   ok(job.current === undefined && job.pipe === undefined && job.placement === undefined && job.wholePatch === undefined && job.poleJob === undefined, "transient search state dropped")
   eq(job.queue.join(","), "p1,c1", "both transient connections are queued again")
   // Idempotent: a second pass (or a fixture already new) leaves the keys unchanged.

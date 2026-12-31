@@ -100,10 +100,6 @@ function rekeyJob(job: PlanJob): void {
   rekeyLayout(job.layout)
   if (job.request !== undefined) rekeyRequest(job.request)
   if (job.laneBase !== undefined) rekeyLayout(job.laneBase)
-  const laneKeep = rekeyArray(job.laneKeep)
-  if (laneKeep !== undefined) job.laneKeep = laneKeep
-  const newLaneKeep = rekeyArray(job.newLaneKeep)
-  if (newLaneKeep !== undefined) job.newLaneKeep = newLaneKeep
   // Drop the transient search/placement state and retry its connection after the encoding change; its committed routes
   // are in `job.layout` and were rekeyed above.
   if (job.current !== undefined) {

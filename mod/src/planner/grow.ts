@@ -16,6 +16,7 @@ import { BuildParts, bystanderDiff, diffKey, entityDiff, EntitySpec, partEntitie
 import { DEFAULT_PIPELINE_EXTENT } from "./fluids"
 import { FREE, isWet, OWN, TerrainView, tkey } from "./grid"
 import { bumpLayout, claimModuleGrowth, dependentRoutes, findModule, growthEnd, LayoutState, markModule, PlacedModule, portOutside, ripRoute, unmarkModule } from "./layout"
+import { closedLanes, settleLanes } from "./lanes"
 import { cloneLayout, ConnectionRequest, fluidSegments, newRoutingJob, PlanJob, runJob } from "./plan"
 import { keepLines } from "./keep-lines"
 import { growthRouteBlockers, isMining, moduleFluidBlocker, tryExpand } from "./placement"
@@ -65,10 +66,17 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
   if (m === undefined) return failedGrowth(base, `no module ${id}`)
   let keptWhy: string | undefined
   const keep = !reclaim && keepRoutes && m.minePlan === undefined
+  // B432: a growth that closes an unused port's lane is taken only when no other way to grow is found.
+  let closing: GrowthPlan | undefined
+  const fits = (plan: GrowthPlan): boolean => {
+    if (!base.modules.some((was) => closedLanes(base, plan.layout, terrain, policy, was).length > 0)) return true
+    closing ??= plan
+    return false
+  }
   if (keep) {
     const kept = growKeepingRoutes(base, terrain, facts, policy, id, units, pole, polePrefix)
-    if (typeof kept !== "string") return kept
-    keptWhy = kept
+    if (typeof kept !== "string" && (!kept.ok || fits(kept))) return kept
+    keptWhy = typeof kept === "string" ? kept : "it closes an unused port's lane"
   }
   let first: GrowthPlan | undefined
   for (const end of growthEnds(m, reclaim)) {
@@ -100,13 +108,14 @@ export function planGrowth(base: LayoutState, terrain: TerrainView, facts: Proto
         }
         if (plan.ok) {
           plan.keptWhy = keep && !full ? `${keptWhy ?? "routes not kept"}; ripped only the routes in the way` : keptWhy
-          return plan
+          if (fits(plan)) return plan
         }
         last = plan
       }
     }
     if (last !== undefined && (first === undefined || (first.job === undefined && last.job !== undefined))) first = last
   }
+  if (closing !== undefined) return closing
   const failed = first ?? failedGrowth(base, keptWhy)
   failed.keptWhy = keptWhy
   return failed
@@ -501,6 +510,7 @@ function finishGrowth(base: LayoutState, layout: LayoutState, view: TerrainView,
     else remove.push(e)
   }
   add = add.filter((e) => !kept[diffKey(e)])
+  settleLanes(layout, view, policy)
   return { ok: true, layout, remove, add, rerouted, job }
 }
 

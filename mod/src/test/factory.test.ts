@@ -11,9 +11,9 @@ import { tkey, Vec } from "../planner/grid"
 import { planGrowth, planUpgrade } from "../planner/grow"
 import { commitModule, findModule, newLayout, PlacedModule, portTile } from "../planner/layout"
 import { FactoryGoal, getFactory, rework, startFactory } from "../strategy/factory"
-import { dropEvictedPoleGhosts, dropPlannedPoles, dropPolesFromBuilding } from "../strategy/ghost-adopt"
+import { dropEvictedPoleGhosts, dropPlannedPoles, dropPoleSwaps, dropPolesFromBuilding } from "../strategy/ghost-adopt"
 import { liftGhost, restoreGhost, restoreLifted } from "../strategy/lifted"
-import { placePendingGhosts } from "../jobs/crew"
+import { placePendingGhosts } from "../jobs/pending-ghosts"
 import { getConfig } from "../config"
 import { adoptPlannedPoles } from "../strategy/ghost-adopt"
 import { startBootstrap } from "../strategy/bootstrap"
@@ -27,7 +27,7 @@ import { polesNow, unpoweredModules } from "../planner/power"
 import { selectPolicy } from "../planner/policy"
 import { claimView, finishLines, layoutEntityKeys, PlannerEntry, pickUpLast, placeReplacementPoles, polesPending, PoleWait, stagedPolesPending, stampParts, startBuild, stepBuild, strayUnder } from "../planner/runtime"
 import { claim, complete, failJob, getJob } from "../jobs/board"
-import { addFillJob, clearJobFor } from "../jobs/faction"
+import { addFillJob, addUpgradeJob, clearJobFor } from "../jobs/faction"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { dumpEntities } from "../telemetry"
 import { stockRowWaits } from "../strategy/factory-report"
@@ -607,49 +607,54 @@ describe("M5a power and growth", () => {
     destroyFaction("b483")
   })
 
-  test("B207: an evicted pole on a new pole's tile of another kind is cleared before the ghosts", () => {
-    // b205-222: a medium pole replaced a small one on its tile. Make-before-break (D71 b) waited for the medium pole,
-    // whose ghost over the live small pole could never be revived, and the crew could not pick the small pole up under
-    // the ghost: 10 rounds, then the goal gave up its location. B624: it goes once everything else is cleared.
+  test("B207, B633: a pole planned over an evicted one of another kind is swapped where it stands, its wires kept", () => {
+    // b205-222: a ghost over the live small pole could never be revived. B207 picked the small pole up first, and what it fed
+    // had no power until the medium one stood (`norep9` seed 5387208: 7.4 min).
     const lab = createLab(16)
     const f = createFaction("b207", { position: at(lab, 0, 0), crew: 0 })
     const s = lab.surface
     const x = math.floor(lab.origin.x)
     const y = math.floor(lab.origin.y)
-    const old = s.create_entity({ name: "small-electric-pole", position: { x: x + 0.5, y: y + 0.5 }, force: f.force })!
-    const probe = s.create_entity({ name: "entity-ghost", inner_name: "medium-electric-pole", position: { x: x + 0.5, y: y + 0.5 }, force: f.force })
-    if (probe !== undefined) {
-      const [revived] = probe.revive()
-      assert(revived === undefined, "engine: a medium-pole ghost over a live small pole can't be revived")
-      if (probe.valid) probe.destroy()
-    }
+    const pole = (dx: number): LuaEntity => s.create_entity({ name: "small-electric-pole", position: { x: x + dx + 0.5, y: y + 0.5 }, force: f.force })!
+    const ends = [pole(-5), pole(5)]
+    const old = pole(0)
+    assert(ends[0].electric_network_id === ends[1].electric_network_id, "the old pole joins both ends")
     const layout = newLayout()
     layout.poles = [{ id: poleId("medium"), name: "medium-electric-pole", x, y, line: poleLineId("poles:b207:0") }]
     layout.poleLines = [{ id: poleLineId("poles:b207:0"), from: "power", to: moduleId("consumer"), poles: [poleId("medium")] }]
     const parts = { modules: [], routes: [], poles: [poleId("medium")] }
     const entry = { id: "b207", surface: s.name, force: f.force, faction: f.name, terrain: "", phase: "done", request: {}, belt: "transport-belt", job: { layout }, startTick: 0, scanTicks: 0, planTicks: 0 } as never as PlannerEntry
-    const site = s.create_entity({ name: "wooden-chest", position: { x: x + 4.5, y: y + 0.5 }, force: f.force })!
-    const b = startBuild(entry, { parts, clear: [site], breakAfter: [old], priority: 90 })
+    const b = startBuild(entry, { parts, breakAfter: [old], priority: 90 })
+    const swap = () => getJob(f.board, b.poleJobs![0])!
+    assert(b.phase === "poles" && b.poleJobs?.length === 1 && swap().payload.kind === "upgrade", `the pole is swapped (${b.phase})`)
+    assert(clearJobFor(f, old) === undefined, "not picked up")
+    // Nobody has the pole yet: it is asked for again later, and the old one stays.
+    claim(f.board, [b.poleJobs![0]], 1, game.tick)
+    failJob(f.board, b.poleJobs![0], "test", game.tick, 1, "missing-item")
     stepBuild(entry)
-    assert(b.phase === "clear" && clearJobFor(f, old) === undefined, `the small pole carries power while the ground is cleared (${b.phase})`)
-    const siteJob = clearJobFor(f, site)!
-    site.destroy()
-    claim(f.board, [siteJob], 1, game.tick)
-    complete(f.board, siteJob, 1, game.tick)
+    assert(b.phase === "poles" && old.valid, "it waits for the new pole to be made")
+    const medium = s.create_entity({ name: "medium-electric-pole", position: old.position, force: f.force, fast_replace: true, spill: false } as never)!
+    assert(!old.valid && ends[0].electric_network_id === ends[1].electric_network_id, "engine: the swapped pole keeps both wires")
     stepBuild(entry)
-    const pickUp = clearJobFor(f, old)
-    assert(pickUp !== undefined && getJob(f.board, pickUp as JobId)!.priority === SWITCH_JOB_PRIORITY, "then it goes first of all")
-    assert(s.find_entities_filtered({ ghost_name: "medium-electric-pole", force: f.force }).length === 0, "no ghost over it yet")
-    old.destroy()
-    claim(f.board, [pickUp as JobId], 1, game.tick)
-    complete(f.board, pickUp as JobId, 1, game.tick)
     stepBuild(entry)
-    const ghosts = s.find_entities_filtered({ ghost_name: "medium-electric-pole", force: f.force })
-    assert(ghosts.length === 1, `then the medium pole is ghosted (${ghosts.length}, phase ${b.phase})`)
-    assert(getJob(f.board, b.placeJobs[0])!.priority > SWITCH_JOB_PRIORITY, "and goes up before other building (B54)")
-    const [placed] = ghosts[0].revive()
-    assert(placed !== undefined, "and its ghost can be placed")
+    assert(medium.valid && clearJobFor(f, medium) === undefined, "the new pole is not picked up")
+    assert(s.count_entities_filtered({ ghost_name: "medium-electric-pole", force: f.force }) === 0 && b.placeJobs.length === 0, "nor planned again")
     destroyFaction("b207")
+  })
+
+  test("B633: an old pole is not swapped into one that another goal took out of the plan", () => {
+    const lab = createLab(16)
+    const f = createFaction("b633", { position: at(lab, 0, 0), crew: 0 })
+    const old = lab.surface.create_entity({ name: "small-electric-pole", position: at(lab, 0.5, 0.5), force: f.force })!
+    const p = old.position
+    const drop = [{ id: poleId("medium"), name: "medium-electric-pole", x: math.floor(p.x), y: math.floor(p.y), line: poleLineId("poles:b633:0") }]
+    const open = addUpgradeJob(f, old, "medium-electric-pole", 90)!
+    const failed = addUpgradeJob(f, old, "medium-electric-pole", 90)!
+    failJob(f.board, failed, "test", game.tick, 0, "missing-item")
+    const jobs = [open, failed]
+    dropPoleSwaps(f, drop, jobs)
+    assert(getJob(f.board, open)!.status === "failed" && jobs.length === 0, "the swap is called off, and not tried again")
+    destroyFaction("b633")
   })
 
   test("B624: a build that tucks a running belt underground cuts it last and closes it first", () => {
@@ -924,6 +929,45 @@ describe("M5a power and growth", () => {
     destroyFaction(faction.name)
   })
 
+  test("B635: a pending belt whose line is gone goes to the line that has the tile now", () => {
+    const lab = createLab(16)
+    const faction = createFaction(`b635-${game.tick}`, { position: at(lab, 0, 0), crew: 1, starterItems: {} })
+    const s = lab.surface
+    const x = math.floor(lab.origin.x)
+    const y = math.floor(lab.origin.y)
+    const pos = { x: x + 0.5, y: y + 0.5 }
+    const layout = newLayout()
+    const id = routeId("route:new")
+    layout.routes[id] = { id, conn: "new", item: "coal", to: { module: "m", port: "in" }, steps: [{ kind: "belt", x, y, dir: 1 }], tiles: [], spans: [], belt: "transport-belt", underground: "underground-belt", splitter: "splitter", length: 1 } as never
+    layout.routeOrder.push(id)
+    storage.factories ??= {}
+    storage.factories[faction.name] = { layout } as never
+    const ghosts = (): LuaEntity[] => s.find_entities_filtered({ ghost_name: "transport-belt", position: pos, force: faction.force })
+    const held = { name: "transport-belt", ...pos, dir: defines.direction.east, after: [], priority: 90, owner: "route:old" }
+    faction.pendingGhosts = [{ ...held }]
+    placePendingGhosts()
+    assert(ghosts().length === 1 && ghosts()[0].direction === defines.direction.east, "the new line's belt is asked for")
+    const jobs = Object.keys(faction.ghostJobs).length
+    faction.pendingGhosts = [{ ...held }]
+    placePendingGhosts()
+    assert(ghosts().length === 1 && Object.keys(faction.ghostJobs).length === jobs, "once")
+    // B519: a swap to the same belt is not stopped by the change of name.
+    ghosts()[0].destroy()
+    const splitter = s.create_entity({ name: "splitter", position: { x: x + 0.5, y: y + 1 }, direction: defines.direction.east, force: faction.force })!
+    const swap = addUpgradeJob(faction, splitter, "transport-belt", 90, pos)!
+    faction.pendingGhosts = [{ ...held, after: [swap], swap: splitter }]
+    placePendingGhosts()
+    assert(getJob(faction.board, swap)!.status === "open" && faction.pendingGhosts!.length === 1 && faction.pendingGhosts![0].owner === "route:new", "the swap goes on for the new line")
+    // Another piece than the swap's, and the splitter gone: the new line still gets its own.
+    splitter.destroy()
+    layout.routes[id].steps[0].dir = 2
+    faction.pendingGhosts = [{ ...held, after: [swap], swap: splitter }]
+    placePendingGhosts()
+    assert(ghosts().length === 1 && ghosts()[0].direction === defines.direction.south, "the new line's piece follows the ended swap")
+    delete storage.factories[faction.name]
+    destroyFaction(faction.name)
+  })
+
   test("B42: an own entity the layout does not plan under a leftover ghost is a stray to pick up; planned ones are not", () => {
     const lab = createLab(16)
     const force = labForce()
@@ -1137,27 +1181,13 @@ describe("M5a power and growth", () => {
     for (const e of partEntities(job.layout, parts)) if (belt === undefined && e.name === "transport-belt") belt = e
     assert(belt !== undefined, "a route belt")
     const clash = { name: "underground-belt", x: belt!.x, y: belt!.y, dir: belt!.dir, ioType: "input" as const, owner: "route:b144" }
-    const g: FactoryGoal = {
-      id: goalId("g144"),
-      kind: "repair",
-      status: "building",
-      nodes: [],
-      edges: [],
-      techs: [],
-      attempts: 1,
-      radius: 64,
-      createdTick: game.tick,
-      placed: 0,
-      rounds: 0,
-      growBuild: { phase: "clear", clearJobs: [], add: [belt!, clash], ghosts: [], placeJobs: [] },
-    }
     // B512 (ch10fix seed 6666666): a growth given up here is marked by its node's role, as every reader looks it up.
     addNode(f.graph, { id: moduleId("b144-dst"), role: "b512-row", kind: "module", item: "iron-plate", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "building", status: "ok", createdTick: game.tick })
-    const grow: FactoryGoal = { ...g, id: goalId("g145"), kind: "production", growth: { node: "b144-dst", units: 1 }, growBuild: { phase: "clear", clearJobs: [], add: [belt!, clash], ghosts: [], placeJobs: [] } }
-    f.goals = [g, grow]
+    const grow: FactoryGoal = { id: goalId("g145"), kind: "grow", status: "building", nodes: [], edges: [], techs: [], attempts: 1, radius: 64, createdTick: game.tick, placed: 0, rounds: 0, growth: { node: "b144-dst", units: 1 }, growBuild: { phase: "clear", clearJobs: [], add: [belt!, clash], ghosts: [], placeJobs: [] } }
+    f.goals = [grow]
     async(300)
     on_tick(() => {
-      if (g.status !== "failed" || grow.status !== "failed") return
+      if (grow.status !== "failed") return
       assert(CS.value(f.constraints, "growFails", "b512-row") === ST.GROW_MAX_FAILS, "the row is not grown again")
       assert(CS.value(f.constraints, "growFails", "b144-dst") === undefined, "nothing is stored under the node's id")
       done()

@@ -75,6 +75,14 @@ function addSteelSource(graph: { nodes: Record<string, unknown>; nodeOrder: stri
   graph.nodeOrder.push("steel-source")
 }
 
+/** P87: an upgrade starts once its parts are in stock: a chest with 20 steel furnaces. */
+function stockSteel(lab: Lab, a: Parameters<typeof addStockpile>[0]): LuaEntity {
+  const chest = lab.surface.create_entity({ name: "iron-chest", position: at(lab, 0.5, 20.5), force: a.force })!
+  chest.insert({ name: "steel-furnace", count: 20 })
+  addStockpile(a, chest)
+  return chest
+}
+
 function revive(ghosts: LuaEntity[]): number {
   let n = 0
   for (const g of ghosts) {
@@ -337,6 +345,7 @@ describe("faction conflicts", () => {
     const def = findModule(layout, moduleId("smelt"))!.canonical
     const node = { id: "smelt", role: "iron-plate>smelt", kind: "module", item: "iron-plate", lifecycle: "built", capacity: { inputs: def.rates.inputs, outputs: def.rates.outputs } } as never
     const f = { layout, graph: { nodes: { smelt: node }, nodeOrder: ["smelt"], edges: {}, edgeOrder: [] }, center: { x: ox, y: oy }, terrain: t.id, goals: [] as FactoryGoal[], nextGoal: 1, reconciler: { remedies: {} } } as never
+    stockSteel(lab, a)
     addSteelSource((f as { graph: never }).graph)
     const ctx = { faction: a, f, force, config: getConfig(), surface: s, tick: game.tick, entities: {}, waiting: [] as string[] } as never
     const said: string[] = []
@@ -394,7 +403,7 @@ describe("faction conflicts", () => {
     const capacity = m.canonical.rates
     addNode(f.graph, { id: m.id, role: "grow", kind: "module", item: "iron-plate", capacity, planned: capacity, powerW: 0, lifecycle: "built", status: "ok", createdTick: game.tick })
     addEdge(f.graph, { id: "edge", role: conn, kind: "belt", from: producer, fromPort: "port", to: consumer, toPort: "port", item: "iron-plate", plannedRate: 2, physical: [rid] })
-    // P78: the module runs flat out and a built consumer of it lacks its item, but this growth is not small.
+    // P78: the module runs flat out and a built consumer of it lacks its item: this growth goes ahead whatever its size (B528).
     f.graph.nodes[m.id].measured = { states: { working: 1 }, missing: {} } as never
     addNode(f.graph, { id: moduleId("starved"), role: "starved", kind: "module", capacity, planned: capacity, powerW: 0, lifecycle: "built", status: "ok", createdTick: game.tick, measured: { states: {}, missing: { "iron-plate": 0.6 } } } as never)
     addEdge(f.graph, { id: "relief", role: connectionId("relief"), kind: "belt", from: m.id, fromPort: "out", to: moduleId("starved"), toPort: "in", item: "iron-plate", plannedRate: 1, physical: [] })
@@ -402,7 +411,7 @@ describe("faction conflicts", () => {
     assert(started === true, f.waiting.join("; "))
     const b = f.goals[0].growBuild!
     assert(b.phase === "poles" && (b.poleJobs?.length ?? 0) > 0, "replacement pieces stage before cutover")
-    assert(b.priority === getConfig().factoryBuildPriority, `P78: a growth of more than 80 pieces (this one: 93) waits its turn (${b.priority})`)
+    assert((b.priority ?? 0) > getConfig().factoryBuildPriority, `B528: a growth of 93 pieces goes ahead of other builds (${b.priority})`)
     assert((b.breakAfter?.length ?? 0) > 0 && b.clearJobs.length === 0, "old route pickups wait")
     assert(followRoute(lab.surface, job.layout, route) === undefined, "the built line still connects with replacement ghosts present")
     assert(f.graph.edges.edge.plannedRate === 2 && f.graph.edges.edge.physical[0] === rid, "the logical edge keeps its planned rate and physical route")
@@ -439,7 +448,7 @@ describe("faction conflicts", () => {
     assert(b.failed === undefined || b.failed.length === 0, `all are placed beside what is left of the old line (${b.failed?.join("; ")})`)
     assert(lines.length > 0 && lines.every((j) => j.priority === SWITCH_JOB_PRIORITY), `the last belts go ahead of other building (${lines.map((j) => j.priority).join(",")})`)
     const furnaces = b.placeJobs.map((id) => getJob(a.board, id)!).filter((j) => j.payload.kind === "place" && j.payload.ghost.valid && j.payload.ghost.ghost_name === "stone-furnace")
-    assert(furnaces.length > 0 && furnaces.every((j) => j.priority === getConfig().factoryBuildPriority), `the new furnaces wait their turn (${furnaces.map((j) => j.priority).join(",")})`)
+    assert(furnaces.length > 0 && furnaces.every((j) => j.priority === b.priority && j.priority < SWITCH_JOB_PRIORITY), `the new furnaces go after them (${furnaces.map((j) => j.priority).join(",")})`)
   })
 
   test("B408: a build blasts a cliff under one of its pieces, not one elsewhere in a module's box", () => {
@@ -469,7 +478,7 @@ describe("faction conflicts", () => {
     assert(obstaclesUnder(s, over).length === 1, "without blasting, trees and rocks only")
   })
 
-  test("P78: a small growth of a module running flat out goes ahead of other builds", () => {
+  test("P78: a growth of a module running flat out goes ahead of other builds", () => {
     // fx10 seed 11: the steel column's 47-piece growth waited 3.1 game-hours behind a 2511-piece build of its priority.
     const lab = createLab(64)
     const a = faction(lab, "p78", 40, 0)
@@ -520,6 +529,7 @@ describe("faction conflicts", () => {
     addNode(f.graph, { ...node, id: m.id, role: "iron", item: "iron-plate", measured: { states: { ...shares, working: 0.7, idle: 0.3 }, outputs: capacity.outputs, missing: {} } } as never)
     addNode(f.graph, { ...node, id: moduleId("starved"), role: "starved", measured: { states: { ...shares, working: 0.4, starved: 0.6 }, outputs: [], missing: { "iron-plate": 0.6 } } } as never)
     addEdge(f.graph, { id: "relief", role: connectionId("relief"), kind: "belt", from: m.id, fromPort: "out", to: moduleId("starved"), toPort: "in", item: "iron-plate", plannedRate: 1, physical: [] })
+    stockSteel(lab, a)
     addSteelSource(f.graph as never)
     assert(growNow(a, f, { node: m.id, role: "iron", units: 0, have: 1, need: 2, upgrade: true }) === true, f.waiting.join("; "))
     const want = getConfig().factoryBuildPriority + 5
@@ -724,6 +734,7 @@ describe("faction conflicts", () => {
     const def = findModule(layout, moduleId("smelt"))!.canonical
     const node = { id: "smelt", role: "iron-plate>smelt", kind: "module", item: "iron-plate", lifecycle: "built", capacity: { inputs: def.rates.inputs, outputs: def.rates.outputs } } as never
     const f = { layout, graph: { nodes: { smelt: node }, nodeOrder: ["smelt"], edges: {}, edgeOrder: [] }, center: { x: ox, y: oy }, terrain: t.id, goals: [] as FactoryGoal[], nextGoal: 1, reconciler: { remedies: {} } } as never
+    stockSteel(lab, a)
     addSteelSource((f as { graph: never }).graph)
     const ctx = { faction: a, f, force, config: getConfig(), surface: s, tick: game.tick, entities: {}, waiting: [] as string[] } as never
     growNode(ctx, { key: "b338", kind: "grow", node: "smelt", why: "test" } as never, () => undefined, node, false)
@@ -786,6 +797,7 @@ describe("faction conflicts", () => {
     const def = findModule(layout, moduleId("smelt"))!.canonical
     const node = { id: "smelt", role: "iron-plate>smelt", kind: "module", item: "iron-plate", lifecycle: "built", capacity: { inputs: def.rates.inputs, outputs: def.rates.outputs } } as never
     const f = { layout, graph: { nodes: { smelt: node }, nodeOrder: ["smelt"], edges: {}, edgeOrder: [] }, center: { x: ox, y: oy }, terrain: t.id, goals: [] as FactoryGoal[], nextGoal: 1, reconciler: { remedies: {} } } as never
+    const chest = stockSteel(lab, a)
     addSteelSource((f as { graph: never }).graph)
     const ctx = { faction: a, f, force, config: getConfig(), surface: s, tick: game.tick, entities: {}, waiting: [] as string[] } as never
     growNode(ctx, { key: "b461", kind: "grow", node: "smelt", why: "test" } as never, () => undefined, node, false)
@@ -794,13 +806,14 @@ describe("faction conflicts", () => {
     assert(up !== undefined && up.swaps.length === 4, `an upgrade of 4 furnaces is started (${up?.swaps.length})`)
     const ids = g.growBuild!.clearJobs
     const min = getConfig().supplyMinTake
-    const chest = s.create_entity({ name: "iron-chest", position: at(lab, 0.5, 20.5), force: a.force })!
-    addStockpile(a, chest)
-    assert(!openJobStocked(a, ids, min), "no steel furnace in stock: it would roll back")
-    // B492: one of the four is enough.
-    chest.insert({ name: up!.swaps[0].to, count: 1 })
-    // The crew's holdings are read once per game tick.
+    // The parts it started with (P87) are gone. The crew's holdings are read once per game tick.
+    chest.clear_items_inside()
     after_ticks(1, () => {
+      assert(!openJobStocked(a, ids, min), "no steel furnace in stock: it would roll back")
+      // B492: one of the four is enough.
+      chest.insert({ name: up!.swaps[0].to, count: 1 })
+    })
+    after_ticks(2, () => {
       assert(openJobStocked(a, ids, min), "one of the four in stock")
       const before = a.board.jobs[ids[0]].priority
       g.progressTick = game.tick - getConfig().stallTicks

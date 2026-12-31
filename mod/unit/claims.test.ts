@@ -1,4 +1,5 @@
 import {
+  dropLanes,
   checkClaimOwners,
   claimInteractionTile,
   claimMineTile,
@@ -11,7 +12,6 @@ import {
   placementClaimConflict,
   poleClaimConflict,
   releaseInteractionTile,
-  releaseLaneReservation,
   releaseMineClaims,
   releaseModuleTile,
   releasePoleTile,
@@ -101,7 +101,9 @@ test("claim writes pair every add with an ownership-checked remove", () => {
   ok(releaseReservation(state, k, portTag("m1", "in")))
   ok(reserveFreeTile(state, k, laneTag(portTag("m1", "in"))), "a free tile takes a lane")
   ok(!reserveFreeTile(state, k, "lane:other"), "a reserved tile does not")
-  ok(releaseLaneReservation(state, k), "the lane goes when the plan ends")
+  dropLanes(state, (port) => port === portTag("m2", "in"))
+  ok(state.reserved[k] !== undefined, "another port's lane goes, not this one")
+  dropLanes(state, (port) => port === portTag("m1", "in"))
   eq(state.reserved[k], undefined)
 })
 

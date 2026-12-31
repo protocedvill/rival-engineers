@@ -65,7 +65,7 @@ export function trackNeglected<G extends BuildFacts>(goals: G[], faction: Neglec
     // Nothing to do for the crew: it is not kept waiting.
     if (open.length === 0 && !busy) worked = tick
     g.workedTick = worked
-    if (g.restores === true || g.kind === "repair") for (const id of open) repairs.push(id)
+    if (g.restores === true) for (const id of open) repairs.push(id)
     if (open.length > 0 && tick - worked >= wait) late.push({ goal: g.id, since: worked, jobs: open, busy: busy ? true : undefined })
   }
   if (late.length === 0) return

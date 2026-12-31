@@ -54,7 +54,11 @@ function rerouteFluid(f: Route["fluid"], facts: ProtoFacts): ConnectionRequest["
 
 /** Reconstructs the routing request without changing the connection's endpoints or transport. */
 export function rerouteConnection(r: Route, facts: ProtoFacts): ConnectionRequest {
-  return { id: r.conn, from: r.from, to: r.to, belt: r.belt, merge: r.merge !== undefined || r.mergeSplitter !== undefined || undefined, fluid: rerouteFluid(r.fluid, facts) }
+  // P147: a line with a longer underground than its belt's keeps it.
+  const own = beltTiers(facts).find((t) => t.belt === r.belt)
+  const reach = facts.entity(r.underground)?.maxUnderground
+  const longHop = r.fluid === undefined && own !== undefined && reach !== undefined && reach > own.maxUnderground ? { underground: r.underground, maxUnderground: reach } : undefined
+  return { id: r.conn, from: r.from, to: r.to, belt: r.belt, merge: r.merge !== undefined || r.mergeSplitter !== undefined || undefined, fluid: rerouteFluid(r.fluid, facts), longHop }
 }
 
 /**
