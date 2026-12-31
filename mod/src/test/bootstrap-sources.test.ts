@@ -19,7 +19,7 @@ import { moduleFurnaces } from "../strategy/factory-report"
 import { ModuleDef } from "../modules/types"
 import { tkey } from "../planner/grid"
 import { scanPatches } from "../world/resources"
-import { roomOf } from "../strategy/stage"
+import { providerLimits, roomOf } from "../strategy/stage"
 import { updateGrowRoom } from "../strategy/growth-room"
 import { getPolicy, policyIds } from "../planner/policy"
 import { markDirty, newTerrain, requestArea, stepTerrain } from "../planner/terrain"
@@ -705,6 +705,16 @@ describe("B17 material sources", () => {
     updateGrowRoom(f, lab.surface.name, policy)
     const free = f.growRoom![id].units
     assert(free > 0 && roomOf(f, id) > 0, `with open ground beside it, its expansion units count as capacity (${free})`)
+    // B641: while it is still being built, too: it can be booked for its size and that room, no more.
+    const node = f.graph.nodes[id]
+    node.lifecycle = "building"
+    node.capacity = { inputs: [], outputs: [{ item: "steel-plate", perSecond: 1 }] }
+    f.growRoom = undefined
+    assert(providerLimits(f)["steel-plate#1"] === undefined, "not looked at yet: no limit")
+    updateGrowRoom(f, lab.surface.name, policy)
+    const most = providerLimits(f)["steel-plate#1"]
+    assert(f.growRoom![id].units === free && most > 1, `placed and with room: more than its 1/s (${most})`)
+    node.capacity = { inputs: [], outputs: [] }
     // Walls all around: no growth would fit, whatever the module's shape allows.
     const r = m.rect
     for (let x = r.x - 2; x < r.x + r.w + 2; x++) for (const y of [r.y - 2, r.y + r.h + 1]) lab.surface.create_entity({ name: "stone-wall", position: { x: x + 0.5, y: y + 0.5 }, force: "neutral" })
@@ -715,6 +725,8 @@ describe("B17 material sources", () => {
     }
     updateGrowRoom(f, lab.surface.name, policy)
     assert(f.growRoom![id].units === 0 && roomOf(f, id) === 0, `walled in, they do not (${f.growRoom![id].units})`)
+    assert(providerLimits(f)["steel-plate#1"] === 0, "B641: and it can be booked for no more than it makes")
+    node.lifecycle = "built"
     f.growRoom![id].units = free
     CS.setValue((f.constraints ??= {}), "growFails", "steel-plate#1", 1)
     assert(roomOf(f, id) === 0, "after a rejected growth they do not")

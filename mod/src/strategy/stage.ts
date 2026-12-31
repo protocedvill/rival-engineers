@@ -528,7 +528,7 @@ export function designSignals(f: FactoryState): string {
   const rooms: string[] = []
   for (const id of f.graph.nodeOrder) {
     const units = f.growRoom?.[id]?.units ?? 0
-    if (units > 0 && (CS.value(f.constraints, "growFails", f.graph.nodes[id].role) ?? 0) === 0) rooms.push(`${id}:${units}`)
+    if (f.growRoom?.[id] !== undefined) rooms.push(`${id}:${(CS.value(f.constraints, "growFails", f.graph.nodes[id].role) ?? 0) === 0 ? units : 0}`)
     // P149: and by an upgrade.
     const up = f.upgradeRoom?.[id] ?? 0
     if (up > 0) rooms.push(`${id}^${string.format("%.6g", up)}`)
@@ -679,6 +679,24 @@ export function providerCaps(f: FactoryState | undefined): Record<string, number
   for (const role of CS.keys(f.constraints, "providerShort")) {
     const n = nodeByRole(f.graph, role)
     if (n !== undefined && out[role] !== undefined) out[role] = math.min(out[role], beltsCarry(f, n.id, findModule(f.layout, (n.alias ?? n.id) as never)))
+  }
+  return out
+}
+
+/**
+ * B641 (user, in-session 2026-12-31: "yes to all four"): the most each placed provider can be booked for, by role, from
+ * the moment its place is planned: what it makes at the size it was placed at, and the growth proven for it. Before, one
+ * still being built, or built and to be grown, counted as able to grow to any size: a mine placed at 1/s (B393) was booked
+ * for 8.1/s, and the second mine was only planned once it stood. A `providerShort` one is held to `providerCaps`.
+ */
+export function providerLimits(f: FactoryState | undefined): Record<string, number> {
+  const out: Record<string, number> = {}
+  if (f?.growRoom === undefined) return out
+  for (const id of f.graph.nodeOrder) {
+    const n = f.graph.nodes[id]
+    if ((n.lifecycle !== "built" && n.lifecycle !== "building") || n.item === undefined || (n.kind !== "module" && n.kind !== "outpost")) continue
+    if (CS.has(f.constraints, "providerShort", n.role) || f.retiring?.[n.role] !== undefined || findModule(f.layout, id as never) === undefined) continue
+    out[n.role] = math.max(0, spareForNode(n, 0, wellsGive(f, n))) + growableInPlace(f, id, n.item)
   }
   return out
 }

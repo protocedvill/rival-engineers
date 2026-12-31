@@ -91,6 +91,8 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
   can stop before later fields. Encode optional fields before building a key array. Pinned by the D82 cache test in
   `mod/unit/upgrade.test.ts`. `for (const x of [a, b])` with an empty `a` never reaches `b` (B560, 13 places):
   use `present(a, b)` from `shared/present.ts`; `npm run typecheck` rejects a list that may hold `undefined`.
+- **`cond ? map[key] : other` returns `other` when the entry is missing**: with a value type TSTL thinks is never nil it
+  compiles to `cond and map[key] or other`. Type the map `Record<K, V | undefined>` (B645, `build-list.ts` `stillPlanned`).
 - T1 unit tests (`mod/unit`) can only import modules that touch no Factorio globals (`game`, `defines`,
   `settings`...). Keep pure logic in such modules (e.g. `character/steering.ts`). Avoid `Math.atan2`: it becomes
   `math.atan2`, which Lua 5.3+ lacks.
