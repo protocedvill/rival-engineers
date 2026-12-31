@@ -132,6 +132,9 @@ export interface PlacementSearch {
   ci: number
   /** 2: coarse pass, then the best few per transform are refined at ±1; 1: full scan (fallback). */
   stride: number
+  /** This target's refused origins (`skipRuledOut`): the grid scanned before in this window, and the last window's radius. */
+  ruledStride?: number
+  ruledR?: number
   top: { score: number; ox: number; oy: number }[][]
   refine: { ti: number; ox: number; oy: number }[]
   ri: number
@@ -1120,6 +1123,7 @@ function egressStep(s: PlacementSearch, state: LayoutState, budget: number): num
   s.ti = 0
   s.ci = 0
   s.stride = 2
+  s.ruledStride = undefined
   s.top = []
   s.refine = []
   s.ri = -1
@@ -1149,6 +1153,8 @@ function startWindow(s: PlacementSearch, state: LayoutState, policy: LayoutPolic
   // fluid each existing fluid route carries once per placement, not per candidate.
   s.fluidRoutes ??= fluidRouteMap(state)
   const R = radii(s, policy)[s.radiusIdx]
+  s.ruledStride = undefined
+  if (s.radiusIdx === 0) s.ruledR = undefined
   // B26: an expandable module's own scored growth band (and its corridor ring) must fit in the window.
   const M = windowMargin(s, policy)
   const t = s.target!
@@ -1663,12 +1669,38 @@ function precheck(s: PlacementSearch, policy: LayoutPolicy, td: TDef, ox: number
   return undefined
 }
 
+/**
+ * B639 (user, in-session 2026-12-31): moves the cursor past origins that were refused already. A finer grid, and a wider
+ * window, is scanned only when every origin of the one before was refused, and what refuses an origin does not depend on
+ * either: with no room in the base one placement tried the same origins at up to three grids in each of its windows.
+ */
+function skipRuledOut(s: PlacementSearch, R: number, n: number): void {
+  const step = s.stride
+  const coarse = s.ruledStride !== undefined ? s.ruledStride / step : 0
+  const inner = s.ruledR ?? -1
+  while (s.ci < n * n) {
+    const i = s.ci % n
+    const j = math.floor(s.ci / n)
+    if (math.abs(j * step - R) <= inner && math.abs(i * step - R) <= inner) {
+      // To the first origin of this row past the window before.
+      s.ci += math.min(n, math.floor((R + inner) / step) + 1) - i
+    } else if (coarse > 1 && i % coarse === 0 && j % coarse === 0) s.ci++
+    else return
+  }
+}
+
 function scanStep(s: PlacementSearch, state: LayoutState, policy: LayoutPolicy): number {
   // The square of origins scanned at the current radius: its side in candidates (perf: no result table per candidate).
   const R = scanRadius(s, policy)
   const n = math.floor((2 * R + 1 - 1) / s.stride) + 1
   const td = s.tdefs[s.ti]
   const t = s.target!
+  skipRuledOut(s, R, n)
+  if (s.ci >= n * n) {
+    s.ci = 0
+    s.ti++
+    return 1
+  }
   const cx = (s.ci % n) * s.stride
   const cy = math.floor(s.ci / n) * s.stride
   const ox = t.x - R + cx - math.floor(td.def.footprint.w / 2)
@@ -1737,6 +1769,7 @@ function passEnd(s: PlacementSearch, state: LayoutState, terrain: TerrainView, p
   }
   if (s.stride > 2) {
     // Nothing feasible on the coarse grid: try the finer grid before scanning every origin.
+    s.ruledStride = s.stride
     s.stride = 2
     s.ti = 0
     s.ci = 0
@@ -1744,6 +1777,7 @@ function passEnd(s: PlacementSearch, state: LayoutState, terrain: TerrainView, p
   }
   if (s.stride === 2) {
     // Still nothing feasible on the stride-2 grid: scan every origin before widening the radius.
+    s.ruledStride = 2
     s.stride = 1
     s.ti = 0
     s.ci = 0
@@ -1769,6 +1803,7 @@ function passEnd(s: PlacementSearch, state: LayoutState, terrain: TerrainView, p
     s.phase = "done"
     if (s.trace !== undefined) finishTrace(s, state, terrain, policy)
   } else if (s.radiusIdx + 1 < radii(s, policy).length) {
+    s.ruledR = scanRadius(s, policy)
     s.radiusIdx++
     startWindow(s, state, policy)
   } else if (s.patch === undefined && s.req.def.site !== undefined && s.req.def.site !== "resource-patch" && (s.deadSites?.length ?? 0) + 1 < MAX_SITE_TARGETS) {
