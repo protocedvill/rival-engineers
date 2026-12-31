@@ -2079,6 +2079,7 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 
 | Name | Where | Value | Why | Setting? |
 |---|---|---|---|---|
+| Search states for each step of the walled-in check beside it (B279) | `planner/router.ts` `SEAL_LAG` | 4 | at 1 the check cost 7% more routing work on 40 slow plans, at 4 0.5% on 70; a walled-in port costs at most about four times its pocket. Agent guess | no |
 | How far inside its tiles a planned piece's box ends (B630) | `jobs/crew.ts` `WALL_INSET` | 0.2 | agent guess: near the real boxes (steam engine 0.25, pipe 0.2); used to see whether the pieces still to be placed would close a crew member in | no |
 | Priority of the pieces that close a cut line (B614) | `jobs/held.ts` `SWITCH_JOB_PRIORITY` | 99 | ahead of all other building (90-95), just below power (100). The user approved the order in-session 2026-12-29; the number is proposed | no |
 | Packs a minute that pass (B612) | setting `rival-engineers-factory-pass-rate` | 30 | D75's number, confirmed by the user in-session 2026-12-29; the check used the 33/min the last stage is built for | yes |
