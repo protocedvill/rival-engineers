@@ -147,25 +147,6 @@ function routeEntityParts(layout: LayoutState, only: Record<string, boolean> | u
 }
 
 /**
- * B308: tiles where a route outside `own` puts a splitter (a tap or a merge on another route's belt). A plan's build
- * holds the layout copy it planned with; the faction's layout may have tapped the plan's routes since, and the plan's
- * plain belt on such a tile is replaced there.
- */
-export function splitterTiles(layout: LayoutState, own: RouteId[]): Record<number, boolean> {
-  const skip: Record<string, boolean> = {}
-  for (const id of own) skip[id] = true
-  const out: Record<number, boolean> = {}
-  for (const id of layout.routeOrder) {
-    if (skip[id]) continue
-    const r = layout.routes[id]
-    if (r === undefined) continue
-    for (const st of r.steps) if (st.kind === "splitter") out[tkey(st.x, st.y)] = true
-    if (r.blocker !== undefined && r.blocker.kind === "splitter") out[tkey(r.blocker.x, r.blocker.y)] = true
-  }
-  return out
-}
-
-/**
  * Perf: `partEntities(layout, { modules: [], routes: [id], poles: [] })` for each of `ids`, by route id, from one pass
  * over the layout (a growth's rip took one pass over every route per route of the group).
  */
@@ -221,24 +202,6 @@ export function partEntities(layout: LayoutState, parts: BuildParts): EntitySpec
   const poles: Record<string, boolean> = {}
   for (const id of parts.poles) poles[id] = true
   for (const p of layout.poles ?? []) if (poles[p.id]) out.push({ name: p.name, x: p.x + 0.5, y: p.y + 0.5, dir: 0, owner: p.line })
-  return out
-}
-
-/**
- * B645 (`size641` seed 1459426, 278 min): the `specs` a build may still place. A line another goal has dropped meanwhile is
- * no longer in the live `layout`, but its pieces stayed in the lists of a build that was changing it: that placed a dropped
- * branch's splitter, whose open side then filled a coal belt with ore. A piece another line has taken over as it is stays.
- */
-export function stillPlanned(layout: LayoutState, specs: EntitySpec[]): EntitySpec[] {
-  const gone = (e: EntitySpec): boolean => string.sub(e.owner, 1, 6) === "route:" && layout.routes[e.owner] === undefined
-  if (!specs.some((e) => gone(e))) return specs
-  const live: Record<string, EntitySpec | undefined> = {}
-  for (const e of routeEntities(layout)) live[`${e.name}@${positionKey(e.x, e.y)}`] = e
-  const out: EntitySpec[] = []
-  for (const e of specs) {
-    const heir = gone(e) ? live[`${e.name}@${positionKey(e.x, e.y)}`] : e
-    if (heir !== undefined && heir.dir === e.dir && heir.ioType === e.ioType) out.push(heir)
-  }
   return out
 }
 

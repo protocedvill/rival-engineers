@@ -26,12 +26,13 @@ import type { FactionState } from "../jobs/types"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { ownGhostAt, stampModule } from "../modules/stamp"
 import { registerBuffer } from "../modules/buffers"
-import { allParts, BuildParts, EntitySpec, layoutTiles, partEntities, partTiles, routeEntities, splitterTiles, stillPlanned } from "./build-list"
+import { allParts, BuildParts, EntitySpec, layoutTiles, partEntities, partTiles, routeEntities } from "./build-list"
 import { beltTiers, BeltTier, tierByBelt } from "./capacity"
 import { buildGraph, FactoryGraph } from "./graph"
 import { claimed, otherClaims, otherOreFields } from "../world/claims"
 import { boxTiles, CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, OWN, Rect, ROCK, isWet, TerrainView, tkey, TREE, unionRect, UNKNOWN, Vec, WATER } from "./grid"
-import { findModule, isPoleTag, layoutMargins, LayoutState } from "./layout"
+import { findModule, isPoleTag, layoutMargins, layoutRevision, LayoutState } from "./layout"
+import { asPlanned } from "./live-plan"
 import type { LogicalGraph } from "./logical"
 import { newPlanJob, PlanJob, PlanRequest, stepPlan } from "./plan"
 import { LayoutPolicy, selectPolicy } from "./policy"
@@ -70,6 +71,8 @@ export interface BuildState {
   parts?: BuildParts
   /** B23: entities of a completed shared mine (a base module not in `parts`); ghosted after the clear. */
   extraAdd?: EntitySpec[]
+  /** B646: the revision of the plan `extraAdd` and `closes` were last read from. */
+  linesOf?: number
   /** Ghosts created (for re-planning their place jobs if jobs get dropped). */
   ghosts?: LuaEntity[]
   /** B415: tapped belts (unit numbers) and the job that swaps the tap's splitter in over each. */
@@ -978,7 +981,7 @@ export interface StampResult {
 }
 
 /** Creates some parts of a layout (modules, routes, poles) as real entities or as ghosts. */
-export function stampParts(surface: LuaSurface, force: string, layout: LayoutState, parts: BuildParts, ghost: boolean, skipBelts?: Record<number, boolean>, skipAny?: SwapSkip): StampResult {
+export function stampParts(surface: LuaSurface, force: string, layout: LayoutState, parts: BuildParts, ghost: boolean, skipAny?: SwapSkip): StampResult {
   const entities: LuaEntity[] = []
   const failed: string[] = []
   const failedSpecs: EntitySpec[] = []
@@ -1001,7 +1004,6 @@ export function stampParts(surface: LuaSurface, force: string, layout: LayoutSta
   }
   const routes: BuildParts = { modules: [], routes: parts.routes, poles: [] }
   for (const spec of partEntities(layout, routes)) {
-    if (skipBelts?.[tkey(math.floor(spec.x), math.floor(spec.y))] === true && prototypes.entity[spec.name]?.type === "transport-belt") continue
     if (skipAny !== undefined && skipSwapping(skipAny, spec)) continue
     if (ghost && liveTwin(surface, force, spec)) continue
     const e = createSpec(surface, force, spec, ghost)
@@ -1036,7 +1038,7 @@ export function stampParts(surface: LuaSurface, force: string, layout: LayoutSta
 }
 
 /** Creates a layout's modules and routes as real entities or as ghosts. */
-export function stampLayout(surface: LuaSurface, force: string, layout: LayoutState, ghost: boolean, skipBelts?: Record<number, boolean>, skipAny?: SwapSkip): StampResult {
+export function stampLayout(surface: LuaSurface, force: string, layout: LayoutState, ghost: boolean, skipAny?: SwapSkip): StampResult {
   const entities: LuaEntity[] = []
   const failed: string[] = []
   const failedSpecs: EntitySpec[] = []
@@ -1055,7 +1057,6 @@ export function stampLayout(surface: LuaSurface, force: string, layout: LayoutSt
     }
   }
   for (const spec of routeEntities(layout)) {
-    if (skipBelts?.[tkey(math.floor(spec.x), math.floor(spec.y))] === true && prototypes.entity[spec.name]?.type === "transport-belt") continue
     if (skipAny !== undefined && skipSwapping(skipAny, spec)) continue
     if (ghost && liveTwin(surface, force, spec)) continue
     const e = createSpec(surface, force, spec, ghost)
@@ -1065,21 +1066,6 @@ export function stampLayout(surface: LuaSurface, force: string, layout: LayoutSt
     } else entities.push(e)
   }
   return { entities, failed, failedSpecs }
-}
-
-/**
- * B308: tiles where the faction's current layout taps this plan's routes with a splitter the plan's own copy lacks
- * (`splitterTiles` of the routes outside the plan's parts). Empty when the plan builds on no base.
- */
-function newerSplitterTiles(entry: PlannerEntry, layout: LayoutState, built: BuildParts): Record<number, boolean> {
-  const base = entry.baseFaction !== undefined ? storage.factories?.[entry.baseFaction]?.layout : undefined
-  if (base === undefined || base === layout) return {}
-  const mine: Record<number, boolean> = {}
-  for (const id of built.routes) for (const k of layout.routes[id]?.tiles ?? []) mine[k] = true
-  const known = splitterTiles(layout, built.routes)
-  const out: Record<number, boolean> = {}
-  for (const [k] of pairs(splitterTiles(base, built.routes))) if (mine[k as number] === true && known[k as number] !== true) out[k as number] = true
-  return out
 }
 
 /**
@@ -1757,23 +1743,6 @@ function cutLines(surface: LuaSurface, faction: FactionState, b: BuildState, spe
   return waits
 }
 
-/** B645: takes the lines another goal has dropped since build `b` was planned off it (`stillPlanned`). */
-function dropGoneLines(entry: PlannerEntry, faction: FactionState, b: BuildState): void {
-  const live = storage.factories?.[faction.name]?.layout
-  if (live === undefined) return
-  const gone = b.parts?.routes.filter((r) => live.routes[r] === undefined) ?? []
-  if (gone.length > 0) {
-    b.extraAdd = [...(b.extraAdd ?? []), ...partEntities(entry.job!.layout, { modules: [], routes: gone, poles: [] })]
-    b.parts!.routes = b.parts!.routes.filter((r) => live.routes[r] !== undefined)
-  }
-  if (b.extraAdd !== undefined) {
-    const kept = stillPlanned(live, b.extraAdd)
-    if (kept.length < b.extraAdd.length) log(`[rival-engineers] plan ${entry.id}: leaves out ${b.extraAdd.length - kept.length} pieces of lines dropped since it was planned (B645)`)
-    b.extraAdd = kept
-  }
-  if (b.closes !== undefined) b.closes = stillPlanned(live, b.closes)
-}
-
 export function stepBuild(entry: PlannerEntry): void {
   const b = entry.build!
   const faction = getFaction(b.faction)
@@ -1805,7 +1774,12 @@ export function stepBuild(entry: PlannerEntry): void {
       for (const id of more) b.clearJobs.push(id)
       return
     }
-    dropGoneLines(entry, faction, b)
+    const plan = storage.factories?.[faction.name]?.layout
+    if (plan !== undefined && b.linesOf !== layoutRevision(plan)) {
+      b.linesOf = layoutRevision(plan)
+      if (b.extraAdd !== undefined) b.extraAdd = asPlanned(plan, b.extraAdd)
+      if (b.closes !== undefined) b.closes = asPlanned(plan, b.closes)
+    }
     if (b.ahead !== undefined && !laidAhead(entry, faction, b)) return
     // B138: a failed ghost must not let the plan advance to "place" and finish with a hole. Retry on the factory's build
     // round cadence (1800 ticks); the factory goal counts the rounds and relocates after `build-stuck-rounds`.
@@ -1843,15 +1817,11 @@ export function stepBuild(entry: PlannerEntry): void {
     }
     // B144: an own belt/splitter the plan does not want on a tile is picked up first (a different-type own ghost was
     // swept above); the retry then stamps the planned piece instead of failing ten rounds and relocating.
-    // B308 (b306r seed 44444, 11.2 h): the faction's layout may have tapped this plan's routes since it was planned. The
-    // tap's live splitter read as a stale piece under the plan's belt and was picked up: coal stopped reaching the steel
-    // row and the robot line, and every repair failed after. The plan's belts on those tiles are left to the tap.
-    const tapped = newerSplitterTiles(entry, layout, built)
     // eff1 seed 11: a reworked route's pieces (`extraAdd`) too: a tier swap that failed left the old piece there.
     // B380: a piece an open swap of this build still has to replace is not stale: the stamp leaves its tiles alone.
     const swapTiles = b.upgradeJobs !== undefined ? openSwapTiles(faction, b) : undefined
     const onSwap = (e: EntitySpec): boolean => swapTiles !== undefined && specTiles(e).some((k) => swapTiles[k] === true)
-    const own = [...partEntities(layout, built), ...(b.extraAdd ?? [])].filter((e) => (tapped[tkey(math.floor(e.x), math.floor(e.y))] !== true || prototypes.entity[e.name]?.type !== "transport-belt") && !onSwap(e))
+    const own = [...partEntities(layout, built), ...(b.extraAdd ?? [])].filter((e) => !onSwap(e))
     let staleQueued = false
     // Pre-soak review D1/D1b (fx1 seed 11 g85): a piece queued for pickup under one of the plan's specs is not the plan's
     // piece, even with the same name and facing (the live-twin reuse would adopt it, then its pickup would leave a hole;
@@ -1879,7 +1849,7 @@ export function stepBuild(entry: PlannerEntry): void {
       return
     }
     const skip: SwapSkip | undefined = swapTiles !== undefined ? { tiles: swapTiles, skipped: [], seen: {} } : undefined
-    const r = parts !== undefined ? stampParts(surface, entry.force, layout, parts, true, tapped, skip) : stampLayout(surface, entry.force, layout, true, tapped, skip)
+    const r = parts !== undefined ? stampParts(surface, entry.force, layout, parts, true, skip) : stampLayout(surface, entry.force, layout, true, skip)
     for (const f of r.failed) b.failed.push(`ghost ${f}`)
     b.failedSpecs = r.failedSpecs
     if (r.failed.length > 0) {
