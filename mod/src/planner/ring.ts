@@ -22,7 +22,7 @@ function joined(layout: LayoutState, r: Route): { id: string; at: number } | und
   return on !== undefined && at >= 0 ? { id: on.id, at } : undefined
 }
 
-/** `without`: a route left out. */
+/** `without`: a route left out, with what hangs on it: laying it again takes its taps, and what joined it joins nothing. */
 function beltLinks(layout: LayoutState, without?: string): BeltLinks {
   const links: BeltLinks = { taps: {}, join: {} }
   for (const id of layout.routeOrder) {
@@ -30,9 +30,9 @@ function beltLinks(layout: LayoutState, without?: string): BeltLinks {
     if (r === undefined || r.fluid !== undefined || id === without) continue
     const trunk = r.tapOf !== undefined ? layout.routes[r.tapOf] : undefined
     const at = trunk !== undefined ? tapJoinIndex(trunk, r) : -1
-    if (trunk !== undefined && at >= 0) (links.taps[trunk.id] ??= []).push({ id, at })
+    if (trunk !== undefined && at >= 0 && trunk.id !== without) (links.taps[trunk.id] ??= []).push({ id, at })
     const j = joined(layout, r)
-    if (j !== undefined) links.join[id] = j
+    if (j !== undefined && j.id !== without) links.join[id] = j
   }
   return links
 }
