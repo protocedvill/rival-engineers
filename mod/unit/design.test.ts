@@ -1,4 +1,5 @@
-import { generate, GeneratorName, miningOutpost } from "../src/modules/generators"
+import { generate, GeneratorName, miningOutpost, solarSizes } from "../src/modules/generators"
+import { expandModule } from "../src/modules/build"
 import { ModuleDef, Port } from "../src/modules/types"
 import { rateOf } from "../src/modules/rates"
 import { moduleId } from "../src/shared/ids"
@@ -441,6 +442,23 @@ test("B185: a solar field unit sustains its panels' daily average, carried throu
   const two = generate(F, "solar-field", { units: 2 })
   near(rateOf(two.rates.outputs, "electricity"), 500000, 1, "units add up")
   ok(one.requiresTech.indexOf("solar-energy") >= 0 && one.requiresTech.indexOf("electric-energy-accumulators") >= 0, `needs both techs: ${one.requiresTech.join(",")}`)
+})
+
+test("B639 (user, in-session 2026-12-30): a big solar field stands in rows close to a square and grows by whole columns", () => {
+  const most = generate(F, "solar-field", solarSizes()[solarSizes().length - 1] as never)
+  eq(`${most.footprint.w}x${most.footprint.h}`, "60x72", "40 units in four rows, not a 240x18 strip")
+  let last = 0
+  for (const s of solarSizes()) {
+    const def = generate(F, "solar-field", s as never)
+    near(rateOf(def.rates.outputs, "electricity"), 250000 * s.units, 1, `${s.units} units`)
+    if (s.units >= 3) ok(def.footprint.w <= 2 * def.footprint.h && def.footprint.h <= 2 * def.footprint.w, `${def.footprint.w}x${def.footprint.h}`)
+    ok(s.units - last <= 4, `sizes without a gap: ${last}, ${s.units}`)
+    last = s.units
+  }
+  const small = generate(F, "solar-field", { units: 8, rows: 2 } as never)
+  near(rateOf(expandModule(small, 1, F).rates.outputs, "electricity"), 2500000, 1, "one step more is a column of two units")
+  eq(small.expand!.maxUnits, 5, "up to 18 units: more asks for a third row")
+  eq(generate(F, "solar-field", { units: 40 }).footprint.w, 240, "a field saved before rows is still the one that stands")
 })
 
 /** B194: solar fields machines can make: their recipes, plus the battery chain (advanced oil, crude) and 3-input rows. */
@@ -1286,6 +1304,32 @@ test("P144: the current plan's rates are written onto the rows and belts that st
   plan.edges[0].rate = 0.5
   applyPlan(g, plan)
   near(g.edges["a"].plannedRate, 0.5, 1e-9, "and a smaller plan lowers it")
+})
+
+test("B594 (user, in-session 2026-12-30): belts the plan leaves out carry only what a port's planned belts do not bring", () => {
+  const g = newGraph()
+  const ORE = "iron-ore"
+  const mine = (id: string, makes: number): void => {
+    addNode(g, { id: moduleId(id), role: id, kind: "outpost", item: ORE, capacity: { inputs: [], outputs: [{ item: ORE, perSecond: makes }] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "ok" } as never)
+  }
+  mine("old", 15)
+  mine("small", 1)
+  mine("now", 8)
+  for (const c of ["smelter", "unused"]) addNode(g, { id: moduleId(c), role: c, kind: "module", item: "iron-plate", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built", status: "ok" } as never)
+  const feed = (from: string, to: string, rate: number): void => {
+    addEdge(g, { id: `${from}-${to}`, role: `${from}=>${to}.in-ore`, kind: "belt", item: ORE, from: moduleId(from), to: moduleId(to), toPort: "in-ore", plannedRate: rate, physical: [] } as never)
+  }
+  feed("small", "smelter", 3.9)
+  feed("old", "smelter", 3.9)
+  feed("now", "smelter", 5)
+  feed("old", "unused", 2)
+  const plan = (rate: number) => ({ nodes: [{ role: "smelter", item: "iron-plate", need: 7.5, inputs: [{ item: ORE, rate: 7.5, port: "in-ore" }] }], edges: [{ role: "now=>smelter.in-ore", rate, headroomRate: rate }, { role: "next=>smelter.in-ore", rate: 7.5 - rate, headroomRate: 0 }] })
+  const rates = (): string => ["small-smelter", "old-smelter", "now-smelter", "old-unused"].map((e) => string.format("%g", g.edges[e].plannedRate)).join(",")
+  applyPlan(g, plan(7.5))
+  eq(rates(), "0,0,7.5,2", "the planned mine brings all of it; a consumer outside the plan keeps its belt's rate")
+  applyPlan(g, plan(4))
+  eq(rates(), "1,2.5,4,2", "a planned mine that does not stand yet: the old ones carry its part, each no more than it makes")
+  eq(applyPlan(g, plan(4)).changed, 0, "the same plan again changes nothing")
 })
 
 test("B81: a retiring provider's replacement never shares the provider it replaces (newSite; vps-d68a 5480563 n18)", () => {

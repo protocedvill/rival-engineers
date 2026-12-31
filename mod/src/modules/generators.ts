@@ -2205,6 +2205,8 @@ export function waterPump(facts: ProtoFacts, p: WaterPumpParams): ModuleDef {
 export interface SolarFieldParams extends CommonParams {
   /** Units of `SOLAR_UNIT_W` × `SOLAR_UNIT_H` tiles, each 6 panels and 5 accumulators. */
   units: number
+  /** B639: rows the units stand in, one above another; `units` is a multiple of it. Absent (fields saved before it): one. */
+  rows?: number
   panel?: string
   accumulator?: string
 }
@@ -2218,11 +2220,28 @@ const SOLAR_ACCUMULATOR_ROWS = [0, 3, 5, 7, 10]
 /** B185 (proposed): most units one solar field grows to (a bigger need gets another field). */
 export const SOLAR_MAX_UNITS = 40
 
+/** B639 (user, in-session 2026-12-30): the rows that bring a field of `units` closest to a square. */
+function solarRows(units: number): number {
+  return Math.max(1, Math.floor(Math.sqrt((units * SOLAR_UNIT_W) / SOLAR_UNIT_H) + 0.5))
+}
+
+/** B639: the sizes a solar field is built in, smallest first: only whole columns, so it can grow by one. */
+export function solarSizes(): { units: number; rows: number }[] {
+  const out: { units: number; rows: number }[] = []
+  for (let units = 1; units <= SOLAR_MAX_UNITS; units++) {
+    const rows = solarRows(units)
+    if (units % rows === 0) out.push({ units, rows })
+  }
+  return out
+}
+
 /**
  * B185 (user, 2026-11-11): solar panels and accumulators, no fuel and no shore. Each unit is a column of six panels
  * (x 0-2), a walkway (x 3) and a column of five accumulators (x 4-5) with a medium pole (x 5) every 7 tiles among them (each
  * covers the panels and accumulators beside it and reaches the next unit's): 0.83 accumulators per panel carries the panels' daily average through
- * the night (`solarSustained`). The power port is the first pole. Grows by units along x.
+ * the night (`solarSustained`). The power port is the first pole. Grows by columns of units along x.
+ * B639 (`norep9b1` seed 1459426 g184-g186): 40 units side by side were a 240x18 strip, which fitted nowhere: three plans
+ * searched 100 minutes for a place. The units stand in `rows`; the poles of two rows are 4 tiles apart, within reach.
  * B194 (user, 2026-11-12: "medium poles are fine"): medium poles, not small ones, so machines can make all of a field
  * (the small pole needs wood, from trees only).
  */
@@ -2230,34 +2249,40 @@ export function solarField(facts: ProtoFacts, p: SolarFieldParams): ModuleDef {
   const panel = p.panel ?? "solar-panel"
   const accumulator = p.accumulator ?? "accumulator"
   const L = new Layout(p.belt ?? "transport-belt", p.inserter ?? "inserter", p.pole ?? "medium-electric-pole")
-  if (p.units < 1) error("solar-field: units must be ≥ 1")
+  const rows = p.rows ?? 1
+  if (p.units < 1 || rows < 1 || p.units % rows !== 0) error("solar-field: units must be a multiple of rows, both ≥ 1")
   for (let u = 0; u < p.units; u++) {
-    const x0 = u * SOLAR_UNIT_W
-    for (let k = 0; k < 6; k++) L.add(panel, x0 + 1.5, 3 * k + 1.5)
+    const x0 = Math.floor(u / rows) * SOLAR_UNIT_W
+    const y0 = (u % rows) * SOLAR_UNIT_H
+    for (let k = 0; k < 6; k++) L.add(panel, x0 + 1.5, y0 + 3 * k + 1.5)
     // The poles stand in the accumulator column (x 5), the accumulators between them: x 3 stays a walkway through the
     // whole unit. With the poles in the walkway, its stretch beside the accumulators was a sealed pocket: a member who
     // went in to build sealed itself in with the next pole and picked it up again, over and over (bench seed 3333).
-    for (const y of [2.5, 9.5, 16.5]) L.poleAt(x0 + 5.5, y)
-    for (const y of SOLAR_ACCUMULATOR_ROWS) L.add(accumulator, x0 + 5, y + 1)
+    for (const y of [2.5, 9.5, 16.5]) L.poleAt(x0 + 5.5, y0 + y)
+    for (const y of SOLAR_ACCUMULATOR_ROWS) L.add(accumulator, x0 + 5, y0 + y + 1)
   }
-  const W = SOLAR_UNIT_W * p.units
+  const W = SOLAR_UNIT_W * Math.floor(p.units / rows)
+  const H = SOLAR_UNIT_H * rows
+  // It grows while its rows stay the right number for its size; a bigger need gets another field.
+  let most = p.units
+  for (const s of solarSizes()) if (s.rows === rows && s.units > most) most = s.units
   const draft: ModuleDraft = {
-    id: `solar-field/${p.units}/${panel}/${accumulator}`,
+    id: `solar-field/${p.units}${rows > 1 ? `x${rows}` : ""}/${panel}/${accumulator}`,
     source: "generated",
     generator: "solar-field",
     provenance: "generator solar-field (Rival Engineers)",
     description: `${6 * p.units} ${panel}s, ${5 * p.units} ${accumulator}s`,
-    footprint: { w: W, h: SOLAR_UNIT_H },
+    footprint: { w: W, h: H },
     entities: L.entities,
     ports: [{ id: "power", kind: "power", pos: { x: 5.5, y: 2.5 }, dir: NORTH }],
     rotatable: true,
     mirrorable: true,
-    params: { units: p.units, panel, accumulator },
+    params: { units: p.units, rows, panel, accumulator },
     expand: {
-      unit: { footprint: { w: SOLAR_UNIT_W, h: SOLAR_UNIT_H }, entities: sliceUnit(L.entities, "x", 0, SOLAR_UNIT_W) },
+      unit: { footprint: { w: SOLAR_UNIT_W, h: H }, entities: sliceUnit(L.entities, "x", 0, SOLAR_UNIT_W) },
       axis: "x",
       insertAt: W,
-      maxUnits: Math.max(0, SOLAR_MAX_UNITS - p.units),
+      maxUnits: Math.floor((most - p.units) / rows),
     },
   }
   return finalizeModule(draft, facts)

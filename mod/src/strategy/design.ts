@@ -20,7 +20,7 @@
 import { CREW, CREW_PORT } from "./crew-stock"
 import { ProtoFacts, RecipeFacts } from "../modules/facts"
 import { encodeWells } from "../modules/generators"
-import { CHEM_ROW_MAX_PLANTS, ENGINE_CELL_MAX_COUNT, GeneratorName, OIL_MAX_UNITS, SOLAR_MAX_UNITS, smelterMaxFurnaces } from "../modules/generators"
+import { CHEM_ROW_MAX_PLANTS, ENGINE_CELL_MAX_COUNT, GeneratorName, OIL_MAX_UNITS, smelterMaxFurnaces, solarSizes } from "../modules/generators"
 import { ModuleDef, Rate } from "../modules/types"
 import type { LineLink } from "../planner/layout"
 import { availableTiers, BeltTier, decideOverflow, OverflowDecision, tierByBelt } from "../planner/capacity"
@@ -835,7 +835,7 @@ function sizes(ctx: DesignContext, gen: GeneratorName, item: string, need: numbe
   } else if (gen === "steam-block") {
     for (let b = 1; b <= 10; b++) out.push({ boilers: b, fuel: ctx.fuel, boiler: ctx.boiler, engine: ctx.engine })
   } else if (gen === "solar-field") {
-    for (let u = 1; u <= SOLAR_MAX_UNITS; u++) out.push({ units: u })
+    for (const s of solarSizes()) out.push({ ...s })
   }
   // B205 (user, 2026-11-12): medium poles everywhere once researched (a solar field has them anyway).
   if (ctx.pole !== undefined && gen !== "solar-field") for (const p of out) p.pole = ctx.pole
@@ -911,8 +911,8 @@ function sizeModule(ctx: DesignContext, gen: ModuleKind, item: string, need: num
     const capacity = outputRate(d, item)
     last = { params, def: d, capacity, short: capacity + EPS < need }
     if (!last.short) return last
-    // At its expansion cap: bigger sizes do not exist for this layout (belt lane limits).
-    if (d.expand !== undefined && d.expand.maxUnits <= 0) break
+    // At its expansion cap: bigger sizes do not exist for this layout (belt lane limits). A solar field has them, in more rows.
+    if (gen !== "solar-field" && d.expand !== undefined && d.expand.maxUnits <= 0) break
   }
   return last
 }
