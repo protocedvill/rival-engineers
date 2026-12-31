@@ -20,7 +20,7 @@
 import { CREW, CREW_PORT } from "./crew-stock"
 import { ProtoFacts, RecipeFacts } from "../modules/facts"
 import { encodeWells } from "../modules/generators"
-import { CHEM_ROW_MAX_PLANTS, ENGINE_CELL_MAX_COUNT, GeneratorName, OIL_MAX_UNITS, SOLAR_MAX_UNITS, smelterMaxFurnaces } from "../modules/generators"
+import { CHEM_ROW_MAX_PLANTS, ENGINE_CELL_MAX_COUNT, GeneratorName, OIL_MAX_UNITS, smelterMaxFurnaces, solarSizes } from "../modules/generators"
 import { ModuleDef, Rate } from "../modules/types"
 import type { LineLink } from "../planner/layout"
 import { availableTiers, BeltTier, decideOverflow, OverflowDecision, tierByBelt } from "../planner/capacity"
@@ -603,6 +603,11 @@ export interface Design {
   /** D24 remedies applied (edge role → what). */
   overflow: Record<string, string>
   errors: string[]
+  /**
+   * B594: steam blocks whose coal does not cover what they are asked for. Not an error: the plan is complete and its rates
+   * hold (`norep9b1` 1459426, 600 min: 17.6 of 17.8 MW kept every belt of the factory at its old rate).
+   */
+  powerShort: string[]
   solve: SolveResult
   /** B211: items of the generated build stock (`buildStock`): each plans as its own goal, after the production layers. */
   buildStock?: string[]
@@ -848,7 +853,7 @@ function sizes(ctx: DesignContext, gen: GeneratorName, item: string, need: numbe
   } else if (gen === "steam-block") {
     for (let b = 1; b <= 10; b++) out.push({ boilers: b, fuel: ctx.fuel, boiler: ctx.boiler, engine: ctx.engine })
   } else if (gen === "solar-field") {
-    for (let u = 1; u <= SOLAR_MAX_UNITS; u++) out.push({ units: u })
+    for (const s of solarSizes()) out.push({ ...s })
   }
   // B205 (user, 2026-11-12): medium poles everywhere once researched (a solar field has them anyway).
   if (ctx.pole !== undefined && gen !== "solar-field") for (const p of out) p.pole = ctx.pole
@@ -924,8 +929,8 @@ function sizeModule(ctx: DesignContext, gen: ModuleKind, item: string, need: num
     const capacity = outputRate(d, item)
     last = { params, def: d, capacity, short: capacity + EPS < need }
     if (!last.short) return last
-    // At its expansion cap: bigger sizes do not exist for this layout (belt lane limits).
-    if (d.expand !== undefined && d.expand.maxUnits <= 0) break
+    // At its expansion cap: bigger sizes do not exist for this layout (belt lane limits). A solar field has them, in more rows.
+    if (gen !== "solar-field" && d.expand !== undefined && d.expand.maxUnits <= 0) break
   }
   return last
 }
@@ -951,7 +956,7 @@ export function finalTotals(ctx: DesignContext, target: DesignTarget, recipes: R
     "providerFeeds", "noMerge", "ownSite", "oilGrows", "oilBooked", "oilPlanned", "depotDraw", "builtGenerators", "cluster1Max", "inlandPower", "solarPower",
     "coalDistance", "feedAsks", "noFeed", "chests"]) (c as unknown as Record<string, undefined>)[k] = undefined
   const d = design(c, target)
-  if (d.errors.length > 0) return undefined
+  if (d.errors.length > 0 || d.powerShort.length > 0) return undefined
   const rates: Record<string, number> = {}
   for (const e of d.edges) rates[e.item] = (rates[e.item] ?? 0) + e.rate
   for (const n of d.nodes) if (n.crew !== undefined && n.item !== undefined) rates[n.item] = (rates[n.item] ?? 0) + n.crew
@@ -1122,6 +1127,8 @@ interface Walk {
   edges: DesignEdge[]
   demands: Demand[]
   errors: string[]
+  /** `Design.powerShort`. */
+  powerShort: string[]
   /** A module could not be sized big enough. */
   short: boolean
   /**
@@ -2368,7 +2375,7 @@ function reuseLabArrays(ctx: DesignContext, rate: number, speed: number, packs: 
 
 function designCluster(ctx: DesignContext, target: DesignTarget, order: string[], cluster: number, clusters: number, bookedRates: Record<string, number>): Walk {
   const suffix = clusterSuffix(cluster, clusters)
-  const w: Walk = { ctx, cluster, suffix, nodes: [], edges: [], demands: [], errors: [], short: false, bookedRates }
+  const w: Walk = { ctx, cluster, suffix, nodes: [], edges: [], demands: [], errors: [], powerShort: [], short: false, bookedRates }
   const items = targetItems(target)
   const frac = clusterFraction(ctx, cluster, clusters)
   // Labs consume one of each pack per research unit: sized for the fastest pack rate at the configured unit time.
@@ -2541,6 +2548,7 @@ function designPower(ctx: DesignContext, w: Walk, extraW = 0, report?: { short: 
   const fuelDemands = [...w.demands]
   const coreUsed = { ...w.bookedRates }
   const coreErrors = w.errors.length
+  w.powerShort = []
   const coreShort = w.short
   let estimate = extraW
   for (const n of core) estimate += n.powerW
@@ -2614,7 +2622,7 @@ function designPower(ctx: DesignContext, w: Walk, extraW = 0, report?: { short: 
           feedLimits[n.role] = usable
           fuelShort = true
         } else {
-          w.errors.push(`${n.role}: fuel provides ${usable} W of ${n.need} W`)
+          w.powerShort.push(`${n.role}: fuel provides ${usable} W of ${n.need} W`)
           n.need = usable
         }
       }
@@ -3333,7 +3341,9 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
   const nodes: DesignNode[] = []
   const edges: DesignEdge[] = []
   const errors: string[] = []
+  const powerShort: string[] = []
   for (const w of walks) {
+    for (const x of w.powerShort) powerShort.push(x)
     for (const n of w.nodes) nodes.push(n)
     for (const e of w.edges) edges.push(e)
     for (const x of w.errors) errors.push(x)
@@ -3364,7 +3374,7 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
   const techs: string[] = []
   for (const n of nodes) for (const t of n.def.requiresTech) if (!ctx.researched[t] && techs.indexOf(t) < 0) techs.push(t)
   techs.sort()
-  return { target, nodes, edges, electricW: electric, clusters, techs, overflow, errors, tiers: ctx.tiers, solve: solveJob.result }
+  return { target, nodes, edges, electricW: electric, clusters, techs, overflow, errors, powerShort, tiers: ctx.tiers, solve: solveJob.result }
 }
 
 /**

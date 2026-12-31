@@ -7,6 +7,7 @@ import { onPathRequestFinished } from "./character/pathing"
 import { onEntityChanged } from "./planner/terrain"
 import { invalidateConfig } from "./config"
 import { onBufferBuilt } from "./modules/buffers"
+import { onSplitterBuilt } from "./planner/conflicts"
 import { logEntityDamaged, logEntityDeath } from "./death-log"
 import { onPostEntityDied } from "./jobs/rebuild"
 import { registerRemoteInterface } from "./remote"
@@ -57,6 +58,7 @@ for (const ev of [
       onBufferBuilt(entity)
       // P87: what is placed sizes its stock row.
       notePlacedEntity(entity)
+      onSplitterBuilt(entity)
     }
   })
 }

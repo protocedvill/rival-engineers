@@ -830,7 +830,7 @@ function designNow(ctx: Ctx, found: Record<string, boolean> = {}): Design | unde
     edges: d.edges.length,
     electricW: d.electricW,
     techs: d.techs,
-    errors: d.errors,
+    errors: [...d.errors, ...d.powerShort],
     overflow: d.overflow,
     clusters: d.clusters,
     missing: diff.missing.length,
@@ -1146,7 +1146,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     f.explore!.unsourced = held
   } else if (f.explore !== undefined) f.explore.unsourced = undefined
   const specs = GH.startable(f, sourced.specs, ctx.tick, ctx.config.stallTicks, ST.GROW_MAX_FAILS)
-  if (d.errors.length > 0) ctx.waiting.push(`design: ${d.errors.join("; ")}`)
+  if (d.errors.length + d.powerShort.length > 0) ctx.waiting.push(`design: ${[...d.errors, ...d.powerShort].join("; ")}`)
   const snapshot = selectionSnapshot(ctx.faction.name, f, specs, researchedTechs(ctx.force))
   const selection = selectGoals(snapshot.specs, snapshot.state)
   for (const reason of selection.waiting) ctx.waiting.push(reason)

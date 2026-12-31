@@ -7,7 +7,7 @@
 import { BELT_PIECES, isBelt, isDirected, isLine, isPipe, LINE_PIECES, PIPE_PIECES } from "../world/line-pieces"
 import { isPassing } from "../world/passing"
 import { LuaEntity, LuaSurface } from "factorio:runtime"
-import { addClearJob, addPlaceJob, addUpgradeJob, claimClearJob, clearJobFor } from "../jobs/faction"
+import { addClearJob, addPlaceJob, addUpgradeJob, claimClearJob, clearJobFor, FORCE_PREFIX } from "../jobs/faction"
 import { activeChanges, activeOfKind, failJob, getJob } from "../jobs/board"
 import { FactionState } from "../jobs/types"
 import { prototypeFacts } from "../modules/prototype-facts"
@@ -1124,7 +1124,8 @@ function beltOn(surface: LuaSurface, force: string, x: number, y: number): boole
  * B129 (m7c-cont12 seed 11): a merge splitter whose branch-side outlet has no belt is *meant* to have that outlet back
  * up, so the splitter sends everything down the trunk. B125's filter breaks that: with a filter, everything that is not
  * the route's item goes to the *other* (branch-side) output, where it sticks for good (B126 found and emptied it). Only
- * set the filter when something can actually leave through that side; otherwise clear it and let the dead outlet back up.
+ * set the filter when something can leave through that side, now or once the planned line there is built (B626);
+ * otherwise clear it and let the dead outlet back up.
  */
 export function tuneMergeSplitters(surface: LuaSurface, force: string, layout: LayoutState): number {
   let changed = 0
@@ -1142,11 +1143,24 @@ export function tuneMergeSplitters(surface: LuaSurface, force: string, layout: L
   return changed
 }
 
+/**
+ * B626 (`norep9` seed 7718665, 230 min; user, in-session 2026-12-30): a splitter gets its filter the moment it stands. Set
+ * only at the next measurement, coal had already run onto the sulfur line past its open output, and stayed there.
+ */
+export function onSplitterBuilt(entity: LuaEntity | undefined): void {
+  if (entity === undefined || !entity.valid || entity.type !== "splitter") return
+  const force = entity.force.name
+  if (string.sub(force, 1, FORCE_PREFIX.length) !== FORCE_PREFIX) return
+  const layout = storage.factories?.[string.sub(force, FORCE_PREFIX.length + 1)]?.layout
+  if (layout !== undefined) tuneMergeSplitters(entity.surface, force, layout)
+}
+
 /** Sets or clears one fork's filter and output priority. True when it changed. */
 function tuneFork(surface: LuaSurface, force: string, layout: LayoutState, r: Route, ms: { x: number; y: number; dir: number; x2: number; y2: number }, inner: boolean): boolean {
   const out = mergeBranchOutlet(ms)
-  const facing = inner ? layout.routes[layout.routeOcc[tkey(out.x, out.y)] ?? ""] : undefined
-  const live = (!inner || (facing !== undefined && facing.item !== r.item)) && beltOn(surface, force, out.x, out.y)
+  // B626: the planned line counts, not only a standing belt: filtered when the belt came, the splitter had already filled it.
+  const facing = layout.routes[layout.routeOcc[tkey(out.x, out.y)] ?? ""]
+  const live = inner ? facing !== undefined && facing.item !== r.item : facing !== undefined || beltOn(surface, force, out.x, out.y)
   const side = mergeTrunkSide(ms)
   let changed = false
   for (const e of findEntities(surface, { position: { x: (ms.x + ms.x2) / 2 + 0.5, y: (ms.y + ms.y2) / 2 + 0.5 }, type: "splitter", force, limit: 1 }) as LuaEntity[]) {

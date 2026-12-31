@@ -777,6 +777,12 @@ export function samePocket(s: Search, g: { x: number; y: number; dir: number; si
   return true
 }
 
+/**
+ * B279 (proposed): the tile search expands this many states for each one the seal check takes beside it. At 1 the 40
+ * sampled slow plans cost 7% more routing work, for pockets few of them had.
+ */
+const SEAL_LAG = 4
+
 /** Tile index in the window (corridor ignored), or -1 outside. */
 function sealTile(s: Search, x: number, y: number): number {
   if (x < s.x0 || y < s.y0 || x >= s.x0 + s.w || y >= s.y0 + s.h) return -1
@@ -978,7 +984,10 @@ function sealBackward(s: Search, seal: Seal, state: LayoutState, terrain: Terrai
   return work
 }
 
-/** Runs the seal check for up to `budget` states; returns the work used. */
+/**
+ * Runs the seal check for up to `budget` work, at most to `cap` states; returns the work used. At the cap the check
+ * stays open: the tile search steps it on beside itself (B279, `stepSearch`).
+ */
 function stepSeal(s: Search, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, budget: number): number {
   const seal = s.seal!
   let used = 0
@@ -1009,10 +1018,7 @@ function stepSeal(s: Search, state: LayoutState, terrain: TerrainView, policy: L
       done()
       return used
     }
-    if (seal.steps >= seal.cap) {
-      done()
-      return used
-    }
+    if (seal.steps >= seal.cap) return used
     used++
     seal.steps++
     if (fLeft <= rLeft) used += sealForward(s, seal, state, terrain, policy, seal.fq[seal.fi++])
@@ -1405,8 +1411,8 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
   const out = req.out
   let used = 0
   if (s.seal !== undefined) {
-    used += stepSeal(s, state, terrain, policy, budget)
-    if (s.seal !== undefined || s.status !== "running") return used
+    if (s.seal.steps < s.seal.cap) used += stepSeal(s, state, terrain, policy, budget)
+    if (s.status !== "running" || used >= budget || (s.seal !== undefined && s.seal.steps < s.seal.cap)) return used
   }
   if (s.coarse !== undefined) {
     used += stepCoarse(s, state, terrain, policy, budget - used)
@@ -1456,7 +1462,8 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
         // first: the tile search resumes only if the two floods meet.
         if (!s.sealFull && (w.sealCheck ?? 0) > 0 && s.status === "running") {
           s.sealFull = true
-          s.seal = newSeal(s, state, terrain, policy, math.huge)
+          if (s.seal !== undefined) s.seal.cap = math.huge
+          else s.seal = newSeal(s, state, terrain, policy, math.huge)
           if (s.seal !== undefined) return used
         }
         continue
@@ -1474,6 +1481,14 @@ export function stepSearch(s: Search, state: LayoutState, terrain: TerrainView, 
       s.status = "found"
       s.found = cur
       break
+    }
+    // B279 (user, in-session 2026-12-30): a pocket larger than the check's first cap was only found by searching the
+    // whole window (7.2M work units instead of 0.45M on seed 1212121 g308 with the cap just below its pocket). The check
+    // goes on beside the search, a state for every `SEAL_LAG` of its own.
+    if (s.seal !== undefined && s.seal.steps * SEAL_LAG < s.expansions) {
+      s.seal.cap = s.seal.steps + 1
+      used += stepSeal(s, state, terrain, policy, 1)
+      if (s.status !== "running") break
     }
     const d = cur % 4
     const t = math.floor(cur / 4)

@@ -33,6 +33,8 @@ const samples: [string, ModuleDef][] = [
   ["field", pumpjackField(F, { wells: [{ x: 0, y: 0, perSecond: 10 }, { x: 6, y: 1, perSecond: 10 }] })],
   ["robot cell", robotCell(F, { count: 2, buffer: "iron-chest", roboport: "roboport" })],
   ["solar", solarField(F, { units: 1 })],
+  ["solar rows", solarField(F, { units: 8, rows: 2 })],
+  ["solar rows grown", expandModule(solarField(F, { units: 8, rows: 2 }), 2, F)],
   ["buffer sink", bufferSink(F, { item: "plastic-bar", buffer: "iron-chest" })],
   ["solar grown", expandModule(solarField(F, { units: 1 }), 2, F)],
 ]

@@ -9,7 +9,7 @@ import { buildGraph } from "../src/planner/graph"
 import { asciiTerrain, boxTiles, FREE, keyX, keyY, TerrainView, tkey, WATER } from "../src/planner/grid"
 import { rerootInputs } from "../src/planner/orphans"
 import { bumpLayout, checkLayout, checkLayoutIndexes, commitModule, commitRoute, findModule, landsDownstream, layoutRevision, lineKey, LayoutState, newLayout, PlacedModule, pointFeeds, portApproach, portOutside, rerootTap, ripRoute, Route, unmarkModule } from "../src/planner/layout"
-import { LANE_HOP, laneWayOut, openPortEnds, placedPatch, placeNow, wholePatchCandidate } from "../src/planner/placement"
+import { LANE_HOP, laneWayOut, newPlacement, openPortEnds, placedPatch, placeNow, stepPlacement, wholePatchCandidate } from "../src/planner/placement"
 import { preparePlanDelta } from "../src/planner/plan-delta"
 import { cutsOwnTrunk, ripWithJoins } from "../src/planner/move"
 import { planReroute } from "../src/planner/reroute"
@@ -510,6 +510,33 @@ test("router: the seal check proves a boxed-in port unreachable cheaply, and cha
   eq(open.job.phase, "done", "with a gap: routed")
   eq(openPlain.job.phase, "done", "with a gap: routed without the check")
   eq(open.route.cost, openPlain.route.cost, "same route cost")
+})
+
+test("placement: with no room no origin is tried twice, and the one clearing far out is still found (user, in-session 2026-12-30)", () => {
+  const p = policy()
+  const def = sink("m", EAST)
+  const w = def.footprint.w
+  const h = def.footprint.h
+  const size = 2 * 96 + 41
+  const place1 = (hole?: { x: number; y: number }) => {
+    const rows: string[] = []
+    for (let y = 0; y < size; y++) {
+      const free = hole !== undefined && y >= hole.y - 9 && y < hole.y + h + 9
+      rows.push(free ? string.rep("?", hole.x - 9) + string.rep(".", w + 18) + string.rep("?", size - hole.x - w - 9) : string.rep("?", size))
+    }
+    const s = newPlacement({ id: "m", def, targets: {}, center: { x: 116, y: 116 }, region: { x: 0, y: 0, w: size, h: size } } as never)
+    for (let i = 0; i < 40000 && s.phase !== "done" && s.phase !== "failed"; i++) stepPlacement(s, newLayout(), asciiTerrain(rows), p, 2000)
+    return s
+  }
+  const none = place1()
+  eq(none.phase, "failed", "no room")
+  let counted = 0
+  for (const [, r] of pairs(none.rejections ?? {})) counted += r.count
+  const widest = 2 * 116 + 3
+  ok(none.candidates <= none.tdefs.length * widest * widest, `${none.candidates} tries of ${none.tdefs.length * widest * widest} origins`)
+  eq(counted, none.candidates, "every try is a different refusal")
+  const one = place1({ x: 187, y: 41 })
+  eq(one.phase, "done", `the only clearing is found (${Object.keys(one.rejections ?? {}).join(",")})`)
 })
 
 test("router: turns to reach a port that faces another way, arriving with the port's direction", () => {
