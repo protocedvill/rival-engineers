@@ -1,7 +1,6 @@
 // M7c: when a goal holds up others (goal ordering, B52/B98 growth waits) and when it no longer may. Pure: plain factory
 // state only (split out of `factory.ts`, whose compiled chunk sits at the Lua locals limit).
 
-import { isLine } from "../world/line-pieces"
 import type { BuildParts } from "../planner/build-list"
 import { rectContains, tkey } from "../planner/grid"
 import { tapTree } from "../planner/layout"
@@ -196,21 +195,10 @@ export function restoresSupplyAll(f: FactoryState, specs: GoalSpec[]): boolean[]
 }
 
 /**
- * B535 (`b532rand` seed 8646103, 13.1 h): repair g276 rerouted 15 iron routes and placed the new belts beside the old ones
- * first (B360). It stalled for want of fast belts, the next repair took it over (B379), and that queued its 3,153 old belts,
- * still carrying ore, for pick-up with the new ones unbuilt: all seven iron mines stood still for 1.7 game-hours. A repair
- * that has cut nothing yet keeps its routes, stalled or not: the old line runs, and other repairs wait for it (B180).
- */
-export function keepsOldLine(g: Pick<FactoryGoal, "kind" | "growth" | "growBuild">): boolean {
-  if (g.kind !== "repair" || g.growth !== undefined || g.growBuild?.phase !== "poles") return false
-  return (g.growBuild.breakAfter ?? []).some((e) => e.valid && isLine(e.type))
-}
-
-/**
  * B180 (m7-fresh6 seed 11, g111/g112): the parts building goals are still placing (route, module or pole-line ids), each
  * with its goal. A remedy that changed one of them under such a goal left that goal placing pieces no layout owned any
  * more (reported as orphans) and then blocked it on the new pieces; the remedy waits for the goal instead. A stalled
- * goal places nothing, so nothing waits for it (as in B52), but for a repair whose old line still runs (B535).
+ * goal places nothing, so nothing waits for it (as in B52).
  * `growing`: asked for a growth. P137: a stalled growth no longer holds the others, but its pieces stay its own: nothing
  * ends it, and it goes on when its parts come.
  */
@@ -228,7 +216,7 @@ export function placingOwners(f: FactoryState, tick: number, stallTicks: number,
 
 /** Whether what goal `g` is placing is still its own (`placingOwners`). */
 export function holdsPieces(tick: number, stallTicks: number, g: FactoryGoal, growing: boolean): boolean {
-  return g.status === "building" && (!goalStalled(tick, stallTicks, g) || keepsOldLine(g) || (growing && g.growth !== undefined))
+  return g.status === "building" && (!goalStalled(tick, stallTicks, g) || (growing && g.growth !== undefined))
 }
 
 /**
@@ -252,24 +240,6 @@ export function routeHolder(f: Pick<FactoryState, "goals" | "graph" | "layout">,
     }
   }
   return into
-}
-
-/**
- * B379 (`fx3` seed 11, 6.5-8.6 h): `placingOwners` lets a stalled goal hold nothing (B180: no repair waits forever on a
- * dead build), but the stalled goal kept building. Repair g113 rerouted 9 coal routes in place (652 pieces to pick up);
- * while the crew was busy elsewhere for `stall-ticks` it counted as stalled, repairs g134/g135 re-placed pieces of the
- * same routes, and two game-hours in g113's stamp met their ghosts ("growth blocked: planned transport-belt ghost") and
- * failed with the old pieces gone. The repair goals (a `growBuild` and no growth node) that are stalled but still hold
- * pieces of `owners`: the caller ends them before taking those pieces over.
- */
-export function stalledRepairsHolding(f: FactoryState, tick: number, stallTicks: number, owners: Record<string, boolean>): FactoryGoal[] {
-  const out: FactoryGoal[] = []
-  for (const g of f.goals) {
-    if (g.kind !== "repair" || g.growth !== undefined || g.growBuild === undefined || g.growBuild.phase === "done") continue
-    if (!goalStalled(tick, stallTicks, g) || keepsOldLine(g)) continue
-    if (g.growBuild.add.some((e) => owners[e.owner] === true)) out.push(g)
-  }
-  return out
 }
 
 /**
@@ -761,15 +731,6 @@ export function withoutBusyEdges(g: { nodes: { role: string }[]; edges: FactoryG
 export function goalPriority(g: Pick<FactoryGoal, "restores" | "hurried" | "priority" | "limits">, build: number, power: number): number {
   if (g.restores !== true && g.hurried !== true) return g.priority === true ? build + PRIORITY_JOB_BONUS : limitPriority(build, g.limits ?? 0)
   return math.min(build + math.max(RELIEF_JOB_BONUS, g.priority === true ? PRIORITY_JOB_BONUS : 0), power - 1)
-}
-
-/**
- * B501: the priority of a repair's jobs: that of a goal that restores a supply (P80), as the reconciler repairs only lines
- * that deliver nothing or too little. At the plain build priority, 194 of 2,803 repairs in 230 games stalled behind
- * urgent builds with their line cut.
- */
-export function repairPriority(build: number, power: number): number {
-  return goalPriority({ restores: true }, build, power)
 }
 
 /** The parts of a goal's build that carry job ids, and the priority of the jobs still to be made. */

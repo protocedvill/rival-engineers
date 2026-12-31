@@ -48,6 +48,20 @@ export type JobPayload =
   /** M7d (D83): fill the water tile at `position` (its top-left corner) with `item` (landfill). */
   | { kind: "fill"; surface: string; position: MapPosition; item: string }
 
+/** A line piece whose ghost waits for the jobs `after` (`FactionState.pendingGhosts`); `owner`: its route. */
+export interface PendingGhost {
+  name: string
+  x: number
+  y: number
+  dir: number
+  ioType?: "input" | "output"
+  after: JobId[]
+  priority?: number
+  owner?: string
+  /** B519: the splitter it is swapped in over. */
+  swap?: LuaEntity
+}
+
 export interface FactionState {
   /** B111: standing spots the crew could not walk to, avoided until the tick (`jobs/bad-spots.ts`). */
   badSpots?: Record<string, number>
@@ -98,7 +112,7 @@ export interface FactionState {
    * B102: entities to ghost once the listed clear jobs are over (a kept route's belt where a dropped splitter stands:
    * no ghost can go over the live splitter). `jobs/crew.ts` `placePendingGhosts` serves them.
    */
-  pendingGhosts?: { name: string; x: number; y: number; dir: number; ioType?: "input" | "output"; after: JobId[]; priority?: number; owner?: string; swap?: LuaEntity }[]
+  pendingGhosts?: PendingGhost[]
   /**
    * B144: tiles where a plan could not stamp a ghost and a retry cannot clear it (terrain, a foreign entity, a module,
    * or an overlap in the plan's own add list). The next plan for the role avoids them until `until`.

@@ -54,12 +54,12 @@ test("P131: a claim keeps the build listed as busy, a finished turn or nothing t
   eq(look(faction, [a], 96 * MIN), "g1")
 })
 
-test("P131: the jobs of a repair are listed to go first; a build that is not open is left out", () => {
+test("P131: the jobs of a build that restores a supply are listed to go first; a build that is not open is left out", () => {
   const { faction, build } = setup()
-  const goals = [build("g1", 1), build("g2", 2, { restores: true }), build("g3", 1, { status: "done" }), build("g4", 1, { kind: "repair" })]
+  const goals = [build("g1", 1), build("g2", 2, { restores: true }), build("g3", 1, { status: "done" })]
   look(faction, goals, 0)
-  eq(look(faction, goals, 30 * MIN), "g1,g2,g4")
-  eq((faction.repairJobs ?? []).join(","), [...goals[1].jobs, ...goals[3].jobs].join(","), "one that restores a supply, and one that mends a line")
+  eq(look(faction, goals, 30 * MIN), "g1,g2")
+  eq((faction.repairJobs ?? []).join(","), goals[1].jobs.join(","))
 })
 
 test("P131: the parts wanted are what the jobs lack together, and what the crafts for them lack", () => {

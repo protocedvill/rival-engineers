@@ -21,11 +21,10 @@ import { preparePlanDelta } from "../planner/plan-delta"
 import type { PlanDelta } from "../planner/plan-delta"
 import { recordDiagnostic } from "../diagnostic-events"
 import * as IDS from "../shared/ids"
-import { abandonParts, applyDiff, checkBuild, cloggedBelts, obstaclesFor, oldPieces, portSnapshot, routeCheck } from "../planner/conflicts"
-import type { BuildCheck } from "../planner/conflicts"
+import { abandonParts, applyDiff, checkBuild, cloggedBelts, obstaclesFor, oldPieces } from "../planner/conflicts"
 import { planReroute } from "../planner/reroute"
 import * as RI from "../planner/riders"
-import { CompareOptions, CompareResult, ConnectionRequest, logisticsFirst, ModuleRequest, overlongSegment, PlanEvidence, PlanRequest, portFedByOther } from "../planner/plan"
+import { CompareOptions, CompareResult, ConnectionRequest, logisticsFirst, ModuleRequest, PlanEvidence, PlanRequest, portFedByOther } from "../planner/plan"
 import * as PW from "../planner/power"
 import * as BP from "./built-poles"
 import { claimOreField, claimOwner, foreignEntitiesOn } from "../world/claims"
@@ -41,6 +40,7 @@ import * as CS from "./constraints"
 import * as FR from "./failure-rules"
 import * as NF from "./node-facts"
 import * as LF from "./lab-feed"
+import * as LFT from "./line-fault"
 import { mark } from "./milestone"
 import * as OIL from "./oil"
 import * as Arms from "./arms"
@@ -1166,7 +1166,7 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     for (const n of LG.nodesOf(f.graph)) if (n.lifecycle !== "built") allBuilt = false
     // B64: with the debug/soak infinite sink on, research is never finished: the labs still want packs, so the
     // factory must keep growing and repairing to sustain them (otherwise it idles and the sink only drains stockpiles).
-    if (allBuilt && f.stage + 1 >= stages.length && activeGoal(f, "grow") === undefined && activeGoal(f, "repair") === undefined) f.idle = ST.researchDone(ctx.force) && !ctx.config.debugInfiniteResearch
+    if (allBuilt && f.stage + 1 >= stages.length && activeGoal(f, "grow") === undefined) f.idle = ST.researchDone(ctx.force) && !ctx.config.debugInfiniteResearch
     if (allBuilt && f.stage + 1 < stages.length) {
       f.stage++
       CS.newStage(f.constraints)
@@ -1233,12 +1233,11 @@ function startGoal(ctx: Ctx, spec: GoalSpec, site?: FactoryGoal["site"], anchor?
     ctx.waiting.push(`${held}: waits for its old module to be deconstructed`)
     return false
   }
-  // B253 (bench15 seed 44444): a reroute the reconciler deferred for a plan in progress found another plan in progress
-  // each time it came back (53 plans in a row, a broken ore line for 2 game-hours). New plans wait until it has run;
-  // power and repairs do not, and the wait ends after `stall-ticks` in any case.
+  // B253, B545: a stuck build that waited for a plan in progress found another one each time it came back. New plans wait
+  // until it has had its turn; power does not, and the wait ends after `stall-ticks` in any case.
   const rw = GH.rerouteWaiting(ctx.f, ctx.tick, ctx.config.stallTicks)
-  if (rw !== undefined && spec.kind !== "power" && spec.kind !== "repair") {
-    ctx.waiting.push(`${spec.kind} waits for the reconciler's deferred reroute (${rw}; B253)`)
+  if (rw !== undefined && spec.kind !== "power") {
+    ctx.waiting.push(`${spec.kind} waits for a stuck build's turn to plan (${rw}; B253)`)
     return false
   }
   const g: FactoryGoal = {
@@ -1502,10 +1501,10 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   // growth changed the layout while it planned, and each attempt started over. Once a goal's plan has been discarded
   // so, growths wait while that goal plans again, so it can finish. Codex review: never power or its fuel (a blackout
   // costs more than another attempt).
-  // B253 (Codex review): a growth changes the layout too; it waits for a deferred reroute like a new plan.
+  // B253 (Codex review): a growth changes the layout too; it waits for a stuck build's turn like a new plan.
   const rw = GH.rerouteWaiting(ctx.f, ctx.tick, ctx.config.stallTicks)
   if (rw !== undefined && !NF.servesPower(node, gr.role)) {
-    ctx.waiting.push(`${gr.role} growth waits for the reconciler's deferred reroute (${rw}; B253)`)
+    ctx.waiting.push(`${gr.role} growth waits for a stuck build's turn to plan (${rw}; B253)`)
     return "wait"
   }
   const slow = planning(f)
@@ -1660,7 +1659,6 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     rounds: 0,
     growth: { node: gr.node, units: gr.units },
   }
-  EX.handOverStalled(ctx, changed, (o) => transitionGoal(o, "failed"))
   f.goals.push(g)
   const replacesRoutes = plan.remove.some((e) => f.layout.routes[e.owner] !== undefined)
   // B596 (review): what the whole module made, not what an earlier growth given up left of it: this one builds that too.
@@ -1731,20 +1729,6 @@ function clearObstacles(ctx: Ctx, w: { clearJobs: IDS.JobId[]; add: EntitySpec[]
     queued = true
   }
   return queued
-}
-
-/** B354: the `routes` (and those hanging off them) that break the layout's own connection rules, and what the first two break. */
-function brokenRoutes(layout: LayoutState, routes: IDS.RouteId[]): { broken: IDS.RouteId[]; first: string[] } {
-  const mine: Record<string, boolean> = {}
-  for (const rid of LO.dependentRoutes(layout, routes)) mine[rid] = true
-  const broken: IDS.RouteId[] = []
-  const first: string[] = []
-  for (const prob of LO.checkLayout(layout, { block: () => 0 } as never, (ug) => prototypes.entity[ug]?.max_underground_distance ?? 5).broken) {
-    if (mine[prob.route] !== true) continue
-    if (broken.indexOf(prob.route as IDS.RouteId) < 0) broken.push(prob.route as IDS.RouteId)
-    if (first.length < 2) first.push(`${prob.route}: ${prob.what}`)
-  }
-  return { broken, first }
 }
 
 /** Exported for tests. */
@@ -3669,8 +3653,8 @@ function relocateDepleted(ctx: Ctx, n: LogicalNode, why: string, say: (this: voi
   say("retiring: it keeps producing until its replacement is built (D55, D76)")
 }
 
-/** `waits` (B544): it only waits for another goal: no try used up, and no plan held for it (`deferred` holds plans, B253). */
-type RemedySay = (this: void, result: string, deferred?: boolean, waits?: boolean) => void
+/** `waits` (B544): it only waits for another goal: no try used up. */
+type RemedySay = (this: void, result: string, waits?: boolean) => void
 
 /** D69: one handler per remedy kind (was one ~270-line function branching on the kind and on the key's prefix). */
 const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: RemedySay) => void> = {
@@ -3770,451 +3754,10 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
     }
     growNode(ctx, r, say, n, true)
   },
-  // Repair: re-place the missing pieces of the edge's route (belt) or pole lines (power).
+  // P146: a line that does not carry what it should is a fault of the mod: said, not mended.
   repair: (ctx, r, say) => {
-    const f = ctx.f
-    const handOver = (owners: string[]): void => EX.handOverStalled(ctx, owners, (g) => transitionGoal(g, "failed"))
-    /**
-     * B88: routes `routes` (and every route tapping them) again in place, to their ports as they are now, as a repair goal:
-     * the old pieces the new routes don't reuse are picked up first, then the new ones placed. The graph keeps its edges;
-     * their physical routes follow. Returns false when no reroute was found. `verify` (B398) judges the new layout: a
-     * reason from it means the reroute would not fix what it is for, and it is not built.
-     */
-    const rerouteInPlace = (routes: IDS.RouteId[], why: string, fault: string, verify?: (this: void, layout: LayoutState, routes: IDS.RouteId[]) => string | undefined): boolean => {
-      const t = storage.terrains?.[f.terrain]
-      if (t === undefined || routes.length === 0) return false
-      const tree = LO.dependentRoutes(f.layout, routes)
-      // B180: never reroute a route another goal is still placing; try again once it is built.
-      const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build)
-      const busy = tree.find((rid) => placing[rid] !== undefined)
-      if (busy !== undefined) {
-        say(`reroute waits for ${placing[busy]} to finish placing ${busy} (B180)`, true)
-        return true
-      }
-      let all = RT.tiers()
-      const maxUg = maxUndergroundNow(ctx)
-      if (maxUg !== undefined) all = all.map((x) => ({ ...x, maxUnderground: math.min(x.maxUnderground, maxUg) }))
-      // The whole factory, with the router's detour room around it.
-      const base = policyFor(ctx.config)
-      const policy = tree.length > routes.length ? { ...base, topology: "splitter-tap" as const } : base
-      let x1 = math.huge
-      let y1 = math.huge
-      let x2 = -math.huge
-      let y2 = -math.huge
-      for (const m of f.layout.modules) {
-        x1 = math.min(x1, m.rect.x); y1 = math.min(y1, m.rect.y)
-        x2 = math.max(x2, m.rect.x + m.rect.w); y2 = math.max(y2, m.rect.y + m.rect.h)
-      }
-      for (const rid of f.layout.routeOrder) {
-        for (const k of f.layout.routes[rid].tiles) {
-          x1 = math.min(x1, keyX(k)); y1 = math.min(y1, keyY(k))
-          x2 = math.max(x2, keyX(k) + 1); y2 = math.max(y2, keyY(k) + 1)
-        }
-      }
-      const pad = policy.router.margin
-      const region: Rect = { x: x1 - pad, y: y1 - pad, w: x2 - x1 + 2 * pad, h: y2 - y1 + 2 * pad }
-      const plan = planReroute(f.layout, RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t)), prototypeFacts, policy, all[0], tree, region, undefined, RI.ridersOf(f.graph, f.layout))
-      if (!plan.ok) {
-        log(`[rival-engineers] faction ${ctx.faction.name}: B88 reroute of ${tree.join(", ")} failed: ${plan.reason}`)
-        return false
-      }
-      // B398 (`fx8` seed 11, 11.3-15.9 h): the B248 reroute came back with the same over-long segment and was built anyway,
-      // 33 times ("2 entities to pick up, 2 to build"), while every water consumer starved. A reroute that leaves the fault
-      // in place is said and not built; the remedy's tries run out instead of rebuilding forever.
-      const still = verify?.(plan.layout, plan.routes)
-      if (still !== undefined) {
-        say(`routed again, ${still}: the reroute is not built (B398)`)
-        return true
-      }
-      handOver(tree)
-      f.layout = plan.layout
-      // B278 (`acc6` seed 44444, 9.4 h): the plan is a layout-to-layout diff, so a piece the old layout had but the world
-      // lost (B102's belt back under a picked-up splitter failed) stays "unchanged" and is never placed. Three reroutes of
-      // the copper ore port each left that hole, used up the edge's remedies, and the main copper smelter starved for good.
-      // Pieces of the new routes missing from the world are built too.
-      const planned: Record<string, boolean> = {}
-      for (const s of plan.add) planned[`${s.name}@${s.x},${s.y}`] = true
-      const lost = checkBuild(ctx.surface, ctx.faction.force, plan.layout, { modules: [], routes: plan.routes, poles: [] }, undefined, ctx.faction).missing
-      let restored = 0
-      for (const s of lost) {
-        if (planned[`${s.name}@${s.x},${s.y}`] === true) continue
-        planned[`${s.name}@${s.x},${s.y}`] = true
-        plan.add.push(s)
-        restored++
-      }
-      if (restored > 0) log(`[rival-engineers] faction ${ctx.faction.name}: B278 reroute also re-places ${restored} lost piece(s) of its routes (first ${lost[0].name} at ${lost[0].x},${lost[0].y})`)
-      const reserved = ctx.faction.brain!.reserved
-      for (const k of BL.partTiles(plan.layout, { modules: [], routes: plan.routes, poles: [] })) reserved[k] = true
-      resyncReserved(ctx.faction, plan.layout)
-      RI.followRoutes(f.graph, plan.layout, plan.covered, undefined, plan.left)
-      if (plan.left !== undefined) say(`${plan.left.join(", ")} rode on the rerouted belts and found no way with them: the design plans it again (B503)`)
-      // B360 (`d98f11` seed 11, 20.3 h): picking up the whole tree before placing anything cut a mall iron trunk and
-      // every tap on it for the length of a 959-piece rebuild, and blue science fell to 0. New plain belts, pipes and
-      // poles on tiles the old pieces leave free go first (make before break, as D71 does for poles); the old pieces are
-      // picked up once those stand, then the rest is placed (a ghost can't go where a belt stands).
-      const old = oldPieces(ctx.surface, ctx.faction, plan.remove)
-      // B501: a reroute that waits behind other builds leaves the line cut once its old pieces are gone (g113: 487 pieces
-      // of the main ore trunk).
-      const priority = GH.repairPriority(ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY)
-      const clearJobs: IDS.JobId[] = []
-      // B296: bootstrap sites (a depot's chests) standing where the new pieces go make way, as for a growth.
-      const under: Record<number, boolean> = {}
-      for (const sp of plan.add) under[tkey(math.floor(sp.x), math.floor(sp.y))] = true
-      for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${tree[0]} (B296)`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, priority))
-      const poleWait: RT.PoleWait = { specs: [], blockers: [] }
-      const early = RT.placeBeforeBreak(ctx.surface, ctx.faction, plan.add, clearJobs, old, RT.beforeBreak, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority }, poleWait)
-      // B614: the old pieces go in the order `updateGrowing` gives them, also when nothing could be placed first.
-      const staged = early.length > 0 || poleWait.specs.length > 0 || old.length > 0
-      const g: FactoryGoal = {
-        id: IDS.goalId(`g${f.nextGoal++}`),
-        kind: "repair",
-        status: "building",
-        nodes: [],
-        edges: [],
-        techs: [],
-        attempts: 1,
-        radius: 0,
-        createdTick: ctx.tick,
-        plannedTick: ctx.tick,
-        placed: 0,
-        rounds: 0,
-        reason: why,
-        growBuild: staged
-          ? { phase: "poles", clearJobs, add: plan.add, ghosts: [], placeJobs: [], poleJobs: early, poleWait, breakAfter: old, priority }
-          : { phase: clearJobs.length > 0 ? "clear" : "place", clearJobs, add: plan.add, ghosts: [], placeJobs: [], priority, cut: true },
-      }
-      f.goals.push(g)
-      EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, plan.layout, RT.getPlannerEntry, plan.add)
-      say(`${fault}: goal ${g.id} reroutes ${tree.length} routes in place (${plan.remove.length} entities to pick up, ${plan.add.length} to build, ${early.length} of them before the pick-up) (B83, B88, B360)`)
-      return true
-    }
-    /**
-     * The pieces `check` found wrong (missing, misdirected, stale, intruders) and `clogged`'s belts are re-placed by a
-     * repair goal (or it waits for the goal still placing them, B180). B385: the shared-port repair uses it too.
-     */
-    const repairPieces = (check: BuildCheck, clogged: { spec: EntitySpec; entity: LuaEntity }[]): void => {
-      // B52: a belt facing the wrong way is picked up first, then placed as planned (a ghost on the live one never revives).
-      // B56: so are the faction's own stale belt pieces standing where a missing route piece goes.
-      // B180: pieces another goal is still placing are its own to place: re-placing them too raced it for the same tiles.
-      const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build)
-      const busy = [...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec), ...clogged.map((c) => c.spec)].find((x) => placing[x.owner] !== undefined)
-      if (busy !== undefined) {
-        say(`waits for ${placing[busy.owner]} to finish placing ${busy.owner} (B180)`, undefined, true)
-        return
-      }
-      handOver([...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec), ...clogged.map((c) => c.spec)].map((x) => x.owner))
-      const clearJobs: IDS.JobId[] = []
-      // B454 (`wr29` seed 5387208, 11.3-14.3 h): emptying a belt takes it out of a line that starves. At the plain build
-      // priority its 74 belts waited hours behind urgent builds with belts in stock: it goes ahead like any goal that
-      // restores a supply (P80).
-      // B501 (`xx95fix` seed 555555, 7.7-9.7 h): so does every repair, missing pieces too.
-      const priority = GH.repairPriority(ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY)
-      // B370 (`b368` seed 3333, 9.6-10.1 h): a clear job another goal already scheduled is waited for too. A repair that only
-      // added jobs for entities without one went straight to placing over a stale splitter the previous repair's job had
-      // not picked up yet; two repairs in a row placed nothing for 10 rounds each and steel had no iron for 30 game-min.
-      for (const w of check.misdirected) clearJobs.push(JF.claimClearJob(ctx.faction, w.entity, priority))
-      for (const s of check.stale) for (const e of s.entities) clearJobs.push(JF.claimClearJob(ctx.faction, e, priority))
-      // B306: a ghost intruder has nothing to mine: it is removed at once. B310: the log below reads the first one's
-      // position, so it is taken before (reading a destroyed ghost killed the game: b309r seed 44444, 7.7 h).
-      const firstIntruder = check.intruders.length > 0 ? `${check.intruders[0].position.x},${check.intruders[0].position.y}` : ""
-      for (const e of check.intruders) if (e.type === "entity-ghost") e.destroy()
-      else clearJobs.push(JF.claimClearJob(ctx.faction, e, priority))
-      for (const c of clogged) clearJobs.push(JF.claimClearJob(ctx.faction, c.entity, priority))
-      // B345: bootstrap sites (live or retired) standing where the pieces go make way first, as for a reroute (B296).
-      const under: Record<number, boolean> = {}
-      for (const sp of [...check.missing, ...check.misdirected.map((w) => w.spec), ...check.stale.map((x) => x.spec)]) under[tkey(math.floor(sp.x), math.floor(sp.y))] = true
-      for (const e of evictSites(ctx.faction, ctx.surface, under, `repair of ${r.edge ?? r.key} (B345)`)) clearJobs.push(JF.claimClearJob(ctx.faction, e, priority))
-      const g: FactoryGoal = {
-        id: IDS.goalId(`g${f.nextGoal++}`),
-        kind: "repair",
-        status: "building",
-        nodes: [],
-        edges: [],
-        techs: [],
-        attempts: 1,
-        radius: 0,
-        createdTick: ctx.tick,
-        plannedTick: ctx.tick,
-        placed: 0,
-        rounds: 0,
-        reason: r.why,
-        // B101: the missing pieces too go through the clear phase (trees in their way are cleared before their ghosts).
-        growBuild: { phase: "clear", clearJobs, add: [...check.misdirected.map((w) => w.spec), ...check.stale.map((s) => s.spec), ...check.missing, ...clogged.map((c) => c.spec)], ghosts: [], placeJobs: [], priority, cut: true },
-      }
-      f.goals.push(g)
-      let turned = check.misdirected.length > 0 ? `, turns ${check.misdirected.length} facing the wrong way (first ${check.misdirected[0].spec.name} at ${check.misdirected[0].spec.x},${check.misdirected[0].spec.y})` : ""
-      if (check.stale.length > 0) turned += `, picks up stale belts under ${check.stale.length} (first ${check.stale[0].spec.name} at ${check.stale[0].spec.x},${check.stale[0].spec.y} over ${check.stale[0].entities[0].name})`
-      if (check.intruders.length > 0) turned += `, picks up ${check.intruders.length} underground(s) inside its underground spans (first at ${firstIntruder}) (B95)`
-      if (clogged.length > 0) turned += `, empties ${clogged.length} belt(s) of ${clogged[0].spec.owner} holding a foreign item or another input on both lanes (first at ${clogged[0].spec.x},${clogged[0].spec.y}) (B107, B124)`
-      if (check.orphans.length > 0) turned += `, ${check.orphans.length} of them ghosts no job builds (first ${check.orphans[0].name} at ${check.orphans[0].x},${check.orphans[0].y})`
-      say(`goal ${g.id} re-places ${check.missing.length} entities${turned}`)
-    }
-    // B140: several feeds share one consumer port. Reroute the whole merge tree once instead of repairing each feed
-    // into "nothing missing".
-    if (r.key.indexOf("shared:") === 0) {
-      const rep = r.edge !== undefined ? f.graph.edges[r.edge] : undefined
-      if (rep === undefined) return
-      if (planning(f) !== undefined) {
-        say("the shared port reroutes after the current plan", true)
-        return
-      }
-      const routes: IDS.RouteId[] = []
-      for (const id of f.graph.edgeOrder) {
-        const o = f.graph.edges[id]
-        if (o === undefined || o.kind !== "belt" || o.to !== rep.to || o.toPort !== rep.toPort || o.item !== rep.item) continue
-        for (const rid of o.physical) if (f.layout.routes[rid] !== undefined && routes.indexOf(IDS.routeId(rid)) < 0) routes.push(IDS.routeId(rid))
-      }
-      // B385 (`fx5` seed 11, 6.8-8.2 h): every feed of n60's ore port read full at its producer and empty at n60. Old
-      // underground ends a tier rework had swapped fast stood inside the merged trunk's underground spans and took their
-      // pairing. This remedy only rerouted the tree in place: the layout was right, so the reroutes placed nothing (g127: 0
-      // entities) while the edge check that finds such intruders (B95) never ran for a shared port. The merge tree's
-      // pieces are checked against the world first, as one edge's would be.
-      const rc = routeCheck(f.layout, routes)
-      const world = checkBuild(ctx.surface, ctx.faction.force, f.layout, { modules: [], routes: rc.routes, poles: [] }, rc.only, ctx.faction)
-      if (world.missing.length > 0 || world.misdirected.length > 0 || world.stale.length > 0 || world.intruders.length > 0) {
-        repairPieces(world, [])
-        return
-      }
-      // B340 (b338r seed 3333, 13.2-14.3 h): copper plates on both lanes of two science lines' iron feeds held their ports
-      // full while the assemblers starved; the shared-port remedy rerouted the same 10 routes in place five times (0 to
-      // pick up, 0 to build), as a reroute cannot empty a belt. Belts holding a foreign item are emptied first (B107/B124).
-      if (rep.toPort !== undefined) {
-        const to = LG.connectModule(f.graph, rep.to, (id: string) => LO.findModule(f.layout, id) !== undefined) ?? rep.to
-        const clog = cloggedBelts(ctx.surface, ctx.faction.force, f.layout, to, rep.toPort, routes)
-        if (clog.length > 0) {
-          const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build)
-          const busy = clog.find((c) => placing[c.spec.owner] !== undefined)
-          if (busy !== undefined) {
-            say(`waits for ${placing[busy.spec.owner]} to finish placing ${busy.spec.owner} (B180)`, undefined, true)
-            return
-          }
-          handOver(clog.map((c) => c.spec.owner))
-          const clearJobs: IDS.JobId[] = []
-          // B454: ahead of other builds, as above.
-          const priority = GH.repairPriority(ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY)
-          for (const c of clog) clearJobs.push(JF.claimClearJob(ctx.faction, c.entity, priority))
-          const g: FactoryGoal = {
-            id: IDS.goalId(`g${f.nextGoal++}`),
-            kind: "repair",
-            status: "building",
-            nodes: [],
-            edges: [],
-            techs: [],
-            attempts: 1,
-            radius: 0,
-            createdTick: ctx.tick,
-            plannedTick: ctx.tick,
-            placed: 0,
-            rounds: 0,
-            reason: r.why,
-            growBuild: { phase: "clear", clearJobs, add: clog.map((c) => c.spec), ghosts: [], placeJobs: [], priority, cut: true },
-          }
-          f.goals.push(g)
-          say(`goal ${g.id} empties ${clog.length} belt(s) holding a foreign item or another input on both lanes (first ${clog[0].spec.owner} at ${clog[0].spec.x},${clog[0].spec.y}) (B340, B107, B124)`)
-          return
-        }
-      }
-      // B614 (`power613` seed 7718665, 9.5 h): the copper smelter's only ore belt, whole and as planned, was laid again
-      // (835 pieces) and science stood still for an hour. 331 of the 488 such reroutes in 609 games took up belts that
-      // still delivered. The same rules lay the same line again, so belts that stand as planned, land at the port and
-      // still bring items stay. Only a fault in the layout, or nothing arriving at all, is a reason to lay them again.
-      let astray = 0
-      let arrives = 0
-      for (const id of f.graph.edgeOrder) {
-        const o = f.graph.edges[id]
-        if (o === undefined || o.kind !== "belt" || o.to !== rep.to || o.toPort !== rep.toPort || o.item !== rep.item) continue
-        // A reading of the belts before their last rebuild says nothing.
-        if (!LG.readTooEarly(o)) arrives = math.max(arrives, o.measuredRate ?? 0)
-        const to = LG.connectModule(f.graph, o.to, (m: string) => LO.findModule(f.layout, m) !== undefined) ?? o.to
-        if (o.toPort !== undefined && !LO.routesLand(f.layout, o.physical, { module: to, port: o.toPort })) astray++
-      }
-      const { broken, first } = brokenRoutes(f.layout, routes)
-      if (astray === 0 && broken.length === 0 && arrives > 0) {
-        say("nothing missing: its belts stand as planned and still deliver, so they stay (B614)")
-        return
-      }
-      const fault = astray > 0 ? `${astray} of its feeds do not reach the port in the layout` : broken.length > 0 ? `${broken.length} route(s) break the layout's connection rules (${first.join("; ")})` : "nothing arrives though its belts stand as planned"
-      if (rerouteInPlace(routes, r.why, fault)) return
-      say("could not reroute the shared port")
-      return
-    }
-    const e = f.graph.edges[r.edge!]
-    if (e === undefined) return
-    const parts: BuildParts = { modules: [], routes: [], poles: [] }
-    if (e.kind === "power") {
-      // B282 (`acc7` seed 44444, 10 h): four pole islands (55 machines unpowered) hung off the grid through poles of
-      // *other* lines the world had lost (gaps of 10-18 tiles, no ghosts). Only this edge's own line was checked, so every
-      // repair said "nothing missing (the layout's poles reach it)". A power repair re-places every lost layout pole.
-      for (const p of f.layout.poles ?? []) parts.poles.push(p.id)
-    } else {
-      for (const rid of e.physical) if (f.layout.routes[rid] !== undefined) parts.routes.push(IDS.routeId(rid))
-      // M7c.8: a fluid route's pump poles are part of it (plan deltas before the fix never built them).
-      for (const p of f.layout.poles ?? []) if (e.physical.some((rid) => p.line === LO.pumpPoleLine(rid))) parts.poles.push(p.id)
-    }
-    // M7c.8: with the splitters other routes stand on its tiles (`routeCheck`).
-    let only: ((this: void, s: EntitySpec) => boolean) | undefined
-    if (e.kind === "belt") {
-      const rc = routeCheck(f.layout, parts.routes)
-      parts.routes = rc.routes
-      only = rc.only
-    }
-    const check = checkBuild(ctx.surface, ctx.faction.force, f.layout, parts, only, ctx.faction)
-    let clogged: { spec: EntitySpec; entity: LuaEntity }[] = []
-    if (e.kind === "power") {
-      // B47: built modules' own poles carry the network too (a completed mine's poles linked two new modules): missing
-      // ones are re-placed like line poles. Never their machines (D49).
-      const built: BuildParts = { modules: [], routes: [], poles: [] }
-      for (const n of LG.nodesOf(f.graph)) if (n.lifecycle === "built" && LO.findModule(f.layout, n.id) !== undefined) built.modules.push(n.id)
-      const own = checkBuild(ctx.surface, ctx.faction.force, f.layout, built, (s) => prototypes.entity[s.name]?.type === "electric-pole", ctx.faction)
-      for (const s of own.missing) check.missing.push(s)
-      for (const s of own.orphans) check.orphans.push(s)
-    } else if (e.kind === "belt") {
-      // B201 (`m7-b199` seed 3333, min 104-194): the belts inside the edge's two modules carry its items too. An abandoned
-      // growth (B20/B138) had already picked up the mall smelter's tail; the route stood whole to the moved port, the
-      // reconciler found "nothing missing" for 90 game-min and research stopped. Missing belt and pipe pieces of either module are
-      // re-placed like route pieces; never its machines (D49).
-      const ends: BuildParts = { modules: [], routes: [], poles: [] }
-      const inLayout = (id: string): boolean => LO.findModule(f.layout, id) !== undefined
-      for (const node of present(e.from, e.to)) {
-        const id = LG.connectModule(f.graph, node, inLayout) ?? node
-        if (inLayout(id) && f.graph.nodes[id]?.lifecycle === "built" && ends.modules.indexOf(id) < 0) ends.modules.push(id)
-      }
-      const lines = checkBuild(ctx.surface, ctx.faction.force, f.layout, ends, (sp) => RT.isLine(prototypes.entity[sp.name]?.type), ctx.faction)
-      for (const sp of lines.missing) check.missing.push(sp)
-    }
-    if (check.missing.length === 0 && check.misdirected.length === 0 && check.stale.length === 0 && check.intruders.length === 0) {
-      // B83: every entity stands, but the edge's routes do not bring items to the consumer's port in the layout (a
-      // side-load stub onto a trunk that is gone). Its own routes are dropped (belts picked up) with the edge, and the
-      // design plans the connection again.
-      if (e.kind === "belt" && check.conflicts.length === 0 && e.toPort !== undefined) {
-        const inLayout = (id: string): boolean => LO.findModule(f.layout, id) !== undefined
-        const to = LG.connectModule(f.graph, e.to, inLayout) ?? e.to
-        if (!LO.routesLand(f.layout, e.physical, { module: to, port: e.toPort })) {
-          const own: IDS.RouteId[] = []
-          for (const rid of e.physical) {
-            const r = f.layout.routes[rid]
-            if (r === undefined || r.conn !== e.role) continue
-            own.push(IDS.routeId(rid))
-            // B313: the edge's own route aimed at another module's port (an old B289 re-root) is rerouted to the edge's.
-            if (r.to.module !== to || r.to.port !== e.toPort) {
-              log(`[rival-engineers] faction ${ctx.faction.name}: B313 ${rid} went to ${r.to.module}.${r.to.port}; rerouted to ${to}.${e.toPort}`)
-              r.to = { module: to, port: e.toPort }
-            }
-          }
-          // B88 (soak vps-b85-r1264816): the routes are routed again in place, with the taps hanging off them, to the
-          // ports as they are now (the edges stay: the design need not plan anything again; dropping them left the power
-          // plant crew-fuelled for 400 game-min). A plan in progress works on a copy of the layout: wait for it.
-          if (planning(f) !== undefined) {
-            say(`its routes do not reach ${e.to}.${e.toPort} in the layout: rerouted after the current plan (B83)`, true)
-            return
-          }
-          // B547 (`c2randb` seed 8033112, 5.55 h): a plastic row's coal came over a line a reroute goal was still laying; the
-          // edge had no route of its own, "0 routes dropped", and its new 8/s mine was never joined to the row again.
-          if (own.length === 0) {
-            const placing = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build)
-            const busy = GH.placingAtPort(f.layout.routes, placing, to, e.toPort, e.physical)
-            if (busy !== undefined) {
-              say(`waits for ${placing[busy]} to finish placing ${busy} (B180)`, undefined, true)
-              return
-            }
-          }
-          if (rerouteInPlace(own, r.why, `its routes do not reach ${e.to}.${e.toPort} in the layout`)) return
-          // The reroute failed. A kept tapped route still bore the connection's id, and planned again the new route
-          // replaced it in place (ripping its taps) while tapping one of them: an orphan tap. Its taps go with it, and
-          // their edges are planned again too.
-          const tree = LO.tapTree(f.layout, own)
-          const inTree: Record<string, boolean> = {}
-          for (const rid of tree) inTree[rid] = true
-          const edges: string[] = [e.id]
-          for (const id of f.graph.edgeOrder) {
-            const o = f.graph.edges[id]
-            if (o === undefined || o.id === e.id || o.kind !== "belt") continue
-            if (o.physical.some((rid) => inTree[rid] && f.layout.routes[rid]?.conn === o.role)) edges.push(o.id)
-          }
-          const dropped = abandonParts(ctx.surface, ctx.faction, f.layout, { modules: [], routes: tree, poles: [] }, ctx.config.factoryBuildPriority)
-          for (const id of edges) LG.removeEdge(f.graph, id)
-          resyncReserved(ctx.faction, f.layout)
-          say(`its routes do not reach ${e.to}.${e.toPort} in the layout: ${tree.length} routes dropped (${dropped.clearJobs.length} entities to pick up), the design plans ${edges.length === 1 ? "the connection" : `${edges.length} connections`} again (B83, B88)`)
-          return
-        }
-      }
-      let over: string | undefined
-      // B248 (bench8 seed 44444): every pipe stands, but taps joined one segment past the pipeline extent and it carries
-      // nothing ("nothing missing" for hours). The taps on it are routed again, which now counts the whole segment
-      // and puts pumps in.
-      if (e.kind === "belt" && check.missing.length === 0 && check.conflicts.length === 0) {
-        const long = overlongSegment(f.layout, e.physical).taps
-        if (long.length > 0) {
-          if (planning(f) !== undefined) {
-            say(`${long.length} fluid taps share a segment past the pipeline extent: rerouted after the current plan (B248)`, true)
-            return
-          }
-          say(`${long.length} fluid taps share a segment past the pipeline extent: routing them again with pumps (B248)`)
-          if (rerouteInPlace(long, r.why, "a segment past the pipeline extent", (layout, routes) => {
-            const left = overlongSegment(layout, routes)
-            return left.taps.length === 0 ? undefined : `${left.taps.length} taps still share a ${left.extent}-tile segment`
-          })) return
-        } else {
-          // B398: the layout's segments fit; the game may still disagree (a joint the layout does not model).
-          over = MS.overextendedPipe(ctx.surface, ctx.faction.force, f.layout, e.physical)
-        }
-      }
-      // B354 (b350r seed 3333, 18 h): every pipe stood, but the tap feeding n122 started beside a pipe-to-ground of the
-      // petroleum line (its line was routed again after the tap was laid), and a pipe-to-ground joins only along its axis:
-      // the tap's segment stayed empty for hours, "nothing missing". The layout's own connection rules (a tap starts beside
-      // a plain pipe of its line, a tap splitter stands on a straight belt, a route ends into its port...) are checked on
-      // the edge's routes; any route that breaks one is routed again in place.
-      if (e.kind === "belt" && check.missing.length === 0 && check.conflicts.length === 0) {
-        const { broken, first } = brokenRoutes(f.layout, e.physical.map((x) => IDS.routeId(x)))
-        if (broken.length > 0) {
-          if (planning(f) !== undefined) {
-            say(`${broken.length} route(s) break the layout's connection rules (${first.join("; ")}): rerouted after the current plan (B354)`, true)
-            return
-          }
-          say(`${broken.length} route(s) break the layout's connection rules (${first.join("; ")}): routing them again (B354)`)
-          if (rerouteInPlace(broken, r.why, "connection rules broken")) return
-        }
-      }
-      // B67: with every planned pole standing, say whether the plan itself leaves the consumer off the network (a layout
-      // gap, e.g. a growth that moved its poles) or the plan joins it and the game disagrees.
-      const off = e.kind === "power" && e.to !== undefined && PW.unpoweredModules(f.layout, prototypeFacts).indexOf(e.to) >= 0
-      // B210: the layout's poles reach it, but the game may have wired none (every pole near it had 5 wires).
-      let island = false
-      if (e.kind === "power" && e.to !== undefined && !off) {
-        const wired = BP.builtPoles(ctx.surface, ctx.faction.force)
-        island = PW.unpoweredModules(f.layout, prototypeFacts, wired).indexOf(e.to) >= 0
-      }
-      // B107: every piece stands, but another input fills both lanes of the consumer's belts past this port: they are
-      // picked up (emptied) and placed again. B124: so are its belts and the edge's route belts that hold a foreign item.
-      if (e.kind === "belt" && check.conflicts.length === 0 && e.toPort !== undefined) {
-        const inLayout = (id: string): boolean => LO.findModule(f.layout, id) !== undefined
-        clogged = cloggedBelts(ctx.surface, ctx.faction.force, f.layout, LG.connectModule(f.graph, e.to, inLayout) ?? e.to, e.toPort, e.physical.map((rid) => IDS.routeId(rid)))
-        // B588: what the repair sees now stands until the next reading.
-        e.held = clogged.length > 0
-      }
-      // B210: an island the game left unwired gets a plan of its own: no module, no connection, only the pole step, which
-      // sees the built poles' networks and joins it through poles with a free wire. One such plan per stall window: a
-      // failed one (every pole full) is not retried at every reconciler pass.
-      // B229: so does a module the layout's own poles leave off the grid (a dropped pole that was never built).
-      if ((island || off) && clogged.length === 0 && planning(f) === undefined && !f.goals.some((x) => x.kind === "repair" && x.nodes.length === 0 && x.growBuild === undefined && (x.status === "planning" || x.status === "building" || x.createdTick > ctx.tick - ctx.config.stallTicks))) {
-        startGoal(ctx, { kind: "repair", nodes: [], edges: [], techs: [] })
-        say(off ? "the layout's poles do not reach it: a pole plan joins it (B229)" : "its poles reach the grid's, but the game wired none: a pole plan joins it (B210)")
-        return
-      }
-      if (clogged.length === 0) {
-        // B389: a belt edge with nothing missing and nothing clogged says what stands at the port (fx6 seed 1212121: the
-        // plastic plant starved of coal for ten game-hours, 26 times "nothing missing", out of the frame dumps' reach).
-        let at = ""
-        if (e.kind === "belt" && e.toPort !== undefined && check.conflicts.length === 0) {
-          const inLayout = (id: string): boolean => LO.findModule(f.layout, id) !== undefined
-          at = `; at the port: ${portSnapshot(ctx.surface, ctx.faction.force, f.layout, LG.connectModule(f.graph, e.to, inLayout) ?? e.to, e.toPort)}`
-        }
-        if (over !== undefined) at = `${at}; the game says ${over} is past the pipeline extent, though the layout's segments fit (B398)`
-        say(check.conflicts.length > 0 ? `blocked: ${check.conflicts[0].blocker}` : e.kind === "power" ? `nothing missing (${off ? "the layout's poles do not reach it" : island ? "its poles reach the grid's, but the game wired none: the next plan joins it (B210)" : `the layout's poles reach it${BP.unbuiltPoles(ctx.surface, ctx.faction, f.layout)}`})` : `nothing missing${at}`)
-        return
-      }
-    }
-    repairPieces(check, clogged)
+    const found = LFT.lineFault(ctx, r)
+    if (found !== undefined) say(found.said, found.waits)
   },
 }
 
@@ -4309,13 +3852,10 @@ export function growNode(ctx: Ctx, r: Remedy, say: RemedySay, n: LogicalNode, de
 
 function applyRemedy(ctx: Ctx, r: Remedy): void {
   const st = ctx.f.reconciler!
-  REMEDIES[r.kind](ctx, r, (result, deferred, waits) => {
+  REMEDIES[r.kind](ctx, r, (result, waits) => {
     // B544 (`c2fix` seed 8080808, 7.5 h): three waits for a slow goal used up the repair of blue science's engine belt; the
     // goal was done at 7.89 h, nothing tried the repair again, and science stood still.
-    recordRemedy(st, r, ctx.tick, result, deferred !== true && waits !== true)
-    // B253: a deferred reroute holds new plans until it runs (each key apart: Codex review).
-    if (deferred === true) (ctx.f.rerouteWaits ??= {})[r.key] ??= ctx.tick
-    else if (ctx.f.rerouteWaits !== undefined) delete ctx.f.rerouteWaits[r.key]
+    recordRemedy(st, r, ctx.tick, result, waits !== true)
     log(`[rival-engineers] faction ${ctx.faction.name}: reconciler ${r.kind} ${r.node ?? r.edge}: ${r.why} -> ${result}`)
   })
 }
