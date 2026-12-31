@@ -292,5 +292,25 @@ class Bottleneck(unittest.TestCase):
         self.assertEqual(g.holding({red: 0.3, green: 0.3, self.BLUE: 0.0}), red)
 
 
+class Search(unittest.TestCase):
+    """The clock on a search for ore stops once an outpost has found some, and goes on if another outpost is sent."""
+
+    START = "[rival-engineers] faction 1: EXPLORING (D62) since tick 3600 (required): goal g73 (production) found no free crude-oil patch"
+    FOUND = "[rival-engineers] faction 1: EXPLORING (D62): outpost radar at -13,1338 powered: its range is explored; production goals plan again"
+    NEXT = "[rival-engineers] faction 1: EXPLORING (D62): radar outpost radar:S1 at -11,1339 (arm S, outpost 1) for crude-oil"
+
+    def reason(self, *lines):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "factorio-current.log"
+            log.write_text("".join(f"{line}\n" for line in lines))
+            return soak.FailFast({"exploring_minutes": 300}, log, False).poll()
+
+    def test_found(self):
+        late = "[re-telemetry] tick=1200000 {}"
+        self.assertIn("exploring for ore", self.reason(self.START, self.NEXT, late) or "")
+        self.assertIsNone(self.reason(self.START, self.NEXT, self.FOUND, late))
+        self.assertIn("since tick 3600", self.reason(self.START, self.NEXT, self.FOUND, self.NEXT, late) or "")
+
+
 if __name__ == "__main__":
     unittest.main()
