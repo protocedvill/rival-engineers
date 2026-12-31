@@ -11,7 +11,7 @@ import { allParts, factoryReserveTiles, partEntities } from "../planner/build-li
 import { beltTiers } from "../planner/capacity"
 import { abandonParts, applyDiff, checkBuild, cloggedBelts, ghostBlockerKind, ghostKey, hardGhostFailure, mergeBranchOutlet, mergeTrunkSide, routeCheck, specKey, staleUnderRoutes, tuneMergeSplitters, tuneTapSplitters } from "../planner/conflicts"
 import { boxTiles, FOREIGN, FREE, keyX, keyY, OWN, TerrainView, tkey, TREE, Vec } from "../planner/grid"
-import { commitModule, findModule, growthUnitRects, layoutMargins, LayoutState, newLayout, PlacedModule } from "../planner/layout"
+import { commitModule, findModule, growthUnitRects, layoutMargins, LayoutState, newLayout, PlacedModule, bumpLayout, layoutRevision } from "../planner/layout"
 import { addEdge, addNode, newGraph } from "../planner/logical"
 import { newRoutingJob, runJob } from "../planner/plan"
 import { selectPolicy } from "../planner/policy"
@@ -26,8 +26,8 @@ import { supplyStock, takeable } from "../jobs/supply"
 import { claimOreField } from "../world/claims"
 import { at, createLab, Lab } from "./lab"
 import { followRoute } from "./route-lab"
-import { pickUpLast, getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBelts } from "../planner/runtime"
-import { FactoryGoal, growNode, growNow, reroute, startFactory, updateGrowing, upgradeUnfinished } from "../strategy/factory"
+import { onPlannerTick, pickUpLast, getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBelts } from "../planner/runtime"
+import { FactoryGoal, growNode, growNow, reroute, resumeGrowthNow, startFactory, updateGrowing, upgradeUnfinished } from "../strategy/factory"
 import { getConfig } from "../config"
 import { openJobStocked } from "../strategy/upgrade-wait"
 import { goalId } from "../shared/ids"
@@ -365,9 +365,10 @@ describe("faction conflicts", () => {
     assert(goals[0].growBuild!.clearJobs.length === 4, `4 furnace swaps (${goals[0].growBuild!.clearJobs.length})`)
   })
 
-  test("crossing route growth stages the detour while the old line still connects", () => {
+  /** A built smelter column whose next unit stands on another built line. */
+  function crossingGrowth(tag: string) {
     const lab = createLab(64)
-    const a = faction(lab, "growth-crossing", 40, 0)
+    const a = faction(lab, tag, 40, 0)
     const f = startFactory(a)
     const ox = math.floor(lab.origin.x)
     const oy = math.floor(lab.origin.y)
@@ -407,6 +408,46 @@ describe("faction conflicts", () => {
     f.graph.nodes[m.id].measured = { states: { working: 1 }, missing: {} } as never
     addNode(f.graph, { id: moduleId("starved"), role: "starved", kind: "module", capacity, planned: capacity, powerW: 0, lifecycle: "built", status: "ok", createdTick: game.tick, measured: { states: {}, missing: { "iron-plate": 0.6 } } } as never)
     addEdge(f.graph, { id: "relief", role: connectionId("relief"), kind: "belt", from: m.id, fromPort: "out", to: moduleId("starved"), toPort: "in", item: "iron-plate", plannedRate: 1, physical: [] })
+    return { lab, a, f, m, rid, job, route }
+  }
+
+  test("B648: a growth whose belts take long is planned over several ticks, from the start again on a changed layout", () => {
+    const { a, f, m, route } = crossingGrowth("b648")
+    // A line of this kind is never put back (P138): it is searched for anew.
+    route.external = true
+    const growth = { node: m.id, role: "grow", units: 1, have: 1, need: 2 }
+    const had = storage.factories
+    storage.factories = { [a.name]: f }
+    setConfigOverride("plannerWorkPerTick", 1)
+    setConfigOverride("brainIntervalTicks", 1)
+    const first = growNow(a, f, growth)
+    assert(first === "wait" && f.goals.length === 0, `it waits for its belts (${first}, ${f.goals.length}: ${f.waiting.join("; ")})`)
+    const run = f.growRun!
+    assert(run.now !== undefined, "a search is under way")
+    const before = run.work
+    onPlannerTick()
+    assert(run.work > before, `the planner's tick goes on with it (${run.work})`)
+    assert(growNow(a, f, growth) === "wait" && f.growRun === run && f.waiting[0].indexOf("waits for the belts") >= 0, `another growth waits: ${f.waiting.join("; ")}`)
+    // Another build changed the layout: what is planned no longer fits it.
+    bumpLayout(f.layout)
+    const spent = run.work
+    onPlannerTick()
+    assert(run.work === spent, "a search on the old layout does not go on")
+    resumeGrowthNow(a, f)
+    assert(f.growRun === run && run.revision === layoutRevision(f.layout) && run.work > spent, "it starts again, and what it used counts on")
+    let ticks = 0
+    for (; ticks < 100000 && f.growRun !== undefined; ticks++) {
+      onPlannerTick()
+      resumeGrowthNow(a, f)
+    }
+    storage.factories = had
+    clearConfigOverrides()
+    assert(ticks > 3, `over several ticks: ${ticks}`)
+    assert(f.goals.length === 1 && f.goals[0].growBuild !== undefined, `the growth started: ${f.waiting.join("; ")}`)
+  })
+
+  test("crossing route growth stages the detour while the old line still connects", () => {
+    const { lab, a, f, m, rid, job, route } = crossingGrowth("growth-crossing")
     const started = growNow(a, f, { node: m.id, role: "grow", units: 1, have: 1, need: 2 })
     assert(started === true, f.waiting.join("; "))
     const b = f.goals[0].growBuild!

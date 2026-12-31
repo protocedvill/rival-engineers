@@ -602,6 +602,8 @@ export interface Design {
   clusters: number
   /** Technologies the design's modules need that are not researched (research unblocks these first). */
   techs: string[]
+  /** B647: the belt a built line without an edge here needs for the lines that run over it (edge role → belt). */
+  trunks?: Record<string, string>
   /** D24 remedies applied (edge role → what). */
   overflow: Record<string, string>
   errors: string[]
@@ -2972,7 +2974,8 @@ export function checkMergeLoads(ctx: DesignContext, edges: DesignEdge[], overflo
  * P101: the most each line carries anywhere on its way, by edge. A built line (`ctx.lines`): its own load, that of every
  * line tapped from it, and what others bring onto it. A side join fills one lane only, so it counts twice there. A line
  * still to be laid may start or end anywhere on the built ones of its port: the line at the port itself counts it. Where
- * none is built, the first laid takes the port's whole load, and which one that is, is not known here.
+ * none is built, the first laid takes the port's whole load, and which one that is, is not known here. A built line the
+ * design books nothing on is there too, with what hangs on it (B647).
  */
 export function lineLoads(ctx: DesignContext, edges: DesignEdge[], asked?: Record<string, number>): Record<string, number> {
   const lines = ctx.lines ?? {}
@@ -3008,7 +3011,7 @@ export function lineLoads(ctx: DesignContext, edges: DesignEdge[], asked?: Recor
     return sum
   }
   const out: Record<string, number> = {}
-  for (const role of Object.keys(own).sort()) {
+  for (const role of Object.keys({ ...lines, ...own }).sort()) {
     out[role] = drawn(role, {})
     const seen: Record<string, boolean> = { [role]: true }
     for (const j of joins[role] ?? []) out[role] += brought(j, seen) * (lines[j].side === true ? 2 : 1)
@@ -3047,6 +3050,26 @@ function checkLines(ctx: DesignContext, edges: DesignEdge[], overflow: Record<st
     promoteEdge(ctx, e, d.belt)
     overflow[e.role] = `line of ${string.format("%.4g", load)}/s → ${e.belt}`
   }
+}
+
+/**
+ * B647 (`mine644` seed 1212121: 21.9/s booked on a 15/s belt for two hours): the belts asked for on built lines the design
+ * books nothing on, by connection. `checkLines` sees the design's own edges only, and other lines still run over these.
+ */
+export function trunkBelts(ctx: DesignContext, edges: DesignEdge[], overflow: Record<string, string>, asked?: Record<string, number>): Record<string, string> {
+  const out: Record<string, string> = {}
+  const tier = ctx.tiers[0]
+  if (tier === undefined) return out
+  const available = availableTiers(ctx.tiers, ctx.researched)
+  const loads = lineLoads(ctx, edges, asked)
+  for (const role of Object.keys(ctx.lines ?? {}).sort()) {
+    if (edges.some((e) => e.role === role)) continue
+    const d = beltDecision(ctx, tier, 2, loads[role], available)
+    if (d.action !== "upgrade-tier") continue
+    out[role] = d.belt
+    overflow[role] = `line of ${string.format("%.4g", loads[role])}/s for other connections → ${d.belt}`
+  }
+  return out
 }
 
 function promoteEdge(ctx: DesignContext, e: DesignEdge, belt: string): void {
@@ -3376,13 +3399,14 @@ function designOnce(ctx: DesignContext, target: DesignTarget, accountedDraw?: Re
     }
   }
   checkRaised(ctx, nodes, edges, supplyPass(ctx, nodes, edges), overflow, asked)
+  const trunks = trunkBelts(ctx, edges, overflow, asked)
   takeCrewEdges(target, nodes, edges)
   for (const n of nodes) stampNodeFacts(n)
   servesByFeeds(nodes, edges)
   const techs: string[] = []
   for (const n of nodes) for (const t of n.def.requiresTech) if (!ctx.researched[t] && techs.indexOf(t) < 0) techs.push(t)
   techs.sort()
-  return { target, nodes, edges, electricW: electric, clusters, techs, overflow, errors, powerShort, tiers: ctx.tiers, solve: solveJob.result }
+  return { target, nodes, edges, electricW: electric, clusters, techs, overflow, errors, powerShort, trunks, tiers: ctx.tiers, solve: solveJob.result }
 }
 
 /**
@@ -3560,6 +3584,16 @@ export function diffDesign(d: Design, g: LogicalGraph, canonical: (this: void, n
       const want = tierByBelt(d.tiers ?? [], e.belt)?.laneCapacity
       if (want === undefined || have < want) missingEdges.push({ ...e, upgrade: true })
     }
+  }
+  // B647: a line that carries only what others bring keeps its rate; its belt is swapped for theirs.
+  for (const role of Object.keys(d.trunks ?? {}).sort()) {
+    const e = edgeByRole(g, role)
+    const from = e?.from !== undefined ? g.nodes[e.from] : undefined
+    const to = e?.to !== undefined ? g.nodes[e.to] : undefined
+    const belt = d.trunks![role]
+    if (e === undefined || e.kind !== "belt" || e.item === undefined || e.fromPort === undefined || e.toPort === undefined || from === undefined || to === undefined) continue
+    if ((tierByBelt(d.tiers ?? [], e.belt ?? "")?.laneCapacity ?? 0) >= (tierByBelt(d.tiers ?? [], belt)?.laneCapacity ?? 0)) continue
+    missingEdges.push({ role, item: e.item, from: from.role, fromPort: e.fromPort, to: to.role, toPort: e.toPort, rate: e.plannedRate, headroomRate: e.headroomRate ?? e.plannedRate, belt, decision: { action: "upgrade-tier", belt, usable: 0 }, upgrade: true })
   }
   return { missing, grow, missingEdges, danglingEdges, buildStock: d.buildStock }
 }

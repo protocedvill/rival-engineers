@@ -204,6 +204,11 @@ export interface FactoryState extends LatePoleState {
   growthDiagnostics?: Record<string, { tick: number; reason: string; units: number }>
   /** B98: node → the node still being built that its last growth plan had to wait for (B52); no replan until it is built. */
   growWaits?: Record<string, string>
+  /**
+   * B648: the growth whose belts are being planned over several ticks, on the layout of `revision`. It holds the planner like
+   * a goal's plan (`plannerBusy`). `resuming`: `startGrow` is asked for it by `resumeGrowth`. `priority`, `restores`: B571.
+   */
+  growRun?: GROW.GrowthRun & { spec: GoalSpec; revision: number; resuming?: true; priority?: boolean; restores?: boolean }
   /** B443: roles of built modules that ran dry without a fuel belt while a starved module needs them (`ST.feedAsks`). */
   fuelAsk?: Record<string, boolean>
   /** B447: the same for other inputs: role → items it has no belt for (`ST.feedAsks`). */
@@ -512,6 +517,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
     waiting: [],
   }
   updateGoals(ctx)
+  resumeGrowth(ctx)
   FU.serviceRetiring({ faction, f, config, surface: JF.factionSurface(faction), tick: game.tick })
   if (game.tick % 3600 < config.brainIntervalTicks) {
     const raised = GH.raisePower(f, config.powerFirstShare, faction.board.jobs, config.factoryBuildPriority, GH.POWER_JOB_PRIORITY, (id) => RT.getPlannerEntry(id)?.build)
@@ -519,8 +525,8 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
     if (raised < 0) log(`[rival-engineers] faction ${faction.name}: power is no longer short: ${-raised} jobs of its power builds go back (B642)`)
     GH.trackNeglected(f.goals, faction, config.crewNeglectedBuildMinutes * 3600, game.tick, (g) => GH.goalJobs(g, g.plan !== undefined ? RT.getPlannerEntry(g.plan)?.build : undefined))
   }
-  if (planning(f) === undefined) FU.relocateNoFeed(ctx)
-  if (FU.checkMineOre(ctx, planning(f) !== undefined) === undefined) FU.replaceBurnerOutposts({ ...ctx, electricDrill: ctx.entities["electric-drill"] ?? "electric-mining-drill" }, planning(f) !== undefined)
+  if (!plannerBusy(f)) FU.relocateNoFeed(ctx)
+  if (FU.checkMineOre(ctx, plannerBusy(f)) === undefined) FU.replaceBurnerOutposts({ ...ctx, electricDrill: ctx.entities["electric-drill"] ?? "electric-mining-drill" }, plannerBusy(f))
   measureAndReconcile(ctx)
   GR.updateGrowRoom(f, faction.surface, policyFor(config))
   f.upgradeRoom = upgradeRoom(ctx)
@@ -528,7 +534,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
   f.layout.roomy = ST.roomyMakers(f, config.factoryMinTopUp)
   const d = designNow(ctx)
   tempFactories(ctx)
-  const hooks: EX.ExploreHooks = { busy: () => (planning(f) !== undefined ? "the current plan" : !GLC.everDone(f.goals, "power") ? "power" : undefined), startRadar: (role, site) => startRadar(ctx, role, site) }
+  const hooks: EX.ExploreHooks = { busy: () => (plannerBusy(f) ? "the current plan" : !GLC.everDone(f.goals, "power") ? "power" : undefined), startRadar: (role, site) => startRadar(ctx, role, site) }
   EX.baseRadar(ctx, hooks)
   EX.robotsStep(ctx, {
     busy: hooks.busy,
@@ -551,7 +557,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
     // B325: with the late pole off again (its materials dried up), a stalled goal still waiting on late-pole jobs gives
     // up its location and is planned again with the pole the crew can make (it was waiting for the material it restores).
     const latePole = ctx.entities["late-pole"] ?? "medium-electric-pole"
-    if (ctx.entities.pole !== latePole && planning(f) === undefined) {
+    if (ctx.entities.pole !== latePole && !plannerBusy(f)) {
       for (const g of f.goals) {
         // B325 (Codex review): not the base radar (its failures count against a limit); an outpost is rebuilt on its arm.
         const entry = g.status === "building" && g.plan !== undefined && !(g.kind === "radar" && g.site === undefined) && GH.goalStalled(ctx.tick, getConfig().stallTicks, g) ? RT.getPlannerEntry(g.plan) : undefined
@@ -693,8 +699,7 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
 }
 
 function policyFor(config: Config) {
-  // The same policy the planner entries use (config overrides applied).
-  return RT.entryPolicy({ request: { modules: [], connections: [], center: { x: 0, y: 0 }, region: { x: 0, y: 0, w: 0, h: 0 } }, policy: config.layoutPolicy } as never)
+  return RT.growthPolicy(config)
 }
 
 /**
@@ -913,6 +918,11 @@ function planning(f: FactoryState): FactoryGoal | undefined {
   return undefined
 }
 
+/** Whether a plan is under way, a goal's or a growth's (B648): what it is planned on must not change. */
+function plannerBusy(f: FactoryState): boolean {
+  return f.growRun !== undefined || planning(f) !== undefined
+}
+
 
 function lastOf(f: FactoryState, kind: GoalKind): FactoryGoal | undefined {
   let out: FactoryGoal | undefined
@@ -986,7 +996,7 @@ function selectionSnapshot(faction: string, f: FactoryState, specs: GoalSpec[], 
     })),
     state: {
       busy,
-      planning: planning(f) !== undefined,
+      planning: plannerBusy(f),
       noPower: (LG.nodeByRole(f.graph, "power") === undefined && busy.power !== true && !built(f, "power")) || undefined,
       firstPower: !LG.nodesOf(f.graph).some((n) => n.kind === "power" && n.lifecycle === "built") || undefined,
       powerShort: GH.powerShort(f, getConfig().powerFirstShare),
@@ -1199,15 +1209,14 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
     }
     if (spec.kind === "grow") {
       if (startGrow(ctx, spec) === true) {
-        // B571: a growth that a robot build or a supply repair waits for has their priority, its jobs too.
-        const g = f.goals[f.goals.length - 1]
         const as = snapshot.specs[decision.index]
-        if (as.priority === true) g.priority = true
-        if (as.restoresSupply === true) g.restores = true
-        if (g.priority === true || g.restores === true) {
-          const n = GH.raiseBuild(ctx.faction.board.jobs, GH.goalPriority(g, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY), g.growBuild)
-          log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} has the priority of the ${g.restores === true ? "supply repair" : "priority build"} waiting for it (B571, ${n} jobs raised)`)
-        }
+        raiseGrowth(ctx, as.priority === true, as.restoresSupply === true)
+        return
+      }
+      // Also one that began to be planned earlier: a repair may have come to wait for it since.
+      if (f.growRun?.spec.growth?.node === spec.growth!.node) {
+        f.growRun.priority = snapshot.specs[decision.index].priority
+        f.growRun.restores = snapshot.specs[decision.index].restoresSupply
         return
       }
       continue
@@ -1487,10 +1496,48 @@ function endRestore(ctx: Ctx, g: FactoryGoal, how: string): void {
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} upgrade rollback ${how} (B338)`)
 }
 
+/** B571: a growth that a robot build or a supply repair waits for has their priority, its jobs too. It is the last goal. */
+function raiseGrowth(ctx: Ctx, priority: boolean, restores: boolean): void {
+  const g = ctx.f.goals[ctx.f.goals.length - 1]
+  if (priority) g.priority = true
+  if (restores) g.restores = true
+  if (g.priority !== true && g.restores !== true) return
+  const n = GH.raiseBuild(ctx.faction.board.jobs, GH.goalPriority(g, ctx.config.factoryBuildPriority, GH.POWER_JOB_PRIORITY), g.growBuild)
+  log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} has the priority of the ${g.restores === true ? "supply repair" : "priority build"} waiting for it (B571, ${n} jobs raised)`)
+}
+
+/**
+ * B648: goes on with the growth whose belts are planned over several ticks, once the search under way is over. On a layout
+ * that has changed since it starts again; what it used counts on, so `planner-max-plan-work` ends that too.
+ */
+function resumeGrowth(ctx: Ctx): void {
+  const run = ctx.f.growRun
+  if (run === undefined || planning(ctx.f) !== undefined) return
+  const gr = run.spec.growth!
+  if (run.revision !== LO.layoutRevision(ctx.f.layout)) {
+    run.revision = LO.layoutRevision(ctx.f.layout)
+    run.jobs = {}
+    run.now = undefined
+  } else if (run.now !== undefined) return
+  run.resuming = true
+  // A worked-out mine that finds no better part of its patch is planned again elsewhere (D55).
+  if (gr.reclaim === true) REMEDIES.deplete(ctx, { kind: "deplete", node: gr.node, key: "", why: "" } as never, (text) => log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role}: ${text}`))
+  else if (startGrow(ctx, run.spec) === true) raiseGrowth(ctx, run.priority === true, run.restores === true)
+  // Whatever else ended it (the module is gone, another plan's turn): it is asked for again if still needed.
+  if (ctx.f.growRun === run) {
+    run.resuming = undefined
+    if (run.now === undefined) ctx.f.growRun = undefined
+  }
+}
+
 function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   const f = ctx.f
   const gr = spec.growth!
   const node = f.graph.nodes[gr.node]
+  if (f.growRun !== undefined && f.growRun.resuming !== true) {
+    ctx.waiting.push(`${gr.role} growth waits for the belts of ${f.growRun.spec.growth!.role}'s growth to be planned (B648)`)
+    return "wait"
+  }
   if (gr.upgrade === true && node !== undefined && node.lifecycle === "built") {
     // P137: an upgrade runs beside anything but a build of the same module.
     const by = GH.placingOwners(f, ctx.tick, ctx.config.stallTicks, (id) => RT.getPlannerEntry(id)?.build, true)[gr.node]
@@ -1561,7 +1608,16 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     const ore = GROW.maxExpandable(f.layout, RT.claimView(ctx.faction.name, ctx.faction.surface, terrainView(t), false), prototypeFacts, policy, gr.node)
     if (ore >= 1 && ore < gr.units) gr.units = ore
   }
-  const plan = GROW.planGrowth(f.layout, RT.growthClaimView(ctx.faction.name, ctx.surface, terrainView(t)), prototypeFacts, policy, tier, gr.node, gr.units, ctx.entities.pole ?? "small-electric-pole", `poles:g${f.nextGoal}:`, gr.reclaim === true, true, ctx.config.factoryGrowMaxPickup, RI.ridersOf(f.graph, f.layout))
+  // B648: this call gets what a goal's plan gets between two looks of the brain; longer belt searches go on in the next ticks.
+  const run = f.growRun ?? { jobs: {}, work: 0, spec, revision: LO.layoutRevision(f.layout) }
+  const pace = { run, budget: ctx.config.plannerWorkPerTick * ctx.config.brainIntervalTicks, maxWork: ctx.config.plannerMaxPlanWork }
+  const plan = GROW.planGrowth(f.layout, RT.growthClaimView(ctx.faction.name, ctx.surface, terrainView(t)), prototypeFacts, policy, tier, gr.node, gr.units, ctx.entities.pole ?? "small-electric-pole", `poles:g${f.nextGoal}:`, gr.reclaim === true, true, ctx.config.factoryGrowMaxPickup, RI.ridersOf(f.graph, f.layout), pace)
+  if (plan.pending) {
+    f.growRun = run
+    ctx.waiting.push(`${gr.role} growth: its belts are being planned (B648)`)
+    return "wait"
+  }
+  f.growRun = undefined
   if (plan.ok) {
     plan.reason = BP.keepPower(ctx.surface, ctx.faction.force, f.layout, plan, RT.growthClaimView(ctx.faction.name, ctx.surface, terrainView(t)), policy, `poles:g${f.nextGoal}:`, ctx.entities.pole ?? "small-electric-pole")
     if (plan.reason !== undefined) plan.ok = false
@@ -1578,7 +1634,9 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     // D55: a re-claim that finds no better part of the patch is no growth failure (the mine is relocated instead).
     if (gr.reclaim === true) return false
     const c = (f.constraints ??= {})
-    const fails = repeated ? ST.GROW_MAX_FAILS : (CS.value(c, "growFails", gr.role) ?? 0) + 1
+    // B648: nor would one that used up its work find more the next time.
+    const spent = pace.maxWork > 0 && run.work >= pace.maxWork
+    const fails = repeated || spent ? ST.GROW_MAX_FAILS : (CS.value(c, "growFails", gr.role) ?? 0) + 1
     CS.setValue(c, "growFails", gr.role, fails)
     // B60: after its growth attempts are spent, this provider is a fixed-capacity member of its group. The design
     // keeps it and adds a parallel provider for the residual; it is never deconstructed.
@@ -3033,8 +3091,8 @@ function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
     }
     const again = (stuck || cutOff) && (g.repairs ?? 0) < ctx.config.conflictMaxRepairs
     // B545: a try that meets a plan in progress is made at the next round, not `build-stuck-rounds` rounds later.
-    if (again && planning(ctx.f) !== undefined) g.stuck = ctx.config.buildStuckRounds
-    if (GH.rebuildTurn(ctx.f, g.id, again, planning(ctx.f) !== undefined, ctx.tick)) {
+    if (again && plannerBusy(ctx.f)) g.stuck = ctx.config.buildStuckRounds
+    if (GH.rebuildTurn(ctx.f, g.id, again, plannerBusy(ctx.f), ctx.tick)) {
       if (wet) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} has pieces on water nobody can fill: planned again (B545)`)
       else if (cutOff) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} has pieces on land nobody can walk to: planned again (B514)`)
       g.repairs = (g.repairs ?? 0) + 1
@@ -3110,7 +3168,7 @@ function resolveConflicts(ctx: Ctx, g: FactoryGoal, entry: Entry): boolean {
     return false
   }
   // A plan in progress works on a copy of the layout and replaces it when adopted: repair after it.
-  if (planning(ctx.f) !== undefined) {
+  if (plannerBusy(ctx.f)) {
     g.reason = `conflict, waiting for the current plan: ${what}`
     return true
   }
@@ -3574,6 +3632,13 @@ export function growNow(faction: FactionState, f: FactoryState, growth: NonNulla
   return r
 }
 
+/** For tests (B648): one `resumeGrowth` outside the brain's cadence. */
+export function resumeGrowthNow(faction: FactionState, f: FactoryState): void {
+  const ctx: Ctx = { faction, f, config: getConfig(), force: JF.factionForce(faction), surface: JF.factionSurface(faction), tick: game.tick, entities: parsePairs(getConfig().factoryEntities, JF.factionForce(faction), f, faction), waiting: [] }
+  resumeGrowth(ctx)
+  f.waiting = ctx.waiting
+}
+
 /** Test hook (eff1 seed 3333): one `replanGhosts` pass for `g`'s leftover ghosts outside the build cadence. */
 export function replanGhostsNow(faction: FactionState, f: FactoryState, g: FactoryGoal, left: LuaEntity[]): void {
   const ctx: Ctx = { faction, f, config: getConfig(), force: JF.factionForce(faction), surface: JF.factionSurface(faction), tick: game.tick, entities: parsePairs(getConfig().factoryEntities, JF.factionForce(faction), f, faction), waiting: [] }
@@ -3716,7 +3781,7 @@ const REMEDIES: Record<RemedyKind, (this: void, ctx: Ctx, r: Remedy, say: Remedy
   grow: (ctx, r, say) => {
     const f = ctx.f
     // A plan in flight works on a copy of the layout and replaces it when adopted: grow after it.
-    if (planning(f) !== undefined || GH.growingNode(f, r.node)) return
+    if (plannerBusy(f) || GH.growingNode(f, r.node)) return
     const n = f.graph.nodes[r.node!]
     const m = n !== undefined ? LO.findModule(f.layout, n.id) : undefined
     if (n === undefined || m === undefined || LO.growthDef(m).expand === undefined) {
@@ -3820,7 +3885,7 @@ export function growNode(ctx: Ctx, r: Remedy, say: RemedySay, n: LogicalNode, de
   if (up !== undefined && LG.rateIn(up.rates.outputs, n.item ?? "") > have + 1e-6) {
     // Codex review: an upgrade replaces the layout, so a plan in progress would be discarded as stale. Not a try: the
     // remedy is offered again on the next pass.
-    if (planning(f) !== undefined) return
+    if (plannerBusy(f)) return
     const before = f.goals.length
     const ok = startGrow(ctx, { kind: "grow", nodes: [], edges: [], techs: [], growth: { role: n.role, node: n.id, units: 0, need: LG.rateIn(up.rates.outputs, n.item ?? ""), have, upgrade: true } })
     if (ok === true && f.goals.length > before) {
@@ -3908,7 +3973,7 @@ function tempFactories(ctx: Ctx): void {
   f.temp ??= { built: {}, retired: 0 }
   // Retire the cells whose product the real factory covers now.
   for (const n of LG.nodesOf(f.graph, "sink")) if (ST.isTempRole(n.role) && n.lifecycle === "built" && tempCovered(f, n.item!)) retireTemp(ctx, n)
-  if (planning(f) !== undefined || activeGoal(f, "temp") !== undefined) return
+  if (plannerBusy(f) || activeGoal(f, "temp") !== undefined) return
   if (!GLC.everDone(f.goals, "power")) return
   let failed = 0
   for (const g of f.goals) if (g.kind === "temp" && g.status === "failed") failed++

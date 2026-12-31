@@ -7,7 +7,7 @@ import { beltTiers } from "../src/planner/capacity"
 import { addEdge, addNode, connectModule, designGraphKey, LogicalGraph, applyPlan, fedAsPlanned, newGraph, sharersOf, edgeDraw } from "../src/planner/logical"
 import { newLayout } from "../src/planner/layout"
 import { LayoutPolicy, selectPolicy } from "../src/planner/policy"
-import { StockItem, solarBuildable, stockMakeable, shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, checkSharedLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor, finalTotals, isMaker } from "../src/strategy/design"
+import { StockItem, solarBuildable, stockMakeable, shortSplit, BUILD_STOCK, BUILD_STOCK_MIN, STOCK_FILL_SECONDS, STORAGE_STOCK, stockFillRate, buildMaterials, crewSourced, buildStock, Design, checkEdges, checkMergeLoads, checkSharedLoads, design, DesignContext, DesignEdge, DesignNode, diffDesign, trunkBelts, newDangling, generatorFor, goalsFrom, isOilComplexRole, mergeSharedEdges, NO_SOURCE, noteUnsourced, latePoleSourced, powerStock, producerFor, robotStock, stockRole, stuckRounds, supplyStock, unitsFor, finalTotals, isMaker } from "../src/strategy/design"
 import { freeOutput, horizon, openSplits, passRate, fallbackProducers, parseStages, providerCaps, providerFeeds, providerOverdraw, sharing, spareForNode, stageOver } from "../src/strategy/stage"
 import { add as markConstraint } from "../src/strategy/constraints"
 import type { FactoryState } from "../src/strategy/factory"
@@ -2822,6 +2822,28 @@ test("P101: each line is raised for its own load only", () => {
   eq(belts({ trunk: {} }, [edge("trunk", "m", "a", 10), edge("next", "m", "b", 6)]), "fast,yellow", "a line still to be laid is counted at the port")
   ok(checkMergeLoads(base, joined(), {}, {}, {}) === 1, "the fast tier fits")
   ok(checkMergeLoads(ctx(), joined(), {}, {}, {}) > 1, "split without a researched tier")
+})
+
+test("B647: a built line the design books nothing on gets the belt the lines over it need", () => {
+  // `mine644` seed 1212121: 12.9/s tapped from a line and 9/s that join it, its own customer booked at 0.
+  const c = ctx({ researched: { "logistics-2": true } })
+  const edge = (role: string, from: string, rate: number): DesignEdge => ({
+    role, from, fromPort: "out", to: role, toPort: "in", item: "iron-plate", rate, headroomRate: rate, belt: "transport-belt", decision: { action: "none" },
+  })
+  const over = [edge("steel", "s", 12.9), edge("mall", "t", 9)]
+  const lines = { trunk: {}, steel: { tapOf: "trunk" }, mall: { joins: "trunk" } }
+  const belts = trunkBelts({ ...c, lines }, over, {})
+  eq(belts.trunk, "fast-transport-belt", "the trunk")
+  eq(Object.keys(belts).length, 1, "no other")
+  eq(Object.keys(trunkBelts({ ...c, lines }, [edge("steel", "s", 5), edge("mall", "t", 9)], {})).length, 0, "14/s fit")
+  const n = (id: string) => ({ id, role: `r-${id}`, kind: "module", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, lifecycle: "built" })
+  const e = { id: "e:trunk", role: "trunk", kind: "belt", item: "iron-plate", from: "a", fromPort: "out", to: "b", toPort: "in", plannedRate: 0, headroomRate: 0, physical: [], belt: "transport-belt" }
+  const graph = { nodes: { a: n("a"), b: n("b") }, nodeOrder: ["a", "b"], edges: { "e:trunk": e }, edgeOrder: ["e:trunk"] }
+  const d = { ...design(c, { item: RED, perSecond: 1 }), nodes: [], edges: [], trunks: belts }
+  const asked = diffDesign(d, graph as never, () => undefined).missingEdges
+  eq(asked.map((x) => `${x.role} ${x.from}>${x.to} ${x.rate} ${x.belt} ${x.upgrade}`).join("; "), "trunk r-a>r-b 0 fast-transport-belt true", "its belt is swapped, its rate stays")
+  e.belt = "fast-transport-belt"
+  eq(diffDesign(d, graph as never, () => undefined).missingEdges.length, 0, "done once it is fast")
 })
 
 test("a larger outpost uses a researched collector tier for its shared output", () => {

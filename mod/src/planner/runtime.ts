@@ -38,6 +38,8 @@ import { newPlanJob, PlanJob, PlanRequest, stepPlan } from "./plan"
 import { LayoutPolicy, selectPolicy } from "./policy"
 import { markDirty, newTerrain, requestArea, stepTerrain, terrainReady, terrainView } from "./terrain"
 import { chunkKnown, KnownGround } from "../strategy/arms"
+import type { FactoryState } from "../strategy/factory"
+import { stepGrowth } from "./grow"
 import { countWork, findEntities } from "../work"
 import { blastItemFor, canBlastFor, canFillFor, fillItemFor, fillReachTiles, obstacleTypes } from "../character/cliffs"
 import { takeable } from "../jobs/supply"
@@ -668,11 +670,12 @@ const SLOW_PLAN_TICKS = 3600
  * alone gets all of it.
  */
 export function onPlannerTick(): void {
-  const p = storage.planner
-  if (p === undefined) return
+  const p = planner()
   let left = getConfig().plannerWorkPerTick
   let planning = 0
   for (const id of p.order) if (p.entries[id]?.phase === "plan") planning++
+  const growing = growthSearches()
+  planning += growing.length
   for (const id of p.order) {
     const e = p.entries[id]
     if (e === undefined) continue
@@ -686,6 +689,34 @@ export function onPlannerTick(): void {
     left = math.max(0, left - (e.job!.stats.work - w0))
     planning--
   }
+  for (const f of growing) {
+    const run = f.growRun!
+    const w0 = run.work
+    PF.partStart(PF.PART_PLANNER_STEP)
+    stepGrowth({ run, budget: math.max(1, math.floor(left / planning)), maxWork: getConfig().plannerMaxPlanWork }, growthClaimView(f.faction, game.surfaces[getFaction(f.faction)!.surface], terrainView(storage.terrains![f.terrain])), prototypeFacts, growthPolicy(getConfig()))
+    PF.partStop(PF.PART_PLANNER_STEP)
+    countWork("plannerWork", run.work - w0)
+    left = math.max(0, left - (run.work - w0))
+    planning--
+  }
+}
+
+/** The policy growths are planned with: the planner entries' own (config overrides applied). */
+export function growthPolicy(config: Config): LayoutPolicy {
+  return entryPolicy({ request: { modules: [], connections: [], center: { x: 0, y: 0 }, region: { x: 0, y: 0, w: 0, h: 0 } }, policy: config.layoutPolicy } as never)
+}
+
+/**
+ * B648: the factories with a growth whose belt search goes on: not while a goal's plan is under way (it may change the
+ * layout), nor on a layout that has changed since (`resumeGrowth` starts it again).
+ */
+function growthSearches(): FactoryState[] {
+  const out: FactoryState[] = []
+  for (const [, f] of pairs(storage.factories ?? {})) {
+    if (f.growRun?.now === undefined || f.growRun.revision !== layoutRevision(f.layout) || f.goals.some((g) => g.status === "planning")) continue
+    if (storage.terrains?.[f.terrain] !== undefined && getFaction(f.faction) !== undefined) out.push(f)
+  }
+  return out
 }
 
 // ---------------------------------------------------------------------------------------------------------
