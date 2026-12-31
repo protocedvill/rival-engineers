@@ -135,3 +135,20 @@ export function priorityGoals(g: LogicalGraph, goals: { status: string; deferred
   }
   return out
 }
+
+/**
+ * B652 (user, in-session 2026-12-31): the goals whose build sets off research that other goals wait for. No lab can research
+ * a trigger technology: `oil-processing` needs a well that works, and plastic and sulfur need `oil-processing`. `full31-rand`
+ * seed 7718665: the well stood two hours behind other production goals while the labs had nothing useful left to research.
+ * `triggers`: the items whose first production a technology waits for. Not once something that makes the item stands or is
+ * being built.
+ */
+export function unlockingGoals(g: LogicalGraph, specs: GoalSpec[], researched: Record<string, boolean>, triggers: (this: void, tech: string) => string[]): boolean[] {
+  const wanted: Record<string, boolean> = {}
+  for (const s of specs) for (const tech of s.techs) if (researched[tech] !== true) for (const item of triggers(tech)) wanted[item] = true
+  for (const id of g.nodeOrder) {
+    const item = g.nodes[id].item
+    if (item !== undefined) delete wanted[item]
+  }
+  return specs.map((s) => s.techs.every((tech) => researched[tech] === true) && s.nodes.some((n) => wanted[n.item] === true))
+}
