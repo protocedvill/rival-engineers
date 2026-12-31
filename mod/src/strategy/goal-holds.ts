@@ -726,9 +726,12 @@ export function withoutBusyEdges(g: { nodes: { role: string }[]; edges: FactoryG
 /**
  * P80 (user decision in-session 2026-12-22): the build priority of a goal's jobs. A goal that restores a lost supply or
  * relieves the measured bottleneck (D92/D94), and one such a goal waits for (`hurried`), goes ahead of other builds,
- * below power. Before, an urgent goal only started first: its pieces then waited their turn (B418).
+ * below power. Before, an urgent goal only started first: its pieces then waited their turn (B418). A roboport goes
+ * before them (B643: four in stock waited 1.8 h while the 172 robots they would have linked to the base stood idle).
  */
-export function goalPriority(g: Pick<FactoryGoal, "restores" | "hurried" | "priority" | "limits">, build: number, power: number): number {
+export function goalPriority(g: Pick<FactoryGoal, "restores" | "hurried" | "priority" | "limits"> & { kind?: FactoryGoal["kind"] }, build: number, power: number): number {
+  // B643 (user, in-session 2026-12-31): a roboport is a few pieces, and every robot of the networks it joins places the rest.
+  if (g.kind === "robots") return power - 1
   if (g.restores !== true && g.hurried !== true) return g.priority === true ? build + PRIORITY_JOB_BONUS : limitPriority(build, g.limits ?? 0)
   return math.min(build + math.max(RELIEF_JOB_BONUS, g.priority === true ? PRIORITY_JOB_BONUS : 0), power - 1)
 }
@@ -812,8 +815,12 @@ export function goalJobs(g: Pick<FactoryGoal, "growBuild" | "rework">, build: Co
 
 /**
  * P105 (user, in-session 2026-12-24; B517, `ch10fixb` seed 11): whether power is short: the built plants deliver at least
- * `share` of what they can, or a built module lacks power (a plant without fuel delivers little and is short all the
- * same). Always true with `share` 0 (off), without a measured plant, or before anything is built.
+ * `share` of what they can with the fuel and water they get, or a built module's grid gives it too little.
+ * Always true with `share` 0 (off), without a measured plant, or before anything is built.
+ *
+ * B642 (user, in-session 2026-12-31: "yes fix the power alarm and roboports"): a module that is off the grid does not count:
+ * more plants do not help it, its pole does. `skip639` seed 1459426: one new pump row without a pole put 1,600 solar panels
+ * and accumulators before everything else for three hours, with the plants at 13-48%.
  */
 export function powerShort(f: { graph: FactoryState["graph"] }, share: number): boolean {
   if (share <= 0) return true
@@ -823,11 +830,12 @@ export function powerShort(f: { graph: FactoryState["graph"] }, share: number): 
     const n = f.graph.nodes[id]
     if (n === undefined || n.lifecycle !== "built") continue
     if (n.kind !== "power") {
-      if ((n.measured?.states?.unpowered ?? 0) >= MIN_ACTIVE) return true
+      if ((n.measured?.lowPower ?? 0) >= MIN_ACTIVE) return true
       continue
     }
     if (n.measured === undefined) continue
-    can += LG.rateIn(n.capacity.outputs, "electricity")
+    const dry = (n.measured.states?.unfuelled ?? 0) + (n.measured.states?.starved ?? 0)
+    can += LG.rateIn(n.capacity.outputs, "electricity") * math.max(0, 1 - dry)
     gives += LG.rateIn(n.measured.outputs, "electricity")
   }
   return can <= 0 || gives >= share * can
@@ -882,13 +890,40 @@ export function piecePriority(f: Pick<FactoryState, "graph" | "layout"> | undefi
   return best
 }
 
-/** P105: once power is short, the power builds under way go first too. Returns how many jobs were raised. */
-export function raisePower(f: FactoryState, share: number, jobs: Record<number, { status: string; priority: number } | undefined>, power: number, buildOf: (this: void, plan: NonNullable<FactoryGoal["plan"]>) => HurriedBuild | undefined): number {
+/**
+ * P105: once power is short, the power builds under way go first too; B642: once it no longer is, their open jobs go back to
+ * what they would have had. Returns how many jobs were raised (below 0: put back).
+ */
+export function raisePower(f: FactoryState, share: number, jobs: Record<number, { status: string; priority: number } | undefined>, build: number, power: number, buildOf: (this: void, plan: NonNullable<FactoryGoal["plan"]>) => HurriedBuild | undefined): number {
   const goals = f.goals.filter((g) => g.status === "building" && (g.kind === "power" || (g.growth !== undefined && isPower(f, g.growth.node))))
-  if (goals.length === 0 || !powerShort(f, share)) return 0
+  if (goals.length === 0) return 0
   let n = 0
+  if (!powerShort(f, share)) {
+    for (const g of goals) {
+      const node = g.growth !== undefined ? f.graph.nodes[g.growth.node] : undefined
+      const to = node !== undefined ? growJobPriority(f, node, { factoryBuildPriority: build, powerFirstShare: share }) : build
+      n -= lowerBuild(jobs, power, to, g.plan !== undefined ? buildOf(g.plan) : undefined) + lowerBuild(jobs, power, to, g.growBuild)
+    }
+    return n
+  }
   // Not `hurried`: that mark puts a goal at a restored supply's priority, below power's.
   for (const g of goals) n += hurryGoal(jobs, {}, power, g.plan !== undefined ? buildOf(g.plan) : undefined, g.growBuild)
+  return n
+}
+
+/** B642: puts the open jobs of build `b` that are at `from`, and those it will still make, back to `to`; returns how many. */
+function lowerBuild(jobs: Record<number, { status: string; priority: number } | undefined>, from: number, to: number, b: HurriedBuild | undefined): number {
+  if (b === undefined) return 0
+  let n = 0
+  if (b.priority === from) b.priority = to
+  for (const ids of [b.clearJobs ?? [], b.placeJobs ?? [], b.poleJobs ?? [], b.upgradeJobs ?? []]) {
+    for (const id of ids) {
+      const j = jobs[id]
+      if (j === undefined || j.status !== "open" || j.priority !== from) continue
+      j.priority = to
+      n++
+    }
+  }
   return n
 }
 

@@ -513,8 +513,9 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
   updateGoals(ctx)
   FU.serviceRetiring({ faction, f, config, surface: JF.factionSurface(faction), tick: game.tick })
   if (game.tick % 3600 < config.brainIntervalTicks) {
-    const raised = GH.raisePower(f, config.powerFirstShare, faction.board.jobs, GH.POWER_JOB_PRIORITY, (id) => RT.getPlannerEntry(id)?.build)
+    const raised = GH.raisePower(f, config.powerFirstShare, faction.board.jobs, config.factoryBuildPriority, GH.POWER_JOB_PRIORITY, (id) => RT.getPlannerEntry(id)?.build)
     if (raised > 0) log(`[rival-engineers] faction ${faction.name}: power is short: ${raised} jobs of its power builds go first (P105)`)
+    if (raised < 0) log(`[rival-engineers] faction ${faction.name}: power is no longer short: ${-raised} jobs of its power builds go back (B642)`)
     GH.trackNeglected(f.goals, faction, config.crewNeglectedBuildMinutes * 3600, game.tick, (g) => GH.goalJobs(g, g.plan !== undefined ? RT.getPlannerEntry(g.plan)?.build : undefined))
   }
   if (planning(f) === undefined) FU.relocateNoFeed(ctx)
