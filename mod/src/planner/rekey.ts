@@ -93,7 +93,7 @@ function rekeyBrain(brain: BrainState): void {
 
 function rekeyFactory(f: FactoryState): void {
   rekeyLayout(f.layout)
-  f.growRun = undefined
+  f.growRuns = undefined
   f.radarChunks = rekeyMap(f.radarChunks)
 }
 

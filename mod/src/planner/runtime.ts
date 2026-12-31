@@ -39,7 +39,7 @@ import { LayoutPolicy, selectPolicy } from "./policy"
 import { markDirty, newTerrain, requestArea, stepTerrain, terrainReady, terrainView } from "./terrain"
 import { chunkKnown, KnownGround } from "../strategy/arms"
 import type { FactoryState } from "../strategy/factory"
-import { stepGrowth } from "./grow"
+import { GrowthRun, stepGrowth } from "./grow"
 import { countWork, findEntities } from "../work"
 import { blastItemFor, canBlastFor, canFillFor, fillItemFor, fillReachTiles, obstacleTypes } from "../character/cliffs"
 import { takeable } from "../jobs/supply"
@@ -662,7 +662,7 @@ export function stepEntry(entry: PlannerEntry, budget?: number): void {
 const GROUND_WAIT_TICKS = 3600
 
 /** Plans still planning after this many ticks have their input captured in soaks (`plans/slow/`). */
-const SLOW_PLAN_TICKS = 3600
+export const SLOW_PLAN_TICKS = 3600
 
 /**
  * The planner's work budget (`planner-work-per-tick`) is the whole mod's, shared by the jobs planning this tick (user,
@@ -689,8 +689,7 @@ export function onPlannerTick(): void {
     left = math.max(0, left - (e.job!.stats.work - w0))
     planning--
   }
-  for (const f of growing) {
-    const run = f.growRun!
+  for (const { f, run } of growing) {
     const w0 = run.work
     PF.partStart(PF.PART_PLANNER_STEP)
     stepGrowth({ run, budget: math.max(1, math.floor(left / planning)), maxWork: getConfig().plannerMaxPlanWork }, growthClaimView(f.faction, game.surfaces[getFaction(f.faction)!.surface], terrainView(storage.terrains![f.terrain])), prototypeFacts, growthPolicy(getConfig()))
@@ -707,14 +706,18 @@ export function growthPolicy(config: Config): LayoutPolicy {
 }
 
 /**
- * B648: the factories with a growth whose belt search goes on: not while a goal's plan is under way (it may change the
- * layout), nor on a layout that has changed since (`resumeGrowth` starts it again).
+ * B648: the growths whose belt search goes on: not while a goal's plan is under way (it may change the layout), nor on a
+ * layout that has changed since (`resumeGrowths` starts it again).
  */
-function growthSearches(): FactoryState[] {
-  const out: FactoryState[] = []
+function growthSearches(): { f: FactoryState; run: GrowthRun }[] {
+  const out: { f: FactoryState; run: GrowthRun }[] = []
   for (const [, f] of pairs(storage.factories ?? {})) {
-    if (f.growRun?.now === undefined || f.growRun.revision !== layoutRevision(f.layout) || f.goals.some((g) => g.status === "planning")) continue
-    if (storage.terrains?.[f.terrain] !== undefined && getFaction(f.faction) !== undefined) out.push(f)
+    if (f.growRuns === undefined || f.goals.some((g) => g.status === "planning")) continue
+    if (storage.terrains?.[f.terrain] === undefined || getFaction(f.faction) === undefined) continue
+    for (const node of Object.keys(f.growRuns).sort()) {
+      const run = f.growRuns[node]!
+      if (run.now !== undefined && run.revision === layoutRevision(f.layout)) out.push({ f, run })
+    }
   }
   return out
 }

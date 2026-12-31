@@ -26,7 +26,7 @@ import { supplyStock, takeable } from "../jobs/supply"
 import { claimOreField } from "../world/claims"
 import { at, createLab, Lab } from "./lab"
 import { followRoute } from "./route-lab"
-import { onPlannerTick, pickUpLast, getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBelts } from "../planner/runtime"
+import { onPlannerTick, SLOW_PLAN_TICKS, pickUpLast, getPlannerEntry, removePlan, startBuild, startPlan, stepBuild, tappedBelts } from "../planner/runtime"
 import { FactoryGoal, growNode, growNow, reroute, resumeGrowthNow, startFactory, updateGrowing, upgradeUnfinished } from "../strategy/factory"
 import { getConfig } from "../config"
 import { openJobStocked } from "../strategy/upgrade-wait"
@@ -422,21 +422,29 @@ describe("faction conflicts", () => {
     setConfigOverride("brainIntervalTicks", 1)
     const first = growNow(a, f, growth)
     assert(first === "wait" && f.goals.length === 0, `it waits for its belts (${first}, ${f.goals.length}: ${f.waiting.join("; ")})`)
-    const run = f.growRun!
+    const run = f.growRuns![m.id]!
     assert(run.now !== undefined, "a search is under way")
     const before = run.work
     onPlannerTick()
     assert(run.work > before, `the planner's tick goes on with it (${run.work})`)
-    assert(growNow(a, f, growth) === "wait" && f.growRun === run && f.waiting[0].indexOf("waits for the belts") >= 0, `another growth waits: ${f.waiting.join("; ")}`)
+    assert(growNow(a, f, growth) === "wait" && f.growRuns?.[m.id] === run && f.waiting[0].indexOf("waits for the belts") >= 0, `another growth waits: ${f.waiting.join("; ")}`)
+    // B650: it holds the planner for a game-minute of work, no longer.
+    const other = { ...growth, node: "other" }
+    assert(growNow(a, f, other) === "wait", "its turn: another module's growth waits")
+    const used = run.work
+    run.work = getConfig().plannerWorkPerTick * SLOW_PLAN_TICKS
+    assert(growNow(a, f, other) === false && f.waiting[0].indexOf("cannot expand") >= 0, `its turn is over: ${f.waiting.join("; ")}`)
+    assert(growNow(a, f, growth) === "wait" && f.growRuns?.[m.id] === run, "it stays under way")
+    run.work = used
     // Another build changed the layout: what is planned no longer fits it.
     bumpLayout(f.layout)
     const spent = run.work
     onPlannerTick()
     assert(run.work === spent, "a search on the old layout does not go on")
     resumeGrowthNow(a, f)
-    assert(f.growRun === run && run.revision === layoutRevision(f.layout) && run.work > spent, "it starts again, and what it used counts on")
+    assert(f.growRuns?.[m.id] === run && run.revision === layoutRevision(f.layout) && run.work > spent, "it starts again, and what it used counts on")
     let ticks = 0
-    for (; ticks < 100000 && f.growRun !== undefined; ticks++) {
+    for (; ticks < 100000 && f.growRuns?.[m.id] !== undefined; ticks++) {
       onPlannerTick()
       resumeGrowthNow(a, f)
     }
