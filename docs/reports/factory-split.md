@@ -1,5 +1,5 @@
-# How `factory.ts` would be split (approved by the user, in-session 2026-12-30: "yes to all four"; built 2026-12-31 on
-`proto/factory-split`, not merged)
+# How `factory.ts` would be split (approved by the user, in-session 2026-12-30: "yes to all four"; built and merged into
+`m7-wt` 2026-12-31)
 
 `mod/src/strategy/factory.ts` is 4,502 lines, 4,044 once the repair code is out. It holds eleven separate jobs, and it is
 at the limit of names one Lua file may have (185 of 200), which is why new code there must be imported in odd ways.
@@ -52,3 +52,6 @@ The twelve files are as in the table, with what was added since (growths under w
 "is the planner busy" questions in `factory-state.ts`, what an upgrade would give in `factory-design.ts`, going on with a
 growth in `remedies.ts`. Every line is the old one apart from imports, the word `export`, section rulers and one opening
 comment per file. No file loads in a circle. The most names in one file were 191 in `factory.ts`; none of the twelve is near the limit now.
+
+Checked: T1 95/95, T2 453/453, and random map 8646103 played from the start for 5 game hours on both builds: all 1,458 log lines
+of the mod are the same (`split31` against `full31-rand`; file names, line numbers and timings left out).
