@@ -89,6 +89,27 @@ test("pipe router: M7c.8 a route never comes back to a tile it already took", ()
   }
 })
 
+test("B654: a route's own underground stretches never overlap on one line", () => {
+  // full31-rand seed 2229258 (g100): the crude line comes down a column to a port on the side, with no room above the
+  // port's tile. It went under that tile, turned round and came back up under its own stretch; the game joined the
+  // wrong ends. The way round on the right is longer.
+  const rows = [
+    "###########", "###########", "#.#########", "###########", "###########", "###########", "###########", "###########",
+    "###########", "#.........#", "#.#######.#", "#.#######.#", "#.#######.#", "#..######.#", "##.######.#", "#..######.#",
+    "#.........#",
+  ]
+  const req = request(rows, { x: 1, y: 2, dir: 2 }, { x: 1, y: 9, dir: 3 }, { under: (x) => x === 1 })
+  const r = route(req)
+  const spans: { x: number; a: number; b: number }[] = []
+  for (let i = 0; i < r.steps.length; i++) {
+    const s = r.steps[i]
+    if (s.kind !== "ug-in" || s.dir % 2 !== 0) continue
+    const span = { x: s.x, a: math.min(s.y, r.steps[i + 1].y), b: math.max(s.y, r.steps[i + 1].y) }
+    for (const o of spans) ok(o.x !== span.x || o.b < span.a || span.b < o.a, `stretches overlap: ${r.steps.map((q) => `${q.kind}@${q.x},${q.y}`).join(" ")}`)
+    spans.push(span)
+  }
+})
+
 test("pipe router: a plain pipe never stands next to another fluid", () => {
   // Another fluid's pipes run along row 1 from x = 5 to 50; this line passes right next to them along row 2 (only
   // underground ends may stand there), then turns down to its port on row 4.
