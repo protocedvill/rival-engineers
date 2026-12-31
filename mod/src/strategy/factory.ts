@@ -185,6 +185,8 @@ export interface FactoryGoal {
   anchor?: { x: number; y: number; window: number; aim?: { x: number; y: number } }
 }
 
+type GrowRun = GROW.GrowthRun & { spec: GoalSpec; revision: number; resuming?: true; priority?: boolean; restores?: boolean }
+
 export interface FactoryState extends LatePoleState {
   faction: string
   /** B53: goal kinds whose last goal failed for want of a site, and the tick they may plan again. */
@@ -205,10 +207,10 @@ export interface FactoryState extends LatePoleState {
   /** B98: node → the node still being built that its last growth plan had to wait for (B52); no replan until it is built. */
   growWaits?: Record<string, string>
   /**
-   * B648: the growth whose belts are being planned over several ticks, on the layout of `revision`. It holds the planner like
-   * a goal's plan (`plannerBusy`). `resuming`: `startGrow` is asked for it by `resumeGrowth`. `priority`, `restores`: B571.
+   * B648: the growths whose belts are being planned over several ticks, by node, each on the layout of `revision`.
+   * `resuming`: `startGrow` is asked for it by `resumeGrowths`. `priority`, `restores`: B571.
    */
-  growRun?: GROW.GrowthRun & { spec: GoalSpec; revision: number; resuming?: true; priority?: boolean; restores?: boolean }
+  growRuns?: Record<string, GrowRun | undefined>
   /** B443: roles of built modules that ran dry without a fuel belt while a starved module needs them (`ST.feedAsks`). */
   fuelAsk?: Record<string, boolean>
   /** B447: the same for other inputs: role → items it has no belt for (`ST.feedAsks`). */
@@ -517,7 +519,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
     waiting: [],
   }
   updateGoals(ctx)
-  resumeGrowth(ctx)
+  resumeGrowths(ctx)
   FU.serviceRetiring({ faction, f, config, surface: JF.factionSurface(faction), tick: game.tick })
   if (game.tick % 3600 < config.brainIntervalTicks) {
     const raised = GH.raisePower(f, config.powerFirstShare, faction.board.jobs, config.factoryBuildPriority, GH.POWER_JOB_PRIORITY, (id) => RT.getPlannerEntry(id)?.build)
@@ -918,9 +920,19 @@ function planning(f: FactoryState): FactoryGoal | undefined {
   return undefined
 }
 
-/** Whether a plan is under way, a goal's or a growth's (B648): what it is planned on must not change. */
+/**
+ * Whether a plan is under way, a goal's or a growth's (B648): what it is planned on must not change. B650: a growth has the
+ * planner to itself for a game-minute of work, the time a plan counts as slow after; then goals go first and it uses the
+ * time they leave (`grow648` seed 1212121: a growth that found no way kept every goal waiting for 35 game-min).
+ */
 function plannerBusy(f: FactoryState): boolean {
-  return f.growRun !== undefined || planning(f) !== undefined
+  return planning(f) !== undefined || growthTurn(f) !== undefined
+}
+
+function growthTurn(f: FactoryState): GrowRun | undefined {
+  const turn = getConfig().plannerWorkPerTick * RT.SLOW_PLAN_TICKS
+  for (const node of Object.keys(f.growRuns ?? {}).sort()) if (f.growRuns![node]!.work < turn) return f.growRuns![node]
+  return undefined
 }
 
 
@@ -1214,10 +1226,11 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
         return
       }
       // Also one that began to be planned earlier: a repair may have come to wait for it since.
-      if (f.growRun?.spec.growth?.node === spec.growth!.node) {
-        f.growRun.priority = snapshot.specs[decision.index].priority
-        f.growRun.restores = snapshot.specs[decision.index].restoresSupply
-        return
+      const run = f.growRuns?.[spec.growth!.node]
+      if (run !== undefined) {
+        run.priority = snapshot.specs[decision.index].priority
+        run.restores = snapshot.specs[decision.index].restoresSupply
+        if (growthTurn(f) !== undefined) return
       }
       continue
     }
@@ -1507,26 +1520,26 @@ function raiseGrowth(ctx: Ctx, priority: boolean, restores: boolean): void {
 }
 
 /**
- * B648: goes on with the growth whose belts are planned over several ticks, once the search under way is over. On a layout
- * that has changed since it starts again; what it used counts on, so `planner-max-plan-work` ends that too.
+ * B648: goes on with the growths whose belts are planned over several ticks, each once its search under way is over. On a
+ * layout that has changed since it starts again; what it used counts on, so `planner-max-plan-work` ends that too.
  */
-function resumeGrowth(ctx: Ctx): void {
-  const run = ctx.f.growRun
-  if (run === undefined || planning(ctx.f) !== undefined) return
-  const gr = run.spec.growth!
-  if (run.revision !== LO.layoutRevision(ctx.f.layout)) {
-    run.revision = LO.layoutRevision(ctx.f.layout)
-    run.jobs = {}
-    run.now = undefined
-  } else if (run.now !== undefined) return
-  run.resuming = true
-  // A worked-out mine that finds no better part of its patch is planned again elsewhere (D55).
-  if (gr.reclaim === true) REMEDIES.deplete(ctx, { kind: "deplete", node: gr.node, key: "", why: "" } as never, (text) => log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role}: ${text}`))
-  else if (startGrow(ctx, run.spec) === true) raiseGrowth(ctx, run.priority === true, run.restores === true)
-  // Whatever else ended it (the module is gone, another plan's turn): it is asked for again if still needed.
-  if (ctx.f.growRun === run) {
+function resumeGrowths(ctx: Ctx): void {
+  for (const node of Object.keys(ctx.f.growRuns ?? {}).sort()) {
+    const run = ctx.f.growRuns![node]
+    if (run === undefined || planning(ctx.f) !== undefined) continue
+    const gr = run.spec.growth!
+    if (run.revision !== LO.layoutRevision(ctx.f.layout)) {
+      run.revision = LO.layoutRevision(ctx.f.layout)
+      run.jobs = {}
+      run.now = undefined
+    } else if (run.now !== undefined) continue
+    run.resuming = true
+    // A worked-out mine that finds no better part of its patch is planned again elsewhere (D55).
+    if (gr.reclaim === true) REMEDIES.deplete(ctx, { kind: "deplete", node: gr.node, key: "", why: "" } as never, (text) => log(`[rival-engineers] faction ${ctx.faction.name}: ${gr.role}: ${text}`))
+    else if (startGrow(ctx, run.spec) === true) raiseGrowth(ctx, run.priority === true, run.restores === true)
     run.resuming = undefined
-    if (run.now === undefined) ctx.f.growRun = undefined
+    // Whatever else ended it (the module is gone, another plan's turn): it is asked for again if still needed.
+    if (run.now === undefined) delete ctx.f.growRuns![node]
   }
 }
 
@@ -1534,8 +1547,10 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   const f = ctx.f
   const gr = spec.growth!
   const node = f.graph.nodes[gr.node]
-  if (f.growRun !== undefined && f.growRun.resuming !== true) {
-    ctx.waiting.push(`${gr.role} growth waits for the belts of ${f.growRun.spec.growth!.role}'s growth to be planned (B648)`)
+  const under = f.growRuns?.[gr.node]
+  const first = under ?? growthTurn(f)
+  if (first !== undefined && under?.resuming !== true) {
+    ctx.waiting.push(`${gr.role} growth waits for the belts of ${first.spec.growth!.role}'s growth to be planned (B648)`)
     return "wait"
   }
   if (gr.upgrade === true && node !== undefined && node.lifecycle === "built") {
@@ -1609,15 +1624,15 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
     if (ore >= 1 && ore < gr.units) gr.units = ore
   }
   // B648: this call gets what a goal's plan gets between two looks of the brain; longer belt searches go on in the next ticks.
-  const run = f.growRun ?? { jobs: {}, work: 0, spec, revision: LO.layoutRevision(f.layout) }
+  const run: GrowRun = under ?? { jobs: {}, work: 0, spec, revision: LO.layoutRevision(f.layout) }
   const pace = { run, budget: ctx.config.plannerWorkPerTick * ctx.config.brainIntervalTicks, maxWork: ctx.config.plannerMaxPlanWork }
   const plan = GROW.planGrowth(f.layout, RT.growthClaimView(ctx.faction.name, ctx.surface, terrainView(t)), prototypeFacts, policy, tier, gr.node, gr.units, ctx.entities.pole ?? "small-electric-pole", `poles:g${f.nextGoal}:`, gr.reclaim === true, true, ctx.config.factoryGrowMaxPickup, RI.ridersOf(f.graph, f.layout), pace)
   if (plan.pending) {
-    f.growRun = run
+    ;(f.growRuns ??= {})[gr.node] = run
     ctx.waiting.push(`${gr.role} growth: its belts are being planned (B648)`)
     return "wait"
   }
-  f.growRun = undefined
+  if (under !== undefined) delete f.growRuns![gr.node]
   if (plan.ok) {
     plan.reason = BP.keepPower(ctx.surface, ctx.faction.force, f.layout, plan, RT.growthClaimView(ctx.faction.name, ctx.surface, terrainView(t)), policy, `poles:g${f.nextGoal}:`, ctx.entities.pole ?? "small-electric-pole")
     if (plan.reason !== undefined) plan.ok = false
@@ -3632,10 +3647,10 @@ export function growNow(faction: FactionState, f: FactoryState, growth: NonNulla
   return r
 }
 
-/** For tests (B648): one `resumeGrowth` outside the brain's cadence. */
+/** For tests (B648): one `resumeGrowths` outside the brain's cadence. */
 export function resumeGrowthNow(faction: FactionState, f: FactoryState): void {
   const ctx: Ctx = { faction, f, config: getConfig(), force: JF.factionForce(faction), surface: JF.factionSurface(faction), tick: game.tick, entities: parsePairs(getConfig().factoryEntities, JF.factionForce(faction), f, faction), waiting: [] }
-  resumeGrowth(ctx)
+  resumeGrowths(ctx)
   f.waiting = ctx.waiting
 }
 
