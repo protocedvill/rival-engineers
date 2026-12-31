@@ -11,6 +11,7 @@ import { BeltTier, tierByBelt } from "./capacity"
 import * as CL from "./claims"
 import { dirIndex, DX, DY, FREE, keyX, keyY, manhattan, Rect, isWet, opposite, TerrainView, tkey, UNKNOWN, Vec } from "./grid"
 import { mergeGoals } from "./merge"
+import { closesRing, sameBack } from "./ring"
 import * as TU from "./tunnel"
 import type { MergeGoal } from "./merge"
 import * as MV from "./move"
@@ -1373,7 +1374,7 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
     // B314: a merge splitter replaces a trunk tile: never on a route another goal is still building.
     const busy = busyRoutes(job)
     const every = mergeGoals(job.layout, to, c.from, share !== undefined ? { capacity: req.tier.laneCapacity, share } : undefined,
-      siblingScore(job, c))
+      siblingScore(job, c), undefined, req.taps)
     const goals = every.filter((g) => g.x2 === undefined || busy[job.layout.routeOcc[tkey(g.x, g.y)] ?? ""] !== true)
     // B316: every merge target lies on a route another goal is still building: wait for it, not "no merge target".
     if (goals.length === 0 && every.length > 0) return planFailure("busy", `every merge target for ${to.module}.${to.port} is on a route another goal is still building`)
@@ -1393,6 +1394,7 @@ function routeRequest(job: PlanJob, c: ConnectionRequest, policy: LayoutPolicy, 
  * ends on the tile beside the trunk, parallel to it, and appends the splitter.
  */
 function applyMergeGoal(req: RouteRequest, g: MergeGoal): void {
+  req.tapsBack = g.back
   if (g.x2 !== undefined && g.y2 !== undefined) {
     req.merge = false
     req.mergeSplitter = { x: g.x, y: g.y, dir: g.dir, x2: g.x2, y2: g.y2 }
@@ -2162,7 +2164,8 @@ function searchFailed(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, pol
   if (cur.mergeGoals !== undefined && (cur.mergeTry ?? 0) + 1 < cur.mergeGoals.length) {
     cur.mergeTry = (cur.mergeTry ?? 0) + 1
     // Seed 11 g111: a search that ran to the end already knows every route from the producer; the next goal reuses it.
-    if (!cur.rip && policy.router.mergeReuse === true) {
+    // B638: not when the next spot leaves other splits open: the search started from those of the last.
+    if (!cur.rip && policy.router.mergeReuse === true && sameBack(cur.search.req.tapsBack, cur.mergeGoals[cur.mergeTry].back)) {
       applyMergeGoal(cur.search.req, cur.mergeGoals[cur.mergeTry])
       if (retargetSearch(cur.search)) {
         job.stats.searches++
@@ -2289,6 +2292,11 @@ function searchFound(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, poli
     return
   }
   const route = res.route!
+  // B638: the belts may have changed since its merge points were listed.
+  if (closesRing(job.layout, route)) {
+    failRoute(job, terrain, policy, cur, "its goods would come back to it")
+    return
+  }
   // B58: a splitter tap that would rip up its own trunk is not a valid branch. The tap search saw the old trunk,
   // chose a splitter on it and then used a tile of that trunk, so the trunk was ripped; the tap is committed, the
   // trunk re-routes (without ripping the not-yet-existing tap), and its new underground span can cover the splitter's

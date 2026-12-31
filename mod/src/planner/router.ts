@@ -75,7 +75,7 @@ export interface RouteRequest {
   merge?: boolean
   /** B60: other merge points to try when this one is not reachable (nearest the new producer first). A goal with
    * `x2`/`y2` is a splitter merge, the others are side-loads. */
-  mergeGoals?: { x: number; y: number; dir: number; side?: "left" | "right"; x2?: number; y2?: number }[]
+  mergeGoals?: { x: number; y: number; dir: number; side?: "left" | "right"; x2?: number; y2?: number; back?: Record<string, number> }[]
   /**
    * Provider-group merge through a splitter: appended as the route's last step. `x`,`y` is the trunk tile it replaces
    * (owned by the other route) and `x2`,`y2` the tile this route occupies beside it.
@@ -83,6 +83,8 @@ export interface RouteRequest {
   mergeSplitter?: { x: number; y: number; dir: number; x2: number; y2: number }
   /** Routes of the same producer port this one may tap with a splitter (splitter-tap topology). */
   taps?: string[]
+  /** B638: by tapped route, the step from which on a split would get its own goods back from the present merge point. */
+  tapsBack?: Record<string, number>
   /** B172: tapped routes' tiles a splitter may not stand on (a retry after the tap's tunnel ran over its splitter). */
   noSplit?: Record<number, boolean>
   /** B414: the search counts a tap splitter's outer tile as part of the route (`markHeld`): the last retry of a self-crossing tap. */
@@ -473,11 +475,13 @@ function tapCandidates(state: LayoutState, terrain: TerrainView, policy: LayoutP
   // Tiles another route already joins: a tap's splitter, a side-load, a merge splitter (B174: a merge splitter's tile
   // was offered to a tap).
   const splitAt = joinTiles(state)
+  const back: number | undefined = req.tapsBack?.[routeId]
   let prevDir = -1
   for (let i = 0; i < route.steps.length; i++) {
     const st = route.steps[i]
     const incoming = i === 0 ? (route.tapOf === undefined ? heading : -1) : prevDir
     prevDir = st.dir
+    if (back !== undefined && i >= back) break
     if (st.kind !== "belt" || st.dir !== incoming || splitAt[tkey(st.x, st.y)] || req.noSplit?.[tkey(st.x, st.y)]) continue
     // The next step must take the belt's output straight (any belt or entrance at T + d does).
     const next = route.steps[i + 1]

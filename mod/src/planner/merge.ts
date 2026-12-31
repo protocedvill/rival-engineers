@@ -8,6 +8,7 @@
 
 import { ccw, cw, DX, DY, manhattan, tkey } from "./grid"
 import { findModule, LayoutState, pointFeeds, portRate, PortRef, Route, routeDangles, stepFeeds } from "./layout"
+import { backTo } from "./ring"
 import { joinTiles } from "./tunnel"
 
 /** One place a second route can join an existing route to the same consumer. */
@@ -20,6 +21,8 @@ export interface MergeGoal {
   /** Splitter merge: the second splitter tile, beside the trunk, which this route occupies. */
   x2?: number
   y2?: number
+  /** B638: the steps of the tapped routes from which on a split would get its own goods back from here (`ring.ts` `backTo`). */
+  back?: Record<string, number>
 }
 
 const MAX_SIDE_LOADS = 12
@@ -60,8 +63,10 @@ function byCost(a: { cost: number; goal: MergeGoal }, b: { cost: number; goal: M
  *
  * A splitter merge needs the trunk belt to run straight through (it enters and leaves the splitter straight) and the
  * splitter's far output lane to stay empty, so that lane backs up and every item goes into the trunk.
+ *
+ * `taps` (B638): the routes the new line may split off; no point whose goods come back to every spot it could.
  */
-export function mergeGoals(layout: LayoutState, to: { module: string; port: string }, from: { module: string; port: string } | undefined, lane?: { capacity: number; share: number }, score?: (this: void, x: number, y: number) => number, carries?: (this: void, r: Route) => boolean): MergeGoal[] {
+export function mergeGoals(layout: LayoutState, to: { module: string; port: string }, from: { module: string; port: string } | undefined, lane?: { capacity: number; share: number }, score?: (this: void, x: number, y: number) => number, carries?: (this: void, r: Route) => boolean, taps?: string[]): MergeGoal[] {
   const fm = from !== undefined ? findModule(layout, from.module) : undefined
   const fx = fm !== undefined ? fm.rect.x + fm.rect.w / 2 : 0
   const fy = fm !== undefined ? fm.rect.y + fm.rect.h / 2 : 0
@@ -84,6 +89,7 @@ export function mergeGoals(layout: LayoutState, to: { module: string; port: stri
     feeders[k].push(r)
   }
   const fed: Record<string, boolean> = {}
+  const comesBack = taps !== undefined && taps.length > 0 ? backTo(layout, taps) : undefined
   const consider = (r: Route, end: number): void => {
     if (carries !== undefined && !carries(r)) return
     // A feeder joining this route above `end` carries items past it: its whole belt is a merge point too (B122: three
@@ -114,6 +120,8 @@ export function mergeGoals(layout: LayoutState, to: { module: string; port: stri
       heading = st.dir
       if (st.kind !== "belt" || splitAt[tkey(st.x, st.y)]) continue
       if (carries !== undefined && !pointFeeds(layout, st.x, st.y, to as PortRef, carries)) continue
+      const back = comesBack !== undefined ? comesBack(r, i) : undefined
+      if (back === "all") continue
       const next = r.steps[i + 1]
       const straight = next !== undefined && next.x === st.x + DX[st.dir] && next.y === st.y + DY[st.dir] && st.dir === incoming
       for (const side of ["left", "right"] as ("left" | "right")[]) {
@@ -121,11 +129,11 @@ export function mergeGoals(layout: LayoutState, to: { module: string; port: stri
         const x = st.x - DX[h]
         const y = st.y - DY[h]
         if (!free(layout, x, y)) continue
-        sideLoad.push({ goal: { x: st.x, y: st.y, dir: st.dir, side }, cost: near(x, y) })
+        sideLoad.push({ goal: { x: st.x, y: st.y, dir: st.dir, side, back }, cost: near(x, y) })
         if (!straight) continue
-        const back = tkey(x + DX[st.dir], y + DY[st.dir])
-        if (layout.routeOcc[back] !== undefined || layout.occ[back] !== undefined || layout.mine?.[back] !== undefined) continue
-        splitter.push({ goal: { x: st.x, y: st.y, dir: st.dir, x2: x, y2: y }, cost: near(x, y) })
+        const far = tkey(x + DX[st.dir], y + DY[st.dir])
+        if (layout.routeOcc[far] !== undefined || layout.occ[far] !== undefined || layout.mine?.[far] !== undefined) continue
+        splitter.push({ goal: { x: st.x, y: st.y, dir: st.dir, x2: x, y2: y, back }, cost: near(x, y) })
       }
     }
   }
