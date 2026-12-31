@@ -563,7 +563,7 @@ export function fedAsPlanned(g: LogicalGraph, n: LogicalNode, item: string, fres
 
 /** What a plan asks of its rows and belts (`strategy/design.ts` `Design`, by role). */
 export interface PlanRates {
-  nodes: { role: string; item: string; need: number; inputs: { item: string; rate: number }[] }[]
+  nodes: { role: string; item: string; need: number; inputs: { item: string; rate: number; port?: string }[] }[]
   edges: { role: string; rate: number; headroomRate: number }[]
 }
 
@@ -571,7 +571,10 @@ export interface PlanRates {
  * P144 (user, in-session 2026-12-28: "the plan should always be accurate since everything else should be derived from the
  * plan"): writes what the current plan asks onto the rows and belts that stand. Before, each kept the rate of the day it
  * was laid: 142 of 39,787 hourly readings ever changed, while the modules they feed got more consumers. A belt the plan
- * leaves out keeps its rate (it still carries items). Returns how many belts changed and how many the plan leaves out.
+ * leaves out carries what the port's planned belts that stand do not bring, as far as its provider has it left; to a port
+ * the plan does not know it keeps its rate. B594 (user, in-session 2026-12-30): it always kept its rate, so one need was
+ * booked at several mines (507 of 2,370 fed ports in 5 games; `ring1` 5387208: 7.5/s of ore needed, 13/s booked).
+ * Returns how many belts changed and how many the plan leaves out.
  */
 export function applyPlan(g: LogicalGraph, plan: PlanRates): { changed: number; unplanned: number } {
   for (const p of plan.nodes) {
@@ -593,9 +596,40 @@ export function applyPlan(g: LogicalGraph, plan: PlanRates): { changed: number; 
     e.plannedRate = p.rate
     e.headroomRate = p.headroomRate
   }
+  const needs: Record<string, number> = {}
+  for (const p of plan.nodes) {
+    const n = nodeByRole(g, p.role)
+    if (n === undefined) continue
+    for (const x of p.inputs) if (x.port !== undefined) needs[feedKey(n.id, x.port, x.item)] = (needs[feedKey(n.id, x.port, x.item)] ?? 0) + x.rate
+  }
   let unplanned = 0
-  for (const id of g.edgeOrder) if (g.edges[id].kind === "belt" && covered[id] !== true) unplanned++
+  const open: { e: LogicalEdge; had: number }[] = []
+  for (const id of g.edgeOrder) {
+    const e = g.edges[id]
+    if (e.kind !== "belt") continue
+    const key = feedKey(e.to, e.toPort, e.item)
+    if (covered[id] !== true) {
+      unplanned++
+      if (needs[key] === undefined || e.from === undefined || g.nodes[e.from] === undefined) continue
+      open.push({ e, had: e.plannedRate })
+      e.plannedRate = 0
+    } else if (needs[key] !== undefined) needs[key] -= e.plannedRate
+  }
+  for (const { e, had } of open) {
+    const key = feedKey(e.to, e.toPort, e.item)
+    const from = g.nodes[e.from!]
+    let left = rateIn(from.capacity.outputs, e.item) - (from.item === e.item ? crewTakes(from) : 0)
+    for (const o of edgesFrom(g, from.id)) if (o.kind === "belt" && o.item === e.item) left -= o.plannedRate
+    e.plannedRate = math.max(0, math.min(needs[key], left))
+    e.headroomRate = e.plannedRate
+    needs[key] -= e.plannedRate
+    if (math.abs(e.plannedRate - had) > 1e-6) changed++
+  }
   return { changed, unplanned }
+}
+
+function feedKey(to: string, port: string | undefined, item: string): string {
+  return `${to}.${port ?? ""}:${item}`
 }
 
 /**

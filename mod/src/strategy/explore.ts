@@ -263,8 +263,13 @@ function oreReserves(ctx: ExploreCtx): { amount: Record<string, number>; draw: R
     if (amount[resource] === undefined) ores.push(resource)
     amount[resource] = (amount[resource] ?? 0) + left.amount
     let rate = 0
-    for (const e of LG.edgesFrom(f.graph, id)) if (e.kind === "belt") rate += e.plannedRate
-    if (rate <= 0) rate = LG.rateIn(n.capacity.outputs, n.item ?? resource)
+    let feeds = false
+    for (const e of LG.edgesFrom(f.graph, id)) {
+      if (e.kind !== "belt") continue
+      feeds = true
+      rate += e.plannedRate
+    }
+    if (!feeds) rate = LG.rateIn(n.capacity.outputs, n.item ?? resource)
     // Measured on `b372s44` seed 44444 at 8 h: the copper mines' belts were planned for 1.57/s and the mines made 2.67/s.
     // Ore goes at what the mine makes.
     rate = math.max(rate, LG.rateIn(n.measured?.outputs ?? [], n.item ?? resource))

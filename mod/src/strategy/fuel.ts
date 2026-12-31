@@ -46,8 +46,14 @@ export { hurryStockedUpgrade } from "./upgrade-wait"
  */
 function plannedDraw(g: LogicalGraph, n: LogicalNode, resource: string): number {
   let planned = 0
-  for (const e of LG.edgesFrom(g, n.id)) if (e.kind === "belt") planned += e.plannedRate
-  if (planned <= 0) return LG.rateIn(n.capacity.outputs, n.item ?? resource)
+  let feeds = false
+  for (const e of LG.edgesFrom(g, n.id)) {
+    if (e.kind !== "belt") continue
+    feeds = true
+    planned += e.plannedRate
+  }
+  // B594: belts the plan asks nothing of drain what is measured.
+  if (!feeds) return LG.rateIn(n.capacity.outputs, n.item ?? resource)
   return math.max(planned, LG.rateIn(n.measured?.outputs ?? [], n.item ?? resource))
 }
 
