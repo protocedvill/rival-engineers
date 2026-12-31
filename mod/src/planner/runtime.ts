@@ -26,7 +26,7 @@ import type { FactionState } from "../jobs/types"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { ownGhostAt, stampModule } from "../modules/stamp"
 import { registerBuffer } from "../modules/buffers"
-import { allParts, BuildParts, EntitySpec, layoutTiles, partEntities, partTiles, routeEntities, splitterTiles } from "./build-list"
+import { allParts, BuildParts, EntitySpec, layoutTiles, partEntities, partTiles, routeEntities, splitterTiles, stillPlanned } from "./build-list"
 import { beltTiers, BeltTier, tierByBelt } from "./capacity"
 import { buildGraph, FactoryGraph } from "./graph"
 import { claimed, otherClaims, otherOreFields } from "../world/claims"
@@ -1404,6 +1404,9 @@ export function placeBeforeBreak(surface: LuaSurface, faction: FactionState, spe
       // B483: a pole waits only for open jobs. Ground under a piece that goes with the break, or whose clearing failed,
       // is left to the normal stamp.
       if (wait === undefined || proto.type !== "electric-pole" || over.some((b) => b.job === undefined)) continue
+      // B644 (`merge31` seed 1212121): a held old mine goes only once this build has laid its line (`laidAhead`), after this
+      // phase. The two waited for each other until the old mine was empty, 155 game-min.
+      if (over.some((b) => getJob(faction.board, b.job!)?.held === true)) continue
       const open = over.filter((b) => {
         const s = getJob(faction.board, b.job!)?.status
         return s !== undefined && s !== "done" && s !== "failed"
@@ -1676,7 +1679,7 @@ export function stagedPolesPending(surface: LuaSurface, faction: FactionState, b
   if (polesPending(faction, jobs, opts)) return true
   const w = b.poleWait
   if (w === undefined || w.specs.length === 0) return false
-  if (anyUnfinished(faction, w.blockers)) return true
+  if (anyUnfinished(faction, w.blockers.filter((id) => getJob(faction.board, id)?.held !== true))) return true
   const next: PoleWait = { specs: [], blockers: [] }
   const placed = placeReplacementPoles(surface, faction, w.specs, b.clearJobs, b.breakAfter ?? [], opts, next)
   for (const id of placed) jobs.push(id)
@@ -1754,6 +1757,23 @@ function cutLines(surface: LuaSurface, faction: FactionState, b: BuildState, spe
   return waits
 }
 
+/** B645: takes the lines another goal has dropped since build `b` was planned off it (`stillPlanned`). */
+function dropGoneLines(entry: PlannerEntry, faction: FactionState, b: BuildState): void {
+  const live = storage.factories?.[faction.name]?.layout
+  if (live === undefined) return
+  const gone = b.parts?.routes.filter((r) => live.routes[r] === undefined) ?? []
+  if (gone.length > 0) {
+    b.extraAdd = [...(b.extraAdd ?? []), ...partEntities(entry.job!.layout, { modules: [], routes: gone, poles: [] })]
+    b.parts!.routes = b.parts!.routes.filter((r) => live.routes[r] !== undefined)
+  }
+  if (b.extraAdd !== undefined) {
+    const kept = stillPlanned(live, b.extraAdd)
+    if (kept.length < b.extraAdd.length) log(`[rival-engineers] plan ${entry.id}: leaves out ${b.extraAdd.length - kept.length} pieces of lines dropped since it was planned (B645)`)
+    b.extraAdd = kept
+  }
+  if (b.closes !== undefined) b.closes = stillPlanned(live, b.closes)
+}
+
 export function stepBuild(entry: PlannerEntry): void {
   const b = entry.build!
   const faction = getFaction(b.faction)
@@ -1785,6 +1805,7 @@ export function stepBuild(entry: PlannerEntry): void {
       for (const id of more) b.clearJobs.push(id)
       return
     }
+    dropGoneLines(entry, faction, b)
     if (b.ahead !== undefined && !laidAhead(entry, faction, b)) return
     // B138: a failed ghost must not let the plan advance to "place" and finish with a hole. Retry on the factory's build
     // round cadence (1800 ticks); the factory goal counts the rounds and relocates after `build-stuck-rounds`.

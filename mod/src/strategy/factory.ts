@@ -1800,6 +1800,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     }
     if (b.retryAt !== undefined && ctx.tick < b.retryAt) return
     if (clearObstacles(ctx, b, b.priority)) return
+    b.add = BL.stillPlanned(ctx.f.layout, b.add)
     // One planned-key map for the stamp and its failure check (nothing changes a layout in between).
     const planned = EX.lazyPlanned(ctx.faction, ctx.f.layout)
     const d = applyDiff(ctx.surface, ctx.faction, [], b.add, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority ?? ctx.config.factoryBuildPriority }, ctx.f.layout, planned)
@@ -3194,6 +3195,7 @@ export function rework(ctx: Ctx, g: FactoryGoal, b: NonNullable<Entry["build"]>)
     if (j !== undefined && j.status !== "done" && j.status !== "failed") return false
   }
   if (clearObstacles(ctx, w, b.priority)) return false
+  w.add = BL.stillPlanned(ctx.f.layout, w.add)
   const d = applyDiff(ctx.surface, ctx.faction, [], w.add, { fuel: b.fuel, priority: b.priority }, ctx.f.layout)
   for (const gh of d.ghosts) b.ghosts!.push(gh)
   for (const id of d.placeJobs) b.placeJobs.push(id)

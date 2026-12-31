@@ -224,6 +224,24 @@ export function partEntities(layout: LayoutState, parts: BuildParts): EntitySpec
   return out
 }
 
+/**
+ * B645 (`size641` seed 1459426, 278 min): the `specs` a build may still place. A line another goal has dropped meanwhile is
+ * no longer in the live `layout`, but its pieces stayed in the lists of a build that was changing it: that placed a dropped
+ * branch's splitter, whose open side then filled a coal belt with ore. A piece another line has taken over as it is stays.
+ */
+export function stillPlanned(layout: LayoutState, specs: EntitySpec[]): EntitySpec[] {
+  const gone = (e: EntitySpec): boolean => string.sub(e.owner, 1, 6) === "route:" && layout.routes[e.owner] === undefined
+  if (!specs.some((e) => gone(e))) return specs
+  const live: Record<string, EntitySpec | undefined> = {}
+  for (const e of routeEntities(layout)) live[`${e.name}@${positionKey(e.x, e.y)}`] = e
+  const out: EntitySpec[] = []
+  for (const e of specs) {
+    const heir = gone(e) ? live[`${e.name}@${positionKey(e.x, e.y)}`] : e
+    if (heir !== undefined && heir.dir === e.dir && heir.ioType === e.ioType) out.push(heir)
+  }
+  return out
+}
+
 /** The tiles the listed parts build on (footprints, route tiles, pole tiles). */
 export function partTiles(layout: LayoutState, parts: BuildParts): number[] {
   const out: number[] = []
