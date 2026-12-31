@@ -8,7 +8,7 @@ import { craftYield, resetMember } from "../jobs/crew"
 import { addStockpile, applyForceModifiers, factionForce, factionSurface, tileRect } from "../jobs/faction"
 import { FactionState, JobPayload } from "../jobs/types"
 import { crewFreeStacks, hasNetwork, orderRemoval, ROBOT_STORAGE_RESERVE, robotStorageRoom } from "../jobs/robot-orders"
-import { bestPatch, exploreNow, Patch, positionDistance, scanPatches } from "../world/resources"
+import { bestPatch, exploreNow, Patch, positionDistance, resourceProduct, scanPatches } from "../world/resources"
 import { HOME_SCANS } from "./arms"
 import { claimed, claimOreField, otherClaims } from "../world/claims"
 import { releaseWorldTile, reserveWorldTile, siteClaim, worldClaimTag } from "../world/claim-index"
@@ -29,6 +29,7 @@ import { destroyEntity, markDirty } from "../planner/terrain"
 import * as LD from "./loadout"
 import { wornBy } from "../character/equipment"
 import * as HF from "./hand-fed"
+import * as SS from "./starter-sites"
 
 // The burner bootstrap (SPEC §5.5, §8 M3): a first, simple strategy layer. Each faction's brain runs every
 // `brain-interval-ticks` and turns goals into Job Board jobs; the crew does everything physically.
@@ -285,6 +286,7 @@ function think(faction: FactionState, brain: BrainState, config: Config, tick: n
   maintain(ctx)
   equipCrew(ctx)
   reconcile(ctx)
+  starterSites(ctx)
   // B18: what the live orders leave of the surplus stocks the temporary cells (requests win; the refills' crew
   // priority is its own setting).
   topUpTempCells(ctx)
@@ -767,7 +769,7 @@ function checkDepletion(ctx: Ctx): void {
   const brain = ctx.brain
   const lead = ctx.config.bootstrapDepletionMinutes
   for (const site of brain.sites) {
-    if (site.status !== "built" || site.depleting || site.resource === undefined || site.kind === "depot") continue
+    if (site.status !== "built" || site.depleting || site.resource === undefined || site.kind === "depot" || SS.selfSupplied(brain, site.kind, site.resource)) continue
     let minutes = math.huge
     for (const part of site.parts) {
       const e = part.built
@@ -779,6 +781,39 @@ function checkDepletion(ctx: Ctx): void {
     while (first < brain.goals.length && brain.goals[first].done) first++
     brain.goals.splice(first, 0, { kind: "site", site: site.kind, resource: site.resource, replaces: site.id })
     log(string.format("[rival-engineers] faction %s: site %d (%s %s) has %.1f min of ore left: planning a replacement", ctx.faction.name, site.id, site.kind, site.resource, minutes))
+  }
+}
+
+/**
+ * P88 (user, in-session 2026-12-30): takes the starter sites of a product down once the factory's own supply of it has been
+ * sufficient and stable (`starter-sites.ts`). Coal pairs stay: they feed themselves, and no mine has a chest for the crew.
+ */
+function starterSites(ctx: Ctx): void {
+  const brain = ctx.brain
+  const holdings = SUP.takeable(ctx.faction, ctx.config.supplyMinTake)
+  const seen: Record<string, boolean> = {}
+  for (const site of [...brain.sites]) {
+    const resource = site.resource
+    if (resource === undefined || (site.kind !== "smelt" && site.kind !== "chest")) continue
+    const key = `${site.kind}:${resource}`
+    if (seen[key]) continue
+    seen[key] = true
+    const product = site.kind === "smelt" ? HF.smeltOf(brain.catalog, resource)?.product : resourceProduct(resource)
+    if (product === undefined) continue
+    let factory = 0
+    let sites = 0
+    for (const h of holdings) {
+      if (h.item !== product) continue
+      if (SS.FACTORY_SOURCES[h.kind] === true) factory += h.amount
+      else if (h.kind === "furnace" || h.kind === "chest-site") sites += h.amount
+    }
+    const covers = (ctx.stock[product] ?? 0) - sites >= (ctx.demand[product] ?? 0)
+    const s = ((brain.selfSupply ??= {})[key] ??= {})
+    const step = SS.selfSupplyStep(s, covers, factory > 0 && FRP.makesNow(ctx.faction.name, product), ctx.tick, ctx.config.stallTicks)
+    if (step !== undefined) log(`[rival-engineers] faction ${ctx.faction.name}: ${step === "over" ? `the factory supplies ${product}: its starter sites go` : `the factory gives no ${product} any more: starter sites are allowed again`} (P88)`)
+    if (s.on !== true) continue
+    for (const goal of brain.goals) if (goal.kind === "site" && !goal.done && goal.site === site.kind && goal.resource === resource && goal.siteId === undefined) completeGoal(ctx, goal)
+    for (const old of brain.sites) if (old.status === "built" && old.kind === site.kind && old.resource === resource) retireSite(ctx, old)
   }
 }
 
@@ -1171,6 +1206,9 @@ function scanJobs(ctx: Ctx): void {
   const goals = storage.factories?.[ctx.faction.name]?.goals ?? []
   const forCuts = CP.partsAsked(ctx.faction, (id) => goals.some((g) => g.status === "building" && (g.id === id || g.plan === id)), ctx.stock)
   for (const m of forCuts) addDemand(ctx, m.item, m.count)
+  // P87: an upgrade's parts are made before it starts.
+  const swaps = FRP.upgradeParts(ctx.faction.name)
+  for (const item of Object.keys(swaps).sort()) addDemand(ctx, item, swaps[item])
   for (const id of board.active) {
     const job = board.jobs[id]
     const p = job.payload
@@ -1581,6 +1619,10 @@ function produce(ctx: Ctx, item: string, short: number): void {
   catalog.materialSmelts ??= buildCatalog(ctx.force, requiredResources(getConfig())).materialSmelts ?? {}
   const material = catalog.materialSmelts[item]
   if (material !== undefined) {
+    if (SS.selfSupplied(ctx.brain, "smelt", material)) {
+      ctx.waiting.push(`${item}: the factory makes it`)
+      return note("the factory makes it (P88)")
+    }
     brickSite(ctx, material)
     // B399: the ore in stock goes into the furnaces making it (a hand-fed one where no patch was left), as for plates.
     const s = HF.smeltOf(catalog, material)
@@ -1601,6 +1643,13 @@ function produce(ctx: Ctx, item: string, short: number): void {
   }
   const ore = catalog.oreOf[item]
   if (ore !== undefined) {
+    // P88: with the starter furnaces gone the crew waits for the factory's; if that stops for good, one is built again.
+    const patch = ctx.brain.patches.find((p) => p.product === ore)
+    if (patch !== undefined && SS.selfSupplied(ctx.brain, "smelt", patch.name)) {
+      ctx.waiting.push(`${item}: the factory makes it`)
+      return note("the factory makes it (P88)")
+    }
+    if (patch !== undefined && furnacesFor(ctx, ore).length === 0) brickSite(ctx, patch.name)
     let inbound = ctx.oreInbound[ore] ?? 0
     for (const f of furnacesFor(ctx, ore)) inbound += f.get_inventory(defines.inventory.furnace_source)!.get_item_count(ore)
     inbound += ctx.depotStock[ore] ?? 0

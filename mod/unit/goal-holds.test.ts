@@ -1,4 +1,4 @@
-import { dropHolds, goalJobs, feederGoals, hurryFeeders, growJobPriority, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, goalPriority, hurryGoal, growthPriority, RELIEF_MAX_PIECES, restoresSupplyAll, priorityGoals, heldBy, sealHeld, upgradeStalled, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, splitLate, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { dropHolds, goalJobs, feederGoals, hurryFeeders, growJobPriority, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, goalPriority, hurryGoal, growthPriority, restoresSupplyAll, priorityGoals, heldBy, sealHeld, upgradeStalled, goalStalled, placingOwners, routeHolder, stalledRepairsHolding, stockWaits, splitLate, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { tkey } from "../src/planner/grid"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
@@ -539,38 +539,36 @@ test("B291: a sealed provider's hold lasts while its goal builds, at most twice 
   eq(sealHeld(done, 1100, 600)["plastic-bar>x"] ?? "-", "-", "dropped once g141 is built")
 })
 
-test("P78 (user, 2026-12-21): a small growth of a flat-out producer whose consumer lacks its item goes ahead, below power", () => {
-  const at = (working: number, lacks: number, pieces: number, build = 90, consumer = "built", power = 100): number => {
+test("P78 (user, 2026-12-21): a growth of a flat-out producer whose consumer lacks its item goes ahead, below power", () => {
+  const at = (working: number, lacks: number, build = 90, consumer = "built", power = 100): number => {
     const g = newGraph()
     addNode(g, { id: "n1", role: "steel", kind: "module", lifecycle: "building", measured: { states: { working }, missing: {} } } as never)
     addNode(g, { id: "n2", role: "engines", kind: "module", lifecycle: consumer, measured: { states: {}, missing: { steel: lacks, gear: 1 } } } as never)
     addEdge(g, { id: "e1", role: "steel=>engines.in-steel", kind: "belt", item: "steel", from: "n1", to: "n2", toPort: "in-steel" } as never)
-    return growthPriority({ graph: g }, "n1", pieces, build, power)
+    return growthPriority({ graph: g }, "n1", build, power)
   }
-  eq(at(1, 0.6, 47), 95, "fx10 seed 11's steel column: ahead of other builds, below power")
-  eq(at(1, 0.6, RELIEF_MAX_PIECES + 1), 90, "a large growth waits its turn")
-  eq(at(0.5, 0.6, 47), 90, "a producer with capacity to spare")
-  eq(at(1, 0, 47), 90, "a consumer that lacks another item only")
-  eq(at(1, 0.6, 47, 90, "building"), 90, "a consumer still being built")
-  eq(at(1, 0.6, 47, 97), 99, "never at power's priority")
-  eq(at(1, 0.6, 47, 120), 120, "a build priority set above power's is not lowered")
+  eq(at(1, 0.6), 95, "fx10 seed 11's steel column: ahead of other builds, below power")
+  eq(at(0.5, 0.6), 90, "a producer with capacity to spare")
+  eq(at(1, 0), 90, "a consumer that lacks another item only")
+  eq(at(1, 0.6, 90, "building"), 90, "a consumer still being built")
+  eq(at(1, 0.6, 97), 99, "never at power's priority")
+  eq(at(1, 0.6, 120), 120, "a build priority set above power's is not lowered")
 })
 
 test("B598: growing a module by units or by an upgrade has one priority: P78's, how far it limits science, or power's", () => {
   const EVEN = { working: 0, starved: 0, blocked: 0, unpowered: 0, unfuelled: 0, idle: 0 }
-  const at = (role: string, working: number, pieces: number, score: number): number => {
+  const at = (role: string, working: number, score: number): number => {
     const g = newGraph()
     const n = addNode(g, { id: "n1", role, kind: "module", item: "steel", capacity: { inputs: [], outputs: [{ item: "steel", perSecond: 1 }] }, lifecycle: "built", measured: { states: { ...EVEN, working }, outputs: [{ item: "steel", perSecond: working }], missing: {} } } as never)
     addNode(g, { id: "n2", role: "engines", kind: "module", lifecycle: "built", capacity: { inputs: [], outputs: [] }, measured: { states: {}, outputs: [], missing: { steel: 0.6 } } } as never)
     addEdge(g, { id: "e1", role: "steel=>engines.in-steel", kind: "belt", item: "steel", from: "n1", to: "n2", toPort: "in-steel" } as never)
     const f = { graph: g, limits: [{ tick: 0, own: { [role]: score }, need: {}, gap: {} }] } as unknown as FactoryState
-    return growJobPriority(f, n, pieces, { factoryBuildPriority: 90, powerFirstShare: 0 })
+    return growJobPriority(f, n, { factoryBuildPriority: 90, powerFirstShare: 0 })
   }
-  eq(at("steel", 1, 24, 0), 95, "small, flat out, its consumer short: ahead of other builds")
-  eq(at("steel", 1, RELIEF_MAX_PIECES + 1, 0), 90, "a large one waits its turn")
-  eq(at("steel", 0.5, 24, 0), 90, "one with capacity to spare too")
-  eq(at("steel", 0.5, 24, 1), 94, "or by how far it limits science")
-  eq(at("coal>power", 1, 24, 0), 100, "power's fuel keeps power's own")
+  eq(at("steel", 1, 0), 95, "flat out, its consumer short: ahead of other builds")
+  eq(at("steel", 0.5, 0), 90, "one with capacity to spare waits its turn")
+  eq(at("steel", 0.5, 1), 94, "or by how far it limits science")
+  eq(at("coal>power", 1, 0), 100, "power's fuel keeps power's own")
 })
 
 test("P80: a hurried build raises its open jobs, belt swaps too; finished ones are left alone", () => {

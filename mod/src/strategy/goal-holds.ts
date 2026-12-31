@@ -13,11 +13,12 @@ import type { GoalSpec } from "./design"
 import type { FactoryGoal, FactoryState } from "./factory"
 import { servesPower } from "./node-facts"
 import * as CS from "./constraints"
+import { partWanted } from "./upgrade-parts"
 import { PRIORITY_MAX_FAILS, priorityRoles } from "./priority-builds"
 import { flatOut, MIN_ACTIVE } from "./reconcile"
 
 export { tapSplitters, uses } from "./mall-first"
-export { priorityGoals } from "./priority-builds"
+export { priorityGoals, priorityRoles } from "./priority-builds"
 export { trackNeglected } from "../jobs/neglected"
 export { byLimit, limitOf, limitPriority, limitScores, trackLimits } from "./bottleneck"
 export { flatOut } from "./reconcile"
@@ -490,7 +491,7 @@ export function growthFirst(f: FactoryState, specs: GoalSpec[], failed: (this: v
   for (const g of f.goals) if (g.growth !== undefined && (g.status === "planning" || g.status === "building")) growing[g.growth.node] = true
   const why: (string | undefined)[] = []
   const late: Record<string, boolean>[] = specs.map(() => ({}))
-  const roles = priorityRoles(f.graph, specs)
+  const roles = priorityRoles(f.graph, specs, (item) => partWanted(f, item))
   const after: number[][] = []
   for (let i = 0; i < specs.length; i++) {
     const spec = specs[i]
@@ -712,20 +713,19 @@ export function trimUnsourced(f: Pick<FactoryState, "graph" | "explore">, specs:
  */
 export const PRIORITY_JOB_BONUS = 5
 
-/** P78: a growth's relief is "small" up to this many pieces, picked up and built (agent value; report's magic numbers). */
-export const RELIEF_MAX_PIECES = 80
 /** P78: how far above other builds a relieving growth's jobs go (agent value, as `PRIORITY_JOB_BONUS`; below power's). */
 export const RELIEF_JOB_BONUS = 5
 
 /**
- * P78 (user decision in-session 2026-12-21): the build priority of a growth's jobs. A small growth of a producer that
- * runs flat out while a built consumer still lacks its item goes ahead of other builds, below power. `fx10` seed 11: the
+ * P78 (user decision in-session 2026-12-21): the build priority of a growth's jobs. A growth of a producer that runs
+ * flat out while a built consumer still lacks its item goes ahead of other builds, below power, whatever its size (user,
+ * in-session 2026-12-30, B528: 57 growths of the science rows of over 80 pieces waited, 14 min in the median, 90 at worst). `fx10` seed 11: the
  * steel column's 47-piece growth waited 3.1 game-hours behind a 2511-piece build of the same priority while the blue
  * line's engine row lacked steel 60-100% of the time.
  */
-export function growthPriority(f: { graph: FactoryState["graph"] }, node: string, pieces: number, build: number, power: number): number {
+export function growthPriority(f: { graph: FactoryState["graph"] }, node: string, build: number, power: number): number {
   const n = f.graph.nodes[node] as (typeof f.graph.nodes)[string] | undefined
-  if (pieces > RELIEF_MAX_PIECES || n === undefined || !flatOut(n)) return build
+  if (n === undefined || !flatOut(n)) return build
   for (const id of f.graph.edgeOrder) {
     const e = f.graph.edges[id]
     if (e.from !== node || e.item === undefined) continue
@@ -888,12 +888,12 @@ export function servingPriority(f: { graph: FactoryState["graph"] }, n: LG.Logic
 
 /**
  * The priority of the jobs that make built node `n` bigger, by units or by an in-place upgrade alike (B598): how far it
- * limits science (P95), or P78's when it is small and `n` runs flat out while a consumer lacks its item; power's for power
- * and its fuel. `pieces`: how many jobs it takes. Asked before `n` counts for its new size.
+ * limits science (P95), or P78's when `n` runs flat out while a consumer lacks its item; power's for power and its fuel.
+ * Asked before `n` counts for its new size.
  */
-export function growJobPriority(f: FactoryState, n: LG.LogicalNode, pieces: number, c: Pick<Config, "factoryBuildPriority" | "powerFirstShare">): number {
+export function growJobPriority(f: FactoryState, n: LG.LogicalNode, c: Pick<Config, "factoryBuildPriority" | "powerFirstShare">): number {
   const build = c.factoryBuildPriority
-  const other = math.max(growthPriority(f, n.id, pieces, build, POWER_JOB_PRIORITY), limitPriority(build, limitOf(f, n.role)))
+  const other = math.max(growthPriority(f, n.id, build, POWER_JOB_PRIORITY), limitPriority(build, limitOf(f, n.role)))
   return servingPriority(f, n, n.role, c.powerFirstShare, POWER_JOB_PRIORITY, other)
 }
 

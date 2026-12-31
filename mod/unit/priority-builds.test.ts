@@ -94,6 +94,8 @@ test("B572: rows for hand-crafted buildings count once robots are coming (B326)"
   node(g, "stock:battery")
   eq(priorityRoles(g, [])["stock:battery"], true)
   eq(priorityRoles(g, [])["stock:stone-furnace"], undefined, "no robots yet")
+  g.nodes[g.nodeOrder[0]].item = "stone-furnace"
+  eq(priorityRoles(g, [], (item) => item === "stone-furnace")["stock:stone-furnace"], true, "P87: an upgrade waits for it")
   node(g, "stock:roboport", "planned", { generator: "roboport" })
   eq(priorityRoles(g, [])["stock:stone-furnace"], true, "robots are coming")
 })

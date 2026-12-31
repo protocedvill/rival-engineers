@@ -168,6 +168,10 @@ export interface DesignContext {
   builtGenerators?: Record<string, string>
   /** B326 (D91): recipes the crew keeps hand-crafting, with their hand-craft rate (`FactoryState.handMade`). */
   handMade?: Record<string, number>
+  /** P87: items a second placed of each building (`placed.ts`); it sizes the building's stock row. */
+  placed?: Record<string, number>
+  /** P87: buildings a wanted in-place upgrade needs: each gets a stock row at once. */
+  upgradeParts?: Record<string, boolean>
   /** Science packs the labs take (one belt port each). */
   packs: string[]
   /** Seconds per research unit the lab count is sized for. */
@@ -190,9 +194,11 @@ export interface DesignContext {
    * of the item could not be placed (the first one takes them all and grows). B393: `fallbackRoom` (role → items/s it
    * can still take: spare full-speed output plus growth in place) caps what each takes; absent, no cap. `blocked` is an exact
    * `provider=>consumer.port` deny-list: the historical assignment stays visible, but the design must not preserve it.
+   * `idle`: the standing producers with no consumer; `feeders`: consumer port → its producers with their planned rates, for
+   * ports that have several.
    * `at` (B552): where each placed module stands, by role, and `center` the base's: spare is taken from the nearest provider.
    */
-  sharing?: { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; at?: Record<string, { x: number; y: number }>; next?: Record<string, { role: string; rate: number; built: boolean }>; center?: { x: number; y: number } }
+  sharing?: { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; at?: Record<string, { x: number; y: number }>; next?: Record<string, { role: string; rate: number; built: boolean }>; center?: { x: number; y: number }; idle?: Record<string, boolean>; feeders?: Record<string, { role: string; rate: number }[]> }
   /**
    * M6: the largest share of the stage target production cluster 1 may take (0..1): some of its modules (the previous
    * stage's) can't grow far enough, so the other clusters make the rest. Absent: equal shares.
@@ -252,6 +258,8 @@ export interface StockItem {
   item: string
   perSecond: number
   generated?: boolean
+  /** P87: what is placed of it a second: its row makes at least that. */
+  placed?: number
 }
 
 /** M7d.5 (P49, approved "about 50"): construction robots stocked, and the time the stock line is sized to make them in. */
@@ -358,7 +366,7 @@ export function buildStock(ctx: DesignContext, d: Design, target: DesignTarget, 
   for (const [, gen] of pairs(ctx.builtGenerators ?? {})) if (gen === "robot-cell" || gen === "roboport") robots = true
   // B326 (D91): before robots, only the buildings the crew keeps hand-crafting (B205 waited for robots because the rows
   // joined the robot chain's cluster; since B211 each row plans as its own goal, after the production layers).
-  if (!robots && ctx.handMade === undefined) return []
+  if (!robots && ctx.handMade === undefined && ctx.upgradeParts === undefined) return []
   const made: Record<string, boolean> = { ...have }
   const [ok, mall] = pcall(ctx.make, "curated", { id: target.mall.id })
   if (ok) for (const p of (mall as ModuleDef).ports) if (p.kind === "chest-out" && p.item !== undefined) made[p.item] = true
@@ -396,6 +404,10 @@ export function buildStock(ctx: DesignContext, d: Design, target: DesignTarget, 
       next = ctx.facts.entity(next)?.nextUpgrade
     }
   }
+  for (const [item] of pairs(ctx.upgradeParts ?? {})) if (count[item] === undefined) {
+    items.push(item)
+    count[item] = 1
+  }
   items.sort()
   const out: StockItem[] = []
   for (const item of items) {
@@ -403,14 +415,15 @@ export function buildStock(ctx: DesignContext, d: Design, target: DesignTarget, 
     const recipe = ctx.facts.recipeForItem(item)
     if (recipe === undefined || ctx.enabled[recipe] !== true) continue
     const crafts = ctx.handMade?.[recipe]
-    if (!robots && crafts === undefined) continue
+    if (!robots && crafts === undefined && ctx.upgradeParts?.[item] !== true) continue
     // `handMade` counts crafts: the row's rate is in items.
     let per = 0
     for (const p of ctx.facts.recipe(recipe)?.products ?? []) if (p.name === item) per += p.amount
     const hand = crafts !== undefined ? crafts * math.max(1, per) : undefined
     if (!makeable(ctx, item, false)) continue
     // B326: at least the rate the crew hand-crafted it at, so the row takes over that work.
-    out.push({ item, perSecond: math.max(BUILD_STOCK / STOCK_FILL_SECONDS, hand ?? 0), generated: true })
+    const placed = ctx.placed?.[item]
+    out.push({ item, perSecond: math.max(BUILD_STOCK / STOCK_FILL_SECONDS, placed ?? hand ?? 0), generated: true, placed })
   }
   return out
 }
@@ -1000,12 +1013,13 @@ function addStock(ctx: DesignContext, w: Walk, st: StockItem, cluster: number): 
   const buffer = ctx.buffer !== undefined && ctx.buffer !== "" ? ctx.buffer : "iron-chest"
   const machine = machineFor(ctx, r.category)
   const gen = producerFor(ctx, st.item) ?? (machine !== undefined ? "assembler-row" : undefined)
-  // P136: a producer's chest holds it. The least that is asked: what fills the chest (B396), up to the smallest row's rate.
+  // P136: a producer's chest holds it. The least that is asked: what fills the chest (B396), up to the smallest row's rate,
+  // or what is placed of it (P87), however many machines that takes.
   if (!cell && builtStock !== "buffer-sink" && gen !== undefined && CHESTED[gen] === true) {
     const least = sizeModule(ctx, gen, st.item, EPS, { buffer })
     if (least !== undefined && least.capacity > EPS) {
       const fill = stockFillRate(least.def, st.item, ctx.stockSlots === undefined ? undefined : stockChestSlots(st.item, ctx.stockSlots), ctx.facts.stackSize?.(st.item))
-      w.demands.push({ item: st.item, rate: math.min(least.capacity, math.max(st.perSecond, fill)), to: CREW, toPort: CREW_PORT })
+      w.demands.push({ item: st.item, rate: math.max(st.placed ?? 0, math.min(least.capacity, math.max(st.perSecond, fill))), to: CREW, toPort: CREW_PORT })
       return
     }
   }
@@ -1557,6 +1571,28 @@ function servesCrew(w: Walk, p: string, d: Demand): boolean {
   return !isCrew(d) || w.ctx.chests?.[p] === true
 }
 
+/**
+ * Demand `d`, kept by `p`, in one part for each producer that feeds its port: `p` and those of other families (P77 (b), D99,
+ * B515), each of these its planned rate, or less when less is asked than all were planned for; `p` the rest. Without them the
+ * whole demand fell to `p`, which then was too small and got a parallel mine. `p`'s own family is told apart in
+ * `addProducer` (B97). Each part follows the rules for its own producer: one that retires gets its share replaced.
+ */
+function feederParts(d: Demand, p: string | undefined, feeders: { role: string; rate: number }[] | undefined): { d: Demand; from: string | undefined }[] {
+  if (p === undefined || feeders === undefined) return [{ d, from: p }]
+  let planned = 0
+  for (const x of feeders) planned += x.rate
+  const scale = planned > d.rate ? d.rate / planned : 1
+  const out: { d: Demand; from: string | undefined }[] = []
+  let rest = d.rate
+  for (const x of feeders) {
+    if (roleFamily(x.role) === roleFamily(p) || x.rate * scale <= EPS) continue
+    out.push({ d: { ...d, rate: x.rate * scale, merge: true }, from: x.role })
+    rest -= x.rate * scale
+  }
+  if (rest > EPS) out.unshift({ d: { ...d, rate: rest }, from: p })
+  return out
+}
+
 /** `bookedRates` key of what this design already tapped of provider `p`'s spare `item` (prefixed: never a role). */
 function spareKey(item: string, p: string): string {
   return `spare:${item}:${p}`
@@ -1577,9 +1613,22 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
   // M7 (B, user request in-session 2026-11-03): which retiring provider fed each such port.
   const heirOf: Record<string, string> = {}
   const waiting: { d: Demand; from: string }[] = []
+  const give = (p: string, d: Demand): void => {
+    if (byProducer[p] === undefined) {
+      byProducer[p] = []
+      producers.push(p)
+    }
+    byProducer[p].push(d)
+  }
+  const parts: { d: Demand; from: string | undefined }[] = []
   for (const d of mine) {
     // B575: a port without a feed belongs to the mine built for it.
-    let p: string | undefined = shared.keep[`${item}@${d.to}@${d.toPort}`] ?? shared.next?.[`${d.to}.${d.toPort}`]?.role ?? shared.keep[`${item}@${d.to}`]
+    const p: string | undefined = shared.keep[`${item}@${d.to}@${d.toPort}`] ?? shared.next?.[`${d.to}.${d.toPort}`]?.role ?? shared.keep[`${item}@${d.to}`]
+    for (const x of feederParts(d, p, shared.feeders?.[`${d.to}.${d.toPort}`])) parts.push(x)
+  }
+  for (const part of parts) {
+    const d = part.d
+    let p = part.from
     if (p !== undefined && shared.blocked?.[`${p}=>${d.to}.${d.toPort}`] === true) p = undefined
     // D76: the provider is retiring. Its consumer needs a replacement that side-loads into the belt it still feeds.
     if (p !== undefined && w.ctx.retiring?.[p] === true) {
@@ -1604,13 +1653,8 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
       heirOf[`${d.to}.${d.toPort}`] = p
       p = undefined
     }
-    if (p !== undefined) {
-      if (byProducer[p] === undefined) {
-        byProducer[p] = []
-        producers.push(p)
-      }
-      byProducer[p].push(d)
-    } else fresh.push(d)
+    if (p !== undefined) give(p, d)
+    else fresh.push(d)
   }
   producers.sort()
   const spare = shared.spare[item] ?? {}
@@ -1650,8 +1694,28 @@ function expandShared(w: Walk, item: string, mine: Demand[], shared: NonNullable
     }
     if (!taken) rest.push(d)
   }
+  // B515 / P124 (user, in-session 2026-12-30: "they should only be reassigned if the plan says there is capacity"): what no
+  // producer holds whole, those that stand with no consumer supply in part, as far as their room goes (P77 (b)'s rule).
+  // In `need9` 14 of 17 idle mines had lost the smelter they were built for and gave less than another one's whole draw, so
+  // a further mine was built each time (7718665: 4.2 and 4.8/s idle for 11 h beside a new mine for 12.5/s).
   fresh.length = 0
-  for (const d of rest) fresh.push(d)
+  const minPart = math.max(w.ctx.minTopUp ?? 0, EPS)
+  for (const d of rest) {
+    const port = `${d.to}.${d.toPort}`
+    let need = d
+    if (!isCrew(d) && w.ctx.noMerge?.[port] !== true) {
+      for (const p of nearestFirst(w, d, assign)) {
+        const take = math.min(left[p], need.rate)
+        if (shared.idle?.[p] !== true || shared.blocked?.[`${p}=>${port}`] === true || take < minPart - EPS) continue
+        left[p] -= take
+        byProducer[p].push({ ...need, rate: take, merge: need.merge === true || mergePorts[port] === true })
+        need = { ...need, rate: need.rate - take, merge: true }
+        if (need.rate <= EPS) break
+      }
+    }
+    // A rest too small for a belt of its own gets no producer, as for any other top-up (`minTopUp`).
+    if (need === d || need.rate >= minPart - EPS) fresh.push(need)
+  }
   const shortMerge = shortToSpare(w, byProducer, producers, assign, left, shared)
   for (const p of assign) {
     const took = startRoom[p] - (left[p] ?? 0)
@@ -3392,7 +3456,7 @@ function labCount(def: ModuleDef | undefined, lab: string): number | undefined {
 }
 
 /** What built node `have` would make upgraded to `up`: a mine's productivity counts, up to what its new belt carries (B610). */
-function upgradedRate(tiers: BeltTier[], have: LogicalNode, def: ModuleDef | undefined, up: ModuleDef): number {
+export function upgradedRate(tiers: BeltTier[], have: LogicalNode, def: ModuleDef | undefined, up: ModuleDef): number {
   const base = rateIn(up.rates.outputs, have.item ?? "")
   return base * mineGain(base, have.drillGain, outletAfter(tiers, have, def, up))
 }

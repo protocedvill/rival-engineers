@@ -83,7 +83,14 @@ export function labUnitTime(config: Config, stage: number): number {
  * design forks a parallel provider instead (B60). The count is kept until the next stage clears it (factory.ts), like
  * `providerShort`.
  */
-function growableInPlace(f: Pick<FactoryState, "graph" | "layout" | "constraints" | "growRoom">, id: string, item: string): number {
+function growableInPlace(f: Pick<FactoryState, "graph" | "layout" | "constraints" | "growRoom" | "upgradeRoom">, id: string, item: string): number {
+  const node = f.graph.nodes[id]
+  // P149: by units or by an upgrade, whichever adds more; the other counts once that one stands.
+  return math.max(growableByUnits(f, id, item), node?.item === item ? (f.upgradeRoom?.[id] ?? 0) : 0)
+}
+
+/** The part of `growableInPlace` that adding units gives. */
+function growableByUnits(f: Pick<FactoryState, "graph" | "layout" | "constraints" | "growRoom">, id: string, item: string): number {
   const node = f.graph.nodes[id]
   if (node !== undefined && (CS.value(f.constraints, "growFails", node.role) ?? 0) > 0) return 0
   const units = f.growRoom?.[id]?.units ?? 0
@@ -281,11 +288,13 @@ export function openSplits(f: Pick<FactoryState, "graph" | "constraints"> | unde
  * shared (design.ts `DesignContext.sharing`): consumers already fed keep their producer; a producer's spare capacity
  * (planned output minus what its edges carry) is offered to new consumers of its item.
  */
-export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryState | undefined, stage: number, force = false): { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; next?: Record<string, { role: string; rate: number; built: boolean }>; at?: Record<string, MapPosition>; center?: MapPosition } | undefined {
+export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryState | undefined, stage: number, force = false): { keep: Record<string, string>; spare: Record<string, Record<string, number>>; fallback?: Record<string, string[]>; fallbackRoom?: Record<string, number>; split?: Record<string, boolean>; blocked?: Record<string, boolean>; next?: Record<string, { role: string; rate: number; built: boolean }>; at?: Record<string, MapPosition>; center?: MapPosition; idle?: Record<string, boolean>; feeders?: Record<string, { role: string; rate: number }[]> } | undefined {
   const from = ctx.config.factorySharedProviders
   if (from <= 0 || stage + 1 < from || (!force && !splittersEnabled(ctx.force))) return undefined
   const keep: Record<string, string> = {}
   const spare: Record<string, Record<string, number>> = {}
+  const idle: Record<string, boolean> = {}
+  const feeds: Record<string, { role: string; rate: number }[]> = {}
   if (f !== undefined) {
     const offers: Record<string, boolean> = {}
     for (const id of f.graph.edgeOrder) {
@@ -300,6 +309,7 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
       // expandShared checks the exact provider→consumer feed after either exact or legacy lookup.
       keep[`${e.item}@${c.role}`] = p.role
       offers[p.id] = true
+      ;(feeds[`${c.role}.${e.toPort}`] ??= []).push({ role: p.role, rate: e.plannedRate })
     }
     // P136: the crew's stock stays with the producer that has it.
     for (const id of f.graph.nodeOrder) {
@@ -321,12 +331,15 @@ export function sharing(ctx: { config: Config; force: LuaForce }, f: FactoryStat
       const room = roomLeft(f, id, booked)
       if (room <= 0) continue
       ;(spare[p.item] ??= {})[p.role] = room
+      if (offers[id] !== true && (p.crew ?? 0) <= 0 && p.feedsNext === undefined) idle[p.role] = true
     }
   }
+  const feeders: Record<string, { role: string; rate: number }[]> = {}
+  for (const [port, list] of pairs(feeds)) if (list.length > 1) feeders[port] = list
   const next: Record<string, { role: string; rate: number; built: boolean }> = {}
   if (f !== undefined) for (const x of nextFeeds(f)) next[x.key] = { role: x.role, rate: x.rate, built: x.built }
   const fallback = fallbackProducers(f)
-  return { keep, spare, fallback, fallbackRoom: fallbackRoom(f, fallback), split: openSplits(f), blocked: CS.flags(f?.constraints, "providerNoTap"), next, at: f !== undefined ? placedAt(f) : undefined, center: f?.center }
+  return { keep, spare, fallback, fallbackRoom: fallbackRoom(f, fallback), split: openSplits(f), blocked: CS.flags(f?.constraints, "providerNoTap"), next, at: f !== undefined ? placedAt(f) : undefined, center: f?.center, idle, feeders }
 }
 
 /**
@@ -516,6 +529,9 @@ export function designSignals(f: FactoryState): string {
   for (const id of f.graph.nodeOrder) {
     const units = f.growRoom?.[id]?.units ?? 0
     if (units > 0 && (CS.value(f.constraints, "growFails", f.graph.nodes[id].role) ?? 0) === 0) rooms.push(`${id}:${units}`)
+    // P149: and by an upgrade.
+    const up = f.upgradeRoom?.[id] ?? 0
+    if (up > 0) rooms.push(`${id}^${string.format("%.6g", up)}`)
   }
   return `${runningOut.join(";")}|${rooms.join(";")}|${draws.join(";")}|${depots.join(";")}|${feedAskKey(f)}`
 }

@@ -2199,6 +2199,20 @@ test("B571: the last resort offers what sharing does: nothing of a mine or field
   eq(offers("pumpjack-field", "crude-oil", 0, 20), "- -", "an oil field too")
 })
 
+test("P149 (user, 2026-12-30): a provider that can be upgraded in place takes a new consumer before a new one is planned", () => {
+  // `need9` seed 7718665, 198 min: 0.61 copper/s more got a new smelter and two mines; this one was upgraded 25 min later.
+  const spare = (upgradeRoom?: Record<string, number>, constraints: object = {}): number | undefined => {
+    const g = newGraph()
+    addNode(g, { id: moduleId("n14"), role: "copper", kind: "module", item: "copper-plate", capacity: { inputs: [], outputs: [{ item: "copper-plate", perSecond: 5 }] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built" } as never)
+    addNode(g, { id: moduleId("use"), role: "use", kind: "module", item: "x", capacity: { inputs: [{ item: "copper-plate", perSecond: 4.79 }], outputs: [{ item: "x", perSecond: 1 }] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "built" } as never)
+    addEdge(g, { id: "e", role: "copper=>use.in", kind: "belt", item: "copper-plate", from: moduleId("n14"), to: moduleId("use"), toPort: "in", plannedRate: 4.79 } as never)
+    return sharing({ config: { factorySharedProviders: 1 } as never, force: {} as never }, { faction: "x", graph: g, layout: newLayout(), center: { x: 0, y: 0 }, constraints, upgradeRoom } as never, 0, true)!.spare["copper-plate"]?.copper
+  }
+  near(spare() ?? 0, 0.21, 1e-9, "what it makes now")
+  near(spare({ n14: 5 }) ?? 0, 5.21, 1e-9, "10/s with steel furnaces")
+  near(spare({ n14: 5 }, { providerShort: { copper: true } }) ?? 0, 0.21, 1e-9, "one that cannot give more offers what it makes")
+})
+
 test("B318, B599: a provider that cannot grow still offers what it makes and its belt carries, by pipe or belt", () => {
   const g = newGraph()
   const crude = [{ item: "crude-oil", perSecond: 50.7 }]
@@ -2349,6 +2363,15 @@ test("B326 (D91): before robots, a building the crew keeps hand-crafting gets a 
   ok(buildStock(c, smelt, target, {}).some((x) => x.item === "steel-furnace"), "a row for the upgrade the crew makes by hand")
   c.handMade = { "stone-furnace": 0.02 }
   eq(buildStock(c, smelt, target, {}).some((x) => x.item === "steel-furnace"), false, "none for an upgrade nobody makes")
+  // P87 (user, in-session 2026-12-30): one for an upgrade that waits for its parts, at once, and sized for what is placed.
+  c.upgradeParts = { "steel-furnace": true }
+  c.placed = { "steel-furnace": 0.25 }
+  eq(buildStock(c, smelt, target, {}).find((x) => x.item === "steel-furnace")?.perSecond, 0.25, "a row at the placement rate")
+  const sized = design(c, target)
+  const row = sized.nodes.find((n) => n.item === "steel-furnace")
+  ok(row !== undefined && (row.crew ?? 0) >= 0.25 - 1e-9, `as many machines as that takes, not the smallest row: ${row?.crew ?? "none"}`)
+  c.upgradeParts = undefined
+  c.placed = undefined
   c.rowInputs = 2
   eq(buildStock(c, first, target, {}).some((x) => x.item === "splitter"), false, "a splitter takes three ingredients: no row where rows take two")
 })
@@ -2858,6 +2881,47 @@ test("P77 (b): a D68 fallback tap takes part of a demand; the rest merges from a
   const port = sealed.edges.find((e) => e.item === "iron-ore")!
   const noMerge = design(ctx({ ...base, noMerge: { [`${port.to}.${port.toPort}`]: true }, sharing: { keep: {}, spare: {}, fallback: { "iron-ore": [role] }, fallbackRoom: { [role]: 1.3 } } }), { item: "iron-plate", perSecond: 8 })
   eq(noMerge.edges.filter((e) => e.from === role && e.to === port.to && e.toPort === port.toPort).length, 0, "no tap into a sealed port")
+})
+
+test("B515 / P124 (user, 2026-12-30): idle producers supply a demand none holds whole, as far as they have room", () => {
+  // need9 seed 7718665: mines for 4.2 and 4.8/s stood without a consumer for 11 h; a smelter's 12.5/s got a new mine for all of it.
+  const base = { enabled: ELECTRIC, researched: { "logistics-2": true }, minTopUp: 0.1 }
+  const plan = (spare: Record<string, number>, idle: Record<string, boolean>, more: Partial<DesignContext> = {}): Design =>
+    design(ctx({ ...base, ...more, sharing: { keep: {}, spare: { "iron-ore": spare }, idle } }), { item: "iron-plate", perSecond: 8 })
+  const ore = (d: Design): DesignEdge[] => d.edges.filter((e) => e.item === "iron-ore")
+  const from = (d: Design, role: string): number => ore(d).filter((e) => e.from === role).reduce((sum, e) => sum + e.rate, 0)
+  const all = ore(plan({}, {})).reduce((sum, e) => sum + e.rate, 0)
+  const A = "iron-ore>a"
+  const B = "iron-ore>b"
+  const one = plan({ [A]: 3 }, { [A]: true })
+  near(from(one, A), 3, 1e-6, "the idle mine is used to its room")
+  near(ore(one).filter((e) => e.from !== A).reduce((sum, e) => sum + e.rate, 0), all - 3, 1e-6, "a new one makes the rest only")
+  ok(ore(one).filter((e) => e.from !== A).every((e) => e.merge === true), "and joins the same belt")
+  const two = plan({ [A]: 3, [B]: 6 }, { [A]: true, [B]: true })
+  near(from(two, A) + from(two, B), all, 1e-6, "two idle mines hold it together: no new one")
+  eq(ore(two).filter((e) => e.from !== A && e.from !== B).length, 0)
+  eq(from(plan({ [A]: 3 }, {}), A), 0, "one that has consumers is not split up for a part")
+  eq(from(plan({ [A]: 0.05 }, { [A]: true }), A), 0, "no belt for less than factory-min-top-up")
+  const port = ore(one)[0]
+  eq(from(plan({ [A]: 3 }, { [A]: true }, { noMerge: { [`${port.to}.${port.toPort}`]: true } }), A), 0, "a port for one belt gets one producer")
+})
+
+test("B515: a port two producers of different families feed keeps both on the next pass", () => {
+  const base = { enabled: ELECTRIC, researched: { "logistics-2": true }, minTopUp: 0.1 }
+  const A = "iron-ore>gone"
+  const first = design(ctx({ ...base, sharing: { keep: {}, spare: {} } }), { item: "iron-plate", perSecond: 8 }).edges.find((e) => e.item === "iron-ore")!
+  const N = first.from
+  const P = `${first.to}.${first.toPort}`
+  const again = (rate: number, changes: Partial<DesignContext> = {}): string => design(ctx({
+    ...base, providerCaps: { [A]: 3, [N]: 6 }, providerShort: { [N]: true }, providerFeeds: { [A]: { [P]: true }, [N]: { [P]: true } },
+    sharing: { keep: { [`iron-ore@${first.to}@${first.toPort}`]: N }, spare: {}, feeders: { [P]: [{ role: A, rate: 3 }, { role: N, rate: 5.75 }] } }, ...changes,
+  }), { item: "iron-plate", perSecond: rate }).edges.filter((e) => e.item === "iron-ore").map((e) => `${e.from}=${string.format("%.4g", e.rate)}`).sort().join(" ")
+  eq(again(8), `${A}=3 ${N}=5.75`, "each its planned rate, no parallel mine")
+  eq(again(4), `${A}=1.714 ${N}=3.286`, "less asked (5/s): each gives less")
+  const other = again(8, { retiring: { [A]: true } })
+  eq(other, `${N}=6 ${N}~2=2.75`, "the other one goes: the first is asked for no more than it makes, a new one for the rest")
+  const gone = again(8, { retiring: { [N]: true } })
+  ok(string.find(gone, `${A}=3`, 1, true)[0] !== undefined && string.find(gone, "=5.75", 1, true)[0] !== undefined, `one goes: only its share is planned anew (${gone})`)
 })
 
 test("round 3: a sealed fuel feed limits installed steam assignment", () => {

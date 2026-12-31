@@ -15,6 +15,7 @@ export interface PriorityRow {
   generatedStock?: boolean
   /** P136: what of its output is planned for the crew's chest. */
   crew?: number
+  item?: string
 }
 
 export interface PriorityTarget {
@@ -47,22 +48,24 @@ function isTarget(row: PriorityRow, robots: boolean): boolean {
 
 /**
  * The roles that are priority builds: the targets and what they need, all the way up the chain, over the graph and the
- * goals not started yet (`specs`). A supplier counts when it is still to be built for a row that is still to be built, or
+ * goals not started yet (`specs`). `wanted` (P87): items an in-place upgrade waits for, whose stock rows are targets with or
+ * without robots. A supplier counts when it is still to be built for a row that is still to be built, or
  * when everything it feeds is priority. A standing supplier that others use too does not: if it is too small, the
  * priority build waits for its growth, which takes its place in the queue (P122, B571). Counted as well, every new mine
  * of the shared iron would rank with the robots, which is how they came last before (B271).
  */
-export function priorityRoles(g: LogicalGraph, specs: GoalSpec[]): Record<string, boolean> {
+export function priorityRoles(g: LogicalGraph, specs: GoalSpec[], wanted?: (this: void, item: string | undefined) => boolean): Record<string, boolean> {
   const robots = robotsComing(g)
   const out: Record<string, boolean> = {}
   const built: Record<string, boolean> = {}
   const targets: string[] = []
+  const target = (row: PriorityRow): boolean => isTarget(row, robots) || (wanted !== undefined && (string.sub(row.role, 1, 6) === "stock:" || (row.crew ?? 0) > 0) && wanted(row.item))
   for (const id of g.nodeOrder) {
     const n = g.nodes[id]
     if (n.lifecycle === "built") built[n.role] = true
-    if (isTarget(n, robots)) targets.push(n.role)
+    if (target(n)) targets.push(n.role)
   }
-  for (const s of specs) for (const n of s.nodes) if (isTarget(n, robots)) targets.push(n.role)
+  for (const s of specs) for (const n of s.nodes) if (target(n)) targets.push(n.role)
   const feeds: Record<string, string[]> = {}
   const suppliers: string[] = []
   const link = (from: string, to: string): void => {
