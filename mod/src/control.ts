@@ -7,6 +7,7 @@ import { onPathRequestFinished } from "./character/pathing"
 import { onEntityChanged } from "./planner/terrain"
 import { invalidateConfig } from "./config"
 import { onBufferBuilt } from "./modules/buffers"
+import { onSplitterBuilt } from "./planner/conflicts"
 import { logEntityDamaged, logEntityDeath } from "./death-log"
 import { onPostEntityDied } from "./jobs/rebuild"
 import { registerRemoteInterface } from "./remote"
@@ -52,7 +53,10 @@ for (const ev of [
     onEntityChanged(entity)
     // D42: a buffer chest built from its ghost gets its slot limit.
     // M7d.5: construction robots build buffer chests too.
-    if (ev === defines.events.script_raised_revive || ev === defines.events.script_raised_built || ev === defines.events.on_built_entity || ev === defines.events.on_robot_built_entity) onBufferBuilt(entity)
+    if (ev === defines.events.script_raised_revive || ev === defines.events.script_raised_built || ev === defines.events.on_built_entity || ev === defines.events.on_robot_built_entity) {
+      onBufferBuilt(entity)
+      onSplitterBuilt(entity)
+    }
   })
 }
 // fx8: damage to faction buildings (diagnostic, death-log.ts).

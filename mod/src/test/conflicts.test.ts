@@ -1274,6 +1274,31 @@ describe("faction conflicts", () => {
     assert(tuneMergeSplitters(s, a.force, layout) === 0, "a tap's own splitter stays open on both sides")
   })
 
+  test("B626: a splitter is filtered as it is placed when a line of another item is planned past its open output", () => {
+    // norep9 seed 7718665: the filter came once the sulfur belt stood; coal was on it by then.
+    const lab = createLab(24)
+    const a = faction(lab, "planned-fork", 30, 0)
+    const s = lab.surface
+    const x0 = math.floor(lab.origin.x)
+    const y0 = math.floor(lab.origin.y)
+    const layout = newLayout()
+    const steps = [{ kind: "belt", x: x0 + 1, y: y0 + 1, dir: 0 }, { kind: "splitter", x: x0, y: y0, dir: 0, x2: x0 + 1, y2: y0 }, { kind: "belt", x: x0, y: y0 - 1, dir: 0 }]
+    layout.routes["route:coal"] = { id: routeId("route:coal"), item: "coal", steps, tiles: [] } as never
+    layout.routes["route:other"] = { id: routeId("route:other"), item: "sulfur", steps: [], tiles: [] } as never
+    layout.routeOrder.push(routeId("route:coal"), routeId("route:other"))
+    layout.routeOcc[tkey(x0 + 1, y0 - 1)] = routeId("route:other")
+    const had = storage.factories
+    storage.factories = { [a.name]: { layout } } as never
+    // The event a crew member's placement raises runs `onSplitterBuilt`; no belt stands past the output yet.
+    const sp = s.create_entity({ name: "splitter", position: { x: x0 + 1, y: y0 + 0.5 }, direction: 0 as never, force: a.force, raise_built: true })!
+    storage.factories = had
+    const fl: unknown = sp.splitter_filter
+    const have = typeof fl === "string" ? fl : (fl as { name?: string } | undefined)?.name
+    assert(have === "coal" && (sp.splitter_output_priority as string) === "left", `coal stays on its line: ${have}, ${sp.splitter_output_priority}`)
+    delete layout.routeOcc[tkey(x0 + 1, y0 - 1)]
+    assert(tuneMergeSplitters(s, a.force, layout) === 1 && sp.splitter_filter === undefined, "nothing planned there: the dead output backs up (B129)")
+  })
+
   test("B129: a merge splitter whose branch-side outlet is dead gets no filter", () => {
     // Seed 11 (m7c-cont12): the branch-side outlet had no belt. B125's filter sent every non-route item to that dead
     // side, where coal stuck for good. A dead outlet must back up instead, so the splitter sends everything down the
