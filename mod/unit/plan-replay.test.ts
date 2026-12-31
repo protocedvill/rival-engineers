@@ -825,7 +825,7 @@ test("B52: a route keeps out of the steam block's nearest growth units", () => {
 
 // B57 (soak m6-accept-5b9550c, seed 555555 g12): the labs' green-science input (n2) sits in a pocket walled in by
 // earlier plans; the seal check proves every route to it impossible. No plan can succeed: the factory relocates the
-// labs (factory.ts `relocateSealed`) instead of failing every green plan.
+// labs (goal-plan.ts `relocateSealed`) instead of failing every green plan.
 replay("m6acc-555555-green-labs", { expect: "failed" })
 // B57 (same soak, seed 11 g20): the green cluster's iron mine n36 faced its output into a 221-tile pocket (only one
 // tile of clearance was checked). Its own lanes must now lead out, and the patch's only two positions don't: the mine

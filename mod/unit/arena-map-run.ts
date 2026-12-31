@@ -306,7 +306,7 @@ function runGoal(spec: GoalSpec, ctx: DesignContext, step: number, index: number
       if (field === undefined) return fail(`no unused oil field for ${n.role}`, "blocked")
       modules.push(field)
     } else {
-      // B393: smaller mine sizes, as factory.ts `planGoal` gives them.
+      // B393: smaller mine sizes, as goal-plan.ts `planGoal` gives them.
       const fallbacks = mineFallbackParams(ctx.facts, n.generator, n.params).map((p) => ctx.make(n.generator, p))
       modules.push({ id: ids[n.role], def: ctx.make(n.generator, n.params), newSite: n.newSite, need: n.need, fallbacks: fallbacks.length > 0 ? fallbacks : undefined })
     }

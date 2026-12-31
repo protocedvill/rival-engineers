@@ -11,7 +11,7 @@ import { confirmUnits, groundUnits } from "../planner/placement"
 import type { LayoutPolicy } from "../planner/policy"
 import { claimView } from "../planner/runtime"
 import { terrainView } from "../planner/terrain"
-import type { FactoryState } from "./factory"
+import type { FactoryState } from "./factory-state"
 
 /** What was found for one provider: its units, and the module and ground they were found on. */
 export interface GrowRoom {

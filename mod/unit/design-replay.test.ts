@@ -2,7 +2,7 @@ import { design } from "../src/strategy/design"
 import { captureContext as contextOf, loadCapture as load } from "./design-capture"
 import { eq, ok, run, test } from "./harness"
 
-// T1: B198. A design context captured in a soak (`design_debug(name, "dump:<file>")`, factory.ts) replays here with
+// T1: B198. A design context captured in a soak (`design_debug(name, "dump:<file>")`, factory-debug.ts) replays here with
 // the vanilla facts and generators; its curated modules come with the capture. Copy a capture into mod/unit/fixtures/
 // and list it below. DESIGN_REPLAY=<absolute path> replays any capture and prints its nodes and edges
 // (DESIGN_FILTER=<text> keeps the roles containing it). Loading lives in design-capture.ts (shared with arena.test.ts).

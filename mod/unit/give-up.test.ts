@@ -1,7 +1,7 @@
 import { findModule, newLayout } from "../src/planner/layout"
 import { addNode, LogicalNode, newGraph, designGraphKey, outputShare, rateIn, setMineGain, setNodeDef, standingShare, withoutGain } from "../src/planner/logical"
 import { diffDesign, outletAfter } from "../src/strategy/design"
-import type { FactoryState } from "../src/strategy/factory"
+import type { FactoryState } from "../src/strategy/factory-state"
 import { builtLabCounts, providerCaps } from "../src/strategy/stage"
 import { generate } from "../src/modules/generators"
 import { ModuleDef } from "../src/modules/types"

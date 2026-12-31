@@ -1,7 +1,7 @@
 import { addEdge, addNode, LogicalGraph, newGraph } from "../src/planner/logical"
 import { byLimit, limitOf, limitPriority, limitScores, LIMIT_READ_TICKS, partBonus, readLimits, trackLimits } from "../src/strategy/bottleneck"
 import type { GoalSpec } from "../src/strategy/design"
-import type { FactoryState } from "../src/strategy/factory"
+import type { FactoryState } from "../src/strategy/factory-state"
 import { GoalSelectionSpec, GoalSelectionState, selectGoals } from "../src/strategy/goal-selection"
 import { goalPriority } from "../src/strategy/goal-holds"
 import { eq, ok, run, test } from "./harness"

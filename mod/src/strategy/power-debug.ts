@@ -8,7 +8,7 @@ import { factionSurface, getFaction } from "../jobs/faction"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { unpoweredModules } from "../planner/power"
 import type { LayoutState } from "../planner/layout"
-import { getFactory } from "./factory"
+import { getFactory } from "./factory-state"
 
 function poleAt(surface: ReturnType<typeof factionSurface>, force: string, name: string, x: number, y: number): LuaEntity | undefined {
   return surface.find_entities_filtered({ name, position: { x: x + 0.5, y: y + 0.5 }, force, limit: 1 })[0]

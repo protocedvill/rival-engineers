@@ -9,7 +9,7 @@
 
 import type { LogicalGraph } from "../planner/logical"
 import type { GoalSpec } from "./design"
-import type { FactoryState } from "./factory"
+import type { FactoryState } from "./factory-state"
 
 /** Ticks between two readings, and how many are averaged (the best of 1, 3 and 6 that still reacts within half an hour). */
 export const LIMIT_READ_TICKS = 36000

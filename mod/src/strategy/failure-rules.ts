@@ -1,5 +1,5 @@
 // D69 (user decision in-session 2026-10-29, done in M7a): what a failed plan teaches the design, as one rule over typed
-// failures. Each detector used to set its own flag map inside `factory.ts` `updatePlanning` (six of them, two reading
+// failures. Each detector used to set its own flag map inside `goal-plan.ts` `updatePlanning` (six of them, two reading
 // the failure text); this returns the constraints to add and the factory stores them (`constraints.ts`).
 //
 // Pure: no Factorio globals (T1: mod/unit/failure-rules.test.ts).

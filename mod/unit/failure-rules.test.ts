@@ -10,7 +10,7 @@ import { vanillaFacts as F } from "./vanilla-facts"
 import { planFailure } from "../src/shared/plan-failure"
 
 // T1: D69 failure rule. What a failed plan teaches the design, from typed failures (was six detectors in
-// `factory.ts` `updatePlanning`, two of them reading the failure text).
+// `goal-plan.ts` `updatePlanning`, two of them reading the failure text).
 
 function facts(over: Partial<FailedPlanFacts>): FailedPlanFacts {
   return {

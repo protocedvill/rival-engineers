@@ -11,7 +11,7 @@ import * as LG from "../planner/logical"
 import { destroyEntity } from "../planner/terrain"
 import { moduleId } from "../shared/ids"
 import * as CS from "./constraints"
-import type { FactoryGoal, FactoryState } from "./factory"
+import type { FactoryGoal, FactoryState } from "./factory-state"
 import { MACHINE_TYPES } from "./measure"
 import { GROW_MAX_FAILS } from "./stage"
 

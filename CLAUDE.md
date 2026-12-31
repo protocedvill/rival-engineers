@@ -195,7 +195,7 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
   `wireDegree` is an upper bound). A wire's length is limited by the *shorter* reach of its two poles (small 7.5,
   medium 9). Pinned by the engine test "B206 finding".
 - Plans on top of a faction's base (`newPlanJob(..., base)`) copy the layout; existing modules are `fixed` and existing
-  routes `Route.fixed` (never ripped). A finished plan's layout *becomes* the faction's (`strategy/factory.ts`).
+  routes `Route.fixed` (never ripped). A finished plan's layout *becomes* the faction's (`strategy/goal-plan.ts`).
 - Lua 5.3+ (T1) prints `43` and `43.0` differently. Use the shared `positionKey` for numeric positions. Its
   `%.17g` format preserves equality between integers and floats and keeps adjacent world positions distinct even
   far from the origin. Default `%g` rounds to six significant digits. Pinned by the distant growth and D82 swap tests.

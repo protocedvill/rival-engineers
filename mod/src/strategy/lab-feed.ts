@@ -12,7 +12,7 @@ import * as LG from "../planner/logical"
 import type { LogicalNode } from "../planner/logical"
 import { findEntities } from "../work"
 import type { Design } from "./design"
-import type { Ctx, FactoryState } from "./factory"
+import type { Ctx, FactoryState } from "./factory-state"
 import { pickResearch, startResearch } from "./research-queue"
 import { mark } from "./milestone"
 // B275: re-exported so factory.ts reaches it without another main-chunk local.

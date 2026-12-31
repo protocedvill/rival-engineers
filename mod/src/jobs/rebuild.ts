@@ -15,7 +15,7 @@ import { FactionState } from "./types"
 import { piecePriority, POWER_JOB_PRIORITY } from "../strategy/goal-holds"
 import type { Site, SitePart } from "../strategy/types"
 
-/** Fuel put into a rebuilt burner entity, as a factory build's burners get (factory.ts `buildOpts`). */
+/** Fuel put into a rebuilt burner entity, as a factory build's burners get (goal-grow.ts `buildOpts`). */
 const REBUILD_FUEL_COUNT = 5
 
 /** A bootstrap site's part the dead entity was (same entity at the same spot, no live entity there now). */

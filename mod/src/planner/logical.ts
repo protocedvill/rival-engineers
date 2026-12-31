@@ -3,7 +3,7 @@
 // flows, each with a **planned rate** and a slot for the **measured rate** (D26, filled by measurement in M5b). Every
 // node maps to a module instance of the physical layer (the faction's LayoutState, same id), every belt edge to the
 // routes that carry it and every power edge to its pole line. The graph is plain data, persisted per faction in
-// `storage` (strategy/factory.ts) and exported with the physical layer for tools/render (D29). Pure: no Factorio globals.
+// `storage` (strategy/factory-state.ts) and exported with the physical layer for tools/render (D29). Pure: no Factorio globals.
 
 import { Rate } from "../modules/types"
 import type { ModuleId } from "../shared/ids"

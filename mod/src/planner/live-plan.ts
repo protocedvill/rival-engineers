@@ -4,7 +4,7 @@
 // which rejected the whole build (`size641` seed 3891760: five builds in 21 game-min).
 
 import type { RouteId } from "../shared/ids"
-import type { FactoryState } from "../strategy/factory"
+import type { FactoryState } from "../strategy/factory-state"
 import { EntitySpec, partEntities, routeEntities } from "./build-list"
 import type { LayoutState } from "./layout"
 import { positionKey } from "../modules/geometry"

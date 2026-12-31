@@ -1,4 +1,4 @@
-// T1: loading design captures (`design_debug(name, "dump:<file>")`, factory.ts) for replay in plain Lua with the vanilla
+// T1: loading design captures (`design_debug(name, "dump:<file>")`, factory-debug.ts) for replay in plain Lua with the vanilla
 // facts and generators. Shared by design-replay.test.ts and the planning-efficiency arena (arena.test.ts).
 import { generate, GeneratorName } from "../src/modules/generators"
 import { ModuleDef } from "../src/modules/types"

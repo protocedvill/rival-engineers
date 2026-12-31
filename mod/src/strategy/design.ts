@@ -2550,7 +2550,7 @@ const isPowerRole = rolePower
  * Power and fuel for everything designed so far: the steam block sized to the electric demand, then every fuel
  * demand (furnaces and boilers). Electric fuel drills add demand, so this iterates to a fixed point. D54 (user,
  * 2026-10-19): until electric drills are enabled now, the steam block has no fuel supply (no burner mine, no belt): the
- * crew hand-feeds its boilers (factory.ts upkeep). Once they are, its coal comes from an electric mine that can grow.
+ * crew hand-feeds its boilers (upkeep.ts). Once they are, its coal comes from an electric mine that can grow.
  */
 function designPower(ctx: DesignContext, w: Walk, extraW = 0, report?: { short: boolean }, pooled = false): number {
   const core = [...w.nodes]

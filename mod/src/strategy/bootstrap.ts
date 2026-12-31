@@ -1672,7 +1672,7 @@ function produce(ctx: Ctx, item: string, short: number): void {
 }
 
 /**
- * D38: temporary factory cells making `item` (strategy/factory.ts). What a cell holds (input chest and machine) and what
+ * D38: temporary factory cells making `item` (strategy/small-factories.ts). What a cell holds (input chest and machine) and what
  * the crew is bringing it will come out: the economy counts up to `bootstrap-factory-wait-seconds` of the cell's output as
  * on its way. A cell is fed from the depot's **surplus** only (ingredients in stock beyond what the active jobs need),
  * so the economy never waits on a chain of cells (belts on gears on plates): what the cells can't cover from stock now

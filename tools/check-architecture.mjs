@@ -43,13 +43,16 @@ for (const path of ["mod/src/diagnostic-events.ts", "mod/src/diagnostics-core.ts
 // Goal status is a state-machine boundary. Constructors may set an initial literal, but an existing goal must move
 // through transitionGoal so illegal terminal-state transitions fail in one place instead of leaving optional fields
 // in a contradictory combination.
-const factory = read("mod/src/strategy/factory.ts")
-const directGoalStatus = [...factory.matchAll(/\bg\.status\s*=(?!=)\s*/g)]
-const transitionStart = factory.indexOf("function transitionGoal")
-const transitionEnd = factory.indexOf("\n}", transitionStart)
-const assignmentAt = directGoalStatus[0]?.index ?? -1
-if (directGoalStatus.length !== 1 || assignmentAt < transitionStart || assignmentAt > transitionEnd) {
-  fail(`mod/src/strategy/factory.ts: existing goal status may only be assigned inside transitionGoal (found ${directGoalStatus.length} assignments)`)
+const goalFiles = ["factory-state", "factory-design", "upkeep", "goal-build", "goal-grow", "goal-plan", "remedies", "goals", "small-factories", "stalls", "factory-debug", "factory"]
+for (const name of goalFiles) {
+  const code = read(`mod/src/strategy/${name}.ts`)
+  const start = code.indexOf("function transitionGoal")
+  const end = code.indexOf("\n}", start)
+  const found = [...code.matchAll(/\bg\.status\s*=(?!=)\s*/g)].map((m) => m.index)
+  const allowed = name === "factory-state" ? 1 : 0
+  if (found.length !== allowed || found.some((at) => at < start || at > end)) {
+    fail(`mod/src/strategy/${name}.ts: existing goal status may only be assigned inside transitionGoal (found ${found.length} assignments)`)
+  }
 }
 
 if (failures.length > 0) {

@@ -1,6 +1,6 @@
 // Factory goal scheduling policy. Pure: no Factorio globals, storage, entities, jobs, planner calls or logging.
 //
-// Keep this module boring. factory.ts translates the live game into this snapshot, then executes the returned
+// Keep this module boring. goals.ts translates the live game into this snapshot, then executes the returned
 // decisions. That makes the ordering rules replayable in T1 without pretending Factorio objects can be serialized.
 //
 // P137 (user, in-session 2026-12-28: "Yeah the goal order looks good"; exceptions audit 7): three rules, no exceptions.

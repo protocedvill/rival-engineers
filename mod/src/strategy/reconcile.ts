@@ -3,7 +3,7 @@
 // for a starved node, downstream for a backed-up one, to the power or fuel supply otherwise) and proposes **remedies**
 // for the root cause, not the symptom. Pure: no Factorio globals (T1: mod/unit/reconcile.test.ts). Measurement
 // (strategy/measure.ts) fills `node.measured` and the edges' `measuredRate`/`measuredFull`; the strategy layer
-// (strategy/factory.ts) turns remedies into goals.
+// (strategy/remedies.ts) turns remedies into goals.
 //
 // Robustness (no oscillation):
 // - D49: the reconciler runs from the start (as soon as the factory graph exists); nodes the crew supplies by design
@@ -49,7 +49,7 @@ export interface ReconcileParams {
   forgetTicks?: number
 }
 
-/** D69: one handler per kind (`factory.ts` `REMEDIES`); `deplete` is a worked-out outpost (expand over its patch, else relocate). */
+/** D69: one handler per kind (`remedies.ts` `REMEDIES`); `deplete` is a worked-out outpost (expand over its patch, else relocate). */
 /** M7c.8: a belt must have been owed this many items in one edge probe before "none reaches" means items are lost. */
 export const LOST_MIN_ITEMS = 3
 
