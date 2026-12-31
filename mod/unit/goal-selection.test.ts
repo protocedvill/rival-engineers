@@ -40,6 +40,12 @@ test("rule 1: lost supply, power while short, robots, growth that runs flat out,
   eq(order(specs, { powerShort: true, restoring: true }).split(" ")[0], "6+", "one restoration at a time")
 })
 
+test("rule 1, B652: what sets off research that others wait for goes before the rest, one of its kind at a time", () => {
+  const specs = [spec("production", { limits: 1 }), spec("production", { unlocks: true, cluster: 2 }), grow("iron", { flatOut: true }), spec("production", { priority: true })]
+  eq(order(specs), "3+ 2+ 1+ 0+")
+  eq(order(specs, { busy: { production: true } }), "3+ 2+ 1- 0-")
+})
+
 test("rule 1: within a rank and stage what holds science back most goes first (P94); power and labs keep their place", () => {
   const specs = [spec("labs", { limits: 0 }), spec("production", { limits: 0.1 }), spec("mall", { limits: 0.9 }), spec("production", { cluster: 2, limits: 1 })]
   eq(order(specs), "0+ 2+ 1+ 3+", "a later stage stays behind")

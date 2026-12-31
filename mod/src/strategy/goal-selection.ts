@@ -5,7 +5,7 @@
 //
 // P137 (user, in-session 2026-12-28: "Yeah the goal order looks good"; exceptions audit 7): three rules, no exceptions.
 //   1. Order (`rankOf`): lost supply restored (one at a time), power while it is short, priority builds (robots) with all that
-//      feeds them, growth of what runs flat out, the rest by stage.
+//      feeds them, growth of what runs flat out, what sets off research that others wait for (B652), the rest by stage.
 //   2. What cannot run side by side (`clashes`). Belts and ground are not judged here: a growth checks the very pieces other
 //      builds are placing (B52, B479 in `startGrow`), and a plan that meets a route under construction waits for it (B316).
 //   3. A stalled build (`goalStalled`) holds nobody: `busy` leaves it out.
@@ -35,6 +35,8 @@ export interface GoalSelectionSpec {
   waitsFor?: string[]
   /** B271: a priority build that can start (`priorityGoals`), or what one waits for. */
   priority?: boolean
+  /** B652: once built it sets off research that other goals wait for (`unlockingGoals`). */
+  unlocks?: boolean
   /** P94: how far it holds science back, 0-1 (`limitScores`). */
   limits?: number
 }
@@ -83,14 +85,15 @@ function shortGrowth(g: NonNullable<GoalSelectionSpec["growth"]>): string {
   return `${g.role} short (${string.format("%.3g", g.have)}/${string.format("%.3g", g.need)}): cannot grow${failed}`
 }
 
-const RANKS = 5
+const RANKS = 6
 
 /** Rule 1: 0 first. */
 function rankOf(spec: GoalSelectionSpec, state: GoalSelectionState): number {
   if (spec.restoresSupply === true && state.restoring !== true) return 0
   if (state.powerShort && (spec.kind === "power" || spec.growth?.power === true)) return 1
   if (spec.priority === true) return 2
-  return spec.growth?.flatOut === true ? 3 : 4
+  if (spec.growth?.flatOut === true) return 3
+  return spec.unlocks === true ? 4 : 5
 }
 
 /** The pending goals by rank, then stage (a growth's is the first), then what holds science back most (P94). */

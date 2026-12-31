@@ -1,6 +1,6 @@
 import { addEdge, addNode, LogicalGraph, newGraph } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
-import { PRIORITY_TARGETS, priorityRoles } from "../src/strategy/priority-builds"
+import { PRIORITY_TARGETS, priorityRoles, unlockingGoals } from "../src/strategy/priority-builds"
 import { eq, run, test } from "./harness"
 
 function node(g: LogicalGraph, role: string, lifecycle = "built", more: object = {}): void {
@@ -98,6 +98,21 @@ test("B572: rows for hand-crafted buildings count once robots are coming (B326)"
   eq(priorityRoles(g, [], (item) => item === "stone-furnace")["stock:stone-furnace"], true, "P87: an upgrade waits for it")
   node(g, "stock:roboport", "planned", { generator: "roboport" })
   eq(priorityRoles(g, [])["stock:stone-furnace"], true, "robots are coming")
+})
+
+test("B652: the well that sets off the research other goals wait for", () => {
+  const g = newGraph()
+  node(g, "iron", "built", { item: "iron-ore" })
+  const make = (item: string, techs: string[] = []): GoalSpec => ({ kind: "production", nodes: [{ role: item, item }], edges: [], techs }) as unknown as GoalSpec
+  const triggers = (tech: string): string[] => (tech === "plastics" || tech === "oil-processing" ? ["crude-oil"] : [])
+  const specs = [make("copper-ore"), make("crude-oil"), make("plastic-bar", ["oil-processing", "plastics"])]
+  const marks = (list: GoalSpec[], researched: Record<string, boolean> = {}): string => unlockingGoals(g, list, researched, triggers).map((x) => (x ? "1" : "0")).join("")
+  eq(marks(specs), "010")
+  eq(marks([specs[0], specs[1]]), "00", "nothing waits for it")
+  eq(marks(specs, { "oil-processing": true, plastics: true }), "000", "researched")
+  eq(marks([specs[0], make("crude-oil", ["oil-gathering"]), specs[2]]), "000", "it waits for research itself")
+  node(g, "well", "building", { item: "crude-oil" })
+  eq(marks(specs), "000", "a well is being built")
 })
 
 run("priority-builds")

@@ -28,6 +28,23 @@ function triggerTarget(tech: LuaTechnologyPrototype): string | undefined {
   return (ref as { name?: string }).name
 }
 
+/** B652: what must first be made, mined or built before `tech` can be researched: the triggers of the unresearched technologies on the way to it. */
+export function triggersBefore(tech: string, researched: Record<string, boolean>): string[] {
+  const out: string[] = []
+  const seen: Record<string, boolean> = {}
+  const visit = (name: string): void => {
+    if (seen[name] || researched[name] === true) return
+    seen[name] = true
+    const proto = prototypes.technology[name]
+    if (proto === undefined) return
+    const target = proto.research_trigger !== undefined ? triggerTarget(proto) : undefined
+    if (target !== undefined) out.push(target)
+    for (const [pre] of pairs(proto.prerequisites ?? {})) visit(pre as string)
+  }
+  visit(tech)
+  return out
+}
+
 function ownCondition(tech: LuaTechnologyPrototype, packs: Record<string, boolean>, excluded: Record<string, boolean>): boolean {
   if (tech.hidden) return false
   if (tech.research_trigger !== undefined) {

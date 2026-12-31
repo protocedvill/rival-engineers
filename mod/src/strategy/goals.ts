@@ -14,6 +14,8 @@ import type { GoalSelectionSpec, GoalSelectionState } from "./goal-selection"
 import * as REL from "./relocation"
 import * as EX from "./explore"
 import * as GH from "./goal-holds"
+import { unlockingGoals } from "./priority-builds"
+import { triggersBefore } from "./research"
 import { activeGoal, built, growthTurn, plannerBusy, researchedTechs } from "./factory-state"
 import type { Ctx, FactoryGoal, FactoryState, GoalNode } from "./factory-state"
 import { updateBuilding } from "./goal-build"
@@ -50,6 +52,7 @@ export function selectionSnapshot(faction: string, f: FactoryState, specs: GoalS
   const priority = GH.priorityGoals(f.graph, f.goals, specs, GH.priorityRoles(f.graph, specs, (item) => UP.partWanted(f, item)))
   const restoring = GH.restoresSupplyAll(f, specs)
   const limits = GH.limitScores(f, specs)
+  const unlocks = unlockingGoals(f.graph, specs, researched, (tech) => triggersBefore(tech, researched))
   const sealHeld = GH.sealHeld(f, game.tick, getConfig().stallTicks)
   // P122, no exceptions (user, in-session 2026-12-27: robot builds and supply repairs wait too; "Their upstream requirements
   // are built first, they also have the priority of the robots").
@@ -66,6 +69,7 @@ export function selectionSnapshot(faction: string, f: FactoryState, specs: GoalS
       // A growth such a goal waits for takes its turn; the goal itself keeps its own mark.
       restoresSupply: restoring[i] || (spec.kind === "grow" && first.restoring[i]) ? true : undefined,
       priority: first.priority[i] ? true : undefined,
+      unlocks: unlocks[i] || undefined,
       limits: first.limits?.[i],
       heldBy: GH.heldBy(spec, sealHeld) ?? first.why[i],
       waitsFor: spec.kind === "power" ? GH.stockWaits(f, specs, spec, (e) => prototypeFacts.itemToPlace(e) ?? e, (item) => (prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item) ?? "") !== "" && researched[prototypeFacts.unlockedBy(prototypeFacts.recipeForItem(item) ?? item)!] !== true) : undefined,
