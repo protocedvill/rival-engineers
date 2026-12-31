@@ -1192,4 +1192,40 @@ describe("M7d armour, cliffs and landfill", () => {
     const start = game.tick
     async(1200)
   })
+
+  test("B642 finding: a machine on a grid that gives too little says so; one without a pole or on a dead pole does not", () => {
+    const lab = createLab(16)
+    const s = lab.surface
+    const f = game.create_force("b642-status")
+    f.recipes["iron-gear-wheel"].enabled = true
+    const at = (dx: number, dy: number) => ({ x: lab.origin.x + dx, y: lab.origin.y + dy })
+    const machine = (dx: number, dy: number): LuaEntity => {
+      const m = s.create_entity({ name: "assembling-machine-1", position: at(dx, dy), force: f, recipe: "iron-gear-wheel" } as never) as LuaEntity
+      m.insert({ name: "iron-plate", count: 50 })
+      return m
+    }
+    const bare = machine(-10, 0)
+    const dead = machine(0, -10)
+    s.create_entity({ name: "small-electric-pole", position: at(2.5, -10.5), force: f })
+    const weak = machine(0, 8)
+    s.create_entity({ name: "small-electric-pole", position: at(2.5, 8.5), force: f })
+    const eei = s.create_entity({ name: "electric-energy-interface", position: at(5, 8), force: f })!
+    eei.electric_buffer_size = 1e4
+    eei.power_production = 400
+    const start = game.tick
+    on_tick(() => {
+      if (game.tick - start < 300) return
+      const word = (e: LuaEntity): string => {
+        for (const [k, v] of pairs(defines.entity_status)) if (v === e.status) return k as string
+        return "?"
+      }
+      const got = `${word(weak)} ${word(bare)} ${word(dead)}`
+      log(`[b642] weak grid, no pole, pole without a plant: ${got}`)
+      assert(weak.status === defines.entity_status.low_power, `too little power (${got})`)
+      assert(bare.status !== defines.entity_status.low_power && dead.status !== defines.entity_status.low_power, `off the grid is another status (${got})`)
+      done()
+      return false
+    })
+    async(600)
+  })
 })

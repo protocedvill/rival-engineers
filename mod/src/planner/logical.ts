@@ -46,6 +46,8 @@ export interface Measured {
   states?: StateShares
   /** Share of machine-samples starved of each item ("depleted": a drill with no ore left). */
   missing?: Record<string, number>
+  /** B642: share of machine-samples on a grid with too little power (not those without a pole). */
+  lowPower?: number
   /** Rates estimated from the working share and full-speed rates (drills, labs) rather than counted. */
   estimated?: boolean
   /**

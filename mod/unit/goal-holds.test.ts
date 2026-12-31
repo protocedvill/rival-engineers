@@ -213,6 +213,7 @@ test("P80: urgent goals' jobs, and those of a goal one waits for, go ahead of ot
   eq(goalPriority({}, 90, 100), 90, "an ordinary goal")
   eq(goalPriority({ restores: true }, 90, 100), 95, "an urgent one")
   eq(goalPriority({ hurried: true }, 90, 100), 95, "one it waits for")
+  eq(goalPriority({ kind: "robots" }, 90, 100), 99, "B643: a roboport before both, below power")
   eq(goalPriority({ restores: true }, 98, 100), 99, "never at power's")
   eq(goalPriority({ restores: true, priority: true }, 98, 100), 99, "nor with the robot bonus")
   const jobs: Record<number, { status: string; priority: number }> = { 1: { status: "open", priority: 90 }, 2: { status: "done", priority: 90 }, 3: { status: "claimed", priority: 90 }, 4: { status: "open", priority: 100 } }
@@ -576,22 +577,29 @@ test("B566: work goes by what it serves: power's pieces first while power is sho
 
 test("P105: power builds go first only while power is short (ch10fixb seed 11: 15.7 of 27 MW used)", () => {
   const plant = (mw: number): Record<string, unknown> => ({ id: "n1", role: "power", kind: "power", lifecycle: "built", capacity: { inputs: [], outputs: [{ item: "electricity", perSecond: 27e6 }] }, measured: { outputs: [{ item: "electricity", perSecond: mw * 1e6 }], states: {} } })
-  const row = (unpowered: number): Record<string, unknown> => ({ id: "n2", role: "smelt", kind: "production", lifecycle: "built", capacity: { inputs: [], outputs: [] }, measured: { outputs: [], states: { unpowered } } })
+  const row = (lowPower: number): Record<string, unknown> => ({ id: "n2", role: "smelt", kind: "production", lifecycle: "built", capacity: { inputs: [], outputs: [] }, measured: { outputs: [], states: { unpowered: 0.5 }, lowPower } })
   const f = (mw: number, unpowered: number, goals: unknown[] = []): FactoryState => ({ goals, graph: { nodes: { n1: plant(mw), n2: row(unpowered) }, nodeOrder: ["n1", "n2"], edges: {}, edgeOrder: [] } }) as unknown as FactoryState
   eq(powerPriority(f(15.7, 0), 0.8, 90, 100), 90, "0.58 in use: a plain build")
   eq(powerPriority(f(22, 0), 0.8, 90, 100), 100, "0.81 in use: first")
-  eq(powerPriority(f(5, 0.5), 0.8, 90, 100), 100, "a plant without fuel gives little, and machines lack power: first")
+  eq(powerPriority(f(5, 0.5), 0.8, 90, 100), 100, "the machines get too little power: first")
+  eq(powerPriority(f(5, 0), 0.8, 90, 100), 90, "B642: half a module's machines without a pole: no reason for more plants")
+  const dry = f(5, 0)
+  dry.graph.nodes["n1" as never].measured!.states = { working: 0.2, starved: 0, blocked: 0, unpowered: 0, unfuelled: 0.8, idle: 0 }
+  eq(powerPriority(dry, 0.8, 90, 100), 100, "four fifths of the plant without fuel: it gives nearly all it can")
   eq(powerPriority(f(5, 0), 0, 90, 100), 100, "off: always first")
   eq(powerShort({ graph: { nodes: {}, nodeOrder: [], edges: {}, edgeOrder: [] } } as never, 0.8), true, "no plant yet: first")
   const jobs = { 1: { status: "open", priority: 90 }, 2: { status: "done", priority: 90 }, 3: { status: "open", priority: 150 } } as Record<number, { status: string; priority: number }>
   const build = { priority: 90, placeJobs: [1, 2, 3] }
   const g = goal("building", { kind: "power", plan: "p1" as never })
-  eq(raisePower(f(15.7, 0, [g]), 0.8, jobs, 100, () => build), 0, "not short: nothing raised")
-  eq(raisePower(f(25, 0, [g]), 0.8, jobs, 100, () => build), 1, "short: the open job goes first")
+  eq(raisePower(f(15.7, 0, [g]), 0.8, jobs, 90, 100, () => build), 0, "not short: nothing raised")
+  eq(raisePower(f(25, 0, [g]), 0.8, jobs, 90, 100, () => build), 1, "short: the open job goes first")
   eq(jobs[1].priority, 100, "raised")
   eq(jobs[3].priority, 150, "a pole keeps its place")
   eq(build.priority, 100, "and the jobs still to be made")
   eq(g.hurried, undefined, "the goal is not marked as hurried")
+  // B642: nothing put them back before: 636 solar panels and accumulators still went first three hours later.
+  eq(raisePower(f(15.7, 0, [g]), 0.8, jobs, 90, 100, () => build), -1, "enough again: the open job goes back")
+  eq(`${jobs[1].priority} ${jobs[3].priority} ${build.priority}`, "90 150 90", "a pole keeps its place; the jobs still to be made too")
 })
 
 run("goal-holds")
