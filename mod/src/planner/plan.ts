@@ -22,8 +22,9 @@ import { newWholePatchPrep, stepWholePatch, WholePatchPrep } from "./whole-patch
 import { commitPlacement, expansionCandidate, isMining, placedPatch, placeFixed, LANE_HOP, newPlacement, placementFailureCertificate, PlacementSearch, stepPlacement, tryExpand, wholePatchCandidate } from "./placement"
 import { LayoutPolicy, ORGANIC_REGION_PAD, OrganicModule, organicFront, organicPolicy } from "./policy"
 import { BuiltPole, newPoleJob, PoleJob, stepPlanPoles } from "./power"
-import { exposeTap, minTileCost, newSearch, portWayOut, PortWay, proveBeltClosed, retargetSearch, RouteRequest, Search, searchResult, stepSearch, tileCost, underPassable, wayOutWork } from "./router"
-import { newPipeSearch, pipeFailureNotes, provePipeSeal, proveStartEnclosed, stepPipeSearch, unknownFrontier } from "./pipe-router"
+import * as ROUTER from "./router"
+import type { PortWay, RouteRequest, Search } from "./router"
+import * as PIPES from "./pipe-router"
 import type { PipeCallbacks, PipeSearch, PipeStep } from "./pipe-router"
 import type { RouteFailure } from "./route-failure"
 import { planTrace, traceEvent, traceRouteFailure } from "./trace"
@@ -704,9 +705,9 @@ function pipeCallbacks(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, po
         pj.unknownSeen ??= {}
         pj.unknownSeen[ck] ??= tkey(x, y)
       }
-      return tileCost(job.layout, routeTerrain, policy, pj.costReq, false, x, y)
+      return ROUTER.tileCost(job.layout, routeTerrain, policy, pj.costReq, false, x, y)
     },
-    under: (x, y, axis) => underPassable(job.layout, terrain, policy, x, y, "pipe") && pipeSpanAt(job.layout, x, y, axis) === undefined,
+    under: (x, y, axis) => ROUTER.underPassable(job.layout, terrain, policy, x, y, "pipe") && pipeSpanAt(job.layout, x, y, axis) === undefined,
     fluidNear: (x, y) => pj.fluids[tkey(x, y)] === true,
     pole: (x, y, dir) => pumpPoleSpot(job.layout, terrain, policy, pj.costReq, { kind: "pump", x, y, dir }, pumpLineTiles(x, y, dir), reach) !== undefined,
   }
@@ -905,7 +906,7 @@ function newPipeJob(job: PlanJob, policy: LayoutPolicy, c: ConnectionRequest, fa
     }
   }
   const w = policy.router
-  const search = newPipeSearch({
+  const search = PIPES.newPipeSearch({
     start: { x: start.x, y: start.y, dir: math.floor(fp.dir / 4) },
     starts: starts.length > 0 ? starts : undefined,
     goal: goalAt,
@@ -914,7 +915,7 @@ function newPipeJob(job: PlanJob, policy: LayoutPolicy, c: ConnectionRequest, fa
     geometry: true,
     startBounds: starts.length > 0 ? undefined : FL.worldPortBounds(fm, fp),
     goalBounds,
-    minCost: minTileCost(policy),
+    minCost: ROUTER.minTileCost(policy),
     ugCost: w.pipeUnderground ?? 2,
     pumpCost: w.pump ?? 10,
     budget: PIPE_BUDGET,
@@ -1020,7 +1021,7 @@ export function overlongSegment(layout: LayoutState, rids: string[]): { taps: Ro
 function pipeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, budget: number): number {
   const pj = job.pipe!
   const s = pj.search
-  const used = stepPipeSearch(s, pipeCallbacks(job, terrain, facts, policy, pj), budget)
+  const used = PIPES.stepPipeSearch(s, pipeCallbacks(job, terrain, facts, policy, pj), budget)
   job.stats.routeWork += used
   job.stats.expansions += used
   if (planTrace.searches !== undefined) {
@@ -1039,7 +1040,7 @@ function pipeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy:
     if (stale > 0 && (job.groundRounds ?? 0) < PIPE_GROUND_ROUNDS) {
       job.groundRounds = (job.groundRounds ?? 0) + 1
       if (pj.retried === true) s.p.budget /= PIPE_BUDGET_RETRY
-      pj.search = newPipeSearch(s.p)
+      pj.search = PIPES.newPipeSearch(s.p)
       pj.retried = undefined
       pj.unknownSeen = undefined
       if (planTrace.searches !== undefined) planTrace.searches(`pipe ${pj.conn}: ${stale} chunks it read as unknown were scanned meanwhile; searching again (round ${job.groundRounds})`)
@@ -1049,7 +1050,7 @@ function pipeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy:
     // B156: prove the seal first. It is bounded (`sealCheck` states) and decisive: a sealed port is not helped by a
     // bigger search budget, and the proof is what re-placement/relocation consumes.
     if (s.sealed === undefined && (policy.router.sealCheck ?? 0) > 0) {
-      const seal = provePipeSeal(s, cb, s.p.starts ?? [s.p.start], policy.router.sealCheck!)
+      const seal = PIPES.provePipeSeal(s, cb, s.p.starts ?? [s.p.start], policy.router.sealCheck!)
       if (seal.proof !== undefined) {
         s.sealed = seal.proof
         if (planTrace.searches !== undefined) planTrace.searches(`pipe ${pj.conn}: seal ${seal.proof.side} ${seal.proof.tiles} tiles (${seal.visited} states)`)
@@ -1058,7 +1059,7 @@ function pipeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy:
       }
       // B188: the goal side is open, but the search itself explored everything the start can reach.
       if (s.sealed === undefined) {
-        const enclosed = proveStartEnclosed(s, (x, y) => terrain.block(x, y) === UNKNOWN)
+        const enclosed = PIPES.proveStartEnclosed(s, (x, y) => terrain.block(x, y) === UNKNOWN)
         if (enclosed !== undefined && !enclosed.edge) s.sealed = enclosed
         if (enclosed !== undefined && planTrace.searches !== undefined) planTrace.searches(`pipe ${pj.conn}: start side ${enclosed.edge ? "reached unknown ground" : "enclosed"} (${enclosed.tiles} tiles)`)
       }
@@ -1068,12 +1069,12 @@ function pipeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy:
     // Review: a goal-side seal proof counts unknown ground as blocked, so it is no proof while the search reached unknown
     // ground; a start-side one is (the search itself flooded that side).
     if (job.scanGround === true && (s.sealed === undefined || s.sealed.edge === true || s.sealed.side === "goal") && (job.groundRounds ?? 0) < PIPE_GROUND_ROUNDS) {
-      const chunks = unknownFrontier(s, (x, y) => terrain.block(x, y) === UNKNOWN, PIPE_GROUND_CHUNKS)
+      const chunks = PIPES.unknownFrontier(s, (x, y) => terrain.block(x, y) === UNKNOWN, PIPE_GROUND_CHUNKS)
       if (chunks.length > 0) {
         job.groundRounds = (job.groundRounds ?? 0) + 1
         job.wantGround = chunks
         if (pj.retried === true) s.p.budget /= PIPE_BUDGET_RETRY
-        pj.search = newPipeSearch(s.p)
+        pj.search = PIPES.newPipeSearch(s.p)
         pj.retried = undefined
         pj.unknownSeen = undefined
         if (planTrace.searches !== undefined) planTrace.searches(`pipe ${pj.conn}: reached unknown ground; scanning ${chunks.length} chunks, then searching again (round ${job.groundRounds})`)
@@ -1100,7 +1101,7 @@ function pipeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy:
     const routeTerrain = pipeTerrain(terrain, f)
     const k = tkey(st.x, st.y)
     const g = s.p.goal
-    fail(job, c.id, planFailure(failure.sealed !== undefined && failure.sealed.side === "start" && failure.sealed.edge !== true ? "start-sealed" : "other", `no pipe path (${failure.reason}, ${failure.work} expansions; start ${st.x},${st.y} raw block ${terrain.block(st.x, st.y)} routed block ${routeTerrain.block(st.x, st.y)} cost ${tileCost(job.layout, routeTerrain, policy, pj.costReq, false, st.x, st.y)} occ ${job.layout.occ[k] ?? "-"} reserve ${job.layout.reserved[k] ?? "-"} route ${job.layout.routeOcc[k] ?? "-"}, goal ${g.x},${g.y}, taps ${s.p.starts?.length ?? 0}${failure.sealed !== undefined ? `, sealed ${failure.sealed.side} ${failure.sealed.tiles} tiles` : ""}; ${pipeFailureNotes(s, cb)})`, undefined, undefined, "no-pipe-path"))
+    fail(job, c.id, planFailure(failure.sealed !== undefined && failure.sealed.side === "start" && failure.sealed.edge !== true ? "start-sealed" : "other", `no pipe path (${failure.reason}, ${failure.work} expansions; start ${st.x},${st.y} raw block ${terrain.block(st.x, st.y)} routed block ${routeTerrain.block(st.x, st.y)} cost ${ROUTER.tileCost(job.layout, routeTerrain, policy, pj.costReq, false, st.x, st.y)} occ ${job.layout.occ[k] ?? "-"} reserve ${job.layout.reserved[k] ?? "-"} route ${job.layout.routeOcc[k] ?? "-"}, goal ${g.x},${g.y}, taps ${s.p.starts?.length ?? 0}${failure.sealed !== undefined ? `, sealed ${failure.sealed.side} ${failure.sealed.tiles} tiles` : ""}; ${PIPES.pipeFailureNotes(s, cb)})`, undefined, undefined, "no-pipe-path"))
     return used
   }
   const r = s.result!
@@ -1149,7 +1150,7 @@ function poleSpotFree(
   if (layout.occ[k] !== undefined || layout.routeOcc[k] !== undefined) return false
   // B439: only belts may stand on a margin ring, so the pole's check asks `block` alone.
   const solid: TerrainView = { block: (tx, ty) => terrain.block(tx, ty), ore: (tx, ty) => terrain.ore(tx, ty), clearCost: (tx, ty) => terrain.clearCost?.(tx, ty) ?? 0 }
-  return tileCost(layout, solid, policy, req, false, x, y) >= 0
+  return ROUTER.tileCost(layout, solid, policy, req, false, x, y) >= 0
 }
 
 /**
@@ -1438,7 +1439,7 @@ function externalStub(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy, 
   const tm = findModule(job.layout, req.to.module)!
   const tp = findPort(tm, req.to.port)!
   const o = portOutside(tm, tp)
-  if (tileCost(job.layout, terrain, policy, req, false, o.x, o.y) < 0) return `external input ${req.to.module}.${req.to.port}: outside tile blocked`
+  if (ROUTER.tileCost(job.layout, terrain, policy, req, false, o.x, o.y) < 0) return `external input ${req.to.module}.${req.to.port}: outside tile blocked`
   const dir = dirIndex(tp.dir)
   return {
     id: routeId(req.id),
@@ -1796,10 +1797,10 @@ function guardLanes(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy): n
   const check = (job.laneCheck ??= { at: 0, sealed: [] })
   const was = job.laneBase.modules[check.at]
   if (was !== undefined) {
-    const before = wayOutWork.units
+    const before = ROUTER.wayOutWork.units
     for (const l of LN.closedLanes(job.laneBase, job.layout, terrain, policy, was, job.laneBase.roomy?.[was.id] === true)) if (kept[l.tag] === undefined) check.sealed.push(l)
     check.at++
-    return 1 + wayOutWork.units - before
+    return 1 + ROUTER.wayOutWork.units - before
   }
   job.laneCheck = undefined
   const sealed = check.sealed
@@ -1873,10 +1874,10 @@ function guardNewLanes(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy)
     if (m.fixed === true) continue
     for (const p of LN.openBeltPorts(layout, m)) {
       const tag = portTag(m.id, p.id)
-      if (tried[tag] === true || portWayOut(layout, terrain, policy, m, p, LANE_HOP, need) !== undefined) continue
+      if (tried[tag] === true || ROUTER.portWayOut(layout, terrain, policy, m, p, LANE_HOP, need) !== undefined) continue
       tried[tag] = true
       // Over the plan's own (unbuilt) routes: those in the way are ripped.
-      const way = portWayOut(layout, terrain, policy, m, p, LANE_HOP, need, true)
+      const way = ROUTER.portWayOut(layout, terrain, policy, m, p, LANE_HOP, need, true)
       if (way === undefined) continue
       const victims = way.victims
       for (const v of victims) {
@@ -1906,7 +1907,7 @@ function routeStep(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy
     if (job.current === undefined) return used
   }
   const cur = job.current
-  const used = stepSearch(cur.search, job.layout, terrain, policy, budget)
+  const used = ROUTER.stepSearch(cur.search, job.layout, terrain, policy, budget)
   job.stats.routeWork += used
   job.stats.expansions += used
   const st = cur.search.status
@@ -2013,9 +2014,9 @@ function startConnection(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, 
   // A connection that last needed rip mode starts in it (g91a2: two belts found only by rip searches at window 3 each
   // failed a ~420k non-rip search there first, every round).
   const rip = job.winMemo?.[id] !== undefined && job.ripMemo?.[id] === true
-  let search = newSearch(job.layout, terrain, policy, req, rip)
-  if (search.tapStarts.length === 0 && req.taps !== undefined && exposeTap(job.layout, terrain, policy, req)) {
-    search = newSearch(job.layout, terrain, policy, req, rip)
+  let search = ROUTER.newSearch(job.layout, terrain, policy, req, rip)
+  if (search.tapStarts.length === 0 && req.taps !== undefined && ROUTER.exposeTap(job.layout, terrain, policy, req)) {
+    search = ROUTER.newSearch(job.layout, terrain, policy, req, rip)
   }
   job.current = { conn: id, search, rip, avoid: {}, retries: 0, winScale, mergeGoals: req.mergeGoals, mergeTry: 0 }
   job.stats.searches++
@@ -2124,7 +2125,7 @@ function restartRoute(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy, 
   if (cur.mergeGoals !== undefined) applyMergeGoal(req, cur.mergeGoals[rip ? (cur.ripSpot ?? 0) : (cur.mergeTry ?? 0)])
   if (cur.move === true && rip) req.move = MV.moveOption(job, policy, req)
   cur.rip = rip
-  cur.search = newSearch(job.layout, terrain, policy, req, rip, retry)
+  cur.search = ROUTER.newSearch(job.layout, terrain, policy, req, rip, retry)
   job.stats.searches++
 }
 
@@ -2142,7 +2143,7 @@ function searchFailed(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, pol
   // now; this covers a failure it left unpriced (a cap, or a search that stopped before the seal finished).
   if (cur.search.sealed === undefined && (policy.router.sealCheck ?? 0) > 0) {
     // B419: tiles a retry ruled out (`avoid`) are this search's, not the layout's: no pocket proof with them.
-    cur.search.sealed = proveBeltClosed(cur.search, job.layout, terrain, policy, policy.router.sealCheck!, next(cur.avoid)[0] === undefined)
+    cur.search.sealed = ROUTER.proveBeltClosed(cur.search, job.layout, terrain, policy, policy.router.sealCheck!, next(cur.avoid)[0] === undefined)
   }
   routeEvidence(job, cur.conn, cur.search, cur.rip, cur.winScale)
   // B394: a failed move pass goes on as a failed rip pass (wider windows, then re-placement).
@@ -2157,7 +2158,7 @@ function searchFailed(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, pol
     // B638: not when the next spot leaves other splits open: the search started from those of the last.
     if (!cur.rip && policy.router.mergeReuse === true && sameBack(cur.search.req.tapsBack, cur.mergeGoals[cur.mergeTry].back)) {
       applyMergeGoal(cur.search.req, cur.mergeGoals[cur.mergeTry])
-      if (retargetSearch(cur.search)) {
+      if (ROUTER.retargetSearch(cur.search)) {
         job.stats.searches++
         return
       }
@@ -2166,7 +2167,7 @@ function searchFailed(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, pol
     if (!isPlanFailure(req) && req.mergeGoals !== undefined) {
       applyMergeGoal(req, cur.mergeGoals[cur.mergeTry])
       cur.rip = false
-      cur.search = newSearch(job.layout, terrain, policy, req, false, true)
+      cur.search = ROUTER.newSearch(job.layout, terrain, policy, req, false, true)
       job.stats.searches++
       return
     }
@@ -2260,7 +2261,7 @@ function widenSearch(job: PlanJob, terrain: TerrainView, policy: LayoutPolicy, c
     cur.ripSpot = undefined
     applyMergeGoal(req, open[0])
   }
-  cur.search = newSearch(job.layout, terrain, policy, req, false, true)
+  cur.search = ROUTER.newSearch(job.layout, terrain, policy, req, false, true)
   job.stats.searches++
   return true
 }
@@ -2283,7 +2284,7 @@ function replaceOrFail(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, po
 /** The current connection's search found a route: checked (self-crossing, B58, rip-up limit), then committed. */
 function searchFound(job: PlanJob, terrain: TerrainView, facts: ProtoFacts, policy: LayoutPolicy, cur: CurrentRoute): void {
   const c = connection(job, cur.conn)
-  const res = searchResult(cur.search, job.layout, policy)
+  const res = ROUTER.searchResult(cur.search, job.layout, policy)
   if (res.selfCross !== undefined) {
     routeEvidence(job, cur.conn, cur.search, cur.rip, cur.winScale, `route crosses itself at ${keyX(res.selfCross)},${keyY(res.selfCross)}${res.selfTap !== undefined ? " (its tap splitter's tile)" : ""}`)
     if (cur.retries < 3) {
