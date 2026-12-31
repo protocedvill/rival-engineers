@@ -202,6 +202,20 @@ test("B60 provider groups: an unexpandable fuel provider keeps its capacity and 
   ok(diff.missing.some((n) => n.role === "coal>power~2"), "the parallel provider is missing and can be scheduled")
 })
 
+test("B641: a placed provider is booked up to what it can make where it stands; the rest is planned at another at once", () => {
+  const plan = (limit?: number): Design => design(ctx({ enabled: ELECTRIC, providerLimits: limit !== undefined ? { "coal>power": limit } : undefined }), { item: RED, perSecond: 1 })
+  const asked = byRole(plan().nodes, "coal>power")!.need
+  // Still being built (no `providerCaps`), placed smaller than asked.
+  const d = plan(asked / 4)
+  near(byRole(d.nodes, "coal>power")!.need, asked / 4, 1e-6, "the small mine")
+  near(byRole(d.nodes, "coal>power~2")!.need, asked * 3 / 4, 1e-6, "the second one, for what is left")
+  eq(d.edges.filter((e) => e.from === "coal>power~2" && e.to === "power" && e.merge === true).length, 1, "it joins the belt")
+  // Room to grow to the whole need: one mine, which grows.
+  const g = plan(asked * 2)
+  ok(byRole(g.nodes, "coal>power~2") === undefined, "no second one")
+  near(byRole(g.nodes, "coal>power")!.need, asked, 1e-6, "all from the one")
+})
+
 test("B97: a built parallel provider whose group lost its first member keeps its consumer (Built first, user 2026-10-29)", () => {
   // Sweep 3e1c4d7 seed 7625436: the first iron smelter of a group was deconstructed; the design planned one new provider
   // under the base role for everything, and the built `~2` dropped out of the design and starved (nothing planned its

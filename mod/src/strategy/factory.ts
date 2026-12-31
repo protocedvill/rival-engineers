@@ -670,6 +670,7 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     ownSite: CS.flags(getFactory(ctx.faction.name)?.constraints, "ownSite"),
     providerOverdraw: ST.providerOverdraw(factory),
     providerCaps: ST.providerCaps(getFactory(ctx.faction.name)),
+    providerLimits: ST.providerLimits(factory),
     labPacks: ST.builtLabPacks(factory),
     installedSteam: ST.installedSteam(factory, brain.catalog.fuel, ctx.force.recipes[e["electric-drill"] ?? "electric-mining-drill"]?.enabled === true),
     labCounts: ST.builtLabCounts(getFactory(ctx.faction.name), ctx.entities.lab ?? "lab"),

@@ -70,6 +70,8 @@ export interface DesignContext {
   runningOut?: Record<string, boolean>
   /** Actual output capacity of built provider roles by role (used only for a short provider). */
   providerCaps?: Record<string, number>
+  /** B641: the most each other placed provider can be booked for (its placed size and its proven growth). */
+  providerLimits?: Record<string, number>
   /** Committed draw by provider and consumer port, reserved only when that port is outside this design. */
   providerOverdraw?: Record<string, Record<string, number>>
   /** B247: labs in each built lab array, by role (a short array keeps exactly these). */
@@ -952,7 +954,7 @@ export function isMaker(generator: string | undefined): boolean {
 export function finalTotals(ctx: DesignContext, target: DesignTarget, recipes: Record<string, boolean>): Record<string, number> | undefined {
   // Tables spread in Lua keep a key set to undefined: copy, then clear what the map and the built factory add.
   const c: DesignContext = { ...ctx, enabled: recipes, sharing: ctx.sharing !== undefined ? { keep: {}, spare: {} } : undefined }
-  for (const k of ["horizon", "providerShort", "untappable", "retiring", "runningOut", "providerCaps", "providerOverdraw", "labCounts", "labPacks", "installedSteam",
+  for (const k of ["horizon", "providerShort", "untappable", "retiring", "runningOut", "providerCaps", "providerLimits", "providerOverdraw", "labCounts", "labPacks", "installedSteam",
     "providerFeeds", "noMerge", "ownSite", "oilGrows", "oilBooked", "oilPlanned", "depotDraw", "builtGenerators", "cluster1Max", "inlandPower", "solarPower",
     "coalDistance", "feedAsks", "noFeed", "chests"]) (c as unknown as Record<string, undefined>)[k] = undefined
   const d = design(c, target)
@@ -1183,6 +1185,13 @@ function builtLeft(w: Walk, role: string): number | undefined {
   return cap === undefined ? undefined : math.max(0, cap - (w.bookedRates[role] ?? 0))
 }
 
+/** B641: what a placed provider can still be booked for after the walks so far; undefined for one with no known limit. */
+function holdsLeft(w: Walk, role: string): number | undefined {
+  if (w.ctx.providerShort?.[role] === true) return builtLeft(w, role)
+  const limit = w.ctx.providerLimits?.[role]
+  return limit === undefined ? undefined : math.max(0, limit - (w.bookedRates[role] ?? 0))
+}
+
 /**
  * Splits a provider's consumers into the part its existing capacity keeps and the residual that needs a parallel
  * provider. A consumer that straddles the capacity is split into two demands on the same port; the residual edge is
@@ -1285,7 +1294,7 @@ function parallelRole(w: Walk, role: string, avoidBuilt = false, spent = false):
     // Its role is still occupied: reusing it makes diffDesign bind the replacement to the old graph node.
     let used = candidate === role || w.bookedRates[candidate] !== undefined || (avoidBuilt && w.ctx.providerCaps?.[candidate] !== undefined)
     // B199: a built provider another cluster's walk already used up.
-    if (spent && (builtLeft(w, candidate) ?? 1) <= EPS) used = true
+    if (spent && (holdsLeft(w, candidate) ?? builtLeft(w, candidate) ?? 1) <= EPS) used = true
     for (const node of w.nodes) if (node.role === candidate) used = true
     // B274 (acc4 seed 44444, 10.4 h): `~N` is also the suffix of a parallel consumer, so a provider's name can be
     // `<item>><parallel consumer>`. The second steel row of the first engine row (`steel>engine…labs~2`) was the very
@@ -1397,15 +1406,15 @@ function addProducer(w: Walk, item: string, rate: number, consumers: Demand[], s
   const booked = w.bookedRates[role] ?? 0
   if (gen === "pumpjack-field" && fixedCapacity === undefined && ctx.providerShort?.[role] !== true &&
       (builtLeft(w, role) ?? 0) >= rate - EPS) fixedCapacity = builtLeft(w, role)
-  const capacity = fixedCapacity ?? builtLeft(w, role)
-  // B60: a built provider that cannot grow keeps its existing consumers at its real capacity. The residual gets a
+  const capacity = fixedCapacity ?? holdsLeft(w, role)
+  // B60, B641: a placed provider keeps its existing consumers up to what it can make where it stands. The residual gets a
   // distinct parallel role, rather than one oversized node that can never be satisfied.
   // B199: another cluster's walk may have used all of it; then everything goes to the parallel role, merging into the
   // belts the provider feeds.
   // B599: a new consumer goes to the parallel one only when it does not fit, or when nothing can start at this one's port.
   const feeds = ctx.providerFeeds?.[role]
-  const short = fixedCapacity === undefined && capacity !== undefined && ctx.providerCaps?.[role] !== undefined && ctx.providerShort?.[role] === true
-  const split = short ? shortSplit(consumers, capacity!, feeds, ctx.untappable?.[role] === true) : undefined
+  const short = fixedCapacity === undefined && capacity !== undefined
+  const split = short ? shortSplit(consumers, capacity!, feeds, ctx.providerShort?.[role] === true && ctx.untappable?.[role] === true) : undefined
   if (split !== undefined) {
     const mergePorts: Record<string, boolean> = {}
     for (const c of split.keep) mergePorts[`${c.to}.${c.toPort}`] = true
@@ -1516,8 +1525,7 @@ function edge(w: Walk, from: string, fromPort: string, c: Demand, merge = false)
 function shortToSpare(w: Walk, byProducer: Record<string, Demand[]>, producers: string[], assign: string[], left: Record<string, number>, shared: NonNullable<DesignContext["sharing"]>): Record<string, Record<string, boolean>> {
   const merge: Record<string, Record<string, boolean>> = {}
   for (const p of [...producers]) {
-    if (w.ctx.providerShort?.[p] !== true) continue
-    const cap = builtLeft(w, p)
+    const cap = holdsLeft(w, p)
     if (cap === undefined) continue
     const group = byProducer[p]
     let over = -cap

@@ -1,6 +1,6 @@
 /**
  * B571 (user, in-session 2026-12-27: "If it can be proven that the supplier can grow, then it should count as available"):
- * by how many units each built provider can grow where it stands, found with the growth planner's own checks. Before, the
+ * by how many units each placed provider can grow where it stands, found with the growth planner's own checks. Before, the
  * units its shape allows counted, whatever lay around it: of ~3,650 growths refused in 172 games about 80% failed on the
  * ground. What is left (routes that find no way, too many pick-ups) shows when the growth is planned, before any new
  * consumer is connected (P122).
@@ -39,7 +39,8 @@ export function updateGrowRoom(f: FactoryState, surface: string, policy: LayoutP
   }
   for (const id of f.graph.nodeOrder) {
     const n = f.graph.nodes[id]
-    if (n.lifecycle !== "built" || n.item === undefined || (n.kind !== "module" && n.kind !== "outpost")) continue
+    // B641: one still being built too: its place in the layout is known, and it is booked from then on.
+    if ((n.lifecycle !== "built" && n.lifecycle !== "building") || n.item === undefined || (n.kind !== "module" && n.kind !== "outpost")) continue
     const m = findModule(f.layout, id)
     if (m === undefined || (growthDef(m).expand?.maxUnits ?? 0) < 1) continue
     if (old[id] !== undefined) seen.push(id)
