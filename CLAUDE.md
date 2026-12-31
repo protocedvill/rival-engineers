@@ -91,6 +91,8 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
   can stop before later fields. Encode optional fields before building a key array. Pinned by the D82 cache test in
   `mod/unit/upgrade.test.ts`. `for (const x of [a, b])` with an empty `a` never reaches `b` (B560, 13 places):
   use `present(a, b)` from `shared/present.ts`; `npm run typecheck` rejects a list that may hold `undefined`.
+- **`cond ? map[key] : other` returns `other` when the entry is missing**: with a value type TSTL thinks is never nil it
+  compiles to `cond and map[key] or other`. Type the map `Record<K, V | undefined>` (B645, `build-list.ts` `stillPlanned`).
 - T1 unit tests (`mod/unit`) can only import modules that touch no Factorio globals (`game`, `defines`,
   `settings`...). Keep pure logic in such modules (e.g. `character/steering.ts`). Avoid `Math.atan2`: it becomes
   `math.atan2`, which Lua 5.3+ lacks.
@@ -291,6 +293,8 @@ See `docs/DEVELOPMENT.md`. (Kept there so it stays next to the scripts it descri
   destroyed entity leaves `*-remnants` and a ghost (faction forces have ghost-on-death on; `jobs/rebuild.ts` gives it a place job when a plan still has it); `death-log.ts` logs deaths and damage. **A car slides 0.4/2/6/13 tiles braking from 0.1/0.2/0.3/0.4 tiles/tick** (T2 car-proto "braking distance"): braking only at the route's end slid it up to 12 tiles off the route into the factory, and a fixed look-ahead cut corners by 1-2 tiles; `drive.ts` brakes for the route's end and aims by line of sight.
 - **The consumption statistics miss science packs one lab hands to the next by inserter** (B444): two chained labs used 184
   packs of each colour and the force's statistics counted 182/183/92. Count research units instead (`packsResearched`).
+- **A machine without a pole, or on a pole without a plant, reads `no_power`; only a grid that gives too little makes it `low_power`** (B642;
+  engine test "B642 finding"). Only the second says that more power plants would help.
 - **Machine status alone misreads a module behind its own inserters**: the generated smelter column's inserters are
   electric; without power its furnaces just say `no_ingredients`. Measurement samples a module's inserters for power and
   fuel too (`measured.inserters`). Mining drills and labs have no output counter (`products_finished` errors on drills).

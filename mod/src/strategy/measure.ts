@@ -49,6 +49,8 @@ export interface Counters {
   /** Items made / used by counted crafts. */
   made: Record<string, number>
   used: Record<string, number>
+  /** B642: of the unpowered samples, those on a grid that gives too little (absent in counters from older saves). */
+  lowPower?: number
   /** Starved machine-samples per missing item (split when several are missing). */
   missing: Record<string, number>
   /** Steam engines: generated W summed over samples. */
@@ -349,6 +351,7 @@ function sampleMachine(c: Counters, mc: Machine, packs: string[], intermediate =
   if (!(intermediate && cls === "blocked")) {
     c[state]++
     c.samples++
+    if (status === (defines.entity_status.low_power as unknown as number)) c.lowPower = (c.lowPower ?? 0) + 1
   }
   if (mc.kind === "crafter") {
     const pf = e.products_finished
@@ -444,7 +447,7 @@ function evaluate(n: LogicalNode, meter: NodeMeter): void {
   const ins = cur.insSamples - old.insSamples
   const inserters = ins > 0 ? { unpowered: (cur.insUnpowered - old.insUnpowered) / ins, unfuelled: (cur.insUnfuelled - old.insUnfuelled) / ins } : undefined
   const bufferIn = (((cur.bufferIn ?? 0) - (old.bufferIn ?? 0)) * 60) / window
-  n.measured = { tick: cur.tick, window, inputs, outputs, machines: meter.machines.length, states, missing, estimated, load, inserters, bufferIn: bufferIn > 0 ? bufferIn : undefined, depotDraw: (meter.draw ?? 0) > 0 ? meter.draw : undefined }
+  n.measured = { tick: cur.tick, window, inputs, outputs, machines: meter.machines.length, states, lowPower: ((cur.lowPower ?? 0) - (old.lowPower ?? 0)) / samples, missing, estimated, load, inserters, bufferIn: bufferIn > 0 ? bufferIn : undefined, depotDraw: (meter.draw ?? 0) > 0 ? meter.draw : undefined }
   if (n.item !== undefined && outputs.some((o) => o.item === n.item && o.perSecond > 0)) n.madeTick = cur.tick
 }
 

@@ -49,6 +49,7 @@ import * as OR from "../planner/orphans"
 import * as LG from "../planner/logical"
 import type { LogicalGraph, LogicalEdge, LogicalNode } from "../planner/logical"
 import * as RT from "../planner/runtime"
+import * as LP from "../planner/live-plan"
 import * as ST from "./stage"
 import * as MS from "./measure"
 import type { Placed } from "./placed"
@@ -513,8 +514,9 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
   updateGoals(ctx)
   FU.serviceRetiring({ faction, f, config, surface: JF.factionSurface(faction), tick: game.tick })
   if (game.tick % 3600 < config.brainIntervalTicks) {
-    const raised = GH.raisePower(f, config.powerFirstShare, faction.board.jobs, GH.POWER_JOB_PRIORITY, (id) => RT.getPlannerEntry(id)?.build)
+    const raised = GH.raisePower(f, config.powerFirstShare, faction.board.jobs, config.factoryBuildPriority, GH.POWER_JOB_PRIORITY, (id) => RT.getPlannerEntry(id)?.build)
     if (raised > 0) log(`[rival-engineers] faction ${faction.name}: power is short: ${raised} jobs of its power builds go first (P105)`)
+    if (raised < 0) log(`[rival-engineers] faction ${faction.name}: power is no longer short: ${-raised} jobs of its power builds go back (B642)`)
     GH.trackNeglected(f.goals, faction, config.crewNeglectedBuildMinutes * 3600, game.tick, (g) => GH.goalJobs(g, g.plan !== undefined ? RT.getPlannerEntry(g.plan)?.build : undefined))
   }
   if (planning(f) === undefined) FU.relocateNoFeed(ctx)
@@ -1378,6 +1380,7 @@ function startUpgrade(ctx: Ctx, gr: NonNullable<GoalSpec["growth"]>): boolean | 
   const priority = GH.growJobPriority(f, node, ctx.config)
   f.goals.push(g)
   f.layout = plan.layout
+  LP.followPlan(f)
   const m = LO.findModule(f.layout, gr.node)!
   // B610: a faster belt out lets more of a mine's productivity through, before it is measured again too.
   node.outlet = DS.outletAfter(RT.tiers(), node, plan.prev, m.canonical)
@@ -1668,6 +1671,7 @@ function startGrow(ctx: Ctx, spec: GoalSpec): boolean | "wait" {
   f.layout = plan.layout
   // B37: the evicted poles are in `plan.remove`; the new lines join the power edges.
   EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, f.layout, RT.getPlannerEntry, plan.add)
+  LP.followPlan(f)
   f.layout.evictedPoles = undefined
   powerEdges(f)
   const m = LO.findModule(f.layout, gr.node)!
@@ -1801,6 +1805,7 @@ export function updateGrowing(ctx: Ctx, g: FactoryGoal): void {
     }
     if (b.retryAt !== undefined && ctx.tick < b.retryAt) return
     if (clearObstacles(ctx, b, b.priority)) return
+    b.add = LP.asPlanned(ctx.f.layout, b.add)
     // One planned-key map for the stamp and its failure check (nothing changes a layout in between).
     const planned = EX.lazyPlanned(ctx.faction, ctx.f.layout)
     const d = applyDiff(ctx.surface, ctx.faction, [], b.add, { fuel: { item: ctx.faction.brain!.catalog.fuel, count: 5 }, priority: b.priority ?? ctx.config.factoryBuildPriority }, ctx.f.layout, planned)
@@ -2695,6 +2700,7 @@ function adoptPlan(ctx: Ctx, g: FactoryGoal, delta: PlanDelta): void {
     for (const gh of WK.findEntities(ctx.surface, { ghost_name: p.name, position: at, force: ctx.faction.force, limit: 1 })) destroyEntity(gh)
   }
   EX.dropPolesFromBuilding(ctx.surface, ctx.faction, f.goals, g, layout, RT.getPlannerEntry, BL.partEntities(layout, { modules: parts.modules, routes: [], poles: parts.poles }))
+  LP.followPlan(f)
   if ((layout.evictedPoles?.length ?? 0) > 0) log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} evicts ${layout.evictedPoles!.length} poles (B37)`)
   f.layout.evictedPoles = undefined
   AR.advance(intent, "world")
@@ -3147,8 +3153,9 @@ export function reroute(ctx: Ctx, g: FactoryGoal, entry: Entry, routes: IDS.Rout
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id}: ${plan.reason}`)
     return false
   }
-  f.layout = plan.layout
   entry.job!.layout = plan.layout
+  f.layout = plan.layout
+  LP.followPlan(f)
   // Build parts: the ripped routes (and their taps) are replaced by the new ones.
   const gone: Record<string, boolean> = {}
   for (const rid of b.parts!.routes) if (plan.layout.routes[rid] === undefined) gone[rid] = true
@@ -3195,6 +3202,7 @@ export function rework(ctx: Ctx, g: FactoryGoal, b: NonNullable<Entry["build"]>)
     if (j !== undefined && j.status !== "done" && j.status !== "failed") return false
   }
   if (clearObstacles(ctx, w, b.priority)) return false
+  w.add = LP.asPlanned(ctx.f.layout, w.add)
   const d = applyDiff(ctx.surface, ctx.faction, [], w.add, { fuel: b.fuel, priority: b.priority }, ctx.f.layout)
   for (const gh of d.ghosts) b.ghosts!.push(gh)
   for (const id of d.placeJobs) b.placeJobs.push(id)

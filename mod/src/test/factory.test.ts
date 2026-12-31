@@ -5,7 +5,8 @@ import { moduleId, connectionId, poleId, poleLineId, layoutClaimTag, routeId } f
 import { addPlaceJob, createFaction, destroyFaction } from "../jobs/faction"
 import { generatedModule } from "../modules/library"
 import { prototypeFacts } from "../modules/prototype-facts"
-import { allParts, partEntities } from "../planner/build-list"
+import { allParts, partEntities, routeEntities } from "../planner/build-list"
+import { followPlan } from "../planner/live-plan"
 import { beltTiers } from "../planner/capacity"
 import { tkey, Vec } from "../planner/grid"
 import { planGrowth, planUpgrade } from "../planner/grow"
@@ -19,15 +20,15 @@ import { adoptPlannedPoles } from "../strategy/ghost-adopt"
 import { startBootstrap } from "../strategy/bootstrap"
 import { goalId } from "../shared/ids"
 import type { JobId } from "../shared/ids"
-import { SWITCH_JOB_PRIORITY } from "../jobs/held"
+import { hold, SWITCH_JOB_PRIORITY } from "../jobs/held"
 import { recentDiagnosticBuckets } from "../diagnostic-events"
 import { newRoutingJob, runJob } from "../planner/plan"
 import { commitPlacement, placeNow } from "../planner/placement"
 import { polesNow, unpoweredModules } from "../planner/power"
 import { selectPolicy } from "../planner/policy"
-import { claimView, finishLines, layoutEntityKeys, PlannerEntry, pickUpLast, placeReplacementPoles, polesPending, PoleWait, stagedPolesPending, stampParts, startBuild, stepBuild, strayUnder } from "../planner/runtime"
+import { BuildState, claimView, finishLines, layoutEntityKeys, PlannerEntry, pickUpLast, placeReplacementPoles, polesPending, PoleWait, stagedPolesPending, stampParts, startBuild, stepBuild, strayUnder } from "../planner/runtime"
 import { claim, complete, failJob, getJob } from "../jobs/board"
-import { addFillJob, addUpgradeJob, clearJobFor } from "../jobs/faction"
+import { addClearJob, addFillJob, addUpgradeJob, clearJobFor } from "../jobs/faction"
 import { newTerrain, requestArea, stepTerrain, terrainView } from "../planner/terrain"
 import { dumpEntities } from "../telemetry"
 import { stockRowWaits } from "../strategy/factory-report"
@@ -607,6 +608,107 @@ describe("M5a power and growth", () => {
     destroyFaction("b483")
   })
 
+  test("B644: a pole on the ground of a held old mine is not waited for: that mine goes only after this phase", () => {
+    // `merge31` seed 1212121, 399-555 min: the new mine's build waited for the old one's pick-up and the other way round.
+    const lab = createLab(16)
+    const f = createFaction("b644", { position: at(lab, 0, 0), crew: 0 })
+    const s = lab.surface
+    const x = math.floor(lab.origin.x)
+    const y = math.floor(lab.origin.y)
+    const old = s.create_entity({ name: "wooden-chest", position: { x: x + 4.5, y: y + 0.5 }, force: f.force })!
+    const spec = { name: "small-electric-pole", x: x + 4.5, y: y + 0.5, dir: 0, owner: "" }
+    const poles = (): number => s.count_entities_filtered({ ghost_name: "small-electric-pole", force: f.force })
+    // Held after the build has started waiting for it.
+    const clear = addClearJob(f, old)
+    const poleWait: PoleWait = { specs: [], blockers: [] }
+    const b = { clearJobs: [clear], poleJobs: placeReplacementPoles(s, f, [spec], [clear], [], {}, poleWait), poleWait }
+    assert(poleWait.specs.length === 1 && stagedPolesPending(s, f, b, {}), "an ordinary pick-up is waited for")
+    hold(f, "old-mine", ["n1.in"], [clear])
+    assert(getJob(f.board, clear)?.held === true, "the pick-up is held")
+    assert(!stagedPolesPending(s, f, b, {}), "the poles phase ends while the old mine is held")
+    // Held before the build starts.
+    const wait2: PoleWait = { specs: [], blockers: [] }
+    const jobs = placeReplacementPoles(s, f, [spec], [clear], [], {}, wait2)
+    assert(jobs.length === 0 && wait2.specs.length === 0, `left to the normal stamp (${jobs.length} jobs, ${wait2.specs.length} waiting)`)
+    assert(poles() === 0 && old.valid, "nothing is placed over the old mine")
+    destroyFaction("b644")
+  })
+
+  test("B645: a build leaves out the pieces of a line another goal has dropped", () => {
+    // `size641` seed 1459426, 278 min: the splitter of a dropped branch was placed all the same and fed ore into a coal belt.
+    const lab = createLab(16)
+    const f = createFaction("b645", { position: at(lab, 0, 0), crew: 0 })
+    const s = lab.surface
+    const x = math.floor(lab.origin.x)
+    const y = math.floor(lab.origin.y)
+    const line = (id: string, dx: number) => ({ id, conn: id, item: "iron-ore", belt: "transport-belt", underground: "underground-belt", steps: [0, 1].map((i) => ({ kind: "belt", x: x + dx, y: y + i, dir: 2 })), tiles: [tkey(x + dx, y), tkey(x + dx, y + 1)] })
+    const live = newLayout()
+    const layout = newLayout()
+    for (const r of [line("route:kept", 0), line("route:heir", 4)]) {
+      ;(live.routes as Record<string, unknown>)[r.id] = r
+      ;(live.routeOrder as string[]).push(r.id)
+    }
+    // The build's own copy of the plan still has the dropped line `gone`, and `heir` under its old name.
+    for (const r of [line("route:kept", 0), line("route:gone", 2), line("route:old", 4)]) {
+      ;(layout.routes as Record<string, unknown>)[r.id] = r
+      ;(layout.routeOrder as string[]).push(r.id)
+    }
+    ;(storage.factories ??= {})[f.name] = { layout: live, goals: [{ plan: "b645" }] } as never
+    const splitter = { name: "splitter", x: x + 7, y: y + 0.5, dir: 0, owner: "route:gone" }
+    const ids = ["route:kept", "route:gone", "route:old"].map((r) => routeId(r))
+    const b: BuildState = { phase: "clear", faction: f.name, clearJobs: [], placeJobs: [], failed: [], parts: { modules: [], routes: ids, poles: [] }, extraAdd: [splitter] }
+    const entry = { id: "b645", surface: s.name, force: f.force, faction: f.name, terrain: "", phase: "done", request: { modules: [], connections: [] }, belt: "transport-belt", job: { layout }, build: b, startTick: 0, scanTicks: 0, planTicks: 0 } as never as PlannerEntry
+    ;(storage.planner ??= { entries: {}, order: [] }).entries["b645"] = entry
+    followPlan(storage.factories![f.name])
+    stepBuild(entry)
+    delete storage.planner!.entries["b645"]
+    delete storage.factories![f.name]
+    const at2 = (dx: number): number => s.count_entities_filtered({ ghost_name: "transport-belt", force: f.force, area: { left_top: { x: x + dx, y }, right_bottom: { x: x + dx + 1, y: y + 2 } } })
+    assert(b.phase === "place", `stamped (${b.phase}; ${b.failed.join("; ")})`)
+    assert(s.count_entities_filtered({ ghost_name: "splitter", force: f.force }) === 0, "no splitter of the dropped line")
+    assert(at2(0) === 2 && at2(2) === 0, `the kept line is placed, the dropped one is not (${at2(0)}, ${at2(2)})`)
+    assert(at2(4) === 2, `a line that only changed its name is placed (${at2(4)})`)
+    destroyFaction("b645")
+  })
+
+  test("B646: a waiting build places its lines as the plan has them now, not as it was planned", () => {
+    // `size641` seed 1212121: a build waited 70 min for its ground, a goal made the line it branches off faster meanwhile, and
+    // its own slow splitter met the fast one's ghost: the whole build was rejected.
+    const lab = createLab(16)
+    const f = createFaction("b646", { position: at(lab, 0, 0), crew: 0 })
+    const s = lab.surface
+    const x = math.floor(lab.origin.x)
+    const y = math.floor(lab.origin.y)
+    // A branch: its splitter on the trunk's belt at (x, y), then two belts north from the splitter's other half.
+    const branch = (tier: string, last: number) => ({
+      id: "route:tap", conn: "tap", item: "iron-ore", belt: `${tier}transport-belt`, underground: `${tier}underground-belt`, splitter: `${tier}splitter`, tapOf: "route:trunk",
+      steps: [{ kind: "splitter", x, y, x2: x + 1, y2: y, dir: 0 }, { kind: "belt", x: x + 1, y: y - 1, dir: 0 }, { kind: "belt", x: x + 1, y: y - 2, dir: last }],
+      tiles: [tkey(x + 1, y), tkey(x + 1, y - 1), tkey(x + 1, y - 2)], spans: [],
+    })
+    const old = newLayout()
+    const live = newLayout()
+    for (const [l, r] of [[old, branch("", 0)], [live, branch("fast-", 1)]] as const) {
+      ;(l.routes as Record<string, unknown>)[r.id] = r
+      ;(l.routeOrder as string[]).push(r.id)
+    }
+    // The goal that made the line faster placed the splitter's ghost, and the branch's last belt, which it turned.
+    for (const spec of routeEntities(live)) if (spec.name === "fast-splitter" || spec.dir === 1) s.create_entity({ name: "entity-ghost", inner_name: spec.name, position: { x: spec.x, y: spec.y }, direction: (spec.dir * 4) as never, force: f.force })
+    const b: BuildState = { phase: "clear", faction: f.name, clearJobs: [], placeJobs: [], failed: [], parts: { modules: [], routes: [routeId("route:tap")], poles: [] } }
+    const entry = { id: "b646", surface: s.name, force: f.force, faction: f.name, terrain: "", phase: "done", request: { modules: [], connections: [] }, belt: "transport-belt", job: { layout: old }, build: b, startTick: 0, scanTicks: 0, planTicks: 0 } as never as PlannerEntry
+    ;(storage.factories ??= {})[f.name] = { layout: live, goals: [{ plan: "b646" }] } as never
+    ;(storage.planner ??= { entries: {}, order: [] }).entries["b646"] = entry
+    followPlan(storage.factories![f.name])
+    stepBuild(entry)
+    delete storage.planner!.entries["b646"]
+    delete storage.factories![f.name]
+    const count = (name: string): number => s.count_entities_filtered({ ghost_name: name, force: f.force })
+    assert(b.phase === "place", `stamped (${b.phase}; ${b.failed.join("; ")})`)
+    assert(count("fast-splitter") === 1 && count("splitter") === 0, `one fast splitter (${count("fast-splitter")}, ${count("splitter")} slow)`)
+    assert(count("fast-transport-belt") === 2 && count("transport-belt") === 0, `two fast belts (${count("fast-transport-belt")}, ${count("transport-belt")} slow)`)
+    assert(b.placeJobs.length === 3, `a job for every piece (${b.placeJobs.length})`)
+    destroyFaction("b646")
+  })
+
   test("B207, B633: a pole planned over an evicted one of another kind is swapped where it stands, its wires kept", () => {
     // b205-222: a ghost over the live small pole could never be revived. B207 picked the small pole up first, and what it fed
     // had no power until the medium one stood (`norep9` seed 5387208: 7.4 min).
@@ -1028,6 +1130,9 @@ describe("M5a power and growth", () => {
       rounds: 0,
       rework: { clearJobs: [], add: [good, bad] },
     }
+    // The rerouted line is in the layout, as in a game (B645: pieces of a dropped line are left out).
+    ;(f.layout.routes as Record<string, unknown>)["route:r"] = { id: "route:r", belt: "transport-belt", steps: [2, 4].map((dx) => ({ kind: "belt", x: ox + dx, y: oy, dir: 0 })), tiles: [tkey(ox + 2, oy), tkey(ox + 4, oy)] }
+    ;(f.layout.routeOrder as string[]).push("route:r")
     const b = { phase: "place", faction: faction.name, clearJobs: [], placeJobs: [], failed: [], ghosts: [] } as never
     const ctx = { faction, f, config: getConfig(), surface: s, tick: game.tick, entities: {} } as never
     assert(rework(ctx, g, b) === false, "the partial add waits")
@@ -1180,7 +1285,7 @@ describe("M5a power and growth", () => {
     let belt
     for (const e of partEntities(job.layout, parts)) if (belt === undefined && e.name === "transport-belt") belt = e
     assert(belt !== undefined, "a route belt")
-    const clash = { name: "underground-belt", x: belt!.x, y: belt!.y, dir: belt!.dir, ioType: "input" as const, owner: "route:b144" }
+    const clash = { name: "underground-belt", x: belt!.x, y: belt!.y, dir: belt!.dir, ioType: "input" as const, owner: "b144-dst" } // B646: a line's own pieces are read from the plan and cannot clash
     // B512 (ch10fix seed 6666666): a growth given up here is marked by its node's role, as every reader looks it up.
     addNode(f.graph, { id: moduleId("b144-dst"), role: "b512-row", kind: "module", item: "iron-plate", capacity: { inputs: [], outputs: [] }, planned: { inputs: [], outputs: [] }, powerW: 0, lifecycle: "building", status: "ok", createdTick: game.tick })
     const grow: FactoryGoal = { id: goalId("g145"), kind: "grow", status: "building", nodes: [], edges: [], techs: [], attempts: 1, radius: 64, createdTick: game.tick, placed: 0, rounds: 0, growth: { node: "b144-dst", units: 1 }, growBuild: { phase: "clear", clearJobs: [], add: [belt!, clash], ghosts: [], placeJobs: [] } }
