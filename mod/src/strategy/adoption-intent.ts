@@ -1,6 +1,6 @@
 // The persisted record of an adoption in progress. Adoption changes storage (the layout, graph and reservations) and
 // creates Factorio work (clear jobs, ghosts, a build job); a Lua error part-way leaves a half-applied state. This
-// module owns the phase vocabulary and the resume decision. The adapter in `factory.ts` makes every phase safe to run
+// module owns the phase vocabulary and the resume decision. The adapter in `goal-plan.ts` makes every phase safe to run
 // again and clears the record at the commit point (the goal becoming `building`).
 //
 // Pure: no Factorio globals, so the decision is T1-testable and survives a save/reload unchanged.

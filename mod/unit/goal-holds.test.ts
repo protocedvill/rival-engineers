@@ -2,7 +2,7 @@ import { dropHolds, goalJobs, feederGoals, hurryFeeders, growJobPriority, growth
 import { tkey } from "../src/planner/grid"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
 import type { GoalSpec } from "../src/strategy/design"
-import type { FactoryGoal, FactoryState } from "../src/strategy/factory"
+import type { FactoryGoal, FactoryState } from "../src/strategy/factory-state"
 import { eq, run, test } from "./harness"
 
 function goal(status: FactoryGoal["status"], extra: Partial<FactoryGoal> = {}): FactoryGoal {

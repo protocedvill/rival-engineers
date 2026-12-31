@@ -4,7 +4,7 @@ import { prototypeFacts } from "../modules/prototype-facts"
 import { ModuleEntity } from "../modules/types"
 import { Rect, tkey } from "../planner/grid"
 import { growthUnitRects, LayoutState, PlacedModule, plannedGrowthUnits } from "../planner/layout"
-import { getFactory } from "../strategy/factory"
+import { getFactory } from "../strategy/factory-state"
 import { OverlayContext, registerOverlayLayer } from "./overlay"
 
 // B33: in-game growth-plan overlay (review tools, off by default). Per module of the faction's layout:

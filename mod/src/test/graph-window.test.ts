@@ -6,7 +6,9 @@ import { addEdge, addNode } from "../planner/logical"
 import { startBootstrap } from "../strategy/bootstrap"
 import { onGraphClick, setGraphOpen } from "../review/graph-window"
 import { graphLayout } from "../review/graph-layout"
-import { FactoryState, getFactory, reconcileParams, startFactory } from "../strategy/factory"
+import { FactoryState, getFactory } from "../strategy/factory-state"
+import { reconcileParams } from "../strategy/remedies"
+import { startFactory } from "../strategy/factory"
 import { at, createLab } from "./lab"
 
 // B16 T2: the factory-graph window on real storage — the pure layout is asserted headless and, when the run has a

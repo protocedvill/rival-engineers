@@ -15,7 +15,7 @@ import type { BadBuildHost } from "../planner/bad-build"
 import { at, createLab } from "./lab"
 import { exploreStep } from "../strategy/explore"
 import type { ExploreCtx, ExploreHooks } from "../strategy/explore"
-import type { FactoryState } from "../strategy/factory"
+import type { FactoryState } from "../strategy/factory-state"
 
 // M5a.2: every faction spawned with a starting area (D32) has water near its spawn, like a player's starting lake.
 

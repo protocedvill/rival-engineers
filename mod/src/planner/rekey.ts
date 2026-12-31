@@ -14,7 +14,7 @@ import type { PlannerEntry } from "./runtime"
 import type { PlanJob, PlanRequest } from "./plan"
 import type { BrainState } from "../strategy/types"
 import type { FactionState } from "../jobs/types"
-import type { FactoryState } from "../strategy/factory"
+import type { FactoryState } from "../strategy/factory-state"
 
 export interface RekeyStorage {
   factions?: Record<string, FactionState>

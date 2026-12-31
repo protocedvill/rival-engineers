@@ -8,7 +8,7 @@ import type { LuaEntity } from "factorio:runtime"
 import * as RT from "../planner/runtime"
 import { advanceAdoption, adoptionResume, adoptionShouldClear, beginAdoption, describeAdoption } from "./adoption-intent"
 import type { AdoptionIntent } from "./adoption-intent"
-import type { FactoryGoal, FactoryState } from "./factory"
+import type { FactoryGoal, FactoryState } from "./factory-state"
 import type { FactionState } from "../jobs/types"
 
 export type { AdoptionIntent } from "./adoption-intent"

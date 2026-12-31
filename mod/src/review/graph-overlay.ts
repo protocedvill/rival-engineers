@@ -1,7 +1,7 @@
 import { Color } from "factorio:runtime"
 import { findModule, findPort, portTile } from "../planner/layout"
 import { NodeStatus, rateIn } from "../planner/logical"
-import { getFactory } from "../strategy/factory"
+import { getFactory } from "../strategy/factory-state"
 import { OverlayContext, registerOverlayLayer } from "./overlay"
 
 // In-game Factory Graph overlay (SPEC §5.8 D29, M5b): each built module's box coloured by its reconciler status with

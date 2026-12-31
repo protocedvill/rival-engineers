@@ -13,7 +13,7 @@ import type { PlannerEntry, TakenOver } from "../planner/runtime"
 import { destroyEntity } from "../planner/terrain"
 import type { JobId, PoleId, PoleLineId } from "../shared/ids"
 import { tkey } from "../planner/grid"
-import type { FactoryGoal } from "./factory"
+import type { FactoryGoal } from "./factory-state"
 import { findEntities } from "../work"
 import { obstacleTypes } from "../character/cliffs"
 

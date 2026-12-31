@@ -16,7 +16,7 @@ import { findModule, LayoutState } from "../planner/layout"
 import * as LG from "../planner/logical"
 import * as Arms from "./arms"
 import type { FactionState } from "../jobs/types"
-import type { FactoryGoal, FactoryState } from "./factory"
+import type { FactoryGoal, FactoryState } from "./factory-state"
 
 // The knowledge-failure classifier lives in `shared/` (pure, T1-tested); re-exported here so the factory keeps using
 // one namespace and its Lua main chunk does not gain a local (it is close to the 200 limit).

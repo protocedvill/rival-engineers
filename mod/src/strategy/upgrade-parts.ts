@@ -1,6 +1,6 @@
 // P87: in-place upgrades that wait for their parts. Pure: no Factorio globals (T1: upgrade-parts.test.ts).
 
-import type { FactoryState } from "./factory"
+import type { FactoryState } from "./factory-state"
 
 export { placeRates } from "./placed"
 

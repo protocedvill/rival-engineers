@@ -7,7 +7,7 @@ import { findModule } from "../planner/layout"
 import * as LG from "../planner/logical"
 import { findEntities } from "../work"
 import { boilersCover, pickReserve, ReserveCandidate } from "./reserve-pick"
-import type { FactoryState } from "./factory"
+import type { FactoryState } from "./factory-state"
 
 // P74 (c) (user, in-session 2026-12-19: "p74 just (c), and a buffer is fine"; SPEC §11 P74, B395). A steam block that
 // burns coal from electric mines on its own grid stays dead once it runs short: its mines stop with it. D54's hand

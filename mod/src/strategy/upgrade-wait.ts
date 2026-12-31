@@ -5,7 +5,7 @@
 
 import type { FactionState } from "../jobs/types"
 import { takeable } from "../jobs/supply"
-import type { FactoryGoal } from "./factory"
+import type { FactoryGoal } from "./factory-state"
 import { hurryGoal } from "./goal-holds"
 
 /**

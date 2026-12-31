@@ -21,7 +21,7 @@ import * as DS from "./design"
 import { markDirty, terrainView } from "../planner/terrain"
 import { findEntities } from "../work"
 import { resyncReserved } from "./evict"
-import type { FactoryState, FactoryGoal } from "./factory"
+import type { FactoryState, FactoryGoal } from "./factory-state"
 import * as RE from "./retire"
 import * as ST from "./stage"
 import * as CS from "./constraints"
@@ -38,7 +38,7 @@ export { takeable } from "../jobs/supply"
 // its planned rate is given up: its entities are deconstructed, its module and routes (with their splitter taps) leave
 // the layout and its node and edges the graph. The design then misses the steam block's fuel producer and plans a new
 // one (a power goal) on fresh ore; consumers that tapped the old one get new producers the same way. The crew hand-feeds
-// any empty boiler (D54, factory.ts upkeep), so electric drills on a dark network can't deadlock the rebuild.
+// any empty boiler (D54, upkeep.ts), so electric drills on a dark network can't deadlock the rebuild.
 
 /**
  * Items/s a mine's belts are planned to carry, or what it makes when that is more; its full output when it feeds none.

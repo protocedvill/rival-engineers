@@ -1,7 +1,7 @@
 // Build conflicts (M5a.2): a faction's planned parts (modules, routes, poles) checked against the world. A planned
 // entity that is neither built nor a ghost of the faction is missing; a missing one, or a ghost, whose ground holds an
 // entity of another force (another faction's building or ghost, a player's) is in conflict. The faction's brain
-// (strategy/factory.ts) then reroutes conflicting routes (reroute.ts) or gives up a conflicting module's location
+// (strategy/goal-build.ts) then reroutes conflicting routes (reroute.ts) or gives up a conflicting module's location
 // (`abandonParts`), and the crew picks up what became useless, like a player deconstructing.
 
 import { BELT_PIECES, isBelt, isDirected, isLine, isPipe, LINE_PIECES, PIPE_PIECES } from "../world/line-pieces"
