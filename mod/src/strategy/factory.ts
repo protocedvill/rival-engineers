@@ -521,8 +521,9 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
   if (FU.checkMineOre(ctx, planning(f) !== undefined) === undefined) FU.replaceBurnerOutposts({ ...ctx, electricDrill: ctx.entities["electric-drill"] ?? "electric-mining-drill" }, planning(f) !== undefined)
   measureAndReconcile(ctx)
   GR.updateGrowRoom(f, faction.surface, policyFor(config))
-  f.layout.roomy = ST.roomyMakers(f, config.factoryMinTopUp)
   f.upgradeRoom = upgradeRoom(ctx)
+  // After `upgradeRoom`: a maker an upgrade gives room is one with room (P149, B634).
+  f.layout.roomy = ST.roomyMakers(f, config.factoryMinTopUp)
   const d = designNow(ctx)
   tempFactories(ctx)
   const hooks: EX.ExploreHooks = { busy: () => (planning(f) !== undefined ? "the current plan" : !GLC.everDone(f.goals, "power") ? "power" : undefined), startRadar: (role, site) => startRadar(ctx, role, site) }
