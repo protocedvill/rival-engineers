@@ -205,6 +205,43 @@ describe("proto: player-less character drives a car", () => {
     })
   })
 
+  // B653: `first650` seed 1212121 at (-595.6, 631.6): a pole past a turn stood 3 tiles ahead of the car part way round, and the
+  // car stopped for it. A car turns only while it moves, so the drive was given up there, 10 times in an hour.
+  test("B653: a car does not stop for a building it is turning away from", () => {
+    const lab = createLab(128)
+    const driver = spawnEngineer(lab, -100, 1)
+    driver.get_main_inventory()!.insert({ name: "car", count: 1 })
+    driver.get_main_inventory()!.insert({ name: "coal", count: 20 })
+    const put = (name: string, x: number, y: number): LuaEntity => lab.surface.create_entity({ name, position: at(lab, x + 0.5, y + 0.5), force: driver.force })!
+    const built: LuaEntity[] = []
+    // A lane east between walls, then a lane south; a pole past the turn, as in the game.
+    for (let x = -110; x <= 12; x++) built.push(put("stone-wall", x, -3))
+    for (let y = -3; y <= 4; y++) built.push(put("stone-wall", -110, y))
+    for (let x = -109; x <= -5; x++) built.push(put("stone-wall", x, 4))
+    for (let y = 5; y <= 60; y++) built.push(put("stone-wall", -5, y))
+    for (let y = -3; y <= 60; y++) built.push(put("stone-wall", 12, y))
+    for (let y = 2; y <= 60; y += 3) built.push(put("small-electric-pole", 2, y))
+    // The belts of the lane run against the car.
+    for (let x = -40; x <= 1; x++) for (let y = -2; y <= 2; y++) lab.surface.create_entity({ name: "transport-belt", position: at(lab, x + 0.5, y + 0.5), direction: defines.direction.west, force: driver.force })
+    const ctrl = createController(driver)
+    enqueue(ctrl, { kind: "walk", goal: at(lab, -1, 110), radius: 1 })
+    let past = 0
+    let ticks = 0
+    everyTickFor(3500, () => {
+      const car = driver.valid ? driver.vehicle : undefined
+      if (car === undefined) return
+      ticks++
+      past = math.max(past, car.position.y - at(lab, 0, 0).y)
+    })
+    after_ticks(3500, () => {
+      log(`[car-proto] B653: ${ticks} ticks in the car, ${string.format("%.1f", past)} tiles past the turn`)
+      assert(past > 60, `the car drove on past the turn (${past} tiles)`)
+      assert(ticks < 950, `it took the turn at once (${ticks} ticks; 1249 when it stopped for the pole)`)
+      assert(built.every((e) => e.valid && e.health === e.max_health), "it hit nothing")
+      destroyController(ctrl)
+    })
+  })
+
   // fx8: the drive must stop on its route; this measures how far a car slides once it brakes (engine data for drive.ts).
   test("fx8 finding: a car's braking distance grows with the square of its speed", () => {
     const lab = createLab(160)
