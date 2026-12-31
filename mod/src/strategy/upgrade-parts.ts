@@ -2,7 +2,6 @@
 
 import type { FactoryState } from "./factory-state"
 
-export { placeRates } from "./placed"
 
 /**
  * P87 (user, in-session 2026-12-30: "sounds good"): an upgrade not started yet, waiting for its parts. In `need9` 20 of 23

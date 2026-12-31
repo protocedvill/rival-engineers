@@ -25,6 +25,9 @@ import type { Ctx, FactoryState } from "./factory-state"
 import { canMakeEntity } from "./factory-design"
 import { upkeep } from "./upkeep"
 import { raiseGrowth, startGrow } from "./goal-grow"
+import { trackLimits } from "./bottleneck"
+import { tapSplitters, uses } from "./mall-first"
+import { expireReadings, probeMaxAgeFor, probeableCount } from "./probe-pick"
 
 /**
  * B648: goes on with the growths whose belts are planned over several ticks, each once its search under way is over. On a
@@ -89,14 +92,14 @@ export function measureAndReconcile(ctx: Ctx): void {
     meter.lastSample = ctx.tick
     MS.sampleNodes(meter, f.graph, f.layout, ctx.surface, ctx.faction.force, ctx.tick, ctx.config.measureWindowSamples)
     const stages = ST.parseStages(ctx.config.factoryTargets)
-    GH.trackLimits(f, stages[math.min(f.stage, stages.length - 1)] ?? [], ctx.tick)
+    trackLimits(f, stages[math.min(f.stage, stages.length - 1)] ?? [], ctx.tick)
     // B125: built merge splitters get their filter and trunk-side priority (the crew sets them like a player would).
     const tuned = RT.tuneMergeSplitters(ctx.surface, ctx.faction.force, f.layout)
     if (tuned > 0) log(`[rival-engineers] faction ${ctx.faction.name}: ${tuned} merge splitter(s) set to their item, trunk side first (B125)`)
     // P135: where a belt splits, the mall and the rows that make belts go first.
     const beltRows: string[] = []
     for (const t of RT.tiers()) for (const part of [t.belt, t.underground, t.splitter]) beltRows.push(`stock:${part}`)
-    const taps = GH.tapSplitters(f.layout, GH.uses(f.graph, beltRows))
+    const taps = tapSplitters(f.layout, uses(f.graph, beltRows))
     const turned = RT.tuneTapSplitters(ctx.surface, ctx.faction.force, taps)
     if (turned > 0) log(`[rival-engineers] faction ${ctx.faction.name}: ${turned} tap splitter(s) set, ${taps.filter((t) => t.first !== undefined).length} of ${taps.length} serve the mall first (P135)`)
     f.reconciler ??= newReconcileState()
@@ -119,9 +122,9 @@ export function measureAndReconcile(ctx: Ctx): void {
       return e.held === true
     }
     const params = reconcileParams(ctx.config)
-    params.probeMaxAge = MS.probeMaxAgeFor(params.probeMaxAge, ctx.config.measureProbeTicks, ctx.config.brainIntervalTicks, MS.probeableCount(f.graph), ctx.config.measureProbeSlots)
+    params.probeMaxAge = probeMaxAgeFor(params.probeMaxAge, ctx.config.measureProbeTicks, ctx.config.brainIntervalTicks, probeableCount(f.graph), ctx.config.measureProbeSlots)
     // B351: a reading older than that is dropped, for the reconciler and the design alike (it read 7 h old draws).
-    MS.expireReadings(f.graph, ctx.tick, params.probeMaxAge)
+    expireReadings(f.graph, ctx.tick, params.probeMaxAge)
     const r = reconcile(f.graph, f.reconciler, { tick: ctx.tick, params, isFuel, isFluid: (item) => prototypes.fluid[item] !== undefined, crewSupplied, retiring, clogged, designShort: (n) => f.design?.short?.[n.role] === true })
     WK.countWork("reconcilerEvaluations", f.graph.nodeOrder.length)
     MS.requestProbes(meter, r.probe)

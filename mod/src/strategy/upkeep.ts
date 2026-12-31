@@ -1,10 +1,10 @@
 import { keyTaken } from "../jobs/keys"
 import * as LO from "../planner/layout"
 import * as WK from "../work"
-import * as FU from "./fuel"
 import * as LF from "./lab-feed"
 import * as GH from "./goal-holds"
 import type { Ctx } from "./factory-state"
+import * as FR from "./fuel-reserve"
 
 export const UPKEEP_INTERVAL = 300
 const FUEL_MINUTES = { low: 2, top: 8 }
@@ -18,7 +18,7 @@ export function upkeep(ctx: Ctx): void {
   if (fuelValue <= 0) return
   let need = 0
   const dead: string[] = []
-  const selfFuelled = FU.selfFuelled(ctx.faction, f, ctx.surface, fuel, ctx.entities.boiler ?? "boiler")
+  const selfFuelled = FR.selfFuelled(ctx.faction, f, ctx.surface, fuel, ctx.entities.boiler ?? "boiler")
   for (const id of f.graph.nodeOrder) {
     const n = f.graph.nodes[id]
     // D54: a steam block's boilers are hand-fed whatever feeds them, also while it grows: before electric drills it
@@ -52,7 +52,7 @@ export function upkeep(ctx: Ctx): void {
     }
   }
   // P74 (c): boilers still waiting for fuel the depot and supply points cannot cover take it from own belts and chests.
-  FU.updateFuelReserve(ctx.faction, f, ctx.surface, fuel, dead, need, ctx.config.supplyMinTake)
+  FR.updateFuelReserve(ctx.faction, f, ctx.surface, fuel, dead, need, ctx.config.supplyMinTake)
 }
 
 /**

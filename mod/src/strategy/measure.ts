@@ -9,7 +9,6 @@ import { LogicalEdge, LogicalGraph, LogicalNode, outputShare, portShare, rateIn,
 import * as PP from "./probe-pick"
 import * as FD from "./fluid-draw"
 import { wellRate } from "./oil"
-export { expireReadings, probeableCount, probeMaxAgeFor } from "./probe-pick"
 import { findEntities } from "../work"
 
 // Measurement (SPEC §5.8, D26): measured rates and machine states per Factory Graph node, measured flow per belt edge.

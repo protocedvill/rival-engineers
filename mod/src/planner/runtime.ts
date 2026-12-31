@@ -7,9 +7,6 @@
 import * as HELD from "../jobs/held"
 import { partsPlaced, partsReady } from "../jobs/cut-parts"
 import * as LP from "../world/line-pieces"
-/** Re-exported for factory.ts, whose main chunk is at the local limit. */
-export { isLine, LINE_PIECES } from "../world/line-pieces"
-export { partsPlaced, partsReady } from "../jobs/cut-parts"
 import { isPassing } from "../world/passing"
 import * as PF from "../profiling"
 import { evictableTiles } from "../strategy/evict"
@@ -17,7 +14,6 @@ import type { JobId, RouteId } from "../shared/ids"
 import { hardGhostFailure, leavingPipesBeside, obstaclesFor, preflightSpecs, specKey, specTiles, staleUnderRoutes, staleUnderSpecs, tuneMergeSplitters, tuneTapSplitters } from "./conflicts"
 
 export { tuneMergeSplitters, tuneTapSplitters }
-export { requestCorridor } from "./terrain"
 import { LuaEntity, LuaForce, LuaSurface, MapPosition } from "factorio:runtime"
 import { Config, getConfig } from "../config"
 import { activeOfKind, failJob, getJob } from "../jobs/board"

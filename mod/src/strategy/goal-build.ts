@@ -27,10 +27,11 @@ import * as RT from "../planner/runtime"
 import * as LP from "../planner/live-plan"
 import * as ST from "./stage"
 import * as GLC from "./goal-lifecycle"
-import * as EX from "./explore"
 import * as GH from "./goal-holds"
 import { BUILD_ROUND_TICKS, maxUndergroundNow, plannerBusy, stuckRound, transitionGoal } from "./factory-state"
 import type { Ctx, FactoryGoal, FactoryState } from "./factory-state"
+import { recordBadBuild } from "../planner/bad-build"
+import { partsPlaced } from "../jobs/cut-parts"
 
 // Sees a build through: placing, blocked spots, reroutes, leftover ghosts, finishing.
 
@@ -108,7 +109,7 @@ export function updateBuilding(ctx: Ctx, g: FactoryGoal): void {
     for (const t of b.badTiles ?? []) {
       const rid = lay?.routeOcc[tkey(math.floor(t.x), math.floor(t.y))]
       const e = rid !== undefined ? g.edges.find((x) => `route:${x.role}` === rid) : undefined
-      EX.recordBadBuild(ctx.faction, [...g.nodes.map((n) => n.role), ...(e !== undefined ? [e.role] : g.edges.map((x) => x.role))], [t], ctx.tick, b.hard)
+      recordBadBuild(ctx.faction, [...g.nodes.map((n) => n.role), ...(e !== undefined ? [e.role] : g.edges.map((x) => x.role))], [t], ctx.tick, b.hard)
     }
     log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} build blocked: ${b.hard}`)
     relocateGoal(ctx, g, entry, `build blocked: ${b.hard}`)
@@ -449,7 +450,7 @@ export function relocateGoal(ctx: Ctx, g: FactoryGoal, entry: Entry, what: strin
   const b = entry.build!
   const r = abandonParts(ctx.surface, ctx.faction, f.layout, b.parts!, b.priority)
   RT.finishLines(ctx.surface, ctx.faction, b)
-  RT.partsPlaced(ctx.faction, entry.id)
+  partsPlaced(ctx.faction, entry.id)
   // D55/P36: its roles' replacement goals wait for the same clear jobs (the old footprint is still `OWN`).
   if (r.clearJobs.length > 0) {
     f.relocation ??= {}

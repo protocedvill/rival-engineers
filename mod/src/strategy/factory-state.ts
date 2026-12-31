@@ -16,7 +16,6 @@ import type { RetireRecord } from "./retire"
 import type * as CS from "./constraints"
 import type * as FR from "./failure-rules"
 import type * as NF from "./node-facts"
-import * as LF from "./lab-feed"
 import * as LG from "../planner/logical"
 import type { LogicalGraph, LogicalNode } from "../planner/logical"
 import * as RT from "../planner/runtime"
@@ -27,10 +26,12 @@ import * as DS from "./design"
 import type { DesignEdge, DesignNode, GoalKind, GoalSpec, ModuleKind } from "./design"
 import * as GLC from "./goal-lifecycle"
 import type { GoalStatus } from "./goal-lifecycle"
-import type * as AR from "./adoption-runtime"
 import * as EX from "./explore"
 import type * as GR from "./growth-room"
 import type { LatePoleState } from "./late-pole"
+import type { AdoptionIntent } from "./adoption-intent"
+import { latePoleFlowing } from "./late-pole"
+import { giveUpGrowth } from "./give-up"
 
 // What a goal and a faction's factory are (the types), and the small questions every other part asks of them: is a plan
 // running, what is built, end this goal.
@@ -192,7 +193,7 @@ export interface FactoryState extends LatePoleState {
    * A plan adoption that has begun but not committed (the goal is not yet `building`). Persisted so a Lua error
    * part-way is detected on the next tick and the idempotent adoption resumes; cleared at the commit point.
    */
-  adoption?: AR.AdoptionIntent
+  adoption?: AdoptionIntent
   /**
    * D36: the technology that unlocks undergrounds is a prerequisite of production and mall goals, researched with
    * hand-fed packs like the other unblocking techs: a plan with undergrounds was at least `logistics-underground-min-saving`
@@ -347,7 +348,7 @@ export function parsePairs(value: string, force?: LuaForce, f?: FactoryState, fa
       const r = rn !== undefined ? prototypeFacts.recipe(rn) : undefined
       if (r === undefined || hand[r.category] !== true || force.recipes[rn!]?.enabled !== true) machineOnly.push({ item: i.name, amount: i.amount })
     }
-    return LF.latePoleFlowing(f, faction, force, machineOnly, getConfig().supplyMinTake, game.tick, getConfig().stallTicks)
+    return latePoleFlowing(f, faction, force, machineOnly, getConfig().supplyMinTake, game.tick, getConfig().stallTicks)
   }
   if (force !== undefined && late !== "" && force.recipes[lateRecipe]?.enabled === true && (f === undefined || (latePoleMaterials(force, lateRecipe, f) && flowing(force, f)))) {
     out.pole = late
@@ -433,7 +434,7 @@ export function endRestore(ctx: Ctx, g: FactoryGoal, how: string): void {
   const b = g.growBuild!
   b.upgrade = undefined
   b.retryAt = undefined
-  EX.giveUpGrowth(ctx, g, (x) => transitionGoal(x, "failed"), "upgrade")
+  giveUpGrowth(ctx, g, (x) => transitionGoal(x, "failed"), "upgrade")
   log(`[rival-engineers] faction ${ctx.faction.name}: goal ${g.id} upgrade rollback ${how} (B338)`)
 }
 
