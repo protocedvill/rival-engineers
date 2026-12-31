@@ -4,6 +4,7 @@ import { EAST, ModuleDef, Port, WEST } from "../src/modules/types"
 import { IDENTITY } from "../src/modules/geometry"
 import { asciiTerrain } from "../src/planner/grid"
 import { commitModule, LayoutState, newLayout } from "../src/planner/layout"
+import { EARLY_COMPACT } from "../src/planner/policy"
 import { moduleId } from "../src/shared/ids"
 import { vanillaFacts as F } from "./vanilla-facts"
 import { planFailure } from "../src/shared/plan-failure"
@@ -121,13 +122,13 @@ test("review fix (B57/B61 noFeed): only the named port, and only while the persi
   place(state, box("wall-s", 1, 1, []), 8, 13)
   const id = (role: string): string | undefined => (role === "dst" ? "dst" : undefined)
   const sealedRoute = (port: string, side: "start" | "goal" = "goal"): SealEvidence => ({ kind: "route", subject: `crude>dst=>dst.${port}`, sealed: { side, port: { module: moduleId("dst"), port } } })
-  const keys = (ev: SealEvidence[]): string => noFeedPorts(state, terrain, ev, id, 32).map((p) => `${p.module}.${p.port}`).join(",")
+  const keys = (ev: SealEvidence[]): string => noFeedPorts(state, terrain, ev, id, EARLY_COMPACT).map((p) => `${p.module}.${p.port}`).join(",")
   eq(keys([sealedRoute("in")]), "dst.in", "the sealed port is marked")
   // The failed plan proved `in2` sealed, but only its own (discarded) routes walled it: the base leaves it open.
   eq(keys([sealedRoute("in2")]), "", "a port the persistent layout leaves open is not marked")
   // A start-side seal naming in2 as the subject's consumer: another input of dst being sealed is no reason to mark in2.
   eq(keys([{ ...sealedRoute("in2", "start"), sealed: { side: "start", port: { module: moduleId("src"), port: "out" } } }]), "", "not the port of another sealed input")
-  eq(noFeedPorts(state, terrain, [sealedRoute("in")], id, 0).length, 0, "no escape distance: no proof, no mark")
+  eq(noFeedPorts(state, terrain, [sealedRoute("in")], id, { ...EARLY_COMPACT, router: { ...EARLY_COMPACT.router, laneEscape: 0 } }).length, 0, "no escape distance: no proof, no mark")
 })
 
 test("B191: a power goal's fuel route with no path after every plan names its steam role", () => {

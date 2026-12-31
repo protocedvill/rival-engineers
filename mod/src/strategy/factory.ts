@@ -513,6 +513,7 @@ function think(faction: FactionState, f: FactoryState, config: Config): void {
   if (FU.checkMineOre(ctx, planning(f) !== undefined) === undefined) FU.replaceBurnerOutposts({ ...ctx, electricDrill: ctx.entities["electric-drill"] ?? "electric-mining-drill" }, planning(f) !== undefined)
   measureAndReconcile(ctx)
   GR.updateGrowRoom(f, faction.surface, policyFor(config))
+  f.layout.roomy = ST.roomyMakers(f, config.factoryMinTopUp)
   const d = designNow(ctx)
   tempFactories(ctx)
   const hooks: EX.ExploreHooks = { busy: () => (planning(f) !== undefined ? "the current plan" : !GLC.everDone(f.goals, "power") ? "power" : undefined), startRadar: (role, site) => startRadar(ctx, role, site) }
@@ -2036,6 +2037,7 @@ function planGoal(ctx: Ctx, g: FactoryGoal): void {
   request.compare = compareOptions(ctx, g, maxUnderground)
   // P44 (b): whole-patch mines join several drill rows only with splitters.
   request.splitters = unresearchedTech(ctx, "splitter") === undefined
+  request.longHop = RT.longestHop(ctx.force)
   // Splitter taps: a shared fuel producer (M6) feeding several consumers.
   let sharedProducer = false
   const fromCount: Record<string, number> = {}
@@ -3542,13 +3544,12 @@ function markSealedNoFeed(ctx: Ctx, evidence: PlanEvidence[], g: FactoryGoal): v
   const f = ctx.f
   const t = storage.terrains?.[f.terrain]
   if (t === undefined) return
-  const escape = policyFor(ctx.config).placement.portEscape ?? 0
   const view = FU.laneView(ctx.faction, terrainView(t))
   const idOfRole = (role: string): string | undefined => {
     for (const x of g.nodes) if (x.role === role) return x.id
     return LG.nodeByRole(f.graph, role)?.id
   }
-  for (const port of FR.noFeedPorts(f.layout, view, evidence, idOfRole, escape)) {
+  for (const port of FR.noFeedPorts(f.layout, view, evidence, idOfRole, policyFor(ctx.config), RT.longestHop(ctx.force)?.maxUnderground)) {
     const n = f.graph.nodes[port.module]
     if (n === undefined) continue
     if (CS.add((f.constraints ??= {}), "noFeed", CS.portKey(n.role, port.port))) log(`[rival-engineers] faction ${ctx.faction.name}: ${n.role} has its ${port.port} port sealed (goal ${g.id}); its input stays unplanned until the module moves`)

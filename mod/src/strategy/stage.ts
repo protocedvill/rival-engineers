@@ -197,6 +197,14 @@ export function roomOf(f: FactoryState, id: string): number {
   return roomLeft(f, id, bookings(f))
 }
 
+/** B634: the makers with room for a consumer worth a belt of its own (`least` items/s, `factory-min-top-up`), by module id. */
+export function roomyMakers(f: FactoryState, least: number): Record<string, boolean> {
+  const booked = bookings(f)
+  const out: Record<string, boolean> = {}
+  for (const id of f.graph.nodeOrder) if (roomLeft(f, id, booked) >= math.max(least, 1e-6)) out[id] = true
+  return out
+}
+
 /** What the wells of pumpjack field `p` give now; undefined for anything else. */
 function wellsGive(f: FactoryState, p: LogicalNode): number | undefined {
   if (p.generator !== "pumpjack-field" || p.item === undefined) return undefined

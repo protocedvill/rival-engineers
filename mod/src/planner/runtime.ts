@@ -424,6 +424,17 @@ export function canTunnel(force: LuaForce): boolean {
   return recipe !== undefined && force.recipes[recipe]?.enabled === true
 }
 
+/** P147: the longest underground belt the force can build, when it reaches farther than the slowest one. */
+export function longestHop(force: LuaForce): { underground: string; maxUnderground: number } | undefined {
+  let best = tiers()[0]
+  const least = best?.maxUnderground ?? 0
+  for (const t of tiers()) {
+    const recipe = prototypeFacts.recipeForItem(t.underground) ?? t.underground
+    if (t.maxUnderground > best.maxUnderground && force.recipes[recipe]?.enabled === true) best = t
+  }
+  return best !== undefined && best.maxUnderground > least ? { underground: best.underground, maxUnderground: best.maxUnderground } : undefined
+}
+
 /** `factionView` for faction `name` on `surface`; with `ownReserved` false, only other factions' claims. */
 export function claimView(name: string | undefined, surface: string, base: TerrainView, ownReserved = true, leavingClear = false, feeds?: Record<string, boolean>): TerrainView {
   const faction = name !== undefined ? storage.factions[name] : undefined

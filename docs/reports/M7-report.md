@@ -2079,6 +2079,9 @@ grown n53 (planned 0.011/s, crew draw 0.40/s, flat out at 0.53/s): to be checked
 
 | Name | Where | Value | Why | Setting? |
 |---|---|---|---|---|
+| How far out an unused port's lane must lead (P147) | `planner/policy.ts` `router.laneEscape` | 160 tiles (counted along rows and columns) | measured on 30 recorded lab inputs that were built over: the router called 14 of them open at 32, 5 at 64, 3 at 100 and 1 at 160 | layout policy, no mod setting |
+| Size from which an enclosed area is open ground, not a pocket (P147) | `planner/router.ts` `WAY_OUT_ROOM` | 10,000 search states (four a tile: about 2,500 tiles) | agent guess between the largest recorded pocket (4,580) and a small island, where no port can lead 160 tiles away | no |
+| Greed of the search for a way out (P147) | `planner/router.ts` `WAY_OUT_WEIGHT` | 3 | agent guess: only whether there is a way matters, so it need not find the cheapest; most searches take under 10 ms | no |
 | How far inside its tiles a planned piece's box ends (B630) | `jobs/crew.ts` `WALL_INSET` | 0.2 | agent guess: near the real boxes (steam engine 0.25, pipe 0.2); used to see whether the pieces still to be placed would close a crew member in | no |
 | Priority of the pieces that close a cut line (B614) | `jobs/held.ts` `SWITCH_JOB_PRIORITY` | 99 | ahead of all other building (90-95), just below power (100). The user approved the order in-session 2026-12-29; the number is proposed | no |
 | Packs a minute that pass (B612) | setting `rival-engineers-factory-pass-rate` | 30 | D75's number, confirmed by the user in-session 2026-12-29; the check used the 33/min the last stage is built for | yes |

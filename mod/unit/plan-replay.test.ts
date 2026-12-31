@@ -13,7 +13,8 @@ import { rekeyLayout, rekeyRequest } from "../src/planner/rekey"
 import { dirIndex, FOREIGN, FREE, keyX, keyY, OWN, ROCK, TerrainView, tkey, TREE, UNKNOWN } from "../src/planner/grid"
 import { checkLayoutIndexes, findModule, growthUnitRects, landsDownstream, layoutMargins, LayoutState, moduleMargin, portOutside, portTag, ripRoute, routeDangles } from "../src/planner/layout"
 import { CompareResult, logisticsFirst, newPlanJob, PlanRequest, runJob, stepPlan } from "../src/planner/plan"
-import { freeOrePatches, freePatchRate, laneLeadsOut, laneWayOut, layoutLaneGround, openPortEnds, sealedInputs } from "../src/planner/placement"
+import { freeOrePatches, freePatchRate, laneLeadsOut, laneWayOut, openPortEnds, pipeLaneGround } from "../src/planner/placement"
+import { sealedInputs } from "../src/planner/lanes"
 import { EARLY_COMPACT, LayoutPolicy } from "../src/planner/policy"
 import { newSearch, RouteRequest, stepSearch } from "../src/planner/router"
 import { checkClaimOwners } from "../src/planner/claims"
@@ -292,6 +293,7 @@ function replay(name: string, opts: ReplayOptions = {}): void {
     const why: string[] = []
     for (const [k, v] of pairs(job.failures)) why.push(`${k as string}: ${v as string}`)
     print(`  ${name}: ${job.phase} (${job.stats.searches} searches, ${job.stats.ripups} rip-ups, ${job.stats.replacements} replacements)`)
+    for (const e of job.evidence ?? []) if (string.find(e.reason, "^B%d+: walled")[0] !== undefined) print(`  LANES ${e.subject}: ${e.reason}`)
     // B473: routes of this plan that end on a belt that is gone.
     const dead = job.layout.routeOrder.filter((id) => job.layout.routes[id].fixed !== true && routeDangles(job.layout, id))
     if (dead.length > 0) print(`  DEAD ${dead.length} route(s) join nothing: ${dead.join(" ")}`)
@@ -712,6 +714,7 @@ replay("r333968-second-power")
 function sealedLanes(name: string, escape: number): string[] {
   const fx = load(name)
   fx.policy.placement.portEscape = escape
+  if (escape === 0) fx.policy.router.laneEscape = 0
   const tier = tierByBelt(fx.tiers, fx.belt) ?? fx.tiers[0]
   const job = newPlanJob(fx.request, tier, fx.base, fx.tiers)
   const view = fixtureView(fx)
@@ -751,12 +754,12 @@ test("B51: a smelter input that lost its tap feed is sealed; an open input is no
   const tier = tierByBelt(fx.tiers, fx.belt) ?? fx.tiers[0]
   const job = newPlanJob(fx.request, tier, fx.base, fx.tiers)
   const view = fixtureView(fx)
-  const sealed = sealedInputs(job.layout, view, "n34", {}, 8)
+  const sealed = sealedInputs(job.layout, view, fx.policy, "n34", {}, 8)
   ok(sealed.indexOf("in-ore") >= 0, `n34 in-ore sealed (${sealed.join(",")})`)
   const open: string[] = []
   for (const m of job.layout.modules) {
     if (m.id === "n34") continue
-    for (const p of m.def.ports) if (p.kind === "belt-in" && sealedInputs(job.layout, view, m.id, {}, 8).indexOf(p.id) < 0) open.push(`${m.id}.${p.id}`)
+    for (const p of m.def.ports) if (p.kind === "belt-in" && sealedInputs(job.layout, view, fx.policy, m.id, {}, 8).indexOf(p.id) < 0) open.push(`${m.id}.${p.id}`)
   }
   print(`    [b51] open inputs: ${open.join(" ")}`)
   ok(open.length > 0, "other inputs lead out")
@@ -840,13 +843,16 @@ test("B57: the red-science plan leaves the labs' unfed green input a way out", (
   const view = fixtureView(fx)
   runJob(job, view, F, fx.policy, 100000)
   const guarded = (job.evidence ?? []).some((e) => string.find(e.reason, "B57", 1, true)[0] !== undefined)
-  const sealed = sealedInputs(job.layout, view, "n2", { "in-automation-science-pack": true }, fx.policy.placement.portEscape ?? 0)
+  const sealed = sealedInputs(job.layout, view, fx.policy, "n2", { "in-automation-science-pack": true }, fx.policy.router.laneEscape ?? 0)
   print(`  m6acc-555555-g6-red: ${job.phase}, ${guarded ? "planned again with the lane kept clear" : "lanes never walled in"}; n2 sealed inputs: ${sealed.join(" ")}`)
   ok(job.phase === "done", `plan done (${job.phase})`)
   ok(sealed.length === 0, `the labs' green input leads out (sealed: ${sealed.join(" ")})`)
-  let left = 0
-  for (const [, r] of pairs(job.layout.reserved)) if (string.sub(r, 1, 5) === "lane:") left++
-  ok(left === 0, `no lane reservation left in the adopted layout (${left})`)
+  // P147: the adopted layout keeps a lane for each science input nothing feeds yet, and no other.
+  const left: Record<string, number> = {}
+  for (const [, r] of pairs(job.layout.reserved)) if (string.sub(r, 1, 5) === "lane:") left[r] = (left[r] ?? 0) + 1
+  const tags = Object.keys(left)
+  print(`    lanes kept: ${tags.map((t) => `${t} ${left[t]}`).join(", ")}`)
+  ok(tags.length > 0 && tags.every((t) => string.find(t, "science-pack", 1, true)[0] !== undefined), `only science lanes stay reserved (${tags.join(" ")})`)
 })
 
 
@@ -1072,8 +1078,9 @@ test("B106: a new mine whose own output the router proves walled in is placed ag
 // on the grown base took 27 ms of planner time a tick for ~5 game-minutes (400 work units a tick at ~67 µs each, 27×
 // the usual cost). A sampling profile (REPLAY_PROFILE=1) put 55% of it in the routers' self-crossing check, which
 // walked a state's 24 ancestors once per move; marked once per expansion now, the replay takes 101 s instead of
-// 179 s with the same searches. The plan still fails: its copper feed's goal is sealed in by own ground.
-replay("m7-seed11-g51-slow", { expect: "failed", failureIncludes: "no path" })
+// 179 s with the same searches. It failed ("no path", its copper feed's first merge spot sealed in by own ground) until
+// B632: the rip pass now takes the spot an unbuilt route stood before.
+replay("m7-seed11-g51-slow")
 // M7 (seed 11 m7c-cont, minutes 333+): three coal replacements for a dry mine whose fuel taps run between the smelter
 // columns, sealed in by the base. 21-27 ms a tick while it and its retries planned. Merging above a tap (mergeGoals) now
 // feeds labs~6 through its trunk; the labs' own feed, from a mine 530 tiles west, is still sealed off (cheaply: the seal
@@ -1211,7 +1218,7 @@ test("B364: a new oil complex leaves the built one's petroleum lane a way out a 
   const l = job.layout
   const lane = openPortEnds(l, undefined).find((a) => a.x === 193 && a.y === 68)
   ok(lane !== undefined && lane.fluid === "petroleum-gas", "n181's petroleum lane end is open")
-  const g = layoutLaneGround(l, view, "p:n181.out-petroleum-gas", { conflicts: fluidConflicts(l, "petroleum-gas"), hop: 10 })
+  const g = pipeLaneGround(l, view, "p:n181.out-petroleum-gas", fluidConflicts(l, "petroleum-gas"))
   const out = laneWayOut(lane!, g.free, fx.policy.placement.portEscape ?? 32, g.hop)
   const n188 = findModule(l, "n188")!
   print(`  b364: n188 at ${n188.rect.x},${n188.rect.y}; petroleum lane ${out === undefined ? "sealed" : "leads out"}`)

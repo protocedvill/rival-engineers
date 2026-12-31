@@ -1253,6 +1253,14 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
   tolerance is `1 - 1 / factory-design-margin` (9%), counted in whole items of a reading. It was a setting of its own
   (`reconcile-shortfall`, 25%), so blue science at 26/min of 33 planned read as fine: `base137` seed 3891760 stayed there
   for hours and missed the goal; 88 of 555 half-hours of the last stage were at 24.7-30/min (55 games).
+- **P150, a maker with room keeps a way out (user, in-session 2026-12-30: "yes build the walled-in fix"; `proto/way-out`,
+  not merged; B634).** The makers that can still take a consumer (room of at least `factory-min-top-up`) count in the check
+  of P147: a finished plan that closes the last way out from their belts is planned again with that way kept clear. The
+  agent had proposed a lane reserved for every such maker; checking each plan instead takes no ground from plans that close
+  nothing. A maker whose belts are 160 tiles or longer in all is not checked. One a plan places and closes in itself is not
+  covered: moving its belts was tried on the recorded plans and freed none of the three.
+  The check takes one module of the base a planner step, within the per-tick budget. A growth still checks unused ports only:
+  it is planned in one go.
 - **P144, one set of numbers: the current plan (user, in-session 2026-12-28: "the plan should always be accurate since
   everything else should be derived from the plan. we should try and minimize the amount of growth that happens that
   deviates from the plan, ideally none"; built to compare in full games, to be merged only after that and a new yes):**
