@@ -3,7 +3,7 @@
 // those orphans: a ghost the live layout plans and no open job builds gets a place job again.
 
 import { LuaSurface } from "factorio:runtime"
-import { getJob } from "../jobs/board"
+import { failJob, getJob } from "../jobs/board"
 import { addClearJob, addPlaceJob, clearJobFor } from "../jobs/faction"
 import type { FactionState } from "../jobs/types"
 import { prototypeFacts } from "../modules/prototype-facts"
@@ -91,6 +91,18 @@ export function dropEvictedPoleGhosts(surface: LuaSurface, faction: FactionState
   return removed
 }
 
+/** B633: nor is an old pole swapped into a dropped one any more: its job leaves `poleJobs`, open or waiting for another try. */
+export function dropPoleSwaps(faction: FactionState, dropped: PlannedPole[], poleJobs: JobId[]): void {
+  for (let i = poleJobs.length - 1; i >= 0; i--) {
+    const u = getJob(faction.board, poleJobs[i])?.payload
+    if (u?.kind !== "upgrade" || !u.target.valid) continue
+    const at = u.target.position
+    if (!dropped.some((p) => p.name === u.name && p.x === math.floor(at.x) && p.y === math.floor(at.y))) continue
+    failJob(faction.board, poleJobs[i], "B633: its pole left the plan", game.tick)
+    poleJobs.splice(i, 1)
+  }
+}
+
 /** B46: removes the poles at `gone` (`name@x,y`) from a building goal's own layout and parts; returns how many. */
 export function dropPlannedPoles(layout: LayoutState, parts: BuildParts | undefined, gone: Record<string, boolean>): PlannedPole[] {
   const drop: Record<string, boolean> = {}
@@ -156,6 +168,7 @@ export function dropPolesFromBuilding(surface: LuaSurface, faction: FactionState
     if (entry?.job !== undefined) {
       dropped = dropPlannedPoles(entry.job.layout, entry.build?.parts, gone)
       ghosts = dropEvictedPoleGhosts(surface, faction, dropped, entry.build?.placeJobs)
+      dropPoleSwaps(faction, dropped, entry.build?.poleJobs ?? [])
     }
     const b = other.growBuild
     if (b !== undefined && b.phase !== "done") {
@@ -165,6 +178,7 @@ export function dropPolesFromBuilding(surface: LuaSurface, faction: FactionState
       if (poles.length > 0) {
         b.add = b.add.filter((e) => !isGone(e))
         ghosts += dropEvictedPoleGhosts(surface, faction, poles, b.placeJobs)
+        dropPoleSwaps(faction, poles, b.poleJobs ?? [])
         for (const p of poles) dropped.push(p)
       }
     }
