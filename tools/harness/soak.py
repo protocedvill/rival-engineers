@@ -77,6 +77,10 @@ MILESTONE_LINE = re.compile(r"milestone (\S+) at tick (\d+)")
 EXPLORE_ANY = re.compile(r"EXPLORING \(D62\)")
 EXPLORE_START = re.compile(r"EXPLORING \(D62\) since tick (\d+)(?: \((required|extra capacity)\))?")
 EXPLORE_OVER = re.compile(r"EXPLORE \(D62\) over")
+# The last outpost found the resource. The search itself is over only once a goal that needs a new source plans, which may never
+# be (full31-rand seed 7718665: oil found after 51 min, none needed any more, stopped at 300). Another outpost: it goes on.
+EXPLORE_FOUND = re.compile(r"EXPLORING \(D62\): outpost radar at \S+ powered: its range is explored")
+EXPLORE_OUTPOST = re.compile(r"EXPLORING \(D62\): radar outpost ")
 FAILURE_LOG_TAIL_LINES = 200
 RECORDER = Path(__file__).with_name("recorder.lua")
 RECORD_TICKS = 36000  # recorder.lua PERIOD
@@ -543,6 +547,7 @@ class FailFast:
         # comes one 3600-tick window after it). The snapshot-mode cap counts game time from here.
         self.start_tick = None
         self.exploring_since = None
+        self.exploring_found = None  # when the search that has found something began
         self.exploring = False
 
     def poll(self):
@@ -573,12 +578,17 @@ class FailFast:
                 # D70 (user, 2026-10-30): exploring for extra capacity never fails a run; only a required search
                 # (something the factory can't run without) starts the clock. Logs without the tag count as required.
                 self.exploring_since = None if m.group(2) == "extra capacity" else int(m.group(1))
+                self.exploring_found = None
+            if EXPLORE_FOUND.search(line) and self.exploring_since is not None:
+                self.exploring_found, self.exploring_since = self.exploring_since, None
+            elif EXPLORE_OUTPOST.search(line) and self.exploring_found is not None:
+                self.exploring_since, self.exploring_found = self.exploring_found, None
             # Any search under way (either tag; on a resumed save, any outpost line) means plan failures are knowledge
             # failures: radar outposts on lake-cut arms (seed 11, M7c.8) are not the design failing.
             if EXPLORE_ANY.search(line):
                 self.exploring = True
             if EXPLORE_OVER.search(line):
-                self.exploring_since = None
+                self.exploring_since = self.exploring_found = None
                 self.exploring = False
             limit = self.rules.get("exploring_minutes")
             if limit and self.exploring_since is not None and self.tick - self.exploring_since > limit * 3600:

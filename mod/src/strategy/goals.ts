@@ -14,13 +14,15 @@ import type { GoalSelectionSpec, GoalSelectionState } from "./goal-selection"
 import * as REL from "./relocation"
 import * as EX from "./explore"
 import * as GH from "./goal-holds"
-import { unlockingGoals } from "./priority-builds"
 import { triggersBefore } from "./research"
 import { activeGoal, built, growthTurn, plannerBusy, researchedTechs } from "./factory-state"
 import type { Ctx, FactoryGoal, FactoryState, GoalNode } from "./factory-state"
 import { updateBuilding } from "./goal-build"
 import { raiseGrowth, startGrow, updateGrowing } from "./goal-grow"
 import { planGoal, updatePlanning } from "./goal-plan"
+import { priorityGoals, priorityRoles, unlockingGoals } from "./priority-builds"
+import { limitScores } from "./bottleneck"
+import { flatOut } from "./reconcile"
 
 // Which goal starts next.
 
@@ -49,9 +51,9 @@ export function selectionSnapshot(faction: string, f: FactoryState, specs: GoalS
   // P137: a stalled build places nothing and holds nobody.
   const busy: GoalSelectionState["busy"] = {}
   for (const g of f.goals) if ((g.status === "planning" || g.status === "building") && !stalled(g)) busy[g.growBuild?.upgrade !== undefined && g.kind === "grow" ? "upgrade" : g.kind] = true
-  const priority = GH.priorityGoals(f.graph, f.goals, specs, GH.priorityRoles(f.graph, specs, (item) => UP.partWanted(f, item)))
+  const priority = priorityGoals(f.graph, f.goals, specs, priorityRoles(f.graph, specs, (item) => UP.partWanted(f, item)))
   const restoring = GH.restoresSupplyAll(f, specs)
-  const limits = GH.limitScores(f, specs)
+  const limits = limitScores(f, specs)
   const unlocks = unlockingGoals(f.graph, specs, researched, (tech) => triggersBefore(tech, researched))
   const sealHeld = GH.sealHeld(f, game.tick, getConfig().stallTicks)
   // P122, no exceptions (user, in-session 2026-12-27: robot builds and supply repairs wait too; "Their upstream requirements
@@ -81,7 +83,7 @@ export function selectionSnapshot(faction: string, f: FactoryState, specs: GoalS
         power: NF.servesPower(f.graph.nodes[spec.growth.node], spec.growth.role),
         failed: CS.value(f.constraints, "growFails", spec.growth.role) ?? 0,
         upgrade: spec.growth.upgrade,
-        flatOut: (f.graph.nodes[spec.growth.node] !== undefined && GH.flatOut(f.graph.nodes[spec.growth.node])) || undefined,
+        flatOut: (f.graph.nodes[spec.growth.node] !== undefined && flatOut(f.graph.nodes[spec.growth.node])) || undefined,
       },
     })),
     state: {

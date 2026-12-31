@@ -1,5 +1,4 @@
-// Radars (D56) and exploration past the home zone (D62). Kept out of factory.ts (its Lua main chunk is near the
-// 200-local limit); the factory passes its context and a few hooks.
+// Radars (D56) and exploration past the home zone (D62). The factory passes its context and a few hooks.
 
 import { LuaEntity, LuaForce, LuaSurface, OnSectorScannedEvent } from "factorio:runtime"
 import { Config } from "../config"
@@ -18,18 +17,6 @@ import * as Arms from "./arms"
 import type { FactionState } from "../jobs/types"
 import type { FactoryGoal, FactoryState } from "./factory-state"
 
-// The knowledge-failure classifier lives in `shared/` (pure, T1-tested); re-exported here so the factory keeps using
-// one namespace and its Lua main chunk does not gain a local (it is close to the 200 limit).
-export { exhausted } from "../shared/exhausted"
-// M7d.5: the roboport network, through the same namespace for the same reason.
-export { robotHub, robotsStep, robotsUpkeep } from "./robots"
-export { bufferChest, upgradeOutputChests } from "./provider-chests"
-// B144: the bad-build tile ledger, through the same namespace (the factory is close to Lua's local limit).
-export { badBuildRects, recordBadBuild } from "../planner/bad-build"
-export { hardGhostFailure, lazyPlanned, specTiles } from "../planner/conflicts"
-// M7d.5/B67: planned pole ghosts whose place jobs were lost, through the same namespace for the factory local budget.
-export { adoptPlannedPoles, dropEvictedPoleGhosts, dropPolesFromBuilding } from "./ghost-adopt"
-export { giveUpGrowth, recountBuilt, unbuiltPieces } from "./give-up"
 import { exploreNeed, ExploreNeed, needsNewSource, Producer, SourceNode } from "../shared/explore-need"
 
 /** D56: radar goals that may fail before the faction stops trying. */

@@ -5,15 +5,15 @@ import { keyTaken, pruneFailedKeys } from "../jobs/keys"
 import { Config, getConfig } from "../config"
 import { addJob, failJob, ItemCount, Job, JobSpec } from "../jobs/board"
 import { craftYield, resetMember } from "../jobs/crew"
-import { addStockpile, applyForceModifiers, factionForce, factionSurface, tileRect } from "../jobs/faction"
+import * as JF from "../jobs/faction"
 import { FactionState, JobPayload } from "../jobs/types"
-import { crewFreeStacks, hasNetwork, orderRemoval, ROBOT_STORAGE_RESERVE, robotStorageRoom } from "../jobs/robot-orders"
+import * as ORDERS from "../jobs/robot-orders"
 import { bestPatch, exploreNow, Patch, positionDistance, resourceProduct, scanPatches } from "../world/resources"
 import { HOME_SCANS } from "./arms"
 import { claimed, claimOreField, otherClaims } from "../world/claims"
 import { releaseWorldTile, reserveWorldTile, siteClaim, worldClaimTag } from "../world/claim-index"
 import { requiredResources } from "../world/spawn"
-import { buildCatalog, depotChests, expandRecipe, handRecipe, productAmount } from "./catalog"
+import * as CAT from "./catalog"
 import * as TR from "../jobs/take-rank"
 import * as FRP from "./factory-report"
 import { pickTreeItem } from "./tree-products"
@@ -145,10 +145,10 @@ export function makeGoals(catalog: Catalog, config: Config): Goal[] {
 /** Starts the burner bootstrap for a faction whose crew stands at `base`. */
 export function startBootstrap(faction: FactionState, base: MapPosition): BrainState {
   const config = getConfig()
-  const surface = factionSurface(faction)
-  const force = factionForce(faction)
+  const surface = JF.factionSurface(faction)
+  const force = JF.factionForce(faction)
   const resources = requiredResources(config)
-  const catalog = buildCatalog(force, resources)
+  const catalog = CAT.buildCatalog(force, resources)
   // Crew don't chart: generate what a player exploring around the base would see, and scan it.
   exploreNow(surface, base, config.scanRadius)
   const brain: BrainState = {
@@ -210,7 +210,7 @@ export function onBrainTick(): void {
     config ??= getConfig()
     // Benchmark mode (parity-breaking, default off) also applies to a resumed save: the harness sets the overrides
     // after on_init, so the force is corrected at its next think.
-    applyForceModifiers(factionForce(faction), config)
+    JF.applyForceModifiers(JF.factionForce(faction), config)
     brain.nextThink = tick + config.brainIntervalTicks
     think(faction, brain, config, tick)
   }
@@ -253,8 +253,8 @@ function think(faction: FactionState, brain: BrainState, config: Config, tick: n
     brain,
     config,
     tick,
-    surface: factionSurface(faction),
-    force: factionForce(faction),
+    surface: JF.factionSurface(faction),
+    force: JF.factionForce(faction),
     stock: {},
     depotStock: {},
     pending: {},
@@ -318,7 +318,7 @@ function equipCrew(ctx: Ctx): void {
         for (const e of loadout) if (e.item === item && (ctx.stock[item] ?? 0) >= (e.carry ?? 1)) return true
         return false
       }
-      const hr = handRecipe(ctx.force, item)
+      const hr = CAT.handRecipe(ctx.force, item)
       return hr !== undefined ? hr.enabled : ctx.force.recipes[item]?.enabled === true
     },
     kind: (item) => {
@@ -365,7 +365,7 @@ function equipCrew(ctx: Ctx): void {
 function vehicleCrew(ctx: Ctx): void {
   const c = ctx.config
   if (c.crewVehicle === "" || prototypes.item[c.crewVehicle] === undefined || prototypes.item[c.crewVehicleFuel] === undefined) return
-  const hr = handRecipe(ctx.force, c.crewVehicle)
+  const hr = CAT.handRecipe(ctx.force, c.crewVehicle)
   const enabled = hr !== undefined ? hr.enabled : ctx.force.recipes[c.crewVehicle]?.enabled === true
   for (const id of ctx.faction.crew) {
     const member = storage.crew[id]
@@ -698,7 +698,7 @@ function createSite(ctx: Ctx, kind: SiteKind, parts: PlannedPart[], resource?: s
       {
         kind: "place",
         pos: { x: ghost.position.x, y: ghost.position.y },
-        footprint: tileRect(ghost.bounding_box),
+        footprint: JF.tileRect(ghost.bounding_box),
         materials: [{ item: p.item, count: 1 }],
         priority: PRIORITY.place,
         payload: { kind: "place", item: p.item, entity: p.entity, position: ghost.position, direction: ghost.direction, ghost, ghostKey: ghost.unit_number! },
@@ -732,7 +732,7 @@ function updateSites(ctx: Ctx): void {
         if (part.built && part.built.valid) {
           built++
           ctx.brain.steps++
-          if (site.kind === "depot") addStockpile(ctx.faction, part.built)
+          if (site.kind === "depot") JF.addStockpile(ctx.faction, part.built)
         }
       } else if (job.status === "failed") failed = `${part.entity}: ${job.reason ?? "?"}`
     }
@@ -835,7 +835,7 @@ function pickDepot(ctx: Ctx): LuaEntity | undefined {
   let bestFree = -1
   for (const chest of ctx.faction.stockpiles) {
     if (!chest.valid) continue
-    const free = crewFreeStacks(chest)
+    const free = ORDERS.crewFreeStacks(chest)
     if (free > bestFree) {
       best = chest
       bestFree = free
@@ -878,7 +878,7 @@ function advanceGoals(ctx: Ctx): void {
   const brain = ctx.brain
   // Depot short of room: add another depot goal in front of the rest.
   if (ctx.depot) {
-    const robots = robotStorageRoom(ctx.faction.stockpiles)
+    const robots = ORDERS.robotStorageRoom(ctx.faction.stockpiles)
     let depotPending = false
     for (const g of brain.goals) if (!g.done && g.kind === "site" && g.site === "depot") depotPending = true
     // B183: room for what the crew carries back too (picked-up belts bring their ore): a depot with no room left
@@ -886,7 +886,7 @@ function advanceGoals(ctx: Ctx): void {
     // B232 (fade-222, min 751): adding a chest once the depot was nearly full came too late: one relocation hands back
     // hundreds of entities and the coal and ore on their belts, the pockets filled, and the crew could not build the
     // next chest. Keep the depot at most about half full instead.
-    if ((depotDeficit(ctx) > 0 || (robots.has && robots.free < ROBOT_STORAGE_RESERVE)) && !depotPending) {
+    if ((depotDeficit(ctx) > 0 || (robots.has && robots.free < ORDERS.ROBOT_STORAGE_RESERVE)) && !depotPending) {
       let first = 0
       while (first < brain.goals.length && brain.goals[first].done) first++
       brain.goals.splice(first, 0, { kind: "site", site: "depot" })
@@ -957,7 +957,7 @@ function depotStuck(ctx: Ctx, site: Site): void {
   for (const part of site.parts) {
     if ((part.built && part.built.valid) || (ctx.stock[part.item] ?? 0) > 0) continue
     let missing: string | undefined
-    for (const c of depotChests(ctx.force)) if (c.entity === part.entity) missing = unsourcedRaw(ctx, c.raw)
+    for (const c of CAT.depotChests(ctx.force)) if (c.entity === part.entity) missing = unsourcedRaw(ctx, c.raw)
     if (missing !== undefined) return failSite(ctx, site, `${part.entity} needs ${missing}: no source`)
   }
 }
@@ -968,7 +968,7 @@ function depotStuck(ctx: Ctx, site: Site): void {
  * one could gather with a full pocket, while a member carried 814 iron plates.
  */
 function depotChest(ctx: Ctx, fits?: (this: void, entity: string) => boolean): { entity: string; item: string } | undefined {
-  for (const c of depotChests(ctx.force)) {
+  for (const c of CAT.depotChests(ctx.force)) {
     if (fits !== undefined && !fits(c.entity)) continue
     // A chest in stock (a stock row makes storage chests) needs no craft.
     let covered = true
@@ -989,7 +989,7 @@ function depotDeficit(ctx: Ctx): number {
   let used = 0
   for (const chest of ctx.faction.stockpiles) {
     if (!chest.valid) continue
-    room += crewFreeStacks(chest)
+    room += ORDERS.crewFreeStacks(chest)
     const inv = chest.get_inventory(defines.inventory.chest)!
     used += inv.length - inv.count_empty_stacks()
   }
@@ -1306,7 +1306,7 @@ function maintain(ctx: Ctx): void {
         if (keyActive(ctx, key)) continue
         const job = addKeyed(ctx, key, { kind: "clear", pos: e.position, priority: PRIORITY_RETIRE, payload: { kind: "clear", target: e } })
         // M7d.5: a deconstruction order, as for every removal once the faction has a roboport network.
-        if (hasNetwork(ctx.faction, e.surface.name)) orderRemoval(ctx.faction, job.id, job.payload as Extract<JobPayload, { kind: "clear" }>)
+        if (ORDERS.hasNetwork(ctx.faction, e.surface.name)) ORDERS.orderRemoval(ctx.faction, job.id, job.payload as Extract<JobPayload, { kind: "clear" }>)
       }
       continue
     }
@@ -1459,9 +1459,9 @@ function registerSupplies(ctx: Ctx): void {
   for (const e of FRP.moduleFurnaces(ctx.faction.name)) offer(e, defines.inventory.furnace_result, "module-furnace")
   for (const e of FRP.moduleAssemblers(ctx.faction.name)) offer(e, defines.inventory.crafter_output, "module-out")
   const byHand = (item: string): { makes: number; needs: { item: string; count: number }[] } | undefined => {
-    const r = handRecipe(ctx.force, item)
+    const r = CAT.handRecipe(ctx.force, item)
     if (r === undefined || !r.enabled) return undefined
-    return { makes: productAmount(r.recipe, item), needs: r.recipe.ingredients.map((i) => ({ item: i.name, count: i.amount })) }
+    return { makes: CAT.productAmount(r.recipe, item), needs: r.recipe.ingredients.map((i) => ({ item: i.name, count: i.amount })) }
   }
   for (const item of Object.keys(machines).sort()) {
     if (TR.craftableFrom(item, 1, { ...held }, byHand)) continue
@@ -1604,7 +1604,7 @@ function produce(ctx: Ctx, item: string, short: number): void {
   // 2. Hand-craft. A locked recipe is only a fallback: Space Age's scrap-recycling also produces raw items such as
   // coal, but a coal patch the crew can mine is a better source than an unresearched recipe.
   let lockedRecipe: string | undefined
-  const hr = handRecipe(ctx.force, item)
+  const hr = CAT.handRecipe(ctx.force, item)
   if (hr) {
     if (hr.enabled) {
       craft(ctx, item, hr.recipe.name, short)
@@ -1616,7 +1616,7 @@ function produce(ctx: Ctx, item: string, short: number): void {
   const catalog = ctx.brain.catalog
   // 3a. M7c.8: a building material made in a furnace (stone-brick): a smelt site on its resource makes it.
   // A catalog saved before M7c.8 has no `materialSmelts`: rebuild it once from the same resources (deterministic).
-  catalog.materialSmelts ??= buildCatalog(ctx.force, requiredResources(getConfig())).materialSmelts ?? {}
+  catalog.materialSmelts ??= CAT.buildCatalog(ctx.force, requiredResources(getConfig())).materialSmelts ?? {}
   const material = catalog.materialSmelts[item]
   if (material !== undefined) {
     if (SS.selfSupplied(ctx.brain, "smelt", material)) {
@@ -1797,7 +1797,7 @@ function craft(ctx: Ctx, item: string, recipeName: string, short: number): void 
   for (const k in ctx.stock) have[k] = math.max(0, ctx.stock[k] - (ctx.demand[k] ?? 0))
   const oneHave: Record<string, number> = {}
   for (const k in have) oneHave[k] = have[k]
-  const one = expandRecipe(ctx.force, recipe, 1, undefined, 0, oneHave)
+  const one = CAT.expandRecipe(ctx.force, recipe, 1, undefined, 0, oneHave)
   if (one.locked.length > 0) {
     ctx.waiting.push(`recipe ${one.locked[0]} locked`)
     return
@@ -1818,7 +1818,7 @@ function craft(ctx: Ctx, item: string, recipeName: string, short: number): void 
   while (crafts > 0) {
     const n = math.min(chunk, crafts)
     crafts -= n
-    const exp = expandRecipe(ctx.force, recipe, n, undefined, 0, have)
+    const exp = CAT.expandRecipe(ctx.force, recipe, n, undefined, 0, have)
     const materials: ItemCount[] = []
     const names: string[] = []
     for (const r in exp.raw) names.push(r)
@@ -2125,7 +2125,7 @@ export function replan(ctx: Ctx): void {
             {
               kind: "place",
               pos: ghost.position,
-              footprint: tileRect(ghost.bounding_box),
+              footprint: JF.tileRect(ghost.bounding_box),
               materials: [{ item: part.item, count: 1 }],
               priority: PRIORITY.place,
               payload: { kind: "place", item: part.item, entity: part.entity, position: ghost.position, direction: ghost.direction, ghost, ghostKey: ghost.unit_number! },

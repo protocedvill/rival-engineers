@@ -17,11 +17,13 @@ import * as ST from "./stage"
 import * as UP from "./upgrade-parts"
 import * as DS from "./design"
 import type { Design, DesignContext, GoalSpec } from "./design"
-import * as EX from "./explore"
 import { cache as registerCache } from "../cache-registry"
 import { present } from "../shared/present"
 import { getFactory, makeModule, policyFor, researchedTechs, unresearchedTech } from "./factory-state"
 import type { Ctx } from "./factory-state"
+import { bufferChest } from "./provider-chests"
+import { robotHub } from "./robots"
+import { placeRates } from "./placed"
 
 // Asks the design what the factory should look like now.
 
@@ -67,8 +69,8 @@ export function designContext(ctx: { faction: FactionState; force: LuaForce; con
     plannable,
     resources,
     // M7d.5: passive providers once researched (robots build from them).
-    buffer: EX.bufferChest(ctx),
-    robotHub: EX.robotHub(ctx, getFactory(ctx.faction.name)?.graph),
+    buffer: bufferChest(ctx),
+    robotHub: robotHub(ctx, getFactory(ctx.faction.name)?.graph),
     chests: ST.chestRoles(factory),
     // B396: a stock row is sized to fill its buffer chests (D87: they keep these slots).
     stockSlots: ctx.config.moduleBufferSlots,
@@ -180,7 +182,7 @@ export function designNow(ctx: Ctx, found: Record<string, boolean> = {}): Design
   const handKeys: string[] = []
   for (const [r, v] of pairs(handMade)) handKeys.push(`${r}=${string.format("%.3g", v)}`)
   // P87: buildings are stocked at the rate they are placed, those a waiting upgrade needs at once.
-  const placed = UP.placeRates(f.placed, ctx.tick, DS.STOCK_FILL_SECONDS)
+  const placed = placeRates(f.placed, ctx.tick, DS.STOCK_FILL_SECONDS)
   const upgradeParts: Record<string, boolean> = {}
   for (const [item] of pairs(UP.partsAsked(f, ctx.tick, ctx.config.stallTicks))) upgradeParts[item] = true
   for (const [item, rate] of pairs(placed)) handKeys.push(`${item}@${string.format("%.3g", rate)}`)

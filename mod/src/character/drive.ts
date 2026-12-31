@@ -312,6 +312,11 @@ const CLEAR_TILES = 3
 const CLEAR_TICKS = 40
 const HOLD_TILES = 8
 const CLEAR_HALF_WIDTH = 1.6
+/**
+ * B653: a building does not step into the lane, so the car stops for one its braking distance and this many tiles away. With the
+ * tiles kept for people a car stopped part way round a turn for a pole past the turn, and standing it cannot turn on.
+ */
+const BUILDING_MARGIN_TILES = 1
 
 /**
  * "brake" / "hold" (no throttle) for the nearest other character in the car's lane, undefined when the lane is clear.
@@ -340,7 +345,7 @@ function laneAhead(car: LuaEntity, driver: LuaEntity, speed: number, back = fals
   // backstop for what the route cannot know: a building placed on it after it was planned, and the ~2 tiles a sharp turn
   // at turn speed still swings out (car-proto terrain trips). A building does not step aside: from standstill the car
   // holds, and the stuck logic reverses or ends the drive (the member walks on).
-  const hit = buildingAhead(car, driver, hx, hy, stop)
+  const hit = buildingAhead(car, driver, hx, hy, brakingTiles(speed) + BUILDING_MARGIN_TILES)
   if (hit !== undefined && (near === undefined || hit < near)) return speed > 0 ? "brake" : "hold"
   if (near === undefined) return undefined
   return near <= stop && speed > 0 ? "brake" : "hold"

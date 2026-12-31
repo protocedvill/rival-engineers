@@ -19,13 +19,14 @@ import { laneClaimConflict, moduleGrowthClaimConflict, placementClaimConflict } 
 import { laneTag } from "./claim-tags"
 import { rateOf } from "../modules/rates"
 import { EgressGround, EgressJob, newEgress, stepEgress } from "./egress"
-import { defPipeFluids, fluidConflicts, fluidRouteMap, modulePipeRim, pipeFaceKey, routeFluidMaps, routePipeFluids } from "./fluids"
+import * as FLUIDS from "./fluids"
 import * as GROUND from "./ground"
 import { CLIFF, DX, DY, FOREIGN, FREE, inflate, keyX, keyY, manhattan, OWN, Rect, rectContains, ROCK, isWet, TerrainView, tkey, TREE, UNKNOWN, Vec, WATER } from "./grid"
 import { commitModule, dependentRoutes, findModule, isPoleTag, Route, growthEnd, growthStrip, LayoutState, layoutMargins, lineKey, markModule, PlacedModule, pipeLine, portApproach, portOutside, portTag, portTile, spanConflicts, unmarkModule, growthUnitRects } from "./layout"
 import { CandidateFeatures, LayoutPolicy, packingScorer, placementTerms } from "./policy"
 import { CandidateTrace, describeTile, newPlacementAcc, noteFeasible, noteReject, PlacementAcc, planTrace, RejectTrace, traceEvent } from "./trace"
-import { moduleTunnelEnds, routeTunnelMaps, TunnelEnd, tunnelCut, tunnelCuts, TunnelMaps } from "./tunnel-cuts"
+import * as CUTS from "./tunnel-cuts"
+import type { TunnelEnd, TunnelMaps } from "./tunnel-cuts"
 import { claimPart, connectedPatch, materializeMinePlan, openOutputTiles, patchDrillCount, patchOfKeys, planWholePatch } from "./mine-plan"
 import { present } from "../shared/present"
 
@@ -219,10 +220,10 @@ function tdefOf(def: ModuleDef, t: Transform): TDef {
     const sign = p.kind === "belt-in" || p.kind === "pipe-in" ? -1 : 1
     ports.push({ id: p.id, ox: math.floor(p.pos.x) + sign * dx, oy: math.floor(p.pos.y) + sign * dy, nx: sign * dx, ny: sign * dy, pipe: p.kind === "pipe-in" || p.kind === "pipe-out", item: p.item })
   }
-  const faces = modulePipeRim(d)
-  const carries = faces.length > 0 ? defPipeFluids(d) : {}
+  const faces = FLUIDS.modulePipeRim(d)
+  const carries = faces.length > 0 ? FLUIDS.defPipeFluids(d) : {}
   const pipeRim = faces.map((f) => ({ ox: f.x, oy: f.y, dir: f.dir, fluid: carries[f.inside] }))
-  return { t, def: d, ports, pipeRim, tunnelEnds: moduleTunnelEnds(d) }
+  return { t, def: d, ports, pipeRim, tunnelEnds: CUTS.moduleTunnelEnds(d) }
 }
 
 function portFluidConflict(p: TDef["ports"][number], x: number, y: number, routes: Record<number, string>): boolean {
@@ -240,7 +241,7 @@ function rimFluidConflict(td: TDef, x: number, y: number, pipes: Record<number, 
   for (const q of td.pipeRim ?? []) {
     const nx = x + q.ox
     const ny = y + q.oy
-    const fluid = pipes[pipeFaceKey(nx, ny, q.dir)]
+    const fluid = pipes[FLUIDS.pipeFaceKey(nx, ny, q.dir)]
     if (fluid !== undefined && fluid !== q.fluid) return true
     // Untracked live plumbing has neither a planned fluid nor a known segment extent.
     if (fluid === undefined && terrain?.untrackedFluidAt?.(nx, ny, q.dir) === true) return true
@@ -255,7 +256,7 @@ function rimFluidConflict(td: TDef, x: number, y: number, pipes: Record<number, 
  */
 export function moduleFluidBlocker(state: LayoutState, def: ModuleDef, origin: Vec, terrain?: TerrainView, growingModule?: string): string | undefined {
   if (state.routeOrder.length === 0 && terrain?.untrackedFluidAt === undefined) return undefined
-  if (!def.ports.some((p) => p.kind === "pipe-in" || p.kind === "pipe-out") && modulePipeRim(def).length === 0) return undefined
+  if (!def.ports.some((p) => p.kind === "pipe-in" || p.kind === "pipe-out") && FLUIDS.modulePipeRim(def).length === 0) return undefined
   const skip: Record<string, boolean> = {}
   if (growingModule !== undefined) {
     const own: RouteId[] = []
@@ -266,7 +267,7 @@ export function moduleFluidBlocker(state: LayoutState, def: ModuleDef, origin: V
     if (own.length > 0) for (const rid of dependentRoutes(state, own)) skip[rid] = true
   }
   const td = tdefOf(def, IDENTITY)
-  const maps = routeFluidMaps(state, skip)
+  const maps = FLUIDS.routeFluidMaps(state, skip)
   for (const p of td.ports) {
     if (p.pipe && portFluidConflict(p, origin.x + p.ox, origin.y + p.oy, maps.tiles)) return `port-fluid: ${p.id} beside another fluid`
   }
@@ -276,9 +277,9 @@ export function moduleFluidBlocker(state: LayoutState, def: ModuleDef, origin: V
 
 /** B406: a route tunnel that `def`'s own undergrounds would cut at `origin`. */
 function moduleTunnelBlocker(state: LayoutState, def: ModuleDef, origin: Vec): string | undefined {
-  const ends = moduleTunnelEnds(def)
+  const ends = CUTS.moduleTunnelEnds(def)
   if (ends.length === 0) return undefined
-  const rid = tunnelCut(ends, origin, routeTunnelMaps(state))
+  const rid = CUTS.tunnelCut(ends, origin, CUTS.routeTunnelMaps(state))
   return rid === undefined ? undefined : `tunnel-cut: an underground of the module stands in the tunnel of ${rid}`
 }
 
@@ -970,7 +971,7 @@ function laneFree(s: PlacementSearch, state: LayoutState | undefined, blocked?: 
   let conflicts: Record<number, boolean> | undefined
   if (fluid !== undefined && state !== undefined) {
     s.laneConflicts ??= {}
-    conflicts = s.laneConflicts[fluid] ??= fluidConflicts(state, fluid)
+    conflicts = s.laneConflicts[fluid] ??= FLUIDS.fluidConflicts(state, fluid)
   }
   return (x, y) => {
     const k = tkey(x, y)
@@ -1010,7 +1011,7 @@ function ownLanesOut(s: PlacementSearch, state: LayoutState, policy: LayoutPolic
     let conflicts: Record<number, boolean> | undefined
     if (pipe && p.item !== undefined) {
       const cache = (s.fluidConflicts ??= {})
-      conflicts = cache[p.item] ??= fluidConflicts(state, p.item, s.fluidRoutes)
+      conflicts = cache[p.item] ??= FLUIDS.fluidConflicts(state, p.item, s.fluidRoutes)
     }
     const free = (x: number, y: number): boolean =>
       !rectContains(ring, x, y) && !margins[tkey(x, y)] && (sum(s, "hard", { x, y, w: 1, h: 1 }) ?? 0) === 0 && (conflicts === undefined || conflicts[tkey(x, y)] !== true)
@@ -1123,7 +1124,7 @@ function startWindow(s: PlacementSearch, state: LayoutState, policy: LayoutPolic
   // M7d.5 g198: a pipe stands on its port's outside tile and joins every neighbour. A fluid route of another kind one
   // tile beside that tile seals the port (a built crude line beside a new oil complex's water port), so record which
   // fluid each existing fluid route carries once per placement, not per candidate.
-  s.fluidRoutes ??= fluidRouteMap(state)
+  s.fluidRoutes ??= FLUIDS.fluidRouteMap(state)
   const R = radii(s, policy)[s.radiusIdx]
   s.ruledStride = undefined
   if (s.radiusIdx === 0) s.ruledR = undefined
@@ -1453,10 +1454,10 @@ function evaluate(s: PlacementSearch, policy: LayoutPolicy, td: TDef, ox: number
   // B295: no other fluid route beside a plain pipe on the module's edge (it would join that line).
   if (s.fluidFaces !== undefined && rimFluidConflict(td, ox, oy, s.fluidFaces)) return reject(s, "rim-fluid", ox, oy)
   // B406: nor an underground end of the module inside a route's tunnel (it would cut it).
-  const ends = (td.tunnelEnds ??= moduleTunnelEnds(td.def))
+  const ends = (td.tunnelEnds ??= CUTS.moduleTunnelEnds(td.def))
   if (ends.length > 0) {
-    s.tunnels ??= routeTunnelMaps(state)
-    if (tunnelCut(ends, { x: ox, y: oy }, s.tunnels) !== undefined) return reject(s, "tunnel-cut", ox, oy)
+    s.tunnels ??= CUTS.routeTunnelMaps(state)
+    if (CUTS.tunnelCut(ends, { x: ox, y: oy }, s.tunnels) !== undefined) return reject(s, "tunnel-cut", ox, oy)
   }
   // B45: nor wall in another module's unconnected port lane (its margin ring reads as own ground to later plans).
   const escape = policy.placement.portEscape ?? 0
@@ -1513,7 +1514,7 @@ function ringPoint(c: Vec, r: number, i: number): Vec {
 /** Advances a placement search by about `budget` work units. Returns the work used. */
 export function stepPlacement(s: PlacementSearch, state: LayoutState, terrain: TerrainView, policy: LayoutPolicy, budget: number): number {
   if (s.fluidFaces === undefined) {
-    s.fluidFaces = routePipeFluids(state)
+    s.fluidFaces = FLUIDS.routePipeFluids(state)
     if (s.fluidPipes !== undefined || s.tdefs.some((td) => td.pipeRim?.some((q) => q.dir === undefined) === true)) {
       s.tdefs = s.tdefs.map((td) => tdefOf(s.req.def, td.t))
       s.fluidPipes = undefined
@@ -2371,8 +2372,8 @@ export function growthRouteBlockers(state: LayoutState, m: PlacedModule, k: numb
     }
   }
   // B406: a route whose tunnel the grown module's undergrounds would cut moves too.
-  const ends = moduleTunnelEnds(g.placed)
-  if (ends.length > 0) for (const [rid] of pairs(tunnelCuts(ends, g.origin, routeTunnelMaps(state)))) hits[rid as string] = true
+  const ends = CUTS.moduleTunnelEnds(g.placed)
+  if (ends.length > 0) for (const [rid] of pairs(CUTS.tunnelCuts(ends, g.origin, CUTS.routeTunnelMaps(state)))) hits[rid as string] = true
   const grown: PlacedModule = { ...m, def: g.placed, origin: g.origin, rect: g.rect }
   for (const p of grown.def.ports) {
     if (!routePort(p)) continue

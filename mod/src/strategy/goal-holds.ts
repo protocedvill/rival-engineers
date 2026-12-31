@@ -1,5 +1,5 @@
 // M7c: when a goal holds up others (goal ordering, B52/B98 growth waits) and when it no longer may. Pure: plain factory
-// state only (split out of `factory.ts`, whose compiled chunk sits at the Lua locals limit).
+// state only.
 
 import type { BuildParts } from "../planner/build-list"
 import { rectContains, tkey } from "../planner/grid"
@@ -16,11 +16,6 @@ import { partWanted } from "./upgrade-parts"
 import { PRIORITY_MAX_FAILS, priorityRoles } from "./priority-builds"
 import { flatOut, MIN_ACTIVE } from "./reconcile"
 
-export { tapSplitters, uses } from "./mall-first"
-export { priorityGoals, priorityRoles } from "./priority-builds"
-export { trackNeglected } from "../jobs/neglected"
-export { byLimit, limitOf, limitPriority, limitScores, trackLimits } from "./bottleneck"
-export { flatOut } from "./reconcile"
 
 /**
  * M7c (user-approved 2026-11-02): a building goal that has placed nothing for `stallTicks`. Growths stop waiting for it

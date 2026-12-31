@@ -55,3 +55,7 @@ comment per file. No file loads in a circle. The most names in one file were 191
 
 Checked: T1 95/95, T2 453/453, and random map 8646103 played from the start for 5 game hours on both builds: all 1,458 log lines
 of the mod are the same (`split31` against `full31-rand`; file names, line numbers and timings left out).
+
+Afterwards the re-exports that only saved names in `factory.ts` went too (user, in-session 2026-12-31): T1 95/95, T2 453/453, and the
+same map played again for 5 game hours line for line the same (`direct31`). Two stay, for `plan.ts` and `bootstrap.ts`, which are
+close to the limit themselves (188 and 189 of 200).
