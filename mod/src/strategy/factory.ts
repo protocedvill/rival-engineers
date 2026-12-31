@@ -1213,7 +1213,8 @@ function advanceGoals(ctx: Ctx, d: Design | undefined): void {
         raiseGrowth(ctx, as.priority === true, as.restoresSupply === true)
         return
       }
-      if (f.growRun?.spec === spec) {
+      // Also one that began to be planned earlier: a repair may have come to wait for it since.
+      if (f.growRun?.spec.growth?.node === spec.growth!.node) {
         f.growRun.priority = snapshot.specs[decision.index].priority
         f.growRun.restores = snapshot.specs[decision.index].restoresSupply
         return
