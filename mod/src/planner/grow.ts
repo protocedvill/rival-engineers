@@ -374,6 +374,8 @@ function growRipping(base: LayoutState, terrain: TerrainView, facts: ProtoFacts,
   if (job.stats.steps === 0) job.tiers = beltTiers(facts).map((t) => t.belt === tier.belt ? tier : limitUnderground(t, tier.maxUnderground === 1 ? 1 : undefined))
   if (pace === undefined) runJob(job, view, facts, taps ? { ...policy, topology: "splitter-tap" } : policy)
   else {
+    // What another way of routing it used up is gone.
+    if (pace.run.jobs[key] === undefined && pace.maxWork > 0 && pace.run.work >= pace.maxWork) return failedGrowth(base, `reroute failed: plan work over ${pace.maxWork} units (B279)`)
     if (pace.run.jobs[key] === undefined) {
       pace.run.jobs[key] = job
       pace.run.now = { key, rect, freed: routeTiles, taps }
