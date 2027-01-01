@@ -633,4 +633,23 @@ test("B488 (hh67 seed 1212121): a steam block's water runs on through all its bo
   }
 })
 
+test("B656 (full31-rand seed 2034469): a tank counts as part of the line it hangs on", () => {
+  // The gas line read 320 tiles, the limit; the complex's tank made it 323 and the game stopped the gas.
+  const def = oilComplex(F, { units: 1 })
+  for (let rot = 0; rot < 4; rot++) {
+    const turned = transformModule(def, { rot, mirror: false } as never)
+    for (const [id, want] of [["out-petroleum-gas", 1], ["out-lubricant", 1], ["in-water", 0], ["in-crude-oil", 0]] as [string, number][]) {
+      const segment = defPortSegment(turned, turned.ports.find((p) => p.id === id)!)
+      const b = segment.bounds!
+      let held = 0
+      for (const e of turned.entities) {
+        if (e.name !== "storage-tank" || segment.tiles[tkey(math.floor(e.x), math.floor(e.y))] !== true) continue
+        held++
+        ok(e.x - 1.5 >= b.minX && e.x + 1.5 <= b.maxX + 1 && e.y - 1.5 >= b.minY && e.y + 1.5 <= b.maxY + 1, `${id}: the whole tank is inside the bounds`)
+      }
+      eq(held, want, `${id}'s tanks, turned ${rot}`)
+    }
+  }
+})
+
 run("fluid-route")
