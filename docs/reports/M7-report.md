@@ -5,6 +5,17 @@ science/min over 30 game-minutes within 16 game-hours and researches the D74 set
 seeds and two factions. Phases: M7a refactor and hardening; M7b fluids; M7c a first blue line; M7d advanced oil,
 robots and the full mall; M7e scale to 30 + 30 + 30 and acceptance.
 
+## Acceptance, state on 2027-01-01
+
+- **Seed sweeps** (`full31-rand`, `full31-fixed`, started before the car, oil and pipe fixes, B651-B656): random 18/20, fixed 10/10. Random
+  7718665 and 4361783 passed after a restart from a save (the old harness stopped them by mistake while they explored
+  for ore). The two failures, 2229258 (B654) and 2034469 (B656), passed in replays with their fixes from the 300 min save
+  (at 588 and 480 min).
+- **Two factions** (`full31-two`, 3 seeds): running.
+- **Next** (user, in-session 2027-01-01): a fresh full set on the then current `m7-wt`, after the two-faction games and the B650 follow-up.
+- **Determinism and Space Age smoke test:** running on `7326b177`'s code (`det-m7`, `m7-space-age`).
+- **Timelapses:** rendered from the recordings of fixed 11, random 4819313 and random 1264816; approval by the user is open.
+
 ## M7a: refactor and hardening
 
 Scope (P45): remove verified handover (D76); the D69 refactors from the 2026-10-29 audit (a typed planner failure and
