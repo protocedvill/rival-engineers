@@ -165,6 +165,11 @@ maps (up to 212 min). Another 18 never saw a plan logged before the game ended; 
 
 Seen beside it, not traced: that oil field made 14 to 17 crude/s of the 40/s it could, while the design booked all of it to two small refineries.
 
+## P155 dropped (user, in-session 2027-01-01: "ok sounds good", to the proposal to drop it)
+
+The first green row before the mall, tried on `proto/green-first` (`green155`, 4.5 h a game, against `base152`): green packs 4 min sooner, 8 later and 11 sooner on seeds 222, 3333
+and 44444, where 15 to 30 min were hoped for. Not merged; the branch and its games are kept.
+
 ## Open from M7
 
 - The two-faction games `full31-two` (worktree `re-alarm`) are still playing; result to be added to the M7 report.
