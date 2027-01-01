@@ -13,7 +13,7 @@ Working principles that paid off, or cost days when skipped. The user's own rule
   start from (`mark655b` was started after it had ended).
 - **Ask how common it is.** Scan the recorded games before calling a fault important; keep every recording (user).
 - **Fix the class, at the root** (user): no throttle, no special case for one map. A repair that hides a fault hides the next one
-  too; that is why the repair checker is being taken out.
+  too; that is why the repair checker was switched off (P146).
 
 ## Design rules (user)
 
