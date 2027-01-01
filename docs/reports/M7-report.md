@@ -13,7 +13,8 @@ robots and the full mall; M7e scale to 30 + 30 + 30 and acceptance.
   (at 588 and 480 min).
 - **Two factions** (`full31-two`, 3 seeds): running.
 - **Next** (user, in-session 2027-01-01): a fresh full set on the then current `m7-wt`, after the two-faction games and the B650 follow-up.
-- **Determinism and Space Age smoke test:** running on `7326b177`'s code (`det-m7`, `m7-space-age`).
+- **Space Age smoke test:** pass on `7326b177`'s code (`m7-space-age`, seed 11: first power at 10.5 min, no stall).
+- **Determinism:** running on the same code (`det-m7`).
 - **Timelapses:** rendered from the recordings of fixed 11, random 4819313 and random 1264816; approval by the user is open.
 
 ## M7a: refactor and hardening
