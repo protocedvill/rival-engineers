@@ -152,6 +152,19 @@ logistics 2, engine, railway and automated rail, 575 red and green packs; 5.1 of
 network. A new long line is planned both ways and the cheaper one is built; no distance rule. Belts go under tracks. The crew looks before it crosses, and never stops
 on a track. Locomotives are refuelled by the crew.
 
+## The search for new ore and oil waits for its turn (found 2027-01-01)
+
+Map 3333 with the growing mall had blue packs at 162 min and 30/min only at 441. Blue stood at about 17/min from 180 to 430 min: the one plastic plant ran flat out
+(0.9/s) and a new one needed a new oil field. The search for it took 164 min, 120 of them waiting: a radar had charted new ground at 223 min, and the goal
+that tries to plan on it was next planned at 343. Only that plan tells the search whether to go on.
+
+`probes/m8/searchwait.py`, all 30 recorded maps and the three `mall156` ones: 54 such waits that ended, 17 of them longer than 30 min, on 13 of the 30 recorded
+maps (up to 212 min). Another 18 never saw a plan logged before the game ended; some of those may no longer have been needed.
+
+**P158 (proposed by the agent, not decided; it changes the planning order):** once a radar has charted its ground, the goal the search is for is planned next.
+
+Seen beside it, not traced: that oil field made 14 to 17 crude/s of the 40/s it could, while the design booked all of it to two small refineries.
+
 ## Open from M7
 
 - The two-faction games `full31-two` (worktree `re-alarm`) are still playing; result to be added to the M7 report.
