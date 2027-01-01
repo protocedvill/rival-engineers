@@ -7,7 +7,7 @@ import { tapTree } from "../planner/layout"
 import * as LG from "../planner/logical"
 import type { GoalId } from "../shared/ids"
 import type { Config } from "../config"
-import { limitOf, limitPriority } from "./bottleneck"
+import { limitOf, limitPriority, limitScores } from "./bottleneck"
 import type { GoalSpec } from "./design"
 import type { FactoryGoal, FactoryState } from "./factory-state"
 import { servesPower } from "./node-facts"
@@ -695,7 +695,7 @@ export function growthPriority(f: { graph: FactoryState["graph"] }, node: string
     const e = f.graph.edges[id]
     if (e.from !== node || e.item === undefined) continue
     const to = f.graph.nodes[e.to]
-    if (to === undefined || to.lifecycle !== "built" || (to.measured?.missing?.[e.item] ?? 0) < MIN_ACTIVE) continue
+    if (!LG.runs(to) || (to!.measured?.missing?.[e.item] ?? 0) < MIN_ACTIVE) continue
     return math.max(build, math.min(build + RELIEF_JOB_BONUS, power - 1))
   }
   return build
@@ -904,6 +904,29 @@ export function raisePower(f: FactoryState, share: number, jobs: Record<number, 
   // Not `hurried`: that mark puts a goal at a restored supply's priority, below power's.
   for (const g of goals) n += hurryGoal(jobs, {}, power, g.plan !== undefined ? buildOf(g.plan) : undefined, g.growBuild)
   return n
+}
+
+/**
+ * P153 (user, in-session 2027-01-01): every build under way gets the priority the same rules give it now, when that is higher.
+ * It was set once, at the start: seed 222's engine growth started before the blue rows lacked engines and took 149 min. `specs`:
+ * the goals still waiting, for a supplier that is built before its consumer starts. Returns the goals raised, with their jobs.
+ */
+export function raiseBuilds(f: FactoryState, specs: GoalSpec[], jobs: Record<number, { status: string; priority: number } | undefined>, c: Pick<Config, "factoryBuildPriority" | "powerFirstShare">, buildOf: (this: void, plan: NonNullable<FactoryGoal["plan"]>) => HurriedBuild | undefined): { id: string; priority: number; jobs: number }[] {
+  const out: { id: string; priority: number; jobs: number }[] = []
+  // Power's own goes up and down with the supply: `raisePower`.
+  const goals = f.goals.filter((g) => g.status === "building" && g.kind !== "power")
+  const scores = limitScores(f, [...goals.map((g) => ({ kind: g.kind, nodes: g.nodes, edges: g.edges })), ...specs])
+  for (let i = 0; i < goals.length; i++) {
+    const g = goals[i]
+    const node = g.growth !== undefined ? f.graph.nodes[g.growth.node] : undefined
+    const to = math.max(
+      goalPriority({ kind: g.kind, restores: g.restores, hurried: g.hurried, priority: g.priority, limits: node === undefined ? scores[i] : 0 }, c.factoryBuildPriority, POWER_JOB_PRIORITY),
+      node !== undefined ? growJobPriority(f, node, c) : 0,
+    )
+    const n = hurryGoal(jobs, {}, to, g.plan !== undefined ? buildOf(g.plan) : undefined, g.growBuild)
+    if (n > 0) out.push({ id: g.id, priority: to, jobs: n })
+  }
+  return out
 }
 
 /** B642: puts the open jobs of build `b` that are at `from`, and those it will still make, back to `to`; returns how many. */

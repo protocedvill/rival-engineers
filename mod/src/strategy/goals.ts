@@ -14,6 +14,7 @@ import type { GoalSelectionSpec, GoalSelectionState } from "./goal-selection"
 import * as REL from "./relocation"
 import * as EX from "./explore"
 import * as GH from "./goal-holds"
+import * as RT from "../planner/runtime"
 import { triggersBefore } from "./research"
 import { activeGoal, built, growthTurn, plannerBusy, researchedTechs } from "./factory-state"
 import type { Ctx, FactoryGoal, FactoryState, GoalNode } from "./factory-state"
@@ -119,6 +120,10 @@ export function advanceGoals(ctx: Ctx, d: Design | undefined): void {
   if (d.errors.length + d.powerShort.length > 0) ctx.waiting.push(`design: ${[...d.errors, ...d.powerShort].join("; ")}`)
   const snapshot = selectionSnapshot(ctx.faction.name, f, specs, researchedTechs(ctx.force))
   const selection = selectGoals(snapshot.specs, snapshot.state)
+  if (ctx.tick % 3600 < ctx.config.brainIntervalTicks) {
+    const raised = GH.raiseBuilds(f, specs, ctx.faction.board.jobs, ctx.config, (id) => RT.getPlannerEntry(id)?.build)
+    if (raised.length > 0) log(`[rival-engineers] faction ${ctx.faction.name}: builds that hold science back more now: ${raised.map((r) => `${r.id} to ${r.priority} (${r.jobs} jobs)`).join(", ")} (P153)`)
+  }
   for (const reason of selection.waiting) ctx.waiting.push(reason)
   f.idle = false
   // P116: a stage ends once its packs are automated; the small blue one (D93) once the robot technologies are researched too.

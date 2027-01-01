@@ -118,4 +118,17 @@ test("P95: a build's jobs and its parts rise with its score, never to urgent, ro
   eq(partBonus(95, 90), 4, "crafts stay below hand-feeding (55)")
 })
 
+test("P153: a module being grown goes on and counts; one that never ran does not", () => {
+  const g = starved()
+  for (const id of ["sci", "eng", "small"]) {
+    g.nodes[id as never].lifecycle = "building"
+    g.nodes[id as never].builtTick = 5
+  }
+  const r = readLimits(g, TARGET, 0)
+  close(r.own.engines, 0.32, "as when they stood")
+  close(r.own.plates, 0.256, "and what feeds them")
+  g.nodes["eng" as never].builtTick = undefined
+  eq(readLimits(g, TARGET, 0).own.engines, undefined, "still being built")
+})
+
 run("bottleneck")

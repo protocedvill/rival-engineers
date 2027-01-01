@@ -5,7 +5,7 @@ import { laneCapacity } from "../modules/generators"
 import { prototypeFacts } from "../modules/prototype-facts"
 import { Rate } from "../modules/types"
 import { findModule, findPort, LayoutState, portOutside, portTile } from "../planner/layout"
-import { LogicalEdge, LogicalGraph, LogicalNode, outputShare, portShare, rateIn, setMineGain, StateShares } from "../planner/logical"
+import { LogicalEdge, LogicalGraph, LogicalNode, outputShare, portShare, rateIn, runs, setMineGain, StateShares } from "../planner/logical"
 import * as PP from "./probe-pick"
 import * as FD from "./fluid-draw"
 import { wellRate } from "./oil"
@@ -451,13 +451,13 @@ function evaluate(n: LogicalNode, meter: NodeMeter): void {
 }
 
 /**
- * One measurement sample of every built node of a graph (see the file comment). `windowSamples` snapshots make the
+ * One measurement sample of every node of a graph that runs (see the file comment), also while it is being grown (P153). `windowSamples` snapshots make the
  * sliding window.
  */
 export function sampleNodes(meter: MeterState, graph: LogicalGraph, layout: LayoutState, surface: LuaSurface, force: string, tick: number, windowSamples: number): void {
   for (const id of graph.nodeOrder) {
     const n = graph.nodes[id]
-    if (n.lifecycle !== "built") {
+    if (!runs(n)) {
       delete meter.nodes[id]
       continue
     }

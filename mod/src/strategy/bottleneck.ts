@@ -7,7 +7,7 @@
 // item 40% of the time passes 40% of its score to that item's providers (less the share they are backed up), and keeps
 // the share it works itself, as that is where more machines would help. Readings are averaged: single ones jump around.
 
-import type { LogicalGraph } from "../planner/logical"
+import { LogicalGraph, runs } from "../planner/logical"
 import type { GoalSpec } from "./design"
 import type { FactoryState } from "./factory-state"
 
@@ -39,7 +39,7 @@ export function readLimits(g: LogicalGraph, targets: { item: string; perMinute: 
     const rows: string[] = []
     for (const id of g.nodeOrder) {
       const n = g.nodes[id]
-      if (n === undefined || n.item !== t.item || n.lifecycle !== "built") continue
+      if (n === undefined || n.item !== t.item || !runs(n)) continue
       rows.push(id)
       for (const o of n.measured?.outputs ?? []) if (o.item === t.item) made += o.perSecond * 60
     }
@@ -50,7 +50,7 @@ export function readLimits(g: LogicalGraph, targets: { item: string; perMinute: 
   const feeds: Record<string, string[]> = {}
   for (const eid of g.edgeOrder) {
     const e = g.edges[eid]
-    if (e === undefined || e.from === undefined || e.item === undefined || g.nodes[e.from]?.lifecycle !== "built") continue
+    if (e === undefined || e.from === undefined || e.item === undefined || !runs(g.nodes[e.from])) continue
     const k = `${e.to}|${e.item}`
     feeds[k] ??= []
     if (feeds[k].indexOf(e.from) < 0) feeds[k].push(e.from)
@@ -102,20 +102,28 @@ function mean(reads: LimitReading[] | undefined, kind: "own" | "need" | "gap", k
 }
 
 /** How far more of `role`'s output would help science (mean of the last readings). */
-export function limitOf(f: FactoryState, role: string): number {
+export function limitOf(f: Pick<FactoryState, "limits">, role: string): number {
   return mean(f.limits, "own", role)
+}
+
+/** What `limitScores` reads of a goal, waiting or under way. */
+export interface ScoredGoal {
+  kind: GoalSpec["kind"]
+  nodes: { role: string; item?: string }[]
+  edges: Pick<GoalSpec["edges"][number], "from" | "to" | "item">[]
+  growth?: { role: string }
 }
 
 /**
  * How far each goal would help science. A growth: its module's score. A goal with new modules or connections: the most
  * any consumer of what it adds needs it; a new provider of another waiting goal's module counts as much as that module.
  */
-export function limitScores(f: FactoryState, specs: GoalSpec[]): number[] {
+export function limitScores(f: Pick<FactoryState, "graph" | "limits">, specs: ScoredGoal[]): number[] {
   const built: Record<string, boolean> = {}
-  for (const id of f.graph.nodeOrder) if (f.graph.nodes[id].lifecycle === "built") built[f.graph.nodes[id].role] = true
+  for (const id of f.graph.nodeOrder) if (runs(f.graph.nodes[id])) built[f.graph.nodes[id].role] = true
   const score: Record<string, number> = {}
   for (const s of specs) for (const n of s.nodes) if (n.item !== undefined) score[n.role] = mean(f.limits, "gap", n.item)
-  const worth = (e: GoalSpec["edges"][number]): number => (built[e.to] === true ? mean(f.limits, "need", `${e.to}|${e.item}`) : (score[e.to] ?? 0))
+  const worth = (e: ScoredGoal["edges"][number]): number => (built[e.to] === true ? mean(f.limits, "need", `${e.to}|${e.item}`) : (score[e.to] ?? 0))
   for (let changed = true; changed; ) {
     changed = false
     for (const s of specs) for (const e of s.edges) {

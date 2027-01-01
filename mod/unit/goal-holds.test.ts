@@ -1,4 +1,4 @@
-import { dropHolds, goalJobs, feederGoals, hurryFeeders, growJobPriority, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, piecePriority, powerPriority, powerShort, servingPriority, raisePower, trimUnsourced, goalPriority, hurryGoal, growthPriority, restoresSupplyAll, heldBy, sealHeld, upgradeStalled, goalStalled, placingOwners, routeHolder, stockWaits, splitLate, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { dropHolds, goalJobs, feederGoals, hurryFeeders, growJobPriority, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, piecePriority, powerPriority, powerShort, servingPriority, raiseBuilds, raisePower, trimUnsourced, goalPriority, hurryGoal, growthPriority, restoresSupplyAll, heldBy, sealHeld, upgradeStalled, goalStalled, placingOwners, routeHolder, stockWaits, splitLate, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { priorityGoals } from "../src/strategy/priority-builds"
 import { tkey } from "../src/planner/grid"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
@@ -601,6 +601,32 @@ test("P105: power builds go first only while power is short (ch10fixb seed 11: 1
   // B642: nothing put them back before: 636 solar panels and accumulators still went first three hours later.
   eq(raisePower(f(15.7, 0, [g]), 0.8, jobs, 90, 100, () => build), -1, "enough again: the open job goes back")
   eq(`${jobs[1].priority} ${jobs[3].priority} ${build.priority}`, "90 150 90", "a pole keeps its place; the jobs still to be made too")
+})
+
+test("P153: a growth started before its consumer was short goes ahead once it is, also while both are being grown (seed 222)", () => {
+  const g = newGraph()
+  const states = (working: number): Record<string, number> => ({ working, starved: 1 - working, blocked: 0, unpowered: 0, unfuelled: 0, idle: 0 })
+  const row = (id: string, role: string, item: string, working: number, missing: Record<string, number>, builtTick?: number): void => {
+    addNode(g, { id, role, item, kind: "module", lifecycle: "building", builtTick, capacity: { inputs: [], outputs: [{ item, perSecond: 1 }] }, measured: { states: states(working), outputs: [{ item, perSecond: working * 0.3 }], missing } } as never)
+  }
+  row("n1", "engines", "engine-unit", 1, {}, 10)
+  row("n2", "blue", "chemical-science-pack", 1, {}, 10)
+  addEdge(g, { id: "e1", role: "engines=>blue.in", kind: "belt", item: "engine-unit", from: "n1", to: "n2", toPort: "in" } as never)
+  const jobs = { 1: { status: "open", priority: 90 }, 2: { status: "done", priority: 90 }, 3: { status: "open", priority: 99 }, 4: { status: "open", priority: 90 } } as Record<number, { status: string; priority: number }>
+  const grow = goal("building", { id: "g1" as never, kind: "grow", growth: { node: "n1", units: 1 }, growBuild: { phase: "place", priority: 90, placeJobs: [1, 2, 3], clearJobs: [] } as never })
+  const mine = goal("building", { id: "g2" as never, kind: "production", plan: "p2" as never, nodes: [{ role: "ore" }] as never, edges: [] })
+  const f = { graph: g, goals: [grow, mine], limits: [] } as unknown as FactoryState
+  const build = { priority: 90, placeJobs: [4] }
+  const now = (specs: GoalSpec[] = []): string => raiseBuilds(f, specs, jobs, { factoryBuildPriority: 90, powerFirstShare: 0.8 }, () => build).map((r) => `${r.id}:${r.priority}:${r.jobs}`).join(" ")
+  eq(now(), "", "nobody lacks engines yet")
+  g.nodes["n2" as never].measured!.missing = { "engine-unit": 0.5 }
+  eq(now(), "g1:95:1", "the blue row does now: the open job goes first")
+  eq(`${jobs[1].priority} ${jobs[3].priority} ${grow.growBuild!.priority}`, "95 99 95", "a higher one keeps its place; later jobs go first too")
+  g.nodes["n2" as never].measured!.missing = {}
+  eq(now(), "", "never lowered")
+  f.limits = [{ tick: 0, own: {}, need: { "blue|plates": 1 }, gap: {} }]
+  const specs = [{ kind: "production", nodes: [{ role: "smelter" }], edges: [{ from: "ore", to: "smelter", item: "iron-ore" }, { from: "smelter", to: "blue", item: "plates" }], techs: [] }] as unknown as GoalSpec[]
+  eq(now(specs), "g2:94:1", "a mine counts for the smelter still waiting to start")
 })
 
 run("goal-holds")
