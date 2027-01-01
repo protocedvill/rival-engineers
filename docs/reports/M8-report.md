@@ -148,7 +148,7 @@ needs one piece per two tiles: about 2,000 pieces for all of them, without stati
 **Costs:** a rail piece is 2.75 iron, so a track costs about what a belt does per tile (1.4 against 1.5). Two locomotives and two wagons add roughly 1,000 iron. Technology:
 logistics 2, engine, railway and automated rail, 575 red and green packs; 5.1 of the 9.7 long lines already stand at 180 min.
 
-**P157 (proposed by the agent, not decided):** one far mine, one track, one train going back and forth between a loading and an unloading station. No signals and no
+**P157 (approved by the user as a first version, in-session 2027-01-01: "sounds like a good initial start. would eventually want a more fleshed out system, but get it started"):** one far mine, one track, one train going back and forth between a loading and an unloading station. No signals and no
 network. A new long line is planned both ways and the cheaper one is built; no distance rule. Belts go under tracks. The crew looks before it crosses, and never stops
 on a track. Locomotives are refuelled by the crew.
 
