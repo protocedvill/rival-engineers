@@ -170,6 +170,26 @@ Seen beside it, not traced: that oil field made 14 to 17 crude/s of the 40/s it 
 The first green row before the mall, tried on `proto/green-first` (`green155`, 4.5 h a game, against `base152`): green packs 4 min sooner, 8 later and 11 sooner on seeds 222, 3333
 and 44444, where 15 to 30 min were hoped for. Not merged; the branch and its games are kept.
 
+## Mines: one patch, one mine (measured 2027-01-01; P159 proposed, not approved)
+
+`probes/m8/mineuse.py`, built mines at 300 min. "Beside another" is within 8 tiles of a mine of the same ore, taken as the same patch.
+
+| 30 maps (`full31`) | Mines a map | Each makes | Used | Feeds one consumer or none | Beside another |
+|---|---|---|---|---|---|
+| All | 20.5 | 6.1/s | 31% | 43% | 59% |
+| Iron ore | 9.5 | 6.6/s | 40% | 36% | 74% |
+| Copper ore | 3.2 | 7.1/s | 27% | 71% | 52% |
+| Coal | 5.0 | 4.7/s | 34% | 21% | 54% |
+| Stone | 2.9 | 5.9/s | 3% | 76% | 30% |
+
+- D52 (cover the whole patch) is built only in part: under P40 a mine takes what one belt carries, or a single lane when it is planned for one consumer.
+- P152 does not change this: 25.3 mines a map against 25.0 on the same three maps.
+
+## Decided 2027-01-01 (user, in-session)
+
+- **Trains (P157): "Yes, few pieces":** a mine gets a train when that takes fewer pieces to build than a belt, even if it costs more iron.
+- **B658 (`proto/field-limit`): "You can merge if it makes sense",** in reply to: if its two games show no flood of oil fields and nothing else gets worse.
+
 ## Open from M7
 
 - The two-faction games `full31-two` (worktree `re-alarm`) are still playing; result to be added to the M7 report.
