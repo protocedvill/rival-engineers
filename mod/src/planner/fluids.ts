@@ -125,14 +125,26 @@ function boilerWaterTiles(e: ModuleDef["entities"][number]): { x: number; y: num
   return out
 }
 
-/** The pipes (and boilers their water runs through) and bounding rectangle of a port segment, in module-local tile coordinates. */
+/** A storage tank's four openings: its corner tile and the side it opens to. Unturned at the north-west and south-east corners. */
+function tankOpenings(e: ModuleDef["entities"][number]): { x: number; y: number; dir: number }[] {
+  const x = math.floor(e.x)
+  const y = math.floor(e.y)
+  const s = math.floor((e.dir ?? 0) / 4) % 2 === 0 ? 1 : -1
+  return [{ x: x - s, y: y - 1, dir: 0 }, { x: x - s, y: y - 1, dir: s === 1 ? 3 : 1 },
+    { x: x + s, y: y + 1, dir: 2 }, { x: x + s, y: y + 1, dir: s === 1 ? 1 : 3 }]
+}
+
+/** The pipes (and the boilers and tanks their fluid runs through) and bounding rectangle of a port segment, in module-local tile coordinates. */
 export function defPortSegment(def: ModuleDef, p: Port): { bounds?: FluidBounds; tiles: Record<number, boolean> } {
   const pipes: Record<number, boolean> = {}
   // Pipe-to-ground ends by tile: their open side (the entity's direction, as the generators place them).
   const ug: Record<number, number> = {}
+  // B656: a tank is part of the line it hangs on.
+  const tanks: Record<number, ModuleDef["entities"][number]> = {}
   for (const e of def.entities) {
     const k = tkey(math.floor(e.x), math.floor(e.y))
     const dir = modulePipeDirection(def, e)
+    if (e.name === (def.params?.tank ?? "storage-tank")) for (const o of tankOpenings(e)) tanks[tkey(o.x, o.y)] = e
     if (dir === -1) pipes[k] = true
     else if (dir !== undefined) ug[k] = dir
     // B488: water runs on through a boiler, in at one end of its back row and out at the other.
@@ -165,6 +177,19 @@ export function defPortSegment(def: ModuleDef, p: Port): { bounds?: FluidBounds;
       queue.push({ x: t.x + DX[d], y: t.y + DY[d], from: k })
       if (b !== undefined) queue.push({ x: b.x, y: b.y, from: k })
       bounds = unionFluidBounds(bounds, fluidTile(t.x, t.y))
+      continue
+    }
+    const tank = tanks[k]
+    if (tank !== undefined) {
+      const openings = tankOpenings(tank)
+      if (t.from !== undefined && !openings.some((o) => tkey(o.x, o.y) === k && tkey(o.x + DX[o.dir], o.y + DY[o.dir]) === t.from)) continue
+      const x = math.floor(tank.x)
+      const y = math.floor(tank.y)
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        seen[tkey(x + dx, y + dy)] = true
+        bounds = unionFluidBounds(bounds, fluidTile(x + dx, y + dy))
+      }
+      for (const o of openings) queue.push({ x: o.x + DX[o.dir], y: o.y + DY[o.dir], from: tkey(o.x, o.y) })
       continue
     }
     if (!pipes[k]) continue
