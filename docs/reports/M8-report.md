@@ -170,7 +170,7 @@ Seen beside it, not traced: that oil field made 14 to 17 crude/s of the 40/s it 
 The first green row before the mall, tried on `proto/green-first` (`green155`, 4.5 h a game, against `base152`): green packs 4 min sooner, 8 later and 11 sooner on seeds 222, 3333
 and 44444, where 15 to 30 min were hoped for. Not merged; the branch and its games are kept.
 
-## Mines: one patch, one mine (measured 2027-01-01; P159 proposed, not approved)
+## Mines: one patch, one mine (measured 2027-01-01; P159 approved to build and try: user, in-session "Yup sounds like the correct fix. Go ahead.")
 
 `probes/m8/mineuse.py`, built mines at 300 min. "Beside another" is within 8 tiles of a mine of the same ore, taken as the same patch.
 
