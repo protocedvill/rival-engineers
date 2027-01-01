@@ -12,10 +12,10 @@ robots and the full mall; M7e scale to 30 + 30 + 30 and acceptance.
   for ore). The two failures, 2229258 (B654) and 2034469 (B656), passed in replays with their fixes from the 300 min save
   (at 588 and 480 min).
 - **Two factions** (`full31-two`, 3 seeds): running.
-- **Next** (user, in-session 2027-01-01): a fresh full set on the then current `m7-wt`, after the two-faction games and the B650 follow-up.
+- **Next** (user, in-session 2027-01-01): a fresh full set on the current code, after the two-faction games and the B650 follow-up. Handed to M8 (`M8-report.md`), where it is also the baseline.
 - **Space Age smoke test:** pass on `7326b177`'s code (`m7-space-age`, seed 11: first power at 10.5 min, no stall).
 - **Determinism:** running on the same code (`det-m7`).
-- **Timelapses:** rendered from the recordings of fixed 11, random 4819313 and random 1264816; approval by the user is open.
+- **Timelapses:** rendered from the recordings of fixed 11, random 4819313 and random 1264816; **approved by the user (in-session 2027-01-01: "Timelapses look good")**.
 
 ## M7a: refactor and hardening
 
