@@ -756,10 +756,26 @@ function found(s: PipeSearch, i: number, last: PipeStep[], cost: number): boolea
  * (tile, heading), so nothing else stops a path from crossing itself; such an arrival is skipped and the search goes on.
  * (Checking each expansion against its ancestors cost 4x on a flooding search.)
  */
-/** Whether a path uses a tile twice (any step's tiles, a pump's both). */
+/**
+ * Whether a path uses a tile twice (any step's tiles, a pump's both), or two of its underground stretches overlap on one
+ * line (B654: a crude line went under a column, turned round and came back under it; the game joins the nearest ends).
+ */
 function crossesItself(steps: PipeStep[]): boolean {
   const used: Record<number, boolean> = {}
-  for (const st of steps) {
+  const spans: { axis: number; line: number; a: number; b: number }[] = []
+  for (let i = 0; i < steps.length; i++) {
+    const st = steps[i]
+    if (st.kind === "ug-in") {
+      const out = steps[i + 1]
+      const axis = st.dir % 2
+      const line = axis === 0 ? st.x : st.y
+      const from = axis === 0 ? st.y : st.x
+      const to = axis === 0 ? out.y : out.x
+      const a = math.min(from, to)
+      const b = math.max(from, to)
+      for (const o of spans) if (o.axis === axis && o.line === line && o.a <= b && a <= o.b) return true
+      spans.push({ axis, line, a, b })
+    }
     const ks = [tkey(st.x, st.y)]
     if (st.kind === "pump") ks.push(tkey(st.x + DX[st.dir], st.y + DY[st.dir]))
     for (const k of ks) {
@@ -773,6 +789,9 @@ function crossesItself(steps: PipeStep[]): boolean {
 /** Scratch marks for `markHeld` (not in `storage`: a stamp is only compared within one expansion). */
 const pipeHeld: Record<number, number> = registerCache("pipe-router.pipeHeld", {})
 let pipeHeldStamp = 0
+/** B654: the recent underground stretches on the marked node's own line, along its heading (`markHeld`; scratch too). */
+const heldSpans: { a: number; b: number }[] = registerCache("pipe-router.heldSpans", [])
+let heldSpanCount = 0
 
 /**
  * M7c.8: marks the tiles that hold a piece of the path to node `i` within its last `PIPE_CROSS_DEPTH` nodes (each node's
@@ -785,6 +804,9 @@ let pipeHeldStamp = 0
 function markHeld(s: PipeSearch, i: number): number {
   // M7 (seed 11 g51): marked once per expansion and looked up per move, as the belt router (`router.ts` `markHeld`).
   pipeHeldStamp++
+  heldSpanCount = 0
+  const axis = s.nd[i] % 2
+  const line = axis === 0 ? s.nx[i] : s.ny[i]
   let n = i
   for (let depth = 0; depth < PIPE_CROSS_DEPTH && n >= 0; depth++) {
     const x = s.nx[n]
@@ -793,9 +815,24 @@ function markHeld(s: PipeSearch, i: number): number {
     const mv = s.nmv[n]
     if (mv === MV_UG || mv === MV_PUMP) pipeHeld[tkey(x - DX[s.nd[n]], y - DY[s.nd[n]])] = pipeHeldStamp
     if (mv === MV_START) break
+    if (mv === MV_UG && s.nd[n] % 2 === axis && (axis === 0 ? x : y) === line) {
+      const p = s.npar[n]
+      const from = axis === 0 ? s.ny[p] : s.nx[p]
+      const to = axis === 0 ? y - DY[s.nd[n]] : x - DX[s.nd[n]]
+      heldSpans[heldSpanCount] = { a: math.min(from, to), b: math.max(from, to) }
+      heldSpanCount++
+    }
     n = s.npar[n]
   }
   return pipeHeldStamp
+}
+
+/** B654: whether a stretch between `from` and `to` on the marked node's line overlaps one the route already has there. */
+function overlapsHeld(from: number, to: number): boolean {
+  const a = math.min(from, to)
+  const b = math.max(from, to)
+  for (let i = 0; i < heldSpanCount; i++) if (heldSpans[i].a <= b && a <= heldSpans[i].b) return true
+  return false
 }
 
 /** Expands node `i`. */
@@ -855,6 +892,8 @@ function expand(s: PipeSearch, cb: PipeCallbacks, i: number): void {
     if (ugRun > p.extent) break
     const ce = cachedCost(s, cb, ex, ey)
     if (ce < 0) continue
+    // B654: not over another underground stretch of this route (a longer one would overlap it too).
+    if (heldSpanCount > 0 && overlapsHeld(axis === 0 ? y : x, axis === 0 ? ey : ex)) break
     const g = g0 + c + ce + p.ugCost
     // The exit on the goal tile, facing into the port, arrives too.
     if (ex === goal.x && ey === goal.y && d0 === goal.dir && goalExtent(withExit, ugRun) <= p.extent) {
