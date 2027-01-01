@@ -126,6 +126,32 @@ and offered the same spare output again and again. `near4.lua` books every sourc
     of 230; blue averaged 24/min from 330 to 420 against 19 recorded, red and green there stay below 30.
 - **Merged into `m8-fast-blue` 2027-01-01** (user, in-session, asked whether to merge it after both replays: "yes go ahead").
 
+## Train outposts: what works, what they could save (2027-01-01)
+
+**In the game** (`proto/train-crew`, `test/train-proto.test.ts`, a force with no players): the crew's ordinary place action fills ghosts of every rail shape,
+stops and signals, and places locomotives and wagons, which couple by themselves. A train with a locomotive at each end shuttles on one straight track with a
+schedule, no signals and no player. Twelve fast inserters fill or empty a wagon in 67 s.
+
+| Track | Wagons | One round | Ore/s one train can carry |
+|---|---|---|---|
+| 300 tiles | 2 | 160 s | 25 |
+| 600 tiles | 2 | 174 s | 23 |
+| 600 tiles | 4 | 181 s | 44 |
+| 1000 tiles | 4 | 200 s | 40 |
+
+Belts pass under a track with an ordinary underground. A crew member walks across a track, but **one standing on it when a train comes is killed**.
+
+**What belts do today** (`probes/m8/minedist.py`, `trainfit.py`, 30 maps, at 300 min): 8,780 of 15,990 belt tiles are mine lines. 9.7 lines a map are 300 tiles or
+longer; they are 5,280 belts, planned for about 4/s each (a yellow belt carries 15). They join 7.6 pairs of places, so only a few run side by side. A track
+needs one piece per two tiles: about 2,000 pieces for all of them, without stations and trains.
+
+**Costs:** a rail piece is 2.75 iron, so a track costs about what a belt does per tile (1.4 against 1.5). Two locomotives and two wagons add roughly 1,000 iron. Technology:
+logistics 2, engine, railway and automated rail, 575 red and green packs; 5.1 of the 9.7 long lines already stand at 180 min.
+
+**P157 (proposed by the agent, not decided):** one far mine, one track, one train going back and forth between a loading and an unloading station. No signals and no
+network. A new long line is planned both ways and the cheaper one is built; no distance rule. Belts go under tracks. The crew looks before it crosses, and never stops
+on a track. Locomotives are refuelled by the crew.
+
 ## Open from M7
 
 - The two-faction games `full31-two` (worktree `re-alarm`) are still playing; result to be added to the M7 report.
