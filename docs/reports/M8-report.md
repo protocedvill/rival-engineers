@@ -54,7 +54,20 @@ Scripts in `re-runs/probes/m8/` (local). Estimates are marked; none of this prov
 - **The research set could not have fitted in 300 min at 30/min:** it takes about 10,400 red, 10,100 green and 5,050 blue packs,
   337 min of green alone.
 
-Not traced yet: the 95 min from blue researched to blue running, and the 54 min from green researched to green running.
+- **From blue researched to blue running (median 85 min a map; traced 2027-01-01, `bluegap.py`, `bluecrew.py`, `blueother.py`, 30 maps).** Median
+  minutes after the research, ordered / standing: sulfur 13 / 27, plastic 11 / 27, advanced circuits 47 / 59, blue row 61 / 73. Each stands about 12 min
+  after its order, and it is ordered only when the layer before it is built (D84).
+  - The crew is not waiting: 2% idle, as many pieces a minute as before and after (about 85).
+  - 36% of the pieces built by goals in that stretch are the modules of the blue chain. Lines without a module of their own are 22% (some of them for
+    blue, not told apart), modules for the crew's own stock and the mall about 30%, power 4%.
+  - So ordering blue earlier helps only as far as it goes before that other work. Not shown: how much of the stock the blue
+    chain itself is built from.
+
+  - The stock modules built in that stretch are mostly for parts the crew places in it (median a map: 448 fast belts, 183 medium poles,
+    46 steel furnaces, 9 assemblers 2), so leaving them out is no clear gain (`stock.py`).
+- **From green researched to green running (median 56 min a map, `greengap.py`, 30 maps).** Smelters stand 21-22 min after the research, the first green
+  row is ordered at 31 and stands at 50. The mall is planned at 26 and built at 55: about 1,150 pieces (21 maps) beside about
+  2,500 of production. Shown: both are built at the same time. Not shown: how much sooner green runs if the mall waits.
 
 ## Found on the way
 
@@ -73,6 +86,45 @@ Approved: P152's first step only (offline, its result goes back to the user befo
 - **P153, a growth's priority follows the measurements while it is being built**, by the rules that set it at its start (P78,
   P95). Changes what the crew builds first.
 - **P154, harness:** the `determinism.py` fix and runs that stop and score on the rate alone (see "Found on the way").
+
+### P152 step 1: what shared lines could save (offline, 2027-01-01)
+
+Saved plans of 27-28 maps; `share.lua`, `near.lua`, `near2.lua` in `re-runs/probes/m8/`. Every module stays where it stands. Each line
+is measured again from the nearest belt that already carried its item, if that belt had room and its source output to spare.
+
+**Corrected 2027-01-01.** The first table here said 11,700 pieces saved. `near2.lua` let a line be replaced by the very trunk it joins,
+and offered the same spare output again and again. `near4.lua` books every source's real draws first and every moved line on its new source:
+
+| Belt-line pieces per map (mean) | As built | From the nearest belt with room and spare output |
+|---|---|---|
+| Mine lines, first blue pack | 6,500 | 4,300 |
+| All other lines, first blue pack | 5,000 | 4,100 |
+| Mine lines, 30/min | 13,300 | 7,700 |
+| All other lines, 30/min | 14,500 | 11,700 |
+
+- **About 8,400 of some 36,000 pieces at 30/min (estimate).** It is not only mines.
+- **Why, judged on the plan each line was first laid in (`when.lua`, 6 maps, pieces a map):** a built source with spare output had a nearer belt than
+  the source chosen, 4,200; a new source was built although such a belt was there, 2,900; the line could have left a nearer belt
+  of its own source, 2,000. Nearer belts that were full: 400. The design ranks sources by where their buildings stand.
+- **Bigger mines are not needed for it.** The same mines do; D57 and P40 can stay. With mines that fill a belt, mine lines alone
+  would fall further, to about 2,800.
+- **Limits of the estimate:** straight lines, the order lines have in the saved plan, sources at their size in that plan, and no
+  cost for the splitters or for a longer wait when a shared belt is cut.
+- **Proposed rule, one for every item (P152, not approved):** a new line starts at the nearest belt that carries its item, when
+  that belt has room and its source has output to spare, whichever source it is. Otherwise as today.
+
+### P153: built on `proto/live-priority`
+
+- Seed 222's cause had two parts. The priority was set once, when the growth started. And a module being grown was neither measured
+  nor ranked, so the engines and the blue rows, both growing, counted for nothing.
+- **The rule now:** a module that runs is measured and ranked, also while it is being grown; once a minute every build under way
+  takes the priority the existing rules give it, when that is higher. It is not lowered: new machines do not work yet near the
+  end of a growth, and that would put it back in the queue. No new number.
+- **Two replays from saves of the recorded games, 3 h each (one game a map; a replay also differs by chance):**
+  - Seed 222 from min 300: 30/min held at 421 min, 502 recorded. The engine row's growth stood after about 60 min instead of 160.
+  - Seed 1376111 from min 240: not at 30/min when the replay ended at 421 (recorded: 531). The engine row's growth stood after about 70 min instead
+    of 230; blue averaged 24/min from 330 to 420 against 19 recorded, red and green there stay below 30.
+- **Merged into `m8-fast-blue` 2027-01-01** (user, in-session, asked whether to merge it after both replays: "yes go ahead").
 
 ## Open from M7
 

@@ -239,6 +239,11 @@ export function removeEdge(g: LogicalGraph, id: string): void {
   g.edgeOrder = g.edgeOrder.filter((x) => x !== id)
 }
 
+/** P153: whether a node's machines run: built, or built once and being grown (it goes on meanwhile). */
+export function runs(n: Pick<LogicalNode, "lifecycle" | "builtTick"> | undefined): boolean {
+  return n !== undefined && (n.lifecycle === "built" || (n.lifecycle === "building" && n.builtTick !== undefined))
+}
+
 export function nodeByRole(g: LogicalGraph, role: string): LogicalNode | undefined {
   for (const id of g.nodeOrder) if (g.nodes[id].role === role) return g.nodes[id]
   return undefined
