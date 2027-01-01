@@ -177,7 +177,7 @@ and 44444, where 15 to 30 min were hoped for. Not merged; the branch and its gam
 - **44 recorded games** (`probes/m8/radarwait.py`): 31 had such a search, median 80 min, the longest 408. An outpost takes a median of 18 min from plan to power, 87 of 183 over 20 min.
 - **P160:** a search plans an outpost in each of its next four directions at once instead of waiting for each, and a find counts only if a belt or pipe can reach it (P142's own check).
 
-## Blue science halves when rows join a red-circuit row that is already short (measured 2027-01-01; P161 proposed, not approved)
+## Blue science halves when rows join a red-circuit row that is already short (measured 2027-01-01; P161 approved to build and try: user, in-session "yes")
 
 Maps 222 and 3333 lose blue science for an hour or more in nearly every version. Traced on `joint158` seed 3333:
 
