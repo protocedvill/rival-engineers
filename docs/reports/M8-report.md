@@ -17,7 +17,8 @@ Played on `proto/goals-first` (`4e13e175`), before the car, oil and pipe fixes (
 | Passed (both) | 390 | 498 | 944 | 28 |
 
 Note: the telemetry keeps only the latest science samples, so "first pack" reads too late for the longest games and for the
-two restarted ones. No map met the M7 bar within 300 min. The typical game needs about 200 min from its first blue pack to
+two restarted ones. The row that counts for M8 is "30/min of all three colours over 30 min": fastest 301, median 456, slowest 944, 28 of 30 maps;
+none within 300. No map met the M7 bar within 300 min either. The typical game needs about 200 min from its first blue pack to
 30/min, as long as everything before it.
 
 - **Crew time** (mean share): walk 36%, haul 25%, deposit 15%, clear 6%, craft 5%, no claim 5%, gather 4%, **place 3%**.
@@ -27,6 +28,49 @@ two restarted ones. No map met the M7 bar within 300 min. The typical game needs
   700-1,600 by 800-2,000 tiles.
 
 These are measurements, not causes: that shorter belts would save crew time follows from them, how much is not shown.
+
+## Where the time goes (traced 2027-01-01 on the same 30 maps)
+
+Scripts in `re-runs/probes/m8/` (local). Estimates are marked; none of this proves yet how much faster a fix makes a game.
+
+- **Phases, median minute:** red science runs 28, green researched 34, green runs 88, blue researched 150, blue runs 245, last
+  stage starts 263, 30/min of all three held for 30 min 456.
+- **The crew's labour is the limit after blue starts.** It places 60-85 pieces a minute in every phase from 60 min on. Builds
+  under way rise from about 3 to about 10 (half-built pieces from about 700 to 3,400-4,400), so a build takes 21 min
+  instead of 8 (medians; slowest tenth 79 instead of 26).
+- **Belts are most of the work.** Pieces in the plan (median): at the first blue pack 11,300 in belt lines against 4,900 in
+  modules; at 30/min 26,100 against 8,300. Routes are only 3-6% longer than the straight line, so the router is not the
+  cause: the distances and the number of lines are. Lines over 200 tiles are 64% of the belt length at 30/min.
+- **The lines are nearly empty.** At 30/min, iron-ore lines are planned at 21% of what the belt carries on average, coal lines
+  at 11%; half of the iron-ore pieces and two thirds of the coal pieces lie in lines under 10% full. Mine to smelter is 36%
+  of all belt length, mine to steam block another 8%. Each consumer gets its own mine and line (D57, P40 (b)).
+- **Blue rows wait for advanced circuits and engines.** From the first blue pack to the end of research they worked 58% of the
+  time, lacked advanced circuits 27% and engines 11%. Labs are not the limit (about 90% starved on the maps traced).
+- **One late growth can hold a game.** Seed 222 made exactly 18 engines a minute from 260 to 470 min. The growth to 45 (228 pieces)
+  was planned at 321 min and stood at 470; the crew's rule for neglected builds (P131) had to send someone three times. A
+  growth gets its priority once, when it starts (`goal-grow.ts`, `growJobPriority`), and that was before the blue rows
+  starved for engines. 14 growths of the science chain on 12 of the 30 maps took over an hour, 9 of them engine or
+  advanced-circuit rows (longest 237 min, seed 1376111); 12 of the 14 had started without going ahead of other builds.
+- **The research set could not have fitted in 300 min at 30/min:** it takes about 10,400 red, 10,100 green and 5,050 blue packs,
+  337 min of green alone.
+
+Not traced yet: the 95 min from blue researched to blue running, and the 54 min from green researched to green running.
+
+## Found on the way
+
+- `tools/harness/determinism.py` compares nothing: its `on_nth_tick(60)` is replaced by the one `soak.py` registers later, so no
+  state files are written. Fix proposed: 1200 in `helper_lua`.
+- The harness stops a game at `v1-done`, which needs the research set; the mod already marks `science-sustained`. Proposed:
+  M8 run files stop there, and `goal30.py` scores the rate alone.
+
+## Proposed, not approved (2027-01-01)
+
+- **P152, shared mine lines.** One bigger mine and one line serve several consumers, instead of a mine and a line for each.
+  Changes D57 and P40 (b). Ceiling, an estimate: with mine lines 60% full, iron ore and coal would need about 3,000
+  pieces instead of 10,900, of about 36,000 in all. First step: work it out offline on the saved plans, no game.
+- **P153, a growth's priority follows the measurements while it is being built**, by the rules that set it at its start (P78,
+  P95). Changes what the crew builds first.
+- **P154, harness:** the `determinism.py` fix and runs that stop and score on the rate alone (see "Found on the way").
 
 ## Open from M7
 
@@ -42,4 +86,5 @@ These are measurements, not causes: that shorter belts would save crew time foll
 
 ## Questions for the user
 
-1. Is the bar "30 of each colour and the whole research set within 300 min, on every map", or blue science alone?
+1. ~~Is the bar 30/min and the whole research set, or the rate alone?~~ **Answered (user, in-session 2027-01-01): "Yes 30/min
+   goal, but not the completed science tree."** Recorded in D106.
