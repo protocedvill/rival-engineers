@@ -74,6 +74,35 @@ Approved: P152's first step only (offline, its result goes back to the user befo
   P95). Changes what the crew builds first.
 - **P154, harness:** the `determinism.py` fix and runs that stop and score on the rate alone (see "Found on the way").
 
+### P152 step 1: what shared lines could save (offline, 2027-01-01)
+
+Saved plans of 27-28 maps; `share.lua`, `near.lua`, `near2.lua` in `re-runs/probes/m8/`. Every module stays where it stands. Each line
+is measured again from the nearest belt that already carried its item, if that belt had room and its source output to spare.
+
+| Belt-line pieces per map (mean) | As built | From the nearest belt with room and spare output |
+|---|---|---|
+| Mine lines, first blue pack | 6,500 | 3,200 |
+| All other lines, first blue pack | 5,000 | 3,900 |
+| Mine lines, 30/min | 13,300 | 5,100 |
+| All other lines, 30/min | 14,500 | 11,100 |
+
+- **About 11,700 of some 36,000 pieces at 30/min (estimate).** It is not only mines: a line may today branch only from a line
+  of its own source (`planner/router.ts`), so a new source brings a whole new line past belts that carry the same item.
+- **Bigger mines are not needed for it.** The same mines do; D57 and P40 can stay. With mines that fill a belt, mine lines alone
+  would fall further, to about 2,800.
+- **Limits of the estimate:** straight lines, the order lines have in the saved plan, sources at their size in that plan, and no
+  cost for the splitters or for a longer wait when a shared belt is cut.
+- **Proposed rule, one for every item (P152, not approved):** a new line starts at the nearest belt that carries its item, when
+  that belt has room and its source has output to spare, whichever source it is. Otherwise as today.
+
+### P153: built on `proto/live-priority`
+
+- Seed 222's cause had two parts. The priority was set once, when the growth started. And a module being grown was neither measured
+  nor ranked, so the engines and the blue rows, both growing, counted for nothing.
+- **The rule now:** a module that runs is measured and ranked, also while it is being grown; once a minute every build under way
+  takes the priority the existing rules give it, when that is higher. It is not lowered: new machines do not work yet near the
+  end of a growth, and that would put it back in the queue. No new number.
+
 ## Open from M7
 
 - The two-faction games `full31-two` (worktree `re-alarm`) are still playing; result to be added to the M7 report.
