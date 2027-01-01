@@ -120,8 +120,11 @@ and offered the same spare output again and again. `near4.lua` books every sourc
 - **The rule now:** a module that runs is measured and ranked, also while it is being grown; once a minute every build under way
   takes the priority the existing rules give it, when that is higher. It is not lowered: new machines do not work yet near the
   end of a growth, and that would put it back in the queue. No new number.
-- **Replay of seed 222 from min 300 (`live222`):** 30/min held at 421 min, 502 in the recorded game. The engine row's growth stood after about 60 min
-  instead of about 160 (graphs every 10 min). One game, and a replay also differs by chance.
+- **Two replays from saves of the recorded games, 3 h each (one game a map; a replay also differs by chance):**
+  - Seed 222 from min 300: 30/min held at 421 min, 502 recorded. The engine row's growth stood after about 60 min instead of 160.
+  - Seed 1376111 from min 240: not at 30/min when the replay ended at 421 (recorded: 531). The engine row's growth stood after about 70 min instead
+    of 230; blue averaged 24/min from 330 to 420 against 19 recorded, red and green there stay below 30.
+- Merging into `m8-fast-blue`: asked of the user, not decided.
 
 ## Open from M7
 
