@@ -188,6 +188,7 @@ and 44444, where 15 to 30 min were hoped for. Not merged; the branch and its gam
 ## Decided 2027-01-01 (user, in-session)
 
 - **Trains (P157): "Yes, few pieces":** a mine gets a train when that takes fewer pieces to build than a belt, even if it costs more iron.
+- **P159 (`proto/one-mine`): to be played on seeds 222, 3333 and 44444 once `joint158` has ended ("Go ahead", after the estimate).**
 - **B658 (`proto/field-limit`): "You can merge if it makes sense",** in reply to: if its two games show no flood of oil fields and nothing else gets worse.
 
 ## Open from M7
