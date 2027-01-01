@@ -124,7 +124,7 @@ and offered the same spare output again and again. `near4.lua` books every sourc
   - Seed 222 from min 300: 30/min held at 421 min, 502 recorded. The engine row's growth stood after about 60 min instead of 160.
   - Seed 1376111 from min 240: not at 30/min when the replay ended at 421 (recorded: 531). The engine row's growth stood after about 70 min instead
     of 230; blue averaged 24/min from 330 to 420 against 19 recorded, red and green there stay below 30.
-- Merging into `m8-fast-blue`: asked of the user, not decided.
+- **Merged into `m8-fast-blue` 2027-01-01** (user, in-session, asked whether to merge it after both replays: "yes go ahead").
 
 ## Open from M7
 
