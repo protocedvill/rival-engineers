@@ -36,7 +36,7 @@ import { updateGrowing } from "../strategy/goal-grow"
 import { growNow, reconcileNow, remedyNow, replanGhostsNow, startFactory } from "../strategy/factory"
 import { describeMachines, newMeter, sampleNodes } from "../strategy/measure"
 import { reservePoints, selfFuelled, updateFuelReserve } from "../strategy/fuel-reserve"
-import { feedAsks, nextFeeds } from "../strategy/stage"
+import { feedAsks, nextFeeds, providerLimits } from "../strategy/stage"
 import { sameItemChests } from "../jobs/crew"
 import { setSupplies } from "../jobs/supply"
 import { at, createLab, everyTickFor, Lab } from "./lab"
@@ -1290,6 +1290,34 @@ describe("M5b reconciler", () => {
     assert(math.abs(more - 9) < 0.1 && math.abs(left - 9) < 0.1, `+20%: 9/s measured (${more}) and left (${left})`)
     assert(math.abs(wellRate("crude-oil", "crude-oil", normal, "pumpjack", faction.force) - 12) < 0.1, "a full well for a new field")
     force.mining_drill_productivity_bonus = 0
+  })
+
+  test("B658: a pumpjack field can be booked for its wells from the moment it is planned, not only once it stands", () => {
+    const lab = createLab(32)
+    const { f } = testFaction(lab, 20, 20)
+    const s = lab.surface
+    const ox = math.floor(lab.origin.x)
+    const oy = math.floor(lab.origin.y)
+    const normal = prototypes.entity["crude-oil"].normal_resource_amount ?? 300000
+    const wells = [
+      { x: -10, y: -10 },
+      { x: -4, y: -9 },
+      { x: -8, y: -3 },
+    ]
+    for (const w of wells) s.create_entity({ name: "crude-oil", position: at(lab, w.x + 0.5, w.y + 0.5), amount: normal / 4 })
+    const def = generatedModule("pumpjack-field", { wells: encodeWells(wells.map((w) => ({ x: w.x + ox, y: w.y + oy, perSecond: 2.5 }))) })
+    const layout = newLayout()
+    const field = placeDef(layout, "field", def, { x: ox - 13, y: oy - 13 })
+    f.layout = layout
+    f.growRoom = {}
+    const n = node(f.graph, field, "outpost", "crude-oil", 5, game.tick)
+    n.generator = "pumpjack-field"
+    n.lifecycle = "building"
+    const planned = providerLimits(f)["field"]
+    assert(planned !== undefined && math.abs(planned - 7.5) < 0.1, `planned, no pumpjack stands: 7.5/s (${planned})`)
+    // Once it stands, what its wells really give counts: here none is left standing.
+    n.lifecycle = "built"
+    assert(providerLimits(f)["field"] === 0, `built and without a pumpjack: nothing (${providerLimits(f)["field"]})`)
   })
 
   test("B610: an ore mine's capacity follows the force's mining productivity, and a full belt limits it", () => {

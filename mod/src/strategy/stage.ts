@@ -212,9 +212,14 @@ export function roomyMakers(f: FactoryState, least: number): Record<string, bool
   return out
 }
 
-/** What the wells of pumpjack field `p` give now; undefined for anything else. */
+/**
+ * What the wells of pumpjack field `p` give now; undefined for anything else, and for a field being built: that one is
+ * counted by its planned wells, like any module being built (B641). B658 (`mall156` seed 44444, 190 min): `fieldPotential`
+ * reads built pumpjacks only, so a field just planned could be booked for nothing and the design asked for another, nine
+ * in a minute, until no known field was left.
+ */
 function wellsGive(f: FactoryState, p: LogicalNode): number | undefined {
-  if (p.generator !== "pumpjack-field" || p.item === undefined) return undefined
+  if (p.generator !== "pumpjack-field" || p.item === undefined || p.lifecycle !== "built") return undefined
   const m = findModule(f.layout, (p.alias ?? p.id) as never)
   const faction = getFaction(f.faction)
   return faction !== undefined && m !== undefined ? OIL.fieldPotential(factionSurface(faction), faction.force, m, p.item) : undefined
