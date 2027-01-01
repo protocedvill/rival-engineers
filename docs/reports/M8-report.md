@@ -170,12 +170,12 @@ Seen beside it, not traced: that oil field made 14 to 17 crude/s of the 40/s it 
 The first green row before the mall, tried on `proto/green-first` (`green155`, 4.5 h a game, against `base152`): green packs 4 min sooner, 8 later and 11 sooner on seeds 222, 3333
 and 44444, where 15 to 30 min were hoped for. Not merged; the branch and its games are kept.
 
-## Searches for ore and oil build their outposts one by one (measured 2027-01-01; P160 proposed, not approved)
+## Searches for ore and oil build their outposts one by one (measured 2027-01-01; P160 approved to build and try: user, in-session "Sounds like a plan")
 
 - **Seed 3333, `joint158`:** blue stayed at about 18/min with the one plastic plant flat out. The second needed a new oil field: searched from 180 to 335 min, four outposts of about 28 pieces
   (25, 45, 10 and 16 min from plan to power), and 55 min between the third outpost, whose oil no ground leads to (P142), and the next one. Its second plant made plastic from about 410 min.
 - **44 recorded games** (`probes/m8/radarwait.py`): 31 had such a search, median 80 min, the longest 408. An outpost takes a median of 18 min from plan to power, 87 of 183 over 20 min.
-- **P160, proposed:** a search plans an outpost in each of its next four directions at once instead of waiting for each, and a find counts only if a belt or pipe can reach it (P142's own check).
+- **P160:** a search plans an outpost in each of its next four directions at once instead of waiting for each, and a find counts only if a belt or pipe can reach it (P142's own check).
 
 ## Mines: one patch, one mine (measured 2027-01-01; P159 approved to build and try: user, in-session "Yup sounds like the correct fix. Go ahead.")
 
