@@ -79,15 +79,20 @@ Approved: P152's first step only (offline, its result goes back to the user befo
 Saved plans of 27-28 maps; `share.lua`, `near.lua`, `near2.lua` in `re-runs/probes/m8/`. Every module stays where it stands. Each line
 is measured again from the nearest belt that already carried its item, if that belt had room and its source output to spare.
 
+**Corrected 2027-01-01.** The first table here said 11,700 pieces saved. `near2.lua` let a line be replaced by the very trunk it joins,
+and offered the same spare output again and again. `near4.lua` books every source's real draws first and every moved line on its new source:
+
 | Belt-line pieces per map (mean) | As built | From the nearest belt with room and spare output |
 |---|---|---|
-| Mine lines, first blue pack | 6,500 | 3,200 |
-| All other lines, first blue pack | 5,000 | 3,900 |
-| Mine lines, 30/min | 13,300 | 5,100 |
-| All other lines, 30/min | 14,500 | 11,100 |
+| Mine lines, first blue pack | 6,500 | 4,300 |
+| All other lines, first blue pack | 5,000 | 4,100 |
+| Mine lines, 30/min | 13,300 | 7,700 |
+| All other lines, 30/min | 14,500 | 11,700 |
 
-- **About 11,700 of some 36,000 pieces at 30/min (estimate).** It is not only mines: a line may today branch only from a line
-  of its own source (`planner/router.ts`), so a new source brings a whole new line past belts that carry the same item.
+- **About 8,400 of some 36,000 pieces at 30/min (estimate).** It is not only mines.
+- **Why, judged on the plan each line was first laid in (`when.lua`, 6 maps, pieces a map):** a built source with spare output had a nearer belt than
+  the source chosen, 4,200; a new source was built although such a belt was there, 2,900; the line could have left a nearer belt
+  of its own source, 2,000. Nearer belts that were full: 400. The design ranks sources by where their buildings stand.
 - **Bigger mines are not needed for it.** The same mines do; D57 and P40 can stay. With mines that fill a belt, mine lines alone
   would fall further, to about 2,800.
 - **Limits of the estimate:** straight lines, the order lines have in the saved plan, sources at their size in that plan, and no
