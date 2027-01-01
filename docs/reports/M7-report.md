@@ -14,7 +14,9 @@ robots and the full mall; M7e scale to 30 + 30 + 30 and acceptance.
 - **Two factions** (`full31-two`, 3 seeds): running.
 - **Next** (user, in-session 2027-01-01): a fresh full set on the current code, after the two-faction games and the B650 follow-up. Handed to M8 (`M8-report.md`), where it is also the baseline.
 - **Space Age smoke test:** pass on `7326b177`'s code (`m7-space-age`, seed 11: first power at 10.5 min, no stall).
-- **Determinism:** running on the same code (`det-m7`).
+- **Determinism:** pass on `7326b177` (`det-m7b`, `m7.toml`, seed 11): fresh, fresh again and resumed from the 20 min save are
+  byte-identical at 30 min (`e5bc5c8e5a0e41cc`) and 60 min (`44957d3598e29557`). It covers the first hour only, before oil and
+  robots. The first run (`det-m7`) compared nothing: its 60-tick timer was replaced by one of `soak.py` (P154, `M8-report.md`).
 - **Timelapses:** rendered from the recordings of fixed 11, random 4819313 and random 1264816; **approved by the user (in-session 2027-01-01: "Timelapses look good")**.
 
 ## M7a: refactor and hardening

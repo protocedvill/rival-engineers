@@ -1,0 +1,31 @@
+# M8 acceptance (SPEC D106): two factions on one map, 3 seeds. A game ends once every faction has held 30/min of all three colours over 30 min
+# (`science-sustained`); the research set is not part of the bar. The bar is 300 game-min; the cap only ends a lost game.
+
+[run]
+name = "m8-two-factions"
+seeds = [11, 222, 3333]
+game_hours = 16.0
+stop_when_done = true
+
+[run.fail_fast]
+stalls = 2
+consecutive_plan_failures = 0
+ghost_rounds = 20
+exploring_minutes = 300
+
+[mapgen]
+enemy_bases = false
+
+[mod]
+factionCount = 2
+crewSize = 4
+telemetryIntervalTicks = 3600
+frameDumpIntervalTicks = 36000
+frameDumpRadius = 160
+soakDoneMilestone = "science-sustained"
+debugInfiniteResearch = true
+researchSciencePacks = "automation-science-pack,logistic-science-pack,chemical-science-pack"
+researchExcludedTriggers = "uranium-ore"
+researchSkipCombat = true
+# P82: the last stage is built for 33/min of each; the bar is 30.
+factoryTargets = "automation-science-pack=10;automation-science-pack=30,logistic-science-pack=30;automation-science-pack=30,logistic-science-pack=30,chemical-science-pack=10;automation-science-pack=33,logistic-science-pack=33,chemical-science-pack=33"

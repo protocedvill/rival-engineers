@@ -25,12 +25,12 @@ TICKS_PER_MINUTE = 3600
 
 
 def helper_lua(ticks):
-    # on_nth_tick(60): the snapshot helper owns on_tick and on_nth_tick(save interval), and on_nth_tick(1) is cleared
-    # after the config overrides; 60 collides with neither (dump ticks are whole minutes).
+    # on_nth_tick(1200): a second handler for the same interval replaces the first, and soak.py owns 1, 60, 600 and the
+    # save interval (with 60 no dump was ever written). Dump ticks are whole minutes, so 1200 meets them all.
     listed = ", ".join(str(t) for t in ticks)
     return f"""
 local DUMP_TICKS = {{{listed}}}
-script.on_nth_tick(60, function(e)
+script.on_nth_tick(1200, function(e)
   for _, t in pairs(DUMP_TICKS) do
     if e.tick == t then remote.call("rival-engineers", "state_dump", "determinism/tick-" .. t .. ".txt") end
   end
