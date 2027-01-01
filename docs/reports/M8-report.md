@@ -161,7 +161,7 @@ that tries to plan on it was next planned at 343. Only that plan tells the searc
 `probes/m8/searchwait.py`, all 30 recorded maps and the three `mall156` ones: 54 such waits that ended, 17 of them longer than 30 min, on 13 of the 30 recorded
 maps (up to 212 min). Another 18 never saw a plan logged before the game ended; some of those may no longer have been needed.
 
-**P158 (proposed by the agent, not decided; it changes the planning order):** once a radar has charted its ground, the goal the search is for is planned next.
+**P158 (trial approved by the user, in-session 2027-01-01: "yes go ahead", to this and to playing P152, P156 and P158 together):** once a radar has charted its ground, the goal the search is for is planned next.
 
 Seen beside it, not traced: that oil field made 14 to 17 crude/s of the 40/s it could, while the design booked all of it to two small refineries.
 
