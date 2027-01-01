@@ -63,7 +63,9 @@ Not traced yet: the 95 min from blue researched to blue running, and the 54 min 
 - The harness stops a game at `v1-done`, which needs the research set; the mod already marks `science-sustained`. Proposed:
   M8 run files stop there, and `goal30.py` scores the rate alone.
 
-## Proposed, not approved (2027-01-01)
+## Proposals (the user, in-session 2027-01-01, on all three: "Sounds good")
+
+Approved: P152's first step only (offline, its result goes back to the user before anything is built), P153 and P154.
 
 - **P152, shared mine lines.** One bigger mine and one line serve several consumers, instead of a mine and a line for each.
   Changes D57 and P40 (b). Ceiling, an estimate: with mine lines 60% full, iron ore and coal would need about 3,000
@@ -88,3 +90,4 @@ Not traced yet: the 95 min from blue researched to blue running, and the 54 min 
 
 1. ~~Is the bar 30/min and the whole research set, or the rate alone?~~ **Answered (user, in-session 2027-01-01): "Yes 30/min
    goal, but not the completed science tree."** Recorded in D106.
+2. ~~Which maps?~~ **Answered (user, in-session 2027-01-01):** 10 fixed, 20 random and the two-faction games.
