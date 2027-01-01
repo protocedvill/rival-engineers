@@ -54,7 +54,16 @@ Scripts in `re-runs/probes/m8/` (local). Estimates are marked; none of this prov
 - **The research set could not have fitted in 300 min at 30/min:** it takes about 10,400 red, 10,100 green and 5,050 blue packs,
   337 min of green alone.
 
-Not traced yet: the 95 min from blue researched to blue running, and the 54 min from green researched to green running.
+- **From blue researched to blue running (median 85 min a map; traced 2027-01-01, `bluegap.py`, `bluecrew.py`, `blueother.py`, 30 maps).** Median
+  minutes after the research, ordered / standing: sulfur 13 / 27, plastic 11 / 27, advanced circuits 47 / 59, blue row 61 / 73. Each stands about 12 min
+  after its order, and it is ordered only when the layer before it is built (D84).
+  - The crew is not waiting: 2% idle, as many pieces a minute as before and after (about 85).
+  - 36% of the pieces built by goals in that stretch are the modules of the blue chain. Lines without a module of their own are 22% (some of them for
+    blue, not told apart), modules for the crew's own stock and the mall about 30%, power 4%.
+  - So ordering blue earlier helps only as far as it goes before that other work. Not shown: how much of the stock the blue
+    chain itself is built from.
+
+Not traced yet: the 54 min from green researched to green running.
 
 ## Found on the way
 
