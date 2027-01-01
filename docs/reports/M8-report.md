@@ -63,7 +63,11 @@ Scripts in `re-runs/probes/m8/` (local). Estimates are marked; none of this prov
   - So ordering blue earlier helps only as far as it goes before that other work. Not shown: how much of the stock the blue
     chain itself is built from.
 
-Not traced yet: the 54 min from green researched to green running.
+  - The stock modules built in that stretch are mostly for parts the crew places in it (median a map: 448 fast belts, 183 medium poles,
+    46 steel furnaces, 9 assemblers 2), so leaving them out is no clear gain (`stock.py`).
+- **From green researched to green running (median 56 min a map, `greengap.py`, 30 maps).** Smelters stand 21-22 min after the research, the first green
+  row is ordered at 31 and stands at 50. The mall is planned at 26 and built at 55: about 1,150 pieces (21 maps) beside about
+  2,500 of production. Shown: both are built at the same time. Not shown: how much sooner green runs if the mall waits.
 
 ## Found on the way
 
