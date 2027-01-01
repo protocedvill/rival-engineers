@@ -177,6 +177,17 @@ and 44444, where 15 to 30 min were hoped for. Not merged; the branch and its gam
 - **44 recorded games** (`probes/m8/radarwait.py`): 31 had such a search, median 80 min, the longest 408. An outpost takes a median of 18 min from plan to power, 87 of 183 over 20 min.
 - **P160:** a search plans an outpost in each of its next four directions at once instead of waiting for each, and a find counts only if a belt or pipe can reach it (P142's own check).
 
+## Blue science halves when rows join a red-circuit row that is already short (measured 2027-01-01; P161 proposed, not approved)
+
+Maps 222 and 3333 lose blue science for an hour or more in nearly every version. Traced on `joint158` seed 3333:
+
+- No crude oil was found from about 180 to 336 min, so the second plastic plant waited. The one red-circuit row made 26/min, which is what its plastic allows.
+- At about 320 min the roboport and storage-chest rows were planned on that row, and stood by 340. They took 18 circuits/min, blue kept 6, and blue science fell from 16 to 4/min. Red and green fell with it because the research needed all three.
+- P122 ("a supplier grows before new rows are connected to it") did not hold them, because supply that waits for a search is taken off the goal list before P122 looks.
+
+178 games since 2026-12-29 (`re-runs/probes/m8/takeblue.py`, `takeblue2.py`, `joinsearch.py`; what a row can give is estimated from its machines and direct suppliers only): 10 such joins on red circuits by 480 min with blue running, in 8 games on 3 maps (222, 3333, 8080808), all 10 during a search. Blue science, hour before to hour after: median 16.5 to 8.5/min; it fell by a third or more in 7 of 10.
+For all items there were 287 joins to a supplier already short, 115 of them during a search. The other 172 are not explained yet.
+
 ## Mines: one patch, one mine (measured 2027-01-01; P159 approved to build and try: user, in-session "Yup sounds like the correct fix. Go ahead.")
 
 `probes/m8/mineuse.py`, built mines at 300 min. "Beside another" is within 8 tiles of a mine of the same ore, taken as the same patch.
