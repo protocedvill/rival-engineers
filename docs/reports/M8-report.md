@@ -247,7 +247,7 @@ Seed 3333, 2-8 blue/min from 250 to 340 min:
 - On 3333 the log shows where they come from: the design wants a little more from a mine than one belt carries (15.4 of 15/s, 14.4 of 14/s, 1.18 of 1/s), keeps the mine (B60) and plans a mine of its own for the rest. The large mine has claimed the patch, so the new one is a strip on what is left.
 - Not traced: why the mall on 3333 stood at 122 min (69 in `joint158`), and the same chain on 222.
 
-**Proposed, not approved:** do not merge P159 as it is. What is over one belt is taken from a built mine of that ore with room; where none has room, the same mine gets a second output belt, not a second mine.
+**Approved to build and replay on the same three maps (user, in-session 2027-01-01): "yes, and you should overhaul the mines. strive to have not more than two mines for each type of ore. that is pretty normal gameplay."** At most two mines an ore is an aim, not a hard limit. The fix it was said to: P159 is not merged as it is. What is over one belt is taken from a built mine of that ore with room; where none has room, the same mine gets a second output belt, not a second mine.
 
 ## Open from M7
 
