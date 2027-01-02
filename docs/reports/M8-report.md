@@ -203,7 +203,7 @@ Maps 222 and 3333 lose blue science for an hour or more in nearly every version.
 178 games since 2026-12-29 (`re-runs/probes/m8/takeblue.py`, `takeblue2.py`, `joinsearch.py`; what a row can give is estimated from its machines and direct suppliers only): 10 such joins on red circuits by 480 min with blue running, in 8 games on 3 maps (222, 3333, 8080808), all 10 during a search. Blue science, hour before to hour after: median 16.5 to 8.5/min; it fell by a third or more in 7 of 10.
 For all items there were 287 joins to a supplier already short, 115 of them during a search. The other 172 are not explained yet.
 
-## B659 built: a producer that feeds something stays (2027-01-01, `proto/keep-feeding`, not merged)
+## B659 built: a producer that feeds something stays (2027-01-01, `proto/keep-feeding`, merged the same day: user, in-session "The rest is fine")
 
 `relocateSealed` leaves a walled-in producer standing when a built belt or pipe of it reaches a module that runs, or the crew takes from its chest; it bans the one failed feed (`providerNoTap`) and ends the hold on the module. The design leaves out a surplus burner whose gas feed is banned. Based on `m8-fast-blue`. Type check, T1 95/95, T2 456/456. Outside review (DeepSeek) of `f68891bb..HEAD` in two rounds; from the first: the ban is set here too, the hold ends, a consumer being grown counts; from the second: only a connection that failed the plan is banned. No new number. No games of its own yet: 6 such tear-downs were found in 1,015 kept logs, so a few games would most likely not show it.
 
@@ -226,6 +226,7 @@ For all items there were 287 joins to a supplier already short, 115 of them duri
 
 - **Trains (P157): "Yes, few pieces":** a mine gets a train when that takes fewer pieces to build than a belt, even if it costs more iron.
 - **P159 (`proto/one-mine`): to be played on seeds 222, 3333 and 44444 once `joint158` has ended ("Go ahead", after the estimate).** Playing since 2027-01-01, 19:55.
+- **Roboports: 0.5 a minute is booked, "but check usage"** (P162). **"The rest is fine":** B659 merged without games of its own; a working module also stays when only a new input cannot get in (design to be shown first); `m8-fast-blue` pushed.
 - Baseline `base152` (before P152, P153, B658) is complete: 30/min held at 649 (222), 534 (3333) and 720 min (44444).
 - **B659, B660/P162: "yes" (given in the M7 clean-up thread, checked there):** a module that still feeds something stays when only a new connection cannot get out; roboport circuits are booked in the plan and roboports go up only as fast as that allows.
 - **B658 merged 2027-01-01** under the approval below. `field658`: 30/min held at 330 min on seed 222 (649 before) and 334 on 44444 (not at 670 before); 1 and 3 oil fields. One game a map.
