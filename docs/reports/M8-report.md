@@ -249,6 +249,22 @@ Seed 3333, 2-8 blue/min from 250 to 340 min:
 
 **Approved to build and replay on the same three maps (user, in-session 2027-01-01): "yes, and you should overhaul the mines. strive to have not more than two mines for each type of ore. that is pretty normal gameplay."** At most two mines an ore is an aim, not a hard limit. The fix it was said to: P159 is not merged as it is. What is over one belt is taken from a built mine of that ore with room; where none has room, the same mine gets a second output belt, not a second mine.
 
+## `wait161` is complete; `mine159` on 3333; P163 queued (2027-01-01)
+
+| Seed | `base152` | `field658` (B658) | `wait161` (B658, P161) | `mine159` (P152, P156, P158, B658, P159) |
+|---|---|---|---|---|
+| 222 | 649 | 330 | 330 | 400 |
+| 3333 | 534 | not played | 349 | 387 |
+| 44444 | 720 | 334 | 334 | playing |
+
+Minutes until 30 blue/min is held, one game a map. P161 changed nothing measurable on the two maps with a game to compare it with: 222 played the
+same game, 44444 ended at the same minute.
+
+P163 (mines overhauled) is on `proto/two-mines` (`62cfb547`); its section of the report is on that branch. Type check clean, T1 96/96 files (three
+tests changed or added for the new rule), T2 456/456. Outside review (DeepSeek) of `62cfb547`: 4 points, no change: a mine placed at 14/s is booked for
+14/s from the moment it is placed (B641); the lane size is one belt lane, as meant; the other two concern plans and mines in old saves. Games
+`mines163` start when `mine159` ends, before `wide160`.
+
 ## Open from M7
 
 - The two-faction games `full31-two` passed 3/3 (M7 report). Older recordings of worktree `re-alarm` are now in `re-runs`.
