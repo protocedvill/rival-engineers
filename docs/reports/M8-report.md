@@ -310,7 +310,15 @@ On 222 blue is at 9-25/min from 230 to 320 min; one plastic row (54/min) limits 
 
 P163 opens fewer mines but still small ones. Mines opened by 350 min (222 / 3333): 24 / 19, against 29 / 28 in `mine159` and 27 / 34 in `joint158`; of these
 12 / 7 gave 2/s or less when first seen. On 222 all but two started at 6/s or less, and a need 0.04/s over a 4/s mine plans another mine. So extra places open
-while the ones in use give half of what they could. Not traced: why those 4/s mines cannot grow.
+while the ones in use give half of what they could.
+
+**Why small mines cannot grow (2027-01-02, traced by resuming two saves with extra log lines):** a mine is planned for its whole patch, up to a belt's worth of
+drills. If one tile of that plan lies on a neighbour's margin, a claim or a cliff, the whole plan was dropped and the mine stayed a strip of 1 to 8
+drills that soon has no room. 16 of the 23 iron mines on 222 and 44444 were such strips.
+
+**Changed on `proto/two-mines` (`9c296440`; part of the overhaul approved 2027-01-01):** the mine takes the largest part of the plan around its place that fits. No
+new number. One replay (`rx12-seed3088988`, a crowded start) had to be pinned to another router weight: at the default weights it is not routed with the larger
+stone mine. Under five rip-up limits, the default 3 included, it is routed in 2 cases with the change and in 1 without.
 
 ## Open from M7
 
