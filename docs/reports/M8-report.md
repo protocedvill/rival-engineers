@@ -439,6 +439,14 @@ User, in-session 2027-01-02: **"can you fix the mine overhaul. Get it to a worki
   while new ground is still being scanned.
 - T1 95/95, T2 458/458. Games `oil168b` (222, 3333, 44444) started 2027-01-02; compare with `ports167`.
 
+### `wide160` is complete: 615, 366, never; a cut ore line (2027-01-02, B667)
+
+- 44444 never held 30/min in 960 min. Red science stood still from about 450 min: its copper smelter's ore line was cut when a worn-out mine was replaced at 277 min. This is a fault of the line hand-over, in every
+  version, not of the wide searches (P160). So this game does not judge P160.
+- **Proposed (not approved):** the long undergrounds are marked on the pieces themselves, as pieces of a faster belt already are (P101), instead of on the whole line. Every hand-over, upgrade and tunnel then keeps them by the
+  rule that exists. No new rule, no number.
+- `split164` is complete too: 407, 419, 385 min.
+
 ## Magic numbers for the user
 
 | Name | Where | Value | Why | Setting? |
