@@ -190,7 +190,7 @@ For all items there were 287 joins to a supplier already short, 115 of them duri
 
 ## B659 built: a producer that feeds something stays (2027-01-01, `proto/keep-feeding`, not merged)
 
-`relocateSealed` leaves a walled-in producer standing when a built belt or pipe of it reaches a module that runs, or the crew takes from its chest; it bans the one failed feed (`providerNoTap`) and ends the hold on the module. The design leaves out a surplus burner whose gas feed is banned. Based on `m8-fast-blue`. Type check, T1 95/95, T2 456/456. Outside review (DeepSeek) of `f68891bb..HEAD` in two rounds; from the first: the ban is set here too, the hold ends, a consumer being grown counts. No new number. No games of its own yet: 6 such tear-downs were found in 1,015 kept logs, so a few games would most likely not show it.
+`relocateSealed` leaves a walled-in producer standing when a built belt or pipe of it reaches a module that runs, or the crew takes from its chest; it bans the one failed feed (`providerNoTap`) and ends the hold on the module. The design leaves out a surplus burner whose gas feed is banned. Based on `m8-fast-blue`. Type check, T1 95/95, T2 456/456. Outside review (DeepSeek) of `f68891bb..HEAD` in two rounds; from the first: the ban is set here too, the hold ends, a consumer being grown counts; from the second: only a connection that failed the plan is banned. No new number. No games of its own yet: 6 such tear-downs were found in 1,015 kept logs, so a few games would most likely not show it.
 
 ## Mines: one patch, one mine (measured 2027-01-01; P159 approved to build and try: user, in-session "Yup sounds like the correct fix. Go ahead.")
 
