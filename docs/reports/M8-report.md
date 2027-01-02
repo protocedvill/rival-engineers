@@ -305,6 +305,9 @@ planning (43 and 47 against 41).
 (222 / 3333): iron 4 / 2 at 180 min and 5 / 3 at 300; coal 2 / 2 and 4 / 2; copper 1 / 1 at both; stone 1 / 3 at both. The aim of two is not met for iron.
 On 222 the iron mines carry 30/s of the 61/s they could at 300 min, on 3333 23 of 69.
 
+On 3333 blue science stood still from 290 to 330 min (B662): old mines were taken down when their replacements were built, before the new ore arrived.
+On 222 blue is at 9-25/min from 230 to 320 min; one plastic row (54/min) limits red circuits to about 27/min until plastic rises at 300 min.
+
 ## Open from M7
 
 - The two-faction games `full31-two` passed 3/3 (M7 report). Older recordings of worktree `re-alarm` are now in `re-runs`.
