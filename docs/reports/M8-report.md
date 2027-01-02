@@ -399,6 +399,17 @@ User, in-session 2027-01-02: **"can you fix the mine overhaul. Get it to a worki
 - No new number: "room" is `factory-min-top-up`, as for standing suppliers.
 - Probe: `re-runs/probes/m8/wayout/` (`run.py`, `an.py`). Commit `78c44d92`; typecheck clean, T1 95/95 files, T2 456/456. Games: `wayout166` on 222, 3333, 44444, one at a time (memory); compare with `field658` / `wait161` / `pace162`.
 
+### P167 built: no output against a cliff (2027-01-02, `proto/port-ground`, B666)
+
+- On top of P166. A module on a fixed spot needs two usable tiles straight out of each port, as any other placement (D34). The oil field's output goes on the side that has them and keeps the most wells, the east before
+  the others; a field of an older save keeps its port. The way-out check (P150, P166) covers pipes: from the port, or from beside any plain pipe of its lines.
+- Replayed on the 1,462 plans against P166: the same belts and work; 7 more plans fail, all on 222 and 44444: fields recorded with their output at the cliff (two looked at one by one). In a game the field's generator
+  is asked first and takes another side.
+- Found by a test: `laneWayOut` mistook tiles more than 32,768 from the origin (negative keys) for the end of its search. Fixed.
+- Outside review (DeepSeek, `out/p167.diff`): fixed from it: a new side could cost wells; a field of an older save could get another port; undergrounds of lifted lines still stood in the way. Not changed: undergrounds of
+  a kept pipe lane are not reserved (the lane is checked again after every round), and other ports' lanes block a pipe's.
+- No new number. T1 95/95 files; T2 457/457 on the version before the review's fixes, run again on the final one before the games `ports167` (222, 3333, 44444) start.
+
 ### First results of P164 (2027-01-02)
 
 - `split164` on 222: 30/min held at 407 min; the same map took 330 without it (`field658`, `wait161`, `pace162`). Blue science was automated at 296 instead of 241. One map.
