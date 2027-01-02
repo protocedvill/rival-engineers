@@ -437,7 +437,7 @@ User, in-session 2027-01-02: **"can you fix the mine overhaul. Get it to a worki
 - The same test covers every resource: each mine counts only while its own ore lasts. No tuning number was added. It costs 0.05-0.4 s of computing every 5 game-min (timed while nine games ran on the machine).
 - Outside review: two rounds (`proto/port-ground..proto/search-early`). Fixed from the first: mines were judged by their summed ore; a wrong pole type for the trial field. The second round's four points were checked and changed nothing; one is watched in the games: the last stage's design is made again on each pass
   while new ground is still being scanned.
-- T1 95/95, T2 458/458. Games `oil168` (222, 3333, 44444) started 2027-01-02; compare with `ports167`.
+- T1 95/95, T2 458/458. Games `oil168b` (222, 3333, 44444) started 2027-01-02; compare with `ports167`.
 
 ## Magic numbers for the user
 
