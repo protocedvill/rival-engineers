@@ -301,12 +301,16 @@ planning (43 and 47 against 41).
   in `mine159`, where it was first tried only after green science ran.
 - Not traced: why the design makes one large green goal there. One map, two games. No fix proposed yet.
 
-`mines163` so far: 30/min held at 357 min on 3333 (`mine159` 387, `joint158` 516); 222 still playing, 44444 started. Mining sites an ore
+`mines163` so far: 30/min held at 381 min on 222 (`mine159` 400, `joint158` 379) and 357 on 3333 (387, 516); 44444 still playing. Mining sites an ore
 (222 / 3333): iron 4 / 2 at 180 min and 5 / 3 at 300; coal 2 / 2 and 4 / 2; copper 1 / 1 at both; stone 1 / 3 at both. The aim of two is not met for iron.
 On 222 the iron mines carry 30/s of the 61/s they could at 300 min, on 3333 23 of 69.
 
 On 3333 blue science stood still from 290 to 330 min (B662): old mines were taken down when their replacements were built, before the new ore arrived.
 On 222 blue is at 9-25/min from 230 to 320 min; one plastic row (54/min) limits red circuits to about 27/min until plastic rises at 300 min.
+
+P163 opens fewer mines but still small ones. Mines opened by 350 min (222 / 3333): 24 / 19, against 29 / 28 in `mine159` and 27 / 34 in `joint158`; of these
+12 / 7 gave 2/s or less when first seen. On 222 all but two started at 6/s or less, and a need 0.04/s over a 4/s mine plans another mine. So extra places open
+while the ones in use give half of what they could. Not traced: why those 4/s mines cannot grow.
 
 ## Open from M7
 
