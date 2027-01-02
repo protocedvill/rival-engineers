@@ -496,6 +496,10 @@ test("B659: a producer feeds something while a built belt of it reaches a built 
   eq(feedsBuilt(g, "oil"), false, "no pipe yet")
   e.builtTick = 10
   eq(feedsBuilt(g, "oil"), true, "a working consumer")
+  g.nodes["plastic"].lifecycle = "building"
+  eq(feedsBuilt(g, "oil"), false, "a consumer not built yet")
+  g.nodes["plastic"].builtTick = 5
+  eq(feedsBuilt(g, "oil"), true, "one that runs while it grows")
   eq(feedsBuilt(g, "plastic"), false, "what it is fed by does not count")
   g.nodes["plastic"].crew = 0.1
   eq(feedsBuilt(g, "plastic"), true, "the crew's chest does")

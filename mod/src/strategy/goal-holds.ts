@@ -388,12 +388,12 @@ function heldEdge(e: { from: string; to: string; toPort?: string }, held: Record
 
 /**
  * B659 (user, in-session 2027-01-01: "yes", to keep a module that is still feeding something when only a new connection
- * can't get out): whether built producer `id` has a built belt or pipe to a built module, or a chest the crew takes from.
+ * can't get out): whether built producer `id` has a built belt or pipe to a module that runs, or a chest the crew takes from.
  * `full31-two` seed 3333, 490 min: a refinery was torn down for a gas burner's pipe while it fed a plastic plant.
  */
 export function feedsBuilt(graph: LG.LogicalGraph, id: string): boolean {
   if (LG.crewTakes(graph.nodes[id]) > 0) return true
-  return LG.edgesFrom(graph, id).some((e) => e.kind === "belt" && e.builtTick !== undefined && graph.nodes[e.to]?.lifecycle === "built")
+  return LG.edgesFrom(graph, id).some((e) => e.kind === "belt" && e.builtTick !== undefined && LG.runs(graph.nodes[e.to]))
 }
 
 /** B291: why a spec waits for a walled-in module (`sealHeld`), if one feeds it or is fed by it. */

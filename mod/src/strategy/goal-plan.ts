@@ -456,7 +456,7 @@ export function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
     if (moved !== undefined) {
       transitionGoal(g, "failed")
       g.deferred = true
-      g.reason = `replan after relocating ${moved}: ${g.reason}`
+      g.reason = `replan after ${moved}: ${g.reason}`
       return
     }
     // B585 (`full10` seed 3333, 5.5-6 h): its move waits for another goal, so this one waits too (B291 held new goals only:
@@ -973,7 +973,7 @@ function markSealedNoFeed(ctx: Ctx, evidence: PlanEvidence[], g: FactoryGoal): v
  * another goal builds a connection to or from the module: until then the goals that need the port wait (`sealHolds`).
  * A producer that feeds something stays (B659): the failed feed is banned (`providerNoTap`), so the design gives the
  * consumer another supplier.
- * Returns the relocated role.
+ * Returns what was done, for the goal's reason.
  */
 function relocateSealed(ctx: Ctx, g: FactoryGoal, evidence: PlanEvidence[]): string | undefined {
   const f = ctx.f
@@ -1000,6 +1000,9 @@ function relocateSealed(ctx: Ctx, g: FactoryGoal, evidence: PlanEvidence[]): str
     }
     if (s.side === "output" && GH.feedsBuilt(f.graph, n.id)) {
       log(`[rival-engineers] faction ${ctx.faction.name}: ${n.role} (${n.id}) has its ${s.port.port} output lane walled in (goal ${g.id}: ${s.subject}) but feeds others: it stays, and the consumer gets another supplier (B659)`)
+      GH.dropHolds(f, n.role)
+      // Review: not every failure that brings this proof has banned the feed by now (`failure-rules.ts`).
+      for (const e of g.edges) if (e.role === s.subject && e.from === n.role && CS.add((f.constraints ??= {}), "providerNoTap", CS.feedKey(e.from, e.to, e.toPort))) return `banning ${s.subject}`
       continue
     }
     if (s.side === "output") {
@@ -1008,7 +1011,7 @@ function relocateSealed(ctx: Ctx, g: FactoryGoal, evidence: PlanEvidence[]): str
       if (consumer !== undefined) (f.coPlan ??= {})[n.role] = consumer
     }
     FU.relocate(ctx, n, `B57 ${n.role}`, `has its ${s.port.port} ${s.side} lane walled in (goal ${g.id}: ${s.subject})`)
-    return n.role
+    return `relocating ${n.role}`
   }
   return undefined
 }
