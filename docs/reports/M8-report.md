@@ -320,6 +320,15 @@ drills that soon has no room. 16 of the 23 iron mines on 222 and 44444 were such
 new number. One replay (`rx12-seed3088988`, a crowded start) had to be pinned to another router weight: at the default weights it is not routed with the larger
 stone mine. Under five rip-up limits, the default 3 included, it is routed in 2 cases with the change and in 1 without.
 
+## `wide160` on 3333, and the mall on 222 (2027-01-02)
+
+- **P160 (wide searches), seed 3333:** 30/min held at 366 min against 387 in `mine159` (the same code without P160; both games run alike up to blue science). The
+  oil search took 78 game-min instead of 88. One map so far.
+- **`mines163b` (P163 with part mines, `c371753f`), still playing:** iron sites at 300 min 4 on 222 and 2 on 3333 (5 and 3 in `mines163`). On 222, 3 of the 22 mines
+  opened by then are strips (8 of 21 in `mines163`), on 3333 5 of 21 (7 of 19). So the count of mines did not fall. Copper has one site, coal 3 and 2, stone 3 and 3.
+- **Mall on 222 at 96 min** (69 in `mines163`, 91 in `pace162`): first tried at about 53 min, it waited for the iron belt of a goal that was done at 73 min. It was tried
+  again only at 92 min. In between its second iron smelter was being grown. That this growth held it is likely, not confirmed.
+
 ## Open from M7
 
 - The two-faction games `full31-two` passed 3/3 (M7 report). Older recordings of worktree `re-alarm` are now in `re-runs`.
