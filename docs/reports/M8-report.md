@@ -352,6 +352,8 @@ stone mine. Under five rip-up limits, the default 3 included, it is routed in 2 
 - Approved, to run: a fresh full set on the current code after that; it is also the true M8 baseline.
 - Open bugs: `docs/BUGS.md`.
 
+`mines163b` on 3333: 30/min held at 639 min (`mines163` 357). With part mines all three maps do worse than without: 521 / 639 / stopped, against 381 / 357 / 318.
+
 ### `mines163b` on 44444: stopped at 130 min (2027-01-02)
 
 Eight plans in a row failed: no path for the steel belt into the engine row. The harness stops a game there. The steel smelter's output is walled in, and it is not moved because it
