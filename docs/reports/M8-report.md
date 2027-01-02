@@ -188,6 +188,10 @@ Maps 222 and 3333 lose blue science for an hour or more in nearly every version.
 178 games since 2026-12-29 (`re-runs/probes/m8/takeblue.py`, `takeblue2.py`, `joinsearch.py`; what a row can give is estimated from its machines and direct suppliers only): 10 such joins on red circuits by 480 min with blue running, in 8 games on 3 maps (222, 3333, 8080808), all 10 during a search. Blue science, hour before to hour after: median 16.5 to 8.5/min; it fell by a third or more in 7 of 10.
 For all items there were 287 joins to a supplier already short, 115 of them during a search. The other 172 are not explained yet.
 
+## B659 built: a producer that feeds something stays (2027-01-01, `proto/keep-feeding`, not merged)
+
+`relocateSealed` leaves a walled-in producer standing when a built belt or pipe of it reaches a module that runs, or the crew takes from its chest; it bans the one failed feed (`providerNoTap`) and ends the hold on the module. The design leaves out a surplus burner whose gas feed is banned. Based on `m8-fast-blue`. Type check, T1 95/95, T2 456/456. Outside review (DeepSeek) of `f68891bb..HEAD` in two rounds; from the first: the ban is set here too, the hold ends, a consumer being grown counts. No new number. No games of its own yet: 6 such tear-downs were found in 1,015 kept logs, so a few games would most likely not show it.
+
 ## Mines: one patch, one mine (measured 2027-01-01; P159 approved to build and try: user, in-session "Yup sounds like the correct fix. Go ahead.")
 
 `probes/m8/mineuse.py`, built mines at 300 min. "Beside another" is within 8 tiles of a mine of the same ore, taken as the same patch.
