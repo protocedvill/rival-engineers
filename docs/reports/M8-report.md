@@ -417,6 +417,11 @@ User, in-session 2027-01-02: **"can you fix the mine overhaul. Get it to a worki
 - **Both wait for plastic.** The first oil field feeds one plastic plant (54/min). In `field658` a second plant got the field's last 1,359 crude/min (it asks for 1,200); in these two 1,100-1,300 stayed unused (why is
   not traced) and the next, larger plant waited for a second oil field. That field had been built against a cliff (B666) and was planned again: its petroleum came at ~390 min. So the two rules are not shown to be the cause.
 
+### The mine overhaul's first full game (`mines163c`, 3333, 2027-01-02)
+
+- 30/min held at 386 min (the same map: 349 to 542 in the versions without it). No stop. Mines at 340 min: iron 9 in 4 places, copper 2 in 1, coal 4 in 2, stone 1. Without it (`wait161`, `wide160`, `pace162`, `split164`):
+  iron 12-17 in 6-7 places, coal 4-6 in 4-5. Iron and the user's "not more than two mines for each type of ore" are still apart: 4 places. 222 and 44444 are playing.
+
 ## Magic numbers for the user
 
 | Name | Where | Value | Why | Setting? |
