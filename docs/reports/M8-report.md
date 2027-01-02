@@ -435,7 +435,9 @@ User, in-session 2027-01-02: **"can you fix the mine overhaul. Get it to a worki
 - The search for more oil now starts when the first field cannot give what the last stage's design would ask for today. On saves of `joint158` at 120 min it starts at 125 min on 3333 (was 180) and 121 on 222 (was 198); 44444 needs none. On 222 the
   first outpost showed a field of 240/s.
 - The same test covers every resource: each mine counts only while its own ore lasts. No tuning number was added. It costs 0.05-0.4 s of computing every 5 game-min (timed while nine games ran on the machine).
-- Outside review: two rounds (`proto/port-ground..proto/search-early`). Fixed from the first: mines were judged by their summed ore; a wrong pole type for the trial field.
+- Outside review: two rounds (`proto/port-ground..proto/search-early`). Fixed from the first: mines were judged by their summed ore; a wrong pole type for the trial field. The second round's four points were checked and changed nothing; one is watched in the games: the last stage's design is made again on each pass
+  while new ground is still being scanned.
+- T1 95/95, T2 458/458. Games `oil168` (222, 3333, 44444) started 2027-01-02; compare with `ports167`.
 
 ## Magic numbers for the user
 
