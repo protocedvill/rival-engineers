@@ -2035,6 +2035,14 @@ test("B336: a complex run for lubricant burns its surplus petroleum as solid fue
   const fuel = d.edges.find((e) => e.from === "solid-fuel>oil-complex~2>burner")
   eq(fuel?.to, "oil-complex~2>burner", "the fuel goes to the block")
   eq(fuel?.item, "solid-fuel", "as solid fuel")
+  // B659: the complex has no way out for the burner's pipe; once it stands connected it stays planned.
+  const gasPort = `${row!.role}.${pet[0].toPort}`
+  const blocked = { [`oil-complex~2=>${gasPort}`]: true }
+  const shut = design(ctx({ ...base, providerCaps: both, sharing: { keep: {}, spare: {}, blocked } }), { item: "electric-engine-unit", perSecond: 0.1 })
+  ok(!shut.nodes.some((n) => string.find(n.role, ">burner", 1, true)[0] !== undefined), "no route for its gas: no burner")
+  ok(shut.nodes.some((n) => n.role === "oil-complex~2"), "the complex stays")
+  const fed = design(ctx({ ...base, providerCaps: both, sharing: { keep: { [`petroleum-gas@${row!.role}@${pet[0].toPort}`]: "oil-complex~2" }, spare: {}, blocked } }), { item: "electric-engine-unit", perSecond: 0.1 })
+  ok(fed.nodes.some((n) => n.role === row!.role), "one that is connected stays")
   // Without the recipe nothing changes (B193's design), and a complex that only makes petroleum gets no burner.
   const plain = design(ctx({ ...base, enabled: { ...enabled, "solid-fuel-from-petroleum-gas": false }, providerCaps: both }), { item: "electric-engine-unit", perSecond: 0.1 })
   ok(!plain.nodes.some((n) => string.find(n.role, ">burner", 1, true)[0] !== undefined), "no recipe: no burner")

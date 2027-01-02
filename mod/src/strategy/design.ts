@@ -17,6 +17,7 @@
 //    clusters (parallel routes need parallel port pairs, i.e. module copies). A short producer gets parallel copies
 //    for its own item where the layout can merge feeds.
 
+import { feedKey } from "./constraints"
 import { CREW, CREW_PORT } from "./crew-stock"
 import { ProtoFacts, RecipeFacts } from "../modules/facts"
 import { encodeWells } from "../modules/generators"
@@ -2271,6 +2272,11 @@ function addSurplusBurner(w: Walk, oilRole: string, fromPort: string, fluid: str
   // Never `w.short`: an undersized burner only burns less, and a short walk splits the whole target into clusters.
   const chemUtil = chem.capacity > EPS ? math.min(1, fuelRate / chem.capacity) : 1
   const chemInputs = inputPorts(chem.def, chemUtil)
+  // B659: no other supplier can take the surplus of this complex; without a way out for its pipe there is no burner.
+  const shared = ctx.sharing
+  for (const p of chemInputs) {
+    if (p.item === fluid && shared?.blocked?.[feedKey(oilRole, chemRole, p.port)] === true && shared.keep[`${fluid}@${chemRole}@${p.port}`] !== oilRole) return
+  }
   w.nodes.push({ role: chemRole, kind: "module", generator: "chem-row", params: chem.params, def: chem.def, item: fuel, need: fuelRate, capacity: chem.capacity, inputs: chemInputs, powerW: powerOf(chem.def.rates.inputs) * chemUtil, cluster: w.cluster })
   for (const p of chemInputs) if (p.item === fluid) w.edges.push(edge(w, oilRole, fromPort, { item: fluid, rate, to: chemRole, toPort: p.port }))
   let burn = 0

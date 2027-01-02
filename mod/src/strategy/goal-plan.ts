@@ -971,6 +971,8 @@ function markSealedNoFeed(ctx: Ctx, evidence: PlanEvidence[], g: FactoryGoal): v
  * (as P36 / B51: deconstructed, out of the layout and graph; the design plans it again). M7d.5: the same for a built
  * provider's output: a later fixed route or a tree at the port can wall it in, and the consumer is innocent. Not while
  * another goal builds a connection to or from the module: until then the goals that need the port wait (`sealHolds`).
+ * A producer that feeds something stays (B659): the failed feed is banned (`providerNoTap`), so the design gives the
+ * consumer another supplier.
  * Returns the relocated role.
  */
 function relocateSealed(ctx: Ctx, g: FactoryGoal, evidence: PlanEvidence[]): string | undefined {
@@ -994,6 +996,10 @@ function relocateSealed(ctx: Ctx, g: FactoryGoal, evidence: PlanEvidence[]): str
       log(`[rival-engineers] faction ${ctx.faction.name}: ${n.role} (${n.id}) has its ${s.port.port} ${s.side} lane walled in; relocation waits for goal ${busy} (B57)`)
       // B291: goals that need the port wait for that goal instead of failing again.
       ;(f.sealHolds ??= {})[s.side === "output" ? n.role : CS.portKey(n.role, s.port.port)] ??= { goal: busy, tick: ctx.tick }
+      continue
+    }
+    if (s.side === "output" && GH.feedsBuilt(f.graph, n.id)) {
+      log(`[rival-engineers] faction ${ctx.faction.name}: ${n.role} (${n.id}) has its ${s.port.port} output lane walled in (goal ${g.id}: ${s.subject}) but feeds others: it stays, and the consumer gets another supplier (B659)`)
       continue
     }
     if (s.side === "output") {
