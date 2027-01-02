@@ -422,6 +422,14 @@ User, in-session 2027-01-02: **"can you fix the mine overhaul. Get it to a worki
 - 30/min held at 386 min (the same map: 349 to 542 in the versions without it). No stop. Mines at 340 min: iron 9 in 4 places, copper 2 in 1, coal 4 in 2, stone 1. Without it (`wait161`, `wide160`, `pace162`, `split164`):
   iron 12-17 in 6-7 places, coal 4-6 in 4-5. Iron and the user's "not more than two mines for each type of ore" are still apart: 4 places. 222 and 44444 are playing.
 
+### Plastic waits for the second oil field (2027-01-02)
+
+- `supplier165` 3333: 30/min at 450 min, `split164` 3333: 419, though blue science was automated at 188 and 183. In both, and in `supplier165` / `split164` 222, the one plastic plant makes 54/min from about 200 min until the second starts
+  at about 350-390. 54 plastic give 27 advanced circuits, enough for 18 blue/min; 30 need 90. The advanced-circuit row stands grown to 75/min and lacks plastic 53-66% of the time.
+- The second plant waits for a new oil field on 3333. The search started at 215, 203 and 225 min (`supplier165`, `split164`, `mines163c`): when the design first asked for the last stage's plastic. It took 112 and 120 min in the first two, over four
+  outposts. Plastics were researched at 121-141 min, and what 30 blue/min needs was known then. Proposed: P168.
+- On 222 the second field was known but built against the cliff (B666), or its first search was held by one for stone.
+
 ## Magic numbers for the user
 
 | Name | Where | Value | Why | Setting? |
