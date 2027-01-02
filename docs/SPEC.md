@@ -1328,7 +1328,7 @@ M7 plan proposals (2026-10-30; the user decided D72–D79 in-session and approve
 - **P166, the way out of a supplier is checked in every plan, for every output (proposed by the agent 2027-01-02; approved to build on its own branch and play on the three maps: user, in-session 2027-01-02: "Yes, go ahead"; completes P150; B665).** (a) The modules a plan places itself are checked
   like standing ones: each output with room for another consumer, after every change of its belts. When moving the belts does not open it, the module is placed somewhere else, as one whose
   belt finds no path is today (at most twice). (b) A growth is checked by the same rule: the form that closes a supplier in is taken only when there is no other. P150 left growths out because they were
-  planned in one go; they are planned in steps since B648. For every module and item. No new number.
+  planned in one go; they are planned in steps since B648. For every module and item. No new number. **Built on `proto/way-out-all`, not merged:** where no move helps or the plan would fail for it, the plan from before the move is taken. Measurements in the M8 report.
 - **P165, a supplier goes only once its successor delivers (proposed by the agent 2027-01-02; approved to build and play on the three maps: user, in-session 2027-01-02: "go ahead"; B662).** A mine
   or row that is replaced keeps working, belts and all, until the new one's goods arrive at its consumers at the booked rate. Before, it was taken down when the new one counted as built (D76). The
   same for every item. **Built on `proto/supplier-delivers`:** each port it feeds needs a new supplier whose goods have had the time to arrive and which was

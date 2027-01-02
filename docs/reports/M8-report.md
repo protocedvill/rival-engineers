@@ -386,6 +386,23 @@ User, in-session 2027-01-02: **"can you fix the mine overhaul. Get it to a worki
   records of sharers on their own; P164 left out lines that join a joining line. Not changed: the shared-mine booking (B663) and the kept priority (see SPEC P164). The fixes were not reviewed again.
 - No new tuning number: P164 uses `measure-probe-slots` and `measure-probe-ticks`, and compares whole items.
 
+### P166 built: a supplier keeps a way out (2027-01-02, `proto/way-out-all`, B665)
+
+- **Plans:** after every round of belts the outputs in use of the modules a plan places itself are checked too, where the module has room for more (its full size less what the plan takes of it). If moving the plan's
+  own belts does not open an output, its module is placed elsewhere (at most twice, as `tryReplace`); if that fails or helps nothing, the plan from before the move is taken. The plan is never lost for it.
+- **Growths** go by the same rule: one that walls in a supplier with room is taken only when no other way to grow is found. The check is spread over several calls, one module at a time (B648).
+- **Replayed on 1,462 recorded plans (21 games, first 72 each), old against new:** outputs of new suppliers with room left without a way out, in finished plans: **57 -> 5**. Failed plans 90 -> 90.
+  Belts of the plans 282,900 -> 286,500 tiles (+1.3%), planning work +2%. 38 plans moved a module for it; now and then that costs a long belt (16 -> 259 tiles, 7 -> 506 in the worst cases). The steel smelter of
+  `mines163b` 44444 g22 (n36) gets its way out, with 875 tiles of belt instead of 1,346. Growths cannot be replayed from the recordings; only the games show those.
+- Outside review (DeepSeek, `out/p166.diff` on `e3b27f90`): fixed from it: the plan kept to fall back on shared tables with the one being planned; a growth's check could be matched to another size of the same
+  growth; a mark for an unfinished check could stay. Not changed: a module already moved twice because its belts found no path stays where it is, walled in or not (as approved: at most twice).
+- No new number: "room" is `factory-min-top-up`, as for standing suppliers.
+- Probe: `re-runs/probes/m8/wayout/` (`run.py`, `an.py`). Commit `78c44d92`; typecheck clean, T1 95/95 files, T2 456/456. Games: `wayout166` on 222, 3333, 44444, one at a time (memory); compare with `field658` / `wait161` / `pace162`.
+
+### First results of P164 (2027-01-02)
+
+- `split164` on 222: 30/min held at 407 min; the same map took 330 without it (`field658`, `wait161`, `pace162`). Blue science was automated at 296 instead of 241. Not traced yet; one map.
+
 ## Magic numbers for the user
 
 | Name | Where | Value | Why | Setting? |
