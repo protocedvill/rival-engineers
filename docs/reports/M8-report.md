@@ -305,7 +305,7 @@ planning (43 and 47 against 41).
 (222 / 3333): iron 4 / 2 at 180 min and 5 / 3 at 300; coal 2 / 2 and 4 / 2; copper 1 / 1 at both; stone 1 / 3 at both. The aim of two is not met for iron.
 On 222 the iron mines carry 30/s of the 61/s they could at 300 min, on 3333 23 of 69.
 
-On 3333 blue science stood still from 290 to 330 min (B662): old mines were taken down when their replacements were built, before the new ore arrived.
+On 3333 blue science stood still from 290 to 330 min (B662): an iron mine shared by two lines was taken down when the first had its replacement; the second stood without ore.
 On 222 blue is at 9-25/min from 230 to 320 min; one plastic row (54/min) limits red circuits to about 27/min until plastic rises at 300 min.
 
 P163 opens fewer mines but still small ones. Mines opened by 350 min (222 / 3333): 24 / 19, against 29 / 28 in `mine159` and 27 / 34 in `joint158`; of these
@@ -333,7 +333,7 @@ stone mine. Under five rip-up limits, the default 3 included, it is routed in 2 
 
 - **390-430 min, blue 18/min:** the engine rows make 45-60/min together, 27 are used; one feeds blue, another the pump and robot rows. Same pattern as B661; the belts were not measured here.
 - **450-470 min, blue 0:** the red-circuit row and the blue row were both being grown, and the plan had moved the red-circuit row's green circuits from the built row n35 to
-  n227, which was still being built. Nothing arrived from n35 meanwhile. It looks like B662 (the old source goes before the new one delivers) for a row instead of a mine.
+  n227, which was still being built. Nothing arrived from n35 meanwhile, though it still stood and was backed up: no supplier was taken down, so this is not B662.
   Whether the old belt was cut or only ran empty is not traced.
 - **3333, still playing at 530 min:** one plastic row (54/min) until 500 min. The oil search began at 259 min (191 in `mines163`) and took 85 min (60).
 - So part mines did what they were built for (fewer strips and iron sites), and both games are slower, for reasons that do not come from the ore. One game a map does not show
@@ -351,6 +351,16 @@ stone mine. Under five rip-up limits, the default 3 included, it is routed in 2 
 - Approved, to build: older growths pause during a new growth's one-minute turn (B650, `docs/BUGS.md`).
 - Approved, to run: a fresh full set on the current code after that; it is also the true M8 baseline.
 - Open bugs: `docs/BUGS.md`.
+
+### `mines163b` on 44444: stopped at 130 min (2027-01-02)
+
+Eight plans in a row failed: no path for the steel belt into the engine row. The harness stops a game there. The steel smelter's output is walled in, and it is not moved because it
+already feeds others; the plan was tried again unchanged each time. `mines163` held 30/min at 318 min on this map. What walled it in is not traced.
+
+### Shared mines are over-booked (B663, 2027-01-02)
+
+16 of 23 recorded games have two lines on one mine, and in all 16 its bookings are at some time above what it makes, unseen by the planner (up to 10.5/s on a
+1.5/s mine). Found while fixing B662. A fix is to be proposed.
 
 ## Magic numbers for the user
 
