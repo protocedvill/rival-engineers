@@ -227,6 +227,7 @@ For all items there were 287 joins to a supplier already short, 115 of them duri
 - **Trains (P157): "Yes, few pieces":** a mine gets a train when that takes fewer pieces to build than a belt, even if it costs more iron.
 - **P159 (`proto/one-mine`): to be played on seeds 222, 3333 and 44444 once `joint158` has ended ("Go ahead", after the estimate).** Playing since 2027-01-01, 19:55.
 - **Roboports: 0.5 a minute is booked, "but check usage"** (P162). **"The rest is fine":** B659 merged without games of its own; a working module also stays when only a new input cannot get in (design to be shown first); `m8-fast-blue` pushed.
+- **Walled-in inputs: nothing is built** (user, in-session 2027-01-01: "sure"). In 1,019 logs 229 working modules were taken down because an input was walled in; 226 were lab blocks, nearly all for the blue port. Since the lab ports stay open (B432, merged 2026-12-31) it happened in 4 of 147 games, and a lab block without blue packs cannot do blue research.
 - Baseline `base152` (before P152, P153, B658) is complete: 30/min held at 649 (222), 534 (3333) and 720 min (44444).
 - **B659, B660/P162: "yes" (given in the M7 clean-up thread, checked there):** a module that still feeds something stays when only a new connection cannot get out; roboport circuits are booked in the plan and roboports go up only as fast as that allows.
 - **B658 merged 2027-01-01** under the approval below. `field658`: 30/min held at 330 min on seed 222 (649 before) and 334 on 44444 (not at 670 before); 1 and 3 oil fields. One game a map.
