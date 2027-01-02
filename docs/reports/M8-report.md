@@ -448,6 +448,8 @@ User, in-session 2027-01-02: **"can you fix the mine overhaul. Get it to a worki
 - `split164` is complete too: 407, 419, 385 min.
 - B667's checks: T1 95/95, T2 456/456 before the review's fix. Outside review (`3d1f1551..proto/long-hop-kept`): one real fault, fixed (belts uncovered at an underground's entrance took the hop's tier). Lines already planned in an
   old save keep the old record; new games are not affected. No number added.
+  After that fix: T1 95/95, T2 456/456.
+- **Game `hop667`** (started 2027-01-02): `wide160` 44444 from its save of 180 min, the same code plus B667 (`proto/wide-hop-replay`). One line in that save already has long undergrounds in the old record (4 pieces near -715,652).
 - **`mines163c` (P163, latest) on 222: 30/min at 597 min**, later than `mines163` (381) and `mines163b` (521). Its second oil search took 149 min, and red circuits were short; the iron-plate belt into red science brought nothing for hours: the
   mall-first splitter (P135) gave its branch everything (B668). 44444 is playing.
 
