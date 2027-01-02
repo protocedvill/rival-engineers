@@ -267,7 +267,7 @@ tests changed or added for the new rule), T2 456/456. Outside review (DeepSeek) 
 
 ## All three `mine159` games are in; blue science loses its engine units to belts that are filling (2027-01-02, B661)
 
-`mine159` held 30/min at 400 (222), 387 (3333) and 497 min (44444). `pace162` (B658, B659, P162): 330 and 542, 44444 still playing.
+`mine159` held 30/min at 400 (222), 387 (3333) and 497 min (44444). `pace162` (B658, B659, P162) is complete: 330, 542 and 436.
 
 **Blue science stands at 20-27/min for an hour or more in four games, with enough engine units being made.** The row makes what the plan books
 (0.75/s made; booked 0.605 blue, 0.056 pumps, 0.05 robots). When the belt to the pump or robot row is connected, its splitter gives it half until it is full.
@@ -289,6 +289,19 @@ A belt with one lane in use holds 4 items a tile.
   three quarters of its own; in 396 a row of the blue chain is such a short one. This is an upper bound: a consumer that needs less than booked counts as short too.
 
 P164 (SPEC §11) is proposed for it: **not approved, nothing built.**
+
+## Why the mall comes late on 3333 with the mine branches (2027-01-02)
+
+Mall planned / built at 76 / 122 min in `mine159` and 90 / 105 in `mines163`, against 53 / 69 in `joint158` and `mall156`. On 222 it is not late in
+planning (43 and 47 against 41).
+
+- In `joint158` the first green-science goal has 4 modules and 7 belts, and the mall is planned right after it. In both mine branches green science is
+  one goal of 7-8 modules and 16-20 belts.
+- The mall wants to join belts that goal is still building, and the rule against that (B316) makes it wait: twice in `mines163` (min 73 to 90), once
+  in `mine159`, where it was first tried only after green science ran.
+- Not traced: why the design makes one large green goal there. One map, two games. No fix proposed yet.
+
+First count of sites with P163, two maps at 180 min: 3 an ore for iron, 2 for coal, 1 for copper, 2 for stone. The games are not at 30/min yet.
 
 ## Open from M7
 
