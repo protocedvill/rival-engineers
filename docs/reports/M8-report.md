@@ -233,6 +233,22 @@ For all items there were 287 joins to a supplier already short, 115 of them duri
 - **B658 merged 2027-01-01** under the approval below. `field658`: 30/min held at 330 min on seed 222 (649 before) and 334 on 44444 (not at 670 before); 1 and 3 oil fields. One game a map.
 - **B658 (`proto/field-limit`): "You can merge if it makes sense",** in reply to: if its two games show no flood of oil fields and nothing else gets worse.
 
+## Why `mine159` is slow (measured 2027-01-01, games still playing)
+
+Seed 3333, 2-8 blue/min from 250 to 340 min:
+
+- **Oil came late.** One plastic row (54/min) from 160 min on; the second needed a new oil field. The search ended at 289 min after 88 min of exploring (`wait161`: 204 min after 31; `joint158`: 335 after 156), and plastic passed 70/min at 350 min (250; 410).
+- **Roboports took the red circuits meanwhile (B660).** 250-340 min: 2,236 circuits used; 26 roboports took 1,170 (52%), 436 blue packs 654 (29%). P161 and P162 are aimed at this; `mine159` has neither.
+- Seed 222 (400 min): red circuits short of plastic again, 2-8 blue/min from 300 to 330 min.
+
+**P159 does not do what it was meant to** (`probes/m8/tinymine.py`, seeds 222 and 3333):
+
+- 57 mines of all ores were built against 59 in `joint158`; 29 of them are small strips (most 2 drills, 1/s) against 15. 23 of the 29 stand within 12 tiles of an older mine of the same ore. At no such moment was the older mine's belt booked full by its connections.
+- On 3333 the log shows where they come from: the design wants a little more from a mine than one belt carries (15.4 of 15/s, 14.4 of 14/s, 1.18 of 1/s), keeps the mine (B60) and plans a mine of its own for the rest. The large mine has claimed the patch, so the new one is a strip on what is left.
+- Not traced: why the mall on 3333 stood at 122 min (69 in `joint158`), and the same chain on 222.
+
+**Proposed, not approved:** do not merge P159 as it is. What is over one belt is taken from a built mine of that ore with room; where none has room, the same mine gets a second output belt, not a second mine.
+
 ## Open from M7
 
 - The two-faction games `full31-two` passed 3/3 (M7 report). Older recordings of worktree `re-alarm` are now in `re-runs`.
