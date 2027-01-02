@@ -322,6 +322,7 @@ stone mine. Under five rip-up limits, the default 3 included, it is routed in 2 
 
 ## `wide160` on 3333, and the mall on 222 (2027-01-02)
 
+- **P160 on 222: 30/min held at 615 min (`mine159` 400); why is not traced.**
 - **P160 (wide searches), seed 3333:** 30/min held at 366 min against 387 in `mine159` (the same code without P160; both games run alike up to blue science). The
   oil search took 78 game-min instead of 88. One map so far.
 - **`mines163b` (P163 with part mines, `c371753f`), still playing:** iron sites at 300 min 4 on 222 and 2 on 3333 (5 and 3 in `mines163`). On 222, 3 of the 22 mines
@@ -363,6 +364,14 @@ already feeds others; the plan was tried again unchanged each time. `mines163` h
 
 16 of 23 recorded games have two lines on one mine, and in all 16 its bookings are at some time above what it makes, unseen by the planner (up to 10.5/s on a
 1.5/s mine). Found while fixing B662. A fix is to be proposed.
+
+### P164 and P165 built and playing (2027-01-02)
+
+- **P165 `proto/supplier-delivers` (`55a29995`), games `supplier165`; P164 `proto/splitter-follows-plan` (`d6393313`), games `split164`.** Seeds 222, 3333, 44444, both from
+  `m8-fast-blue`; compare with `field658` / `wait161` / `pace162`. Typecheck clean, T1 95/95 files, T2 456/456 and 457/457.
+- Outside review (DeepSeek): the first versions (`out/p165.diff`, `out/p164.diff`, both on `eaf4f37c`). Fixed from it: P165 counted a belt nobody had read since it was laid, and kept
+  records of sharers on their own; P164 left out lines that join a joining line. Not changed: the shared-mine booking (B663) and the kept priority (see SPEC P164). The fixes were not reviewed again.
+- No new tuning number: P164 uses `measure-probe-slots` and `measure-probe-ticks`, and compares whole items.
 
 ## Magic numbers for the user
 
