@@ -329,6 +329,16 @@ stone mine. Under five rip-up limits, the default 3 included, it is routed in 2 
 - **Mall on 222 at 96 min** (69 in `mines163`, 91 in `pace162`): first tried at about 53 min, it waited for the iron belt of a goal that was done at 73 min. It was tried
   again only at 92 min. In between its second iron smelter was being grown. That this growth held it is likely, not confirmed.
 
+### `mines163b` on 222: 521 min, 140 later than `mines163` (2027-01-02)
+
+- **390-430 min, blue 18/min:** the engine rows make 45-60/min together, 27 are used; one feeds blue, another the pump and robot rows. Same pattern as B661; the belts were not measured here.
+- **450-470 min, blue 0:** the red-circuit row and the blue row were both being grown, and the plan had moved the red-circuit row's green circuits from the built row n35 to
+  n227, which was still being built. Nothing arrived from n35 meanwhile. It looks like B662 (the old source goes before the new one delivers) for a row instead of a mine.
+  Whether the old belt was cut or only ran empty is not traced.
+- **3333, still playing at 530 min:** one plastic row (54/min) until 500 min. The oil search began at 259 min (191 in `mines163`) and took 85 min (60).
+- So part mines did what they were built for (fewer strips and iron sites), and both games are slower, for reasons that do not come from the ore. One game a map does not show
+  whether part mines play a role in that.
+
 ## Open from M7
 
 - The two-faction games `full31-two` passed 3/3 (M7 report). Older recordings of worktree `re-alarm` are now in `re-runs`.
