@@ -11,8 +11,12 @@ robots and the full mall; M7e scale to 30 + 30 + 30 and acceptance.
   7718665 and 4361783 passed after a restart from a save (the old harness stopped them by mistake while they explored
   for ore). The two failures, 2229258 (B654) and 2034469 (B656), passed in replays with their fixes from the 300 min save
   (at 588 and 480 min).
-- **Two factions** (`full31-two`, 3 seeds): running.
-- **Next** (user, in-session 2027-01-01): a fresh full set on the current code, after the two-faction games and the B650 follow-up. Handed to M8 (`M8-report.md`), where it is also the baseline.
+- **Two factions** (`full31-two`, 3 seeds, limit 960 min): passed 3/3, both factions on every map, no restarts, no stalls. Passed at
+  (faction 1, faction 2): seed 11 at 534 and 592 min; 222 at 496 and 625; 3333 at 586 and 598. AI 10.5-10.9 ms/tick with two games
+  at a time, so inflated. On 3333 faction 1 reached 30 blue/min at 420-440 min, fell to 0 by 530 and recovered: a refinery that fed a
+  plastic plant was torn down (B659), and roboports took more red circuits than planned (B660). M7 build, before the M8 changes.
+  Recordings: `re-runs/.factorio-test/soak/full31-two`; scorecard: `re-runs/out/soak/full31-two`.
+- **Next** (user, in-session 2027-01-01): a fresh full set on the current code, after the B650 follow-up (the two-faction games are done). Handed to M8 (`M8-report.md`), where it is also the baseline.
 - **Space Age smoke test:** pass on `7326b177`'s code (`m7-space-age`, seed 11: first power at 10.5 min, no stall).
 - **Determinism:** pass on `7326b177` (`det-m7b`, `m7.toml`, seed 11): fresh, fresh again and resumed from the 20 min save are
   byte-identical at 30 min (`e5bc5c8e5a0e41cc`) and 60 min (`44957d3598e29557`). It covers the first hour only, before oil and

@@ -214,7 +214,7 @@ For all items there were 287 joins to a supplier already short, 115 of them duri
 
 ## Open from M7
 
-- The two-faction games `full31-two` (worktree `re-alarm`) are still playing; result to be added to the M7 report.
+- The two-faction games `full31-two` passed 3/3 (M7 report). Older recordings of worktree `re-alarm` are now in `re-runs`.
 - Approved, to build: older growths pause during a new growth's one-minute turn (B650, `docs/BUGS.md`).
 - Approved, to run: a fresh full set on the current code after that; it is also the true M8 baseline.
 - Open bugs: `docs/BUGS.md`.
