@@ -443,7 +443,7 @@ User, in-session 2027-01-02: **"can you fix the mine overhaul. Get it to a worki
 
 - 44444 never held 30/min in 960 min. Red science stood still from about 450 min: its copper smelter's ore line was cut when a worn-out mine was replaced at 277 min. This is a fault of the line hand-over, in every
   version, not of the wide searches (P160). So this game does not judge P160.
-- **Proposed (not approved):** the long undergrounds are marked on the pieces themselves, as pieces of a faster belt already are (P101), instead of on the whole line. Every hand-over, upgrade and tunnel then keeps them by the
+- **Fix built on `proto/long-hop-kept` (approved to build: user, in-session 2027-01-02):** the long undergrounds are marked on the pieces themselves, as pieces of a faster belt already are (P101), instead of on the whole line. Every hand-over, upgrade and tunnel then keeps them by the
   rule that exists. No new rule, no number.
 - `split164` is complete too: 407, 419, 385 min.
 
