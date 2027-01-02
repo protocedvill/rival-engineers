@@ -152,6 +152,21 @@ logistics 2, engine, railway and automated rail, 575 red and green packs; 5.1 of
 network. A new long line is planned both ways and the cheaper one is built; no distance rule. Belts go under tracks. The crew looks before it crosses, and never stops
 on a track. Locomotives are refuelled by the crew.
 
+## The placement and mall trials against the baseline (2027-01-01)
+
+One game a map; minutes until 30 blue/min was held 30 min, and blue packs made by 300 min. `base152`, `near152` and `mall156` differ by one change only.
+
+| Games | Changes | 222 | 3333 | 44444 | Packs by 300 min (222, 3333, 44444) |
+|---|---|---|---|---|---|
+| `base152` | none | 649 | 534 | 720 | 1,402, 1,276, 724 |
+| `near152` | P152 nearest belt | 416 | 442 | 380 | 1,028, 1,684, 1,500 |
+| `mall156` | P156 growing mall | 289 | 441 | 642 | 2,202, 2,088, 2,116 |
+| `joint158` | P152, P153, P156, P158 | 379 | 516 | 506 | 1,804, 2,566, 1,596 |
+| `field658` | P153, B658 | 330 | not played | 334 | 988, -, 2,360 |
+
+Every version beats the baseline on every map, but the combination is not faster than its parts: on no map the best, and `mall156` and `joint158` booked 10 oil fields on 44444 (B658, fixed since).
+Only `mall156` on 222 is under 300 min. Differences between the versions are within what one game a map can show.
+
 ## The search for new ore and oil waits for its turn (found 2027-01-01)
 
 Map 3333 with the growing mall had blue packs at 162 min and 30/min only at 441. Blue stood at about 17/min from 180 to 430 min: the one plastic plant ran flat out
@@ -206,7 +221,7 @@ For all items there were 287 joins to a supplier already short, 115 of them duri
 ## Decided 2027-01-01 (user, in-session)
 
 - **Trains (P157): "Yes, few pieces":** a mine gets a train when that takes fewer pieces to build than a belt, even if it costs more iron.
-- **P159 (`proto/one-mine`): to be played on seeds 222, 3333 and 44444 once `joint158` has ended ("Go ahead", after the estimate).**
+- **P159 (`proto/one-mine`): to be played on seeds 222, 3333 and 44444 once `joint158` has ended ("Go ahead", after the estimate).** Playing since 2027-01-01, 19:55.
 - Baseline `base152` (before P152, P153, B658) is complete: 30/min held at 649 (222), 534 (3333) and 720 min (44444).
 - **B659, B660/P162: "yes" (given in the M7 clean-up thread, checked there):** a module that still feeds something stays when only a new connection cannot get out; roboport circuits are booked in the plan and roboports go up only as fast as that allows.
 - **B658 merged 2027-01-01** under the approval below. `field658`: 30/min held at 330 min on seed 222 (649 before) and 334 on 44444 (not at 670 before); 1 and 3 oil fields. One game a map.
