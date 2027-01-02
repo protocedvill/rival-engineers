@@ -403,8 +403,8 @@ User, in-session 2027-01-02: **"can you fix the mine overhaul. Get it to a worki
 
 - `split164` on 222: 30/min held at 407 min; the same map took 330 without it (`field658`, `wait161`, `pace162`). Blue science was automated at 296 instead of 241. One map.
 - `supplier165` on 222: 415 min, likewise against 330.
-- **Both wait for plastic.** The first oil field feeds one plastic plant (54/min). In `field658` a second plant got the field's last 1,359 crude/min (it asks for 1,200); in these two the field had 1,131-1,300 left when
-  the next plant was asked for, which then waited for a second oil field. That field had been built against a cliff (B666) and was planned again: its petroleum came at ~390 min. So the two rules are not shown to be the cause.
+- **Both wait for plastic.** The first oil field feeds one plastic plant (54/min). In `field658` a second plant got the field's last 1,359 crude/min (it asks for 1,200); in these two 1,100-1,300 stayed unused (why is
+  not traced) and the next, larger plant waited for a second oil field. That field had been built against a cliff (B666) and was planned again: its petroleum came at ~390 min. So the two rules are not shown to be the cause.
 
 ## Magic numbers for the user
 
