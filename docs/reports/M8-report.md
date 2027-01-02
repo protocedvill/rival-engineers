@@ -430,6 +430,13 @@ User, in-session 2027-01-02: **"can you fix the mine overhaul. Get it to a worki
   outposts. Plastics were researched at 121-141 min, and what 30 blue/min needs was known then. Proposed: P168.
 - On 222 the second field was known but built against the cliff (B666), or its first search was held by one for stone.
 
+### P168 built (2027-01-02, `proto/search-early`)
+
+- The search for more oil now starts when the first field cannot give what the last stage's design would ask for today. On saves of `joint158` at 120 min it starts at 125 min on 3333 (was 180) and 121 on 222 (was 198); 44444 needs none. On 222 the
+  first outpost showed a field of 240/s.
+- The same test covers every resource: each mine counts only while its own ore lasts. No tuning number was added. It costs 0.05-0.4 s of computing every 5 game-min (timed while nine games ran on the machine).
+- Outside review: two rounds (`proto/port-ground..proto/search-early`). Fixed from the first: mines were judged by their summed ore; a wrong pole type for the trial field.
+
 ## Magic numbers for the user
 
 | Name | Where | Value | Why | Setting? |
