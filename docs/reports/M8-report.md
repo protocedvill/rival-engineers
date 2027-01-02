@@ -363,7 +363,7 @@ already feeds others; the plan was tried again unchanged each time. `mines163` h
 ### Shared mines are over-booked (B663, 2027-01-02)
 
 16 of 23 recorded games have two lines on one mine, and in all 16 its bookings are at some time above what it makes, unseen by the planner (up to 10.5/s on a
-1.5/s mine). Found while fixing B662. A fix is to be proposed.
+1.5/s mine). Found while fixing B662. Fix approved to build and play (user, in-session 2027-01-02: "yes").
 
 ### P164 and P165 built and playing (2027-01-02)
 
