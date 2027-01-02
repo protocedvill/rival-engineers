@@ -360,10 +360,23 @@ stone mine. Under five rip-up limits, the default 3 included, it is routed in 2 
 Eight plans in a row failed: no path for the steel belt into the engine row. The harness stops a game there. The steel smelter's output is walled in, and it is not moved because it
 already feeds others; the plan was tried again unchanged each time. `mines163` held 30/min at 318 min on this map. What walled it in is not traced.
 
-### Shared mines are over-booked (B663, 2027-01-02)
+### Shared mines: booked in two halves (B663, 2027-01-02)
 
-16 of 23 recorded games have two lines on one mine, and in all 16 its bookings are at some time above what it makes, unseen by the planner (up to 10.5/s on a
-1.5/s mine). Found while fixing B662. Fix approved to build and play (user, in-session 2027-01-02: "yes").
+A mine that serves a second request had two records in the plan, each with a part of its output and its own bookings. Corrected numbers: the first version of this section
+compared bookings with one record's outdated share, which overstated it. Against what the mine really makes (`probes/m8/shared2.py`): booked for more in 11 of 16 games with a
+shared mine, mostly slightly; worst 27.1/s of 9.5 (`joint158` 44444) and 22.5 of 13.5 (3333). The opposite happens as well: free output nobody sees. On `mines163b` 222 at 300 min a
+mine of 15/s showed 12, all booked, and a new mine was opened for 0.9/s.
+
+### The mine overhaul, made to work (2027-01-02)
+
+User, in-session 2027-01-02: **"can you fix the mine overhaul. Get it to a working state."** On `proto/two-mines`:
+
+- **B663:** the second request becomes part of the mine it completed once it is built: one record with all the mine makes and every line it feeds. Until then its bookings count against
+  the mine. Nothing in the design, the reconciler or the replacement rules needs to know about shared mines any more, once they are built.
+- **B664, the stop on 44444:** the steel smelter of the engine row was walled in, and its blocked feed was asked of a new smelter under the same name, so the plan took it for the old one and
+  failed eight times. A new supplier gets a name of its own (B235 did so for groups only). It is not caused by the mines: `m8-fast-blue` has it too.
+- **P165** is merged in: no mine goes before its replacement delivers.
+- No new tuning number.
 
 ### P164 and P165 built and playing (2027-01-02)
 
