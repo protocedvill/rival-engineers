@@ -446,6 +446,10 @@ User, in-session 2027-01-02: **"can you fix the mine overhaul. Get it to a worki
 - **Fix built on `proto/long-hop-kept` (approved to build: user, in-session 2027-01-02):** the long undergrounds are marked on the pieces themselves, as pieces of a faster belt already are (P101), instead of on the whole line. Every hand-over, upgrade and tunnel then keeps them by the
   rule that exists. No new rule, no number.
 - `split164` is complete too: 407, 419, 385 min.
+- B667's checks: T1 95/95, T2 456/456 before the review's fix. Outside review (`3d1f1551..proto/long-hop-kept`): one real fault, fixed (belts uncovered at an underground's entrance took the hop's tier). Lines already planned in an
+  old save keep the old record; new games are not affected. No number added.
+- **`mines163c` (P163, latest) on 222: 30/min at 597 min**, later than `mines163` (381) and `mines163b` (521). Its second oil search took 149 min, and red circuits were short; the iron-plate belt into red science brought nothing, which is
+  not traced. 44444 is playing.
 
 ## Magic numbers for the user
 
