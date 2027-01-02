@@ -288,7 +288,7 @@ A belt with one lane in use holds 4 items a tile.
 - `probes/m8/overdraw.py`, 605 graphs of 15 games: in 578 some consumer gets over 1.5 times its booking while another on the same producer gets under
   three quarters of its own; in 396 a row of the blue chain is such a short one. This is an upper bound: a consumer that needs less than booked counts as short too.
 
-P164 (SPEC §11) is proposed for it: **not approved, nothing built.**
+P164 (SPEC §11): **approved to build 2027-01-02.**
 
 ## Why the mall comes late on 3333 with the mine branches (2027-01-02)
 
@@ -338,6 +338,12 @@ stone mine. Under five rip-up limits, the default 3 included, it is routed in 2 
 - **3333, still playing at 530 min:** one plastic row (54/min) until 500 min. The oil search began at 259 min (191 in `mines163`) and took 85 min (60).
 - So part mines did what they were built for (fewer strips and iron sites), and both games are slower, for reasons that do not come from the ore. One game a map does not show
   whether part mines play a role in that.
+
+## Decided 2027-01-02 (user, in-session: "go ahead", to all four)
+
+- P164 (splitters follow the plan) and P165 (a supplier goes only once its successor delivers): build, and play each on its own on the same three maps.
+- Push `m8-fast-blue` (docs).
+- Remove the setting `planner-placement-new-field` on `proto/two-mines`: it decides nothing there.
 
 ## Open from M7
 
