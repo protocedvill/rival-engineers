@@ -1,4 +1,4 @@
-import { dropHolds, goalJobs, feederGoals, hurryFeeders, growJobPriority, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, piecePriority, powerPriority, powerShort, servingPriority, raiseBuilds, raisePower, trimUnsourced, goalPriority, hurryGoal, growthPriority, restoresSupplyAll, heldBy, sealHeld, upgradeStalled, goalStalled, placingOwners, routeHolder, stockWaits, splitLate, withoutBusyEdges } from "../src/strategy/goal-holds"
+import { dropHolds, goalJobs, feederGoals, feedsBuilt, hurryFeeders, growJobPriority, growthFirst, placingAtPort, rebuildTurn, rerouteWaiting, piecePriority, powerPriority, powerShort, servingPriority, raiseBuilds, raisePower, trimUnsourced, goalPriority, hurryGoal, growthPriority, restoresSupplyAll, heldBy, sealHeld, upgradeStalled, goalStalled, placingOwners, routeHolder, stockWaits, splitLate, withoutBusyEdges } from "../src/strategy/goal-holds"
 import { priorityGoals } from "../src/strategy/priority-builds"
 import { tkey } from "../src/planner/grid"
 import { newGraph, addNode, addEdge } from "../src/planner/logical"
@@ -482,6 +482,27 @@ test("B627: the ready part of a goal does not wait for the other part", () => {
   eq(split.map((s) => s.split ?? s.kind).join(), "ready,rest,grow", "in two")
   const why = growthFirst(f, split, () => 0, 3).why
   eq(`${why[0] ?? "-"},${why[1] ?? "-"},${why[2] ?? "-"}`, "-,acid grows first (P122),-", "only the rest waits")
+})
+
+test("B659: a producer feeds something while a built belt of it reaches a built module, or the crew takes from it", () => {
+  const g = newGraph()
+  const put = (id: string, lifecycle: string) => addNode(g, { id, role: id, item: "gas", kind: "module", lifecycle } as never)
+  put("oil", "built")
+  put("plastic", "building")
+  eq(feedsBuilt(g, "oil"), false, "nothing connected: it may move")
+  const e = addEdge(g, { id: "e1", role: "oil=>plastic.in", kind: "belt", item: "gas", from: "oil", to: "plastic", plannedRate: 1 } as never)
+  eq(feedsBuilt(g, "oil"), false, "its consumer and the pipe still being built")
+  g.nodes["plastic"].lifecycle = "built"
+  eq(feedsBuilt(g, "oil"), false, "no pipe yet")
+  e.builtTick = 10
+  eq(feedsBuilt(g, "oil"), true, "a working consumer")
+  g.nodes["plastic"].lifecycle = "building"
+  eq(feedsBuilt(g, "oil"), false, "a consumer not built yet")
+  g.nodes["plastic"].builtTick = 5
+  eq(feedsBuilt(g, "oil"), true, "one that runs while it grows")
+  eq(feedsBuilt(g, "plastic"), false, "what it is fed by does not count")
+  g.nodes["plastic"].crew = 0.1
+  eq(feedsBuilt(g, "plastic"), true, "the crew's chest does")
 })
 
 test("B291: a sealed provider's hold lasts while its goal builds, at most twice stall-ticks", () => {

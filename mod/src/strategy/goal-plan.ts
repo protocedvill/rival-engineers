@@ -452,11 +452,11 @@ export function updatePlanning(ctx: Ctx, g: FactoryGoal): void {
       }
     }
     // B57: a built module's open input proved walled in: no plan can feed it, so it moves and the goal plans again.
-    const moved = contest === undefined ? relocateSealed(ctx, g, entry.job?.evidence ?? []) : undefined
+    const moved = contest === undefined ? relocateSealed(ctx, g, entry.job?.evidence ?? [], failures) : undefined
     if (moved !== undefined) {
       transitionGoal(g, "failed")
       g.deferred = true
-      g.reason = `replan after relocating ${moved}: ${g.reason}`
+      g.reason = `replan after ${moved}: ${g.reason}`
       return
     }
     // B585 (`full10` seed 3333, 5.5-6 h): its move waits for another goal, so this one waits too (B291 held new goals only:
@@ -971,9 +971,11 @@ function markSealedNoFeed(ctx: Ctx, evidence: PlanEvidence[], g: FactoryGoal): v
  * (as P36 / B51: deconstructed, out of the layout and graph; the design plans it again). M7d.5: the same for a built
  * provider's output: a later fixed route or a tree at the port can wall it in, and the consumer is innocent. Not while
  * another goal builds a connection to or from the module: until then the goals that need the port wait (`sealHolds`).
- * Returns the relocated role.
+ * A producer that feeds something stays (B659): the failed feed is banned (`providerNoTap`), so the design gives the
+ * consumer another supplier.
+ * Returns what was done, for the goal's reason.
  */
-function relocateSealed(ctx: Ctx, g: FactoryGoal, evidence: PlanEvidence[]): string | undefined {
+function relocateSealed(ctx: Ctx, g: FactoryGoal, evidence: PlanEvidence[], failures: { key: string }[]): string | undefined {
   const f = ctx.f
   // B63: trust the router's proof. It names the *consumer's own input port* in every measured join failure
   // (3891760 n1.in-fuel, 1376111 n8.in-ore, 6752307 n23.in-iron-plate). The old second opinion here (`sealedInputs`,
@@ -996,13 +998,22 @@ function relocateSealed(ctx: Ctx, g: FactoryGoal, evidence: PlanEvidence[]): str
       ;(f.sealHolds ??= {})[s.side === "output" ? n.role : CS.portKey(n.role, s.port.port)] ??= { goal: busy, tick: ctx.tick }
       continue
     }
+    if (s.side === "output" && GH.feedsBuilt(f.graph, n.id)) {
+      log(`[rival-engineers] faction ${ctx.faction.name}: ${n.role} (${n.id}) has its ${s.port.port} output lane walled in (goal ${g.id}: ${s.subject}) but feeds others: it stays, and the consumer gets another supplier (B659)`)
+      GH.dropHolds(f, n.role)
+      // Review: not every failure that brings this proof has banned the feed by now (`failure-rules.ts`), and a
+      // connection that found a way at a later try keeps its proof.
+      if (!failures.some((x) => x.key === s.subject)) continue
+      for (const e of g.edges) if (e.role === s.subject && e.from === n.role && CS.add((f.constraints ??= {}), "providerNoTap", CS.feedKey(e.from, e.to, e.toPort))) return `banning ${s.subject}`
+      continue
+    }
     if (s.side === "output") {
       // B233: its replacement is planned with this consumer, so the route out is part of choosing its place.
       const [consumer] = string.match(s.subject, "=>([^%.]+)%.")
       if (consumer !== undefined) (f.coPlan ??= {})[n.role] = consumer
     }
     FU.relocate(ctx, n, `B57 ${n.role}`, `has its ${s.port.port} ${s.side} lane walled in (goal ${g.id}: ${s.subject})`)
-    return n.role
+    return `relocating ${n.role}`
   }
   return undefined
 }
