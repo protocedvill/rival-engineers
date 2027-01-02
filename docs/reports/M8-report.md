@@ -265,6 +265,31 @@ tests changed or added for the new rule), T2 456/456. Outside review (DeepSeek) 
 14/s from the moment it is placed (B641); the lane size is one belt lane, as meant; the other two concern plans and mines in old saves. Games
 `mines163` start when `mine159` ends, before `wide160`.
 
+## All three `mine159` games are in; blue science loses its engine units to belts that are filling (2027-01-02, B661)
+
+`mine159` held 30/min at 400 (222), 387 (3333) and 497 min (44444). `pace162` (B658, B659, P162): 330 and 542, 44444 still playing.
+
+**Blue science stands at 20-27/min for an hour or more in four games, with enough engine units being made.** The row makes what the plan books
+(0.75/s made; booked 0.605 blue, 0.056 pumps, 0.05 robots). When the belt to the pump or robot row is connected, its splitter gives it half until it is full.
+A belt with one lane in use holds 4 items a tile.
+
+| Game | Side belt | Tiles | Flat stretch | Engines made / used per min | Blue before, during, after |
+|---|---|---|---|---|---|
+| `pace162` 44444 | pumps | 284 | 312-372 min | 45 / 23 | 39, 23, 43 |
+| `mine159` 44444 | pumps | 486 | 400-485 min | 42-54 / 21 | 37, 21, 38 |
+| `pace162` 3333 | pumps, robots | 180, 263 | 410-535 min | 35-54 / 26-36 | 11, 16-27, 35 |
+| `joint158` 222 | robots, then pumps | not measured, 283 | 275-345 min | 27-45 / 9-17 | 20, 9, 25 |
+
+- Unused engines piled up by 1,212 (`pace162` 44444, 310 to 380 min) where the belt holds about 1,136, and by 1,888 (`mine159` 44444, 400 to 490 min) where it
+  holds about 1,944. In both, blue recovers when the belt is full.
+- On `pace162` 3333 the electric-engine row also takes 0.15/s where 0.05 is booked. Blue was low before the stretch there, for other reasons
+  (steel), so not all of it is this.
+- Each game has 29-76 side belts of 100 tiles or more (5,750-17,600 tiles). Only engine units were traced this closely so far.
+- `probes/m8/overdraw.py`, 605 graphs of 15 games: in 578 some consumer gets over 1.5 times its booking while another on the same producer gets under
+  three quarters of its own; in 396 a row of the blue chain is such a short one. This is an upper bound: a consumer that needs less than booked counts as short too.
+
+P164 (SPEC §11) is proposed for it: **not approved, nothing built.**
+
 ## Open from M7
 
 - The two-faction games `full31-two` passed 3/3 (M7 report). Older recordings of worktree `re-alarm` are now in `re-runs`.
